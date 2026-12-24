@@ -117,7 +117,9 @@ fn holder(h hub.Hub, ip str, shows fn(str) bool) str {
 }
 
 // A sessão vale, e o pedido veio do mesmo endereço que entrou?
+// A lista manda: renovar a hora pode pôr de volta uma sessão que acabou de ser tirada, e ela não vale por isso.
 fn known(h hub.Hub, sid str, ip str) bool {
+	if !contains(net_of(h).sessions, sid) { return false }
 	s := _session(h, sid) or return false
 	if s.ip != ip { return false }
 	if win.now_ms() - s.last > 5000 {
@@ -191,6 +193,10 @@ test "entrar, valer e sair" {
 	id := base.text_at(base.items_at(json_parse(sessions_json(h))?, "sessions")[0], "id")
 	assert len(id) == 10 && !contains(sessions_json(h), f.sid)
 	assert len(revoke(h, "nada")) == 0 && len(revoke(h, id)) == 1 && known(h, e.sid, "10.0.0.2") != known(h, f.sid, "10.0.0.4")
+	// quem renovava a hora no meio da saída põe o registro de volta: a sessão continua fora
+	_keep(h, e.sid, Session{ip: "10.0.0.2", since: win.now_ms(), last: win.now_ms()})
+	_keep(h, f.sid, Session{ip: "10.0.0.4", since: win.now_ms(), last: win.now_ms()})
+	assert !(known(h, e.sid, "10.0.0.2") && known(h, f.sid, "10.0.0.4"))
 	assert len(revoke(h, "*")) == 1 && !known(h, e.sid, "10.0.0.2") && !known(h, f.sid, "10.0.0.4")
 }
 

@@ -9,7 +9,8 @@ const pc=async(b,r='network')=>(await fetch(`http://127.0.0.1:${port}/api/${r}`,
 await until(`typeof S==='object' && S.started===true`); await sleep(800); await trust(port,P); await js(`openProject(${WP}).then(()=>1)`); await sleep(500); await js(`BS.settings.open('rede')`); await sleep(600);
 check('desligada de saída', await js(`!document.querySelector('#netToggle').classList.contains('on')&&document.querySelector('#netInfo').hidden`));
 await js(`document.querySelector('#netToggle').click()`); check('liga', await until(`!document.querySelector('#netInfo').hidden`)>=0); await sleep(500); await shot('r1-pc');
-const n=await pc(); check('mostra PIN e impressão', await js(`document.querySelector('#netPin').textContent===${JSON.stringify(n.pin)}&&document.querySelector('#netPrint').textContent===${JSON.stringify(n.print)}&&document.querySelector('#netClear').hidden`));
+const n=await pc(); if(!n.urls.every(u=>u.url.includes('//127.0.0.1:'))){await pc({enable:false});console.error('o núcleo precisa de BLUESCREEN_LAN_HOST=127.0.0.1');process.exit(2);}
+check('mostra PIN e impressão', await js(`document.querySelector('#netPin').textContent===${JSON.stringify(n.pin)}&&document.querySelector('#netPrint').textContent===${JSON.stringify(n.print)}&&document.querySelector('#netClear').hidden`));
 check('nada estoura', await js(`(()=>{const p=document.querySelector('#netPop');return [...p.querySelectorAll('*')].every(e=>e.scrollWidth<=e.clientWidth+1||getComputedStyle(e).display==='inline'||getComputedStyle(e).textOverflow==='ellipsis')})()`));
 // no aparelho
 await cmd('Security.setIgnoreCertificateErrors',{ignore:true}); await cmd('Page.navigate',{url:`https://127.0.0.1:${port+1<=65535?+port+1:0}/`}); check('pede o PIN', await until(`!!document.querySelector('#login')&&!document.querySelector('#login').hidden`)>=0); await sleep(400); await shot('r2-pin');
