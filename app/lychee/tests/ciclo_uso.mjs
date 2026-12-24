@@ -1,7 +1,7 @@
 // Instalar, atualizar, falhar de várias maneiras, voltar e desinstalar. Tudo de mentira: servidor em 127.0.0.1, registro
 // e atalhos num canto à parte.   python estacao.py node ciclo_uso.mjs <instalador.exe> <porta> <lychee.exe> <chave> <pacote bom.zip> <versão boa>
 import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { fresh, page, until, api, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
+import { fresh, page, until, api as direct, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
 const [, , , , LY, KEY, GOOD, GOODV] = process.argv; const tools = fileURLToPath(new URL('../ferramentas/', import.meta.url));
 const T = LABDIR + '\\ciclo'; fs.rmSync(T, { recursive: true, force: true }); fs.mkdirSync(T + '\\w', { recursive: true });
 const dir = T + '\\Blue Screen ção'; const home = T + '\\casa'; const exe = dir + '\\BlueScreen.exe'; const dbg = 9390;
@@ -34,6 +34,12 @@ const version = async () => (await (await api('config')).json()).version;
 const waitV = (v, ms = 25000) => until(async () => await version() === v, ms);
 const apply = async () => { const r = await api('update/apply', ''); if (r.status !== 200) return { error: (await r.json()).error }; let s; const ms = await until(async () => { s = await (await api('update/status')).json(); return !s.running; }, 120000); if (ms > 5000) console.log(`  (download lento: ${ms} ms)`); return s; };
 const target = async () => { const o = { dbg, code: null, out: '' }; return await page(o, PORT); };
+// o segredo de teste vale só para o primeiro início; o programa que volta de uma troca tem o dele, e quem pede é a página
+const api = async (name, body, more) => {
+  const r = await direct(name, body, more); if (r.status !== 401) return r;
+  const p = await target(), x = await p.js(`fetch(${JSON.stringify('/api/' + name)}, ${JSON.stringify(body === undefined ? { headers: more } : { method: 'POST', body, headers: more })}).then(async r => ({ status: r.status, text: await r.text() }))`); p.close();
+  return { status: x.status, text: async () => x.text, json: async () => JSON.parse(x.text) };
+};
 const running = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object Path -like '${T}*').Id -join ' '`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
 const { spawn } = await import('node:child_process'); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();
 try {
@@ -66,7 +72,7 @@ try {
   }
   publish('2.9.9', GOOD); check('versão mais velha não é oferecida', (await (await api('update/check?fresh=1')).json()).behind === 0 && /Nada para/.test((await apply()).error));
   check('reiniciar sem versão pronta', (await api('update/restart', '')).status === 409); check('só por POST', (await api('update/apply')).status === 405 && (await api('update/restart')).status === 405);
-  check('a rota de dentro não é de fora', (await api('update/run', '')).status === 403); check('nem outro site', (await api('update/apply', '', { origin: 'http://evil.com' })).status === 403);
+  check('a rota de dentro não é de fora', (await p.js(`fetch('/api/update/run',{method:'POST'}).then(r=>r.status)`)) === 403); check('nem outro site', (await direct('update/apply', '', { origin: 'http://evil.com', 'x-bluescreen-token': '' })).status === 403);
   // ---------- uma versão que não abre ----------
   const crash = T + '\\w\\cai.lych'; fs.writeFileSync(crash, 'fn main() { sleep(300)\n exit(3) }\n'); execFileSync(LY, ['build', crash, '-o', T + '\\w\\cai.exe']);
   publish('3.0.2', variant('3.0.2', d => fs.copyFileSync(T + '\\w\\cai.exe', d + '\\BlueScreen.exe'))); let r = await apply(); check('baixa e prepara', r.done === true && snap() === first, r.line);

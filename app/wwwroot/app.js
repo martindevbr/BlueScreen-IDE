@@ -268,9 +268,11 @@ async function start() {
   splash('Lendo os projetos…');
   // a abertura não espera o resumo Git de cada projeto: ele chega depois e atualiza a lista
   await loadProjects(false);
-  const lastProj = store.get('project', null);
+  const asked = new URLSearchParams(location.search).get('projeto'); // janela aberta já com uma pasta
+  const lastProj = asked || store.get('project', null);
   if (lastProj) splash('Abrindo ' + lastProj.split(/[\\/]/).pop() + '…');
   if (S.project) { /* usuário já escolheu enquanto carregava */ }
+  else if (asked) await openProject(asked);
   else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj);
   else if (lastProj && S.outside.has(lastProj)) await openProject(lastProj);
   else if (S.projects.length === 1) await selectProject(S.projects[0].path);
@@ -333,6 +335,7 @@ function studioOpen(id) {
 /** O Estúdio pede para a IDE abrir um projeto (path), o seletor de pasta (pick) ou só vir para a frente. */
 const openIde = (ask = {}) => api('ide/open', {}, { method: 'POST', body: JSON.stringify(ask) }).catch((e) => toast(e.message || 'A IDE não respondeu.', 'err'));
 // a IDE busca o pedido quando a janela volta para a frente (e, por garantia, de tempos em tempos)
+const samePath = (a, b) => a.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase() === b.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
 async function ideInbox() {
   if (DOC || STUDIO || !S.started) return;
   try {
@@ -340,6 +343,8 @@ async function ideInbox() {
     if (!r.pick && !r.path) return;
     // o pedido veio do Estúdio: quando o projeto abrir aqui, o Estúdio fecha (a tela muda, em vez de sobrar uma janela)
     const before = S.project && S.project.path;
+    // o BlueScreen foi aberto de novo com uma pasta: vem para cá se não há projeto; senão, ganha uma janela
+    if (r.other) return !before || samePath(before, r.path) ? await openProject(r.path) : await api('ide/window', {}, { method: 'POST', body: JSON.stringify({ path: r.path }) });
     if (r.pick) await openProjectDialog(); else await openProject(r.path);
     const now = S.project && S.project.path;
     if (now && (now !== before || r.path)) api('studio', {}, { method: 'POST', body: JSON.stringify({ close: true }), quiet: true }).catch(() => {});

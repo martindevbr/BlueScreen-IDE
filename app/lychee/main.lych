@@ -1,5 +1,6 @@
 // BlueScreen com o núcleo em Lychee.
 //   bluescreen [pasta] [--web] [--no-open] [--devtools]     a IDE na janela dela, na porta BLUESCREEN_PORT (4790)
+//                                  já aberta, a pasta vira o projeto dela ou, se há outro aberto, ganha uma janela
 //   bluescreen --doc <arquivo>     só o documento, numa janela leve (o "Abrir com" do Windows)
 //   bluescreen --studio [plugin]   a janela do Estúdio, ligada à IDE já aberta
 //   bluescreen --quit              pede à IDE aberta que saia
@@ -96,8 +97,10 @@ fn _start(port int, app srv.App) str {
 	return "o servidor não respondeu"
 }
 
-fn _post(port int, name str, token str) ?str {
-	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, "") or return none
+fn _post(port int, name str, token str) ?str { return _post_json(port, name, token, "") }
+
+fn _post_json(port int, name str, token str, body str) ?str {
+	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, body) or return none
 	if r.status != 200 { return none }
 	return r.body
 }
@@ -140,14 +143,16 @@ fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_pos
 
 // O BlueScreen já está aberto. Nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
 // programa vira só a janela dele.
-fn _join(x Start, h hub.Hub, t entry.Twin, window bool, web bool) {
+fn _join(x Start, h hub.Hub, t entry.Twin, dir str, window bool, web bool) {
 	c := _running(x.port, t.token) or Running{pid: t.pid}
 	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
-	o := _window(x, h, "ide", "BlueScreen", "", _ticket_from(x, t))
+	query := ""
+	if dir != "" { query = "?projeto=${url_encode(dir)}" }
+	o := _window(x, h, "ide", "BlueScreen", query, _ticket_from(x, t))
 	if window && c.desktop {
 		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
 		nativo.let_front(c.pid)
-		_post(x.port, "activate", t.token)
+		if dir != "" { _post_json(x.port, "ide/open", t.token, "{\"path\":${base.quote(dir)},\"other\":true}") } else { _post(x.port, "activate", t.token) }
 	} else if window {
 		o.guest = true
 		if janela.run(o) != "" { win.open_with_shell(o.url, "") }
@@ -161,14 +166,14 @@ fn _wake_plugins(port int, token str) {
 	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token}, "") catch e { }
 }
 
-fn _ide(x Start, window bool, web bool) {
+fn _ide(x Start, dir str, window bool, web bool) {
 	started := time_ms()
 	app := _app(x.dir, x.root, x.home, x.port, x.home)
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, x.home, false)
 	why := _start(x.port, app)
 	if why != "" {
-		if c := entry.twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
+		if c := entry.twin(x.port, x.home) { _join(x, app.hub, c, dir, window, web) }
 	}
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
 	if !entry.open_door(x.port, x.home, app.token) { base.note(x.home, "o cano deste BlueScreen já tem dono: um segundo início não vai achá-lo") }
@@ -271,13 +276,24 @@ fn main() {
 		if why != "" { _fatal(x.home, "O Estúdio não abriu: ${why}") }
 		exit(0)
 	}
+	if contains(a, "--outra") {
+		t := entry.twin(x.port, x.home) or return
+		o := _window(x, hub.hub_start(), "ide", "BlueScreen", "?projeto=${url_encode(first)}", _ticket_from(x, t))
+		o.guest = true
+		o.extra = true
+		why := janela.run(o)
+		if why != "" { _fatal(x.home, "A janela não abriu: ${why}") }
+		exit(0)
+	}
 	x.root = base.parent(x.dir)
+	folder := ""
 	if first != "" {
 		x.root = base.absolute(first, here)
 		if contains(a, "--doc") || win.regular(x.root) { _document(x, x.root) }
+		if win.folder(x.root) { folder = x.root }
 	}
 	_settle(x.home, a)
 	quiet := contains(a, "--no-open") || (env("BLUESCREEN_NO_OPEN") or "") != ""
 	web := contains(a, "--web")
-	_ide(x, !quiet && !web, web && !quiet)
+	_ide(x, folder, !quiet && !web, web && !quiet)
 }

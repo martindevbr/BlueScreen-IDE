@@ -9,9 +9,10 @@ import "../nativo"
 import "../win"
 
 // `notice`: um aviso a mostrar quando a janela aparecer.
-// `guest`: a janela de um BlueScreen que já roda sem janela; fechar encerra só ela.
+// `guest`: a janela de um BlueScreen que já roda sem janela; fechar encerra só ela. `extra`: mais uma, além da principal;
+// abre um pouco abaixo dela e não guarda o seu lugar.
 // `mode`: "ide", "doc" ou "studio". `quiet`: fora da tela e sem foco, para os testes.
-struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  notice str  hub hub.Hub }
+struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  extra bool  notice str  hub hub.Hub }
 
 const WELCOME_W = 920
 const WELCOME_H = 620
@@ -60,6 +61,10 @@ fn run(o Options) str {
 	ide := o.mode == "ide"
 	w.welcome = ide && _flag(w.saved, "welcome", false)
 	p := place_for(w.saved, o.mode, w.welcome)
+	if o.extra && p.known {
+		p.x += 32
+		p.y += 32
+	}
 	flags := nativo.FRAMELESS
 	if o.quiet { flags = flags | nativo.QUIET }
 	nativo.set_cell(w.s, nativo.AT_LEAST_W, 640)
@@ -226,7 +231,11 @@ fn _tray(w _Win, what int) bool {
 }
 
 fn _posted(w _Win, what int) bool {
-	if what == ASK_FRONT { _front(w) }
+	if what == ASK_FRONT {
+		_front(w)
+		// já na frente, a página não veria a volta do foco e o pedido esperaria
+		nativo.view_run(w.s, "typeof ideInbox==='function'&&ideInbox()")
+	}
 	if what == ASK_QUIT { return _quit(w) }
 	if what == ASK_LEAVE {
 		_save(w)
@@ -362,7 +371,7 @@ fn _welcome(w _Win, on bool) {
 }
 
 fn _save(w _Win) {
-	if w.is_full || nativo.is_min(w.h) { return }
+	if w.is_full || w.o.extra || nativo.is_min(w.h) { return }
 	r := nativo.normal_rect(w.h)
 	k := nativo.dpi_of(w.h)
 	r.w = r.w * 96 / k

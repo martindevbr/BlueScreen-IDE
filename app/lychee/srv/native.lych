@@ -52,6 +52,7 @@ fn native(r Req) !?Response {
 	}
 	if n == "studio" { return _studio(r)? }
 	if n == "ide/open" { return _open_request(r)? }
+	if n == "ide/window" { return _other_window(r)? }
 	if n == "quit" { return _quit(r)? }
 	// é o que a versão em Rust manda a quem ocupa a porta dela, sem perguntar se há algo sem salvar
 	if n == "shutdown" { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
@@ -112,11 +113,11 @@ fn _studio(r Req) !Response {
 		hub.free(h, "estudio", t)
 		return ok("{\"ok\":true,\"already\":true}")
 	}
-	cmd := [exe_path(), "--studio"]
-	if go != "" { append(cmd, go) }
+	args := ["--studio"]
+	if go != "" { append(args, go) }
 	hub.drop(h, "estudio-sujo")
 	hub.drop(h, "estudio-fecha")
-	p := proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${r.app.port}", "BLUESCREEN_HOME": r.app.home}}) catch e {
+	p := _again(r.app, args) catch e {
 		hub.free(h, "estudio", t)
 		fail "não deu para abrir o Estúdio: ${e}"
 	}
@@ -125,7 +126,31 @@ fn _studio(r Req) !Response {
 	return ok("{\"ok\":true}")
 }
 
-// O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido, e a janela da IDE vem para a frente.
+// Outra janela deste mesmo BlueScreen.
+fn _again(app App, args []str) !Proc {
+	cmd := [exe_path()]
+	for a in args { append(cmd, a) }
+	return proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${app.port}", "BLUESCREEN_HOME": app.home}})?
+}
+
+// Mais uma janela da IDE, já com este projeto.
+fn _other_window(r Req) !Response {
+	need_post(r)?
+	path := _folder_asked(body_json(r)?)?
+	if path == "" || window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela") }
+	_again(r.app, [path, "--outra"])?
+	return ok("{\"ok\":true}")
+}
+
+fn _folder_asked(b Json) !str {
+	path := trim(base.text_at(b, "path"))
+	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
+	if path != "" && !(base.is_absolute(path) && win.folder(path)) { fail base.oops(404, "A pasta não existe mais: ${path}") }
+	return path
+}
+
+// O Estúdio, ou um segundo início com uma pasta (`other`), pede para a página da IDE abrir um projeto; o pedido some ao
+// ser lido, e a janela da IDE vem para a frente.
 fn _open_request(r Req) !Response {
 	if !is_post(r) {
 		v := hub.get(r.app.hub, "abrir") or return ok("{}")
@@ -133,10 +158,8 @@ fn _open_request(r Req) !Response {
 		return ok(v)
 	}
 	b := body_json(r)?
-	path := trim(base.text_at(b, "path"))
-	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
-	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
-	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
+	path := _folder_asked(b)?
+	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")},\"other\":${base.flag_at(b, "other")}}", 600000)
 	_tell(r.app, janela.ASK_FRONT)
 	return ok("{\"ok\":true}")
 }

@@ -1,7 +1,7 @@
 // O que não foi salvo volta: cada caso, e depois mortes do programa inteiro em instantes quaisquer enquanto se digita.
 //   LAB=<pasta de trabalho> node rascunhos_uso.mjs <bluescreen.exe> [porta] [mortes]
 import fs from 'node:fs';
-import { open, page, until, sleep, check, failures, kill, clean, fresh, api, HOME, LABDIR } from './janela.mjs';
+import { open, page, until, sleep, check, failures, kill, clean, fresh, api, trust, HOME, LABDIR, PORT } from './janela.mjs';
 const N = +(process.argv[4] || 60), P = LABDIR.replaceAll('\\', '/') + '/rasc', all = [];
 const q = (v) => JSON.stringify(v), D = HOME + '/rascunhos';
 await fresh(HOME); await fresh(P); fs.mkdirSync(P); 
@@ -18,7 +18,7 @@ const type = async (t) => w.cmd('Input.insertText', { text: t });
 const at = (l, c) => w.js(`editor.setPosition({lineNumber:${l},column:${c}}); editor.focus()`);
 const tab = (f) => w.js(`(() => { const t = S.tabs.find(t => t.path === ${q(f)} && !t.owner); return t && { text: t.model ? t.model.getValue() : null, dirty: t.dirty, conflict: t.conflict && t.conflict.n, gone: !!t.gone, kind: t.kind || '' }; })()`);
 
-await start();
+await start(); await trust(PORT, P);
 await w.js(`openProject(${q(P)})`); await until(() => w.js(`!!S.project && !!monaco`));
 await file('a.txt'); await at(2, 3); await type('XX'); await file('b.js'); await at(1, 1); await type('// novo\n');
 await file('c.txt'); await at(5, 3); await type(' meu'); await file('d.txt'); await type('texto ');
@@ -26,7 +26,7 @@ await file('.env'); await type('NOVA=2 ');
 await file('w.txt'); await type('fim ');
 check('guardados', await until(() => kept() === 5, 6000) >= 0, kept());
 check('.env não vai para o disco', !fs.readdirSync(D).filter(f => !f.endsWith('.viva')).some(f => fs.readFileSync(`${D}/${f}`, 'utf8').includes('SENHA')));
-await w.shot('rascunho-antes');
+await w.shot('rascunho-antes'); await w.js(`BS.settings.open('geral')`); await sleep(500); await w.shot('rascunho-config'); await w.cmd('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false }); await sleep(300); await w.shot('rascunho-config-390'); await w.cmd('Emulation.clearDeviceMetricsOverride'); await w.js(`BS.settings.close()`);
 await die();
 put('c.txt', 'c1 de fora\nc2\nc3\nc4\nc5\n'); fs.rmSync(`${P}/d.txt`); put('b.js', '/* de fora */ let b = 1;\n');
 await start(); await until(() => w.js(`S.tabs.length >= 5 && !document.querySelector('.busy.on')`)); await sleep(800);
