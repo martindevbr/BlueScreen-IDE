@@ -164,6 +164,8 @@ fn runs_text(d Desk, flow str, limit int) !str {
 	going := make(map[str]bool)
 	for l in live { going[l.run] = true }
 	live = filter(live, l => (flow == "" || l.flow == flow))
+	// um fluxo não roda duas vezes ao mesmo tempo: o que está na memória é o mais novo dele, e o disco não é preciso
+	if flow != "" && limit > 0 && len(filter(live, l => l.parent == "")) >= limit { return base.list_of(map(live[..limit], l => live_text(l))) }
 	for x in stored_runs(d, flow, limit, going)? {
 		while len(live) > 0 && live[0].began >= x.at {
 			append(out, live_text(live[0]))

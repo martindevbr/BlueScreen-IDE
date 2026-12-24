@@ -57,10 +57,10 @@ Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 
 
 | | Rust | Lychee |
 |---|---|---|
-| Fluxo de 2 nós, do pedido até a página ver o fim | 33 a 124 ms | 51 a 58 ms |
-| Endpoint HTTP, ida e volta | 100 a 135 ms | 41 a 57 ms |
-| Laço de 100.000 voltas com 3 nós | 10 a 30 s | 0,7 a 0,9 s |
-| Memória do núcleo depois dos fluxos pequenos (residente / privada) | 27 / 11 MB | **21 / 30 MB** |
+| Fluxo de 2 nós, do pedido até a página ver o fim | 33 ms | 31 ms |
+| Endpoint HTTP, ida e volta | 94 a 135 ms | 26 a 28 ms |
+| Laço de 100.000 voltas com 3 nós | 8 a 30 s | 0,6 a 0,9 s |
+| Memória do núcleo depois dos fluxos pequenos (residente / privada) | 27 a 46 / 11 a 28 MB | **25 a 32 / 41 a 48 MB** |
 | Memória de cada fluxo rodando | dentro do núcleo | 11 MB; 25 MB depois de 100.000 voltas |
 
-Com a máquina livre o Rust começa um fluxo pequeno mais depressa (33 contra 58 ms na primeira medida). Dos cerca de 28 ms daqui sem contar a página, 19 são o Windows abrindo o processo; ler o catálogo leva 1. Um processo de reserva os evitaria, ao custo de uns 10 MB o tempo todo: não vale por 20 ms.
+A memória privada continua maior que a do Rust. Do começo ao fim de um fluxo pequeno, sem contar a página, são cerca de 27 ms, e 18 deles são o Windows abrindo o processo; ler o catálogo leva 1. Um processo de reserva os evitaria, ao custo de uns 10 MB o tempo todo: não vale por 20 ms.
