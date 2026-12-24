@@ -6,7 +6,7 @@ O núcleo em Rust, antes de abrir, manda /api/shutdown a quem estiver na porta d
 da IDE que a pessoa está usando. Por isso ele só é aberto por aqui (ou pelo rust-teste.py), sempre com porta e pasta de
 teste. Portas aceitas: 4800 a 4899. --deixar mantém os dois abertos até um Enter, para olhar no navegador.
 """
-import argparse, os, shutil, socket, subprocess, sys, time
+import argparse, json, os, shutil, socket, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.dirname(os.path.dirname(here))
@@ -18,6 +18,18 @@ def busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def prepare(home):
+    """As ferramentas de linguagem de mentira, iguais nos dois."""
+    fake = os.path.join(here, "falsos", "ferramenta.js")
+    tools = [
+        {"id": "falso-lsp", "name": "Falso", "command": "node", "args": [fake], "langs": ["falso"]},
+        {"id": "falso-dap", "kind": "dap", "name": "Falso DAP", "command": "node", "args": [fake, "{port}"], "langs": ["falso"], "tcp": True},
+        {"id": "falso-morto", "name": "Morto", "command": "node", "args": ["-e", "process.exit(7)", "{port}"], "tcp": True},
+    ]
+    with open(os.path.join(home, "tools.json"), "w", encoding="utf-8") as f:
+        json.dump(tools, f)
+
+
 def start(exe, port, home, lab, env):
     assert 4800 <= port <= 4899, "porta de teste entre 4800 e 4899"
     assert "target" in home.lower().split(os.sep), "pasta de teste abaixo de uma pasta target"
@@ -25,6 +37,7 @@ def start(exe, port, home, lab, env):
         sys.exit(f"a porta {port} está em uso por outro; escolha outra com --porta")
     shutil.rmtree(home, ignore_errors=True)
     os.makedirs(home)
+    prepare(home)
     env = dict(env, BLUESCREEN_PORT=str(port), BLUESCREEN_LAN_PORT=str(port + 1), BLUESCREEN_HOME=home,
                BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"))
     log = open(home + ".log", "wb")

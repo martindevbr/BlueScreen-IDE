@@ -1,0 +1,241 @@
+// Liga uma ferramenta à página por WebSocket: cada mensagem dela vira um quadro de texto, e o contrário. Para a página
+// vão também {"bs":"ready"}, {"bs":"error"} e {"bs":"exit"}. Uma sessão é dona da ferramenta que abriu: quando acaba, a
+// ferramenta e tudo que ela abriu são encerrados.
+
+import "std/json"
+import "std/net"
+import "std/ws"
+import "../base"
+import "../win"
+
+// `port`: só conectar num depurador que já está escutando.
+struct Link { tool Tool  root str  home str  port int }
+
+// Para onde vai o que a página manda: a entrada do programa ou a conexão com ele.
+struct _Way { child win.Child  socket int }
+
+fn _tell_error(ws Ws, text str) ! { ws_send(ws, "{\"bs\":\"error\",\"message\":${base.quote(text)}}")? }
+
+fn _free_port() int {
+	l := net_listen(0) or return 0
+	p := net_port(l)
+	net_stop(l)
+	return p
+}
+
+// A pasta de trabalho do jdtls, uma por projeto: o mesmo nome da versão em Rust, para o índice valer nas duas.
+fn _data_dir(home str, id str, root str) str {
+	high := 0
+	low := 0
+	for c in root {
+		low = low * 31 + int(c)
+		high = (high * 31 + (low >> 32)) & 0xffffffff
+		low = low & 0xffffffff
+	}
+	text := ""
+	n := 60
+	while n >= 0 {
+		word := low
+		if n >= 32 { word = high }
+		d := word >> (n % 32) & 15
+		if d > 0 || text != "" || n == 0 { text += "0123456789abcdef"[d..d + 1] }
+		n -= 4
+	}
+	return "${home}\\lsp-data\\${id}-${text}"
+}
+
+fn _connect(port int, tries int) int {
+	for i in 0..tries {
+		s := win.local_connect(port)
+		if s != 0 { return s }
+		sleep(100)
+	}
+	return 0
+}
+
+fn session(ws Ws, x Link) ! {
+	ws.max = 67108864
+	if x.port > 0 {
+		s := _connect(x.port, 50)
+		if s == 0 {
+			_tell_error(ws, "${x.tool.name} não abriu a porta ${x.port}")?
+			return
+		}
+		ws_send(ws, "{\"bs\":\"ready\",\"name\":${base.quote(x.tool.name)},\"port\":${x.port}}")?
+		none_ := make(chan str)
+		_run(ws, x, _Way{child: win.Child{}, socket: s}, none_)
+		return
+	}
+	port := 0
+	if x.tool.tcp { port = _free_port() }
+	program := x.tool.command
+	args := map(x.tool.args, a => replace(replace(replace(replace(a, "{port}", "${port}"), "{data}", _data_dir(x.home, x.tool.id, x.root)), "{tools}", tools_dir(x.home)), "{root}", x.root))
+	if x.tool.id == "tsserver" {
+		own := _ts_native(x.root)
+		if own != "" {
+			program = own
+			args = ["--lsp", "--stdio"]
+		} else if starts_with(lower(base.file_name(program)), "tsc.") || lower(base.file_name(program)) == "tsc" {
+			_tell_error(ws, "o TypeScript instalado não tem servidor de linguagem próprio (só o 7 em diante); instale o typescript-language-server: ${x.tool.install}")?
+			return
+		}
+	}
+	c := win.child_start(program, args, win.ChildOptions{dir: x.root}) catch e {
+		_tell_error(ws, "não deu para iniciar ${x.tool.name}: ${e}")?
+		return
+	}
+	notes := make(chan str, 64)
+	spawn(win.child_pump, c.errors, notes)
+	way := _Way{child: c}
+	if x.tool.tcp {
+		way.socket = _wait_port(x, c, port, notes)
+		if way.socket == 0 {
+			_tell_error(ws, "${x.tool.name} não abriu a porta ${port}") catch e { }
+			_end_child(c, 0)
+			_drain(notes)
+			return
+		}
+	}
+	ws_send(ws, "{\"bs\":\"ready\",\"pid\":${c.pid},\"name\":${base.quote(x.tool.name)},\"port\":${port}}") catch e { }
+	_run(ws, x, way, notes)
+}
+
+// Um depurador por TCP leva um instante para abrir a porta; se ele sair antes, não adianta esperar.
+fn _wait_port(x Link, c win.Child, port int, notes chan str) int {
+	said := win.Lines{}
+	for i in 0..100 {
+		s := win.local_connect(port)
+		if s != 0 { return s }
+		if win.child_wait(c, 0) != none { return 0 }
+		part := recv(notes, 100) or ""
+		for l in win.lines_of(said, part) { base.note(x.home, "[${x.tool.id}] ${l}") }
+	}
+	return 0
+}
+
+fn _drain(c chan str) {
+	while true { recv(c, 5000) or break }
+}
+
+// O que vai para a ferramenta passa por aqui, numa thread própria: um programa que não lê não prende a sessão.
+fn _writer(way _Way, texts chan str) {
+	for t in texts {
+		if way.socket != 0 { win.socket_write(way.socket, t) } else { win.child_write(way.child, t) }
+	}
+	// ver o fim da entrada é o que faz a maioria sair
+	if way.child.process != 0 { win.child_close_input(way.child) }
+}
+
+fn _run(ws Ws, x Link, way _Way, notes chan str) {
+	out := make(chan str, 64)
+	texts := make(chan str, 1024)
+	if way.socket != 0 { spawn(win.socket_pump, way.socket, out) } else { spawn(win.child_pump, way.child.output, out) }
+	writer := spawn(_writer, way, texts)
+	_talk(ws, x, way, out, texts, notes) catch e { }
+	close(texts)
+	// o fim da conversa: um instante para a ferramenta sair sozinha, depois sai com tudo que abriu
+	if way.child.process != 0 { _end_child(way.child, 1500) }
+	if way.socket != 0 { win.socket_end(way.socket) }
+	_drain(out)
+	if way.child.process != 0 {
+		_drain(notes)
+		if way.socket != 0 { win.child_cut(way.child.output) }
+	}
+	wait(writer)
+	// a entrada quem fechou foi ela
+	way.child.input = 0
+	if way.socket != 0 { win.socket_free(way.socket) }
+	if way.child.process != 0 { win.child_free(way.child, false) }
+}
+
+fn _end_child(c win.Child, patience int) {
+	if win.child_wait(c, patience) == none { win.child_stop(c) }
+	win.child_stop(c)
+}
+
+fn _talk(ws Ws, x Link, way _Way, out chan str, texts chan str, notes chan str) ! {
+	msgs := ws_messages(ws)
+	f := frames_new()
+	said := win.Lines{}
+	errors := notes
+	if way.child.process == 0 { errors = make(chan str) }
+	while true {
+		i := select(msgs, out, errors)
+		if i == 0 { send(texts, frame(recv(msgs)?)) }
+		if i == 1 {
+			part := recv(out) catch e {
+				code := "null"
+				if way.child.process != 0 {
+					if n := win.child_wait(way.child, 3000) { code = "${n}" }
+				}
+				ws_send(ws, "{\"bs\":\"exit\",\"code\":${code}}")?
+				return
+			}
+			got := frames_of(f, part) catch e {
+				base.note(x.home, "[${x.tool.id}] ${e}")
+				_tell_error(ws, "${x.tool.name}: ${e}")?
+				return
+			}
+			for m in got { ws_send(ws, base.lossy(m))? }
+		}
+		if i == 2 {
+			part := recv(errors) catch e {
+				errors = make(chan str)
+				continue
+			}
+			for l in win.lines_of(said, part) { base.note(x.home, "[${x.tool.id}] ${l}") }
+		}
+	}
+}
+
+// O TypeScript 7 é o próprio servidor (tsc --lsp) e não traz mais o tsserver.js que o typescript-language-server usa.
+// Manda o do projeto; sem ele, o global. "" segue com o typescript-language-server.
+fn _ts_native(root str) str {
+	d := root
+	while true {
+		at := d + "\\node_modules"
+		if win.folder(at + "\\typescript") {
+			if win.regular(at + "\\typescript\\lib\\tsserver.js") { return "" }
+			if _ts_major(at + "\\typescript") >= 7 {
+				p := win.which(at + "\\.bin\\tsc")
+				if p != "" { return p }
+			}
+			break
+		}
+		if base.parent(d) == d || base.parent(d) == "" { break }
+		d = base.parent(d)
+	}
+	tsc := win.which("tsc")
+	if tsc == "" { return "" }
+	pack := base.parent(tsc) + "\\node_modules\\typescript"
+	if !win.folder(pack) || win.regular(pack + "\\lib\\tsserver.js") || _ts_major(pack) < 7 { return "" }
+	return tsc
+}
+
+fn _ts_major(pack str) int {
+	j := json_parse(win.read_all_of(pack + "\\package.json") or "{}") or JNull
+	return parse_int(split(base.text_at(j, "version"), ".")[0]) or 0
+}
+
+test "pasta de trabalho por projeto" {
+	// 31-polinômio em 64 bits, como a versão em Rust calcula
+	assert _data_dir("C:\\h", "jdtls", "a") == "C:\\h\\lsp-data\\jdtls-61"
+	assert _data_dir("C:\\h", "jdtls", "C:\\Projetos\\um projeto com nome comprido") == "C:\\h\\lsp-data\\jdtls-" + _slow("C:\\Projetos\\um projeto com nome comprido")
+}
+
+// A mesma conta com as oito partes de um byte.
+fn _slow(s str) str {
+	d := make([]int, 8, 0)
+	for c in s {
+		carry := int(c)
+		for i in 0..8 {
+			v := d[i] * 31 + carry
+			d[i] = v & 255
+			carry = v >> 8
+		}
+	}
+	out := ""
+	for i in 0..8 { out += "0123456789abcdef"[d[7 - i] >> 4..(d[7 - i] >> 4) + 1] + "0123456789abcdef"[d[7 - i] & 15..(d[7 - i] & 15) + 1] }
+	while len(out) > 1 && out[0] == '0' { out = out[1..] }
+	return out
+}

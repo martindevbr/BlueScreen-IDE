@@ -42,8 +42,8 @@ fn _no_v(tag str) str {
 	return tag
 }
 
-// "sha256:abc..." dos pacotes do GitHub.
-fn _github_sum(a Json) ?Sum {
+// A soma ("sha256:abc...") que o GitHub publica com cada pacote.
+fn github_sum(a Json) ?Sum {
 	d := base.text_at(a, "digest")
 	if !starts_with(d, "sha256:") { return none }
 	return Sum{kind: "SHA256", hex: d[7..]}
@@ -106,7 +106,7 @@ fn _python_list(j Json) []Pkg {
 		plus := find(name, "+")
 		if !starts_with(name, "cpython-") || !ends_with(name, "-x86_64-pc-windows-msvc-install_only.tar.gz") || plus < 8 { continue }
 		v := name[8..plus]
-		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: _prerelease(v), url: base.text_at(a, "browser_download_url"), sum: _github_sum(a), size: _int_at(a, "size")})
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: _prerelease(v), url: base.text_at(a, "browser_download_url"), sum: github_sum(a), size: _int_at(a, "size")})
 	}
 	return out
 }
@@ -155,7 +155,7 @@ fn _kotlin_list(j Json) []Pkg {
 		v := _no_v(base.text_at(r, "tag_name"))
 		a := filter(base.items_at(r, "assets"), x => base.text_at(x, "name") == "kotlin-compiler-${v}.zip")
 		if len(a) == 0 { continue }
-		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: base.flag_at(r, "prerelease"), url: base.text_at(a[0], "browser_download_url"), sum: _github_sum(a[0]), size: _int_at(a[0], "size")})
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: base.flag_at(r, "prerelease"), url: base.text_at(a[0], "browser_download_url"), sum: github_sum(a[0]), size: _int_at(a[0], "size")})
 	}
 	return out
 }

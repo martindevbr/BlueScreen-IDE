@@ -4,6 +4,7 @@ import "std/http"
 import "std/json"
 import "../base"
 import "../kits"
+import "../lang"
 import "../win"
 
 fn sdks(r Req) !?Response {
@@ -36,10 +37,12 @@ fn sdks(r Req) !?Response {
 	if n == "forget" {
 		// algo foi instalado por fora: relê o PATH do Windows
 		kits.apply_path(h, home, true)
+		lang.forget_tools(h)
 		return ok("{\"ok\":true}")
 	}
 	if !contains(["remove", "default", "path"], n) { return none }
 	need_post(r)?
 	if n == "remove" { kits.remove_sdk(h, home, kind, arg(r, "path"))? } else if n == "default" { kits.set_default(h, home, kind, arg(r, "path"))? } else { kits.set_path(h, home, arg(r, "name"), arg(r, "path"))? }
+	lang.forget_tools(h)
 	return ok("{\"ok\":true}")
 }

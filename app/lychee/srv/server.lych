@@ -7,7 +7,7 @@ import "../term"
 import "../win"
 
 // O que ainda não foi feito, pelo começo do nome da rota, e a etapa em que entra (docs/LYCHEE.md).
-const LATER = ["rpc/:Servidores de linguagem:3", "plugin/:Serviços dos plugins:4", "plugins/:Loja de plugins:4", "vault:Cofre:4", "automator/:Automator:5", "agents/:Agentes de IA:5", "agenda/:Agenda:5", "capture/:Captura de tela:6", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7", "update/:Atualização:8"]
+const LATER = ["plugin/:Serviços dos plugins:4", "plugins/:Loja de plugins:4", "vault:Cofre:4", "automator/:Automator:5", "agents/:Agentes de IA:5", "agenda/:Agenda:5", "capture/:Captura de tela:6", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7", "update/:Atualização:8"]
 
 fn handle(req Request, app App) !Response {
 	why := gate(app, req)
@@ -36,6 +36,7 @@ fn _route(r Req) !Response {
 	if x := history(r)? { return x }
 	if x := build(r)? { return x }
 	if x := sdks(r)? { return x }
+	if x := language(r)? { return x }
 	for l in LATER {
 		f := split(l, ":")
 		if starts_with(r.name, f[0]) { return reply(501, "{\"error\":${base.quote("${f[1]}: ainda não existe no núcleo em Lychee (etapa ${f[2]})")},\"missing\":true}") }

@@ -1,0 +1,165 @@
+// As ferramentas oficiais de cada linguagem: servidores de linguagem (LSP) e depuradores (DAP). Quais existem, quais
+// estão nesta máquina e o que falta para as outras. A pessoa acrescenta ou troca as suas em tools.json.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../win"
+
+struct Tool {
+	id str
+	kind str
+	name str
+	langs []str
+	command str
+	args []str
+	install str
+	tcp bool
+	installed bool
+	auto_ str
+	needs str
+	sdk str
+	sdk_min int
+}
+
+// tipo | id | nome | linguagens do editor | programas | argumentos | como instalar à mão | tcp
+// Os programas são procurados na ordem; {port} e {data} são preenchidos ao abrir.
+const TOOLS = ["lsp|jdtls|Eclipse JDT LS (Java)|java|||scoop install jdtls|", "lsp|tsserver|TypeScript Language Server|typescript,javascript|typescript-language-server,tsc|--stdio|npm i -g typescript typescript-language-server|", "lsp|basedpyright|basedpyright (Python)|python|basedpyright-langserver|--stdio|pip install basedpyright|", "lsp|pyright|Pyright (Python)|python|pyright-langserver|--stdio|npm i -g pyright|", "lsp|pylsp|Python LSP Server|python|pylsp||pip install python-lsp-server|", "lsp|rust-analyzer|rust-analyzer|rust|rust-analyzer||rustup component add rust-analyzer|", "lsp|gopls|gopls (Go)|go|gopls||go install golang.org/x/tools/gopls@latest|", "lsp|clangd|clangd (C/C++)|c,cpp|clangd||winget install LLVM.LLVM|", "lsp|csharp-ls|csharp-ls (C#)|csharp|csharp-ls||dotnet tool install -g csharp-ls|", "lsp|kotlin|Kotlin Language Server|kotlin|kotlin-language-server||scoop install kotlin-language-server|", "lsp|intelephense|Intelephense (PHP)|php|intelephense|--stdio|npm i -g intelephense|", "lsp|ruby-lsp|Ruby LSP|ruby|ruby-lsp||gem install ruby-lsp|", "lsp|solargraph|Solargraph (Ruby)|ruby|solargraph|stdio|gem install solargraph|", "lsp|lua|Lua Language Server|lua|lua-language-server||winget install LuaLS.lua-language-server|", "lsp|html|HTML (VS Code)|html|vscode-html-language-server|--stdio|npm i -g vscode-langservers-extracted|", "lsp|css|CSS, SCSS e Less (VS Code)|css,scss,less|vscode-css-language-server|--stdio|npm i -g vscode-langservers-extracted|", "lsp|json|JSON (VS Code)|json|vscode-json-language-server|--stdio|npm i -g vscode-langservers-extracted|", "lsp|yaml|YAML Language Server|yaml|yaml-language-server|--stdio|npm i -g yaml-language-server|", "lsp|bash|Bash Language Server|shell|bash-language-server|start|npm i -g bash-language-server|", "lsp|lemminx|LemMinX (XML)|xml|lemminx||scoop install lemminx|", "lsp|dart|Dart Analysis Server|dart|dart|language-server --protocol=lsp|instale o Dart SDK ou o Flutter|", "lsp|zls|ZLS (Zig)|zig|zls||winget install zigtools.zls|", "dap|debugpy|debugpy (Python)|python|python,py|-m debugpy.adapter|pip install debugpy|", "dap|delve|Delve (Go)|go|dlv|dap --listen=127.0.0.1:{port}|go install github.com/go-delve/delve/cmd/dlv@latest|tcp", "dap|lldb-dap|LLDB (C, C++ e Rust)|c,cpp,rust|lldb-dap,lldb-vscode||winget install LLVM.LLVM|", "dap|codelldb|CodeLLDB (C, C++ e Rust)|c,cpp,rust|codelldb|--port {port}|baixe o CodeLLDB (github.com/vadimcn/codelldb) e ponha adapter/ no PATH|tcp", "dap|netcoredbg|netcoredbg (.NET)|csharp|netcoredbg|--interpreter=vscode|scoop install netcoredbg|", "dap|java-debug|Java Debug (jdtls)|java|||a IDE baixa o plugin de depuração do jdtls (com.microsoft.java.debug.plugin)|tcp", "dap|js-debug|js-debug (Node.js)|javascript,typescript|node||a IDE baixa o js-debug do GitHub (microsoft/vscode-js-debug)|tcp", "dap|rdbg|rdbg (Ruby)|ruby|rdbg||gem install debug|tcp"]
+
+// Estes a IDE não abre: a porta já vem aberta, pelo jdtls ou pelo próprio programa.
+const ATTACH_ONLY = ["java-debug", "rdbg"]
+
+const _KEY = "ferramentas"
+
+fn tools_dir(home str) str { return home + "\\tools" }
+
+fn _words(s str, sep str) []str { return filter(split(s, sep), w => w != "") }
+
+fn _find_tools(home str) []Tool {
+	out := make([]Tool, 0)
+	jd := find_jdtls(home)
+	for row in TOOLS {
+		p := split(row, "|")
+		t := Tool{kind: p[0], id: p[1], name: p[2], langs: _words(p[3], ","), args: _words(p[5], " "), install: p[6], tcp: p[7] == "tcp"}
+		if t.id == "jdtls" { _look_jdtls(t, jd) } else if t.id == "java-debug" { _look_java_debug(home, t, jd) } else if t.id == "js-debug" { _look_js_debug(home, t) } else {
+			for prog in _words(p[4], ",") {
+				// a baixada pela IDE vale antes da do PATH
+				if t.command == "" { t.command = downloaded(home, t.id, prog) }
+				if t.command == "" {
+					at := win.which(prog)
+					if at != "" && _works(t.id, at) { t.command = at }
+				}
+			}
+			t.installed = t.command != ""
+			if !t.installed { t.sdk = needs_sdk(t.id) }
+		}
+		if !t.installed && t.needs == "" && !(t.id == "js-debug" && len(t.args) > 0) {
+			t.auto_ = how(t.id)
+			if t.auto_ == "" { t.needs = lacking(t.id) }
+		}
+		append(out, t)
+	}
+	return _own_tools(home, out)
+}
+
+// Um programa que existe pode não servir: o debugpy é um módulo do Python, e o atalho do rustup existe mesmo sem o
+// componente instalado.
+fn _works(id str, prog str) bool {
+	ask := make([]str, 0)
+	if id == "debugpy" { ask = [prog, "-c", "import debugpy"] } else if ends_with(lower(base.parent(prog)), "\\.cargo\\bin") { ask = [prog, "--version"] } else { return true }
+	r := run(ask, RunOptions{timeout: 15000}) or return false
+	return r.code == 0
+}
+
+fn _look_js_debug(home str, t Tool) {
+	script := ""
+	for r in ["js-debug\\src\\dapDebugServer.js", "src\\dapDebugServer.js"] {
+		if script == "" && win.regular("${tools_dir(home)}\\js-debug\\${r}") { script = "${tools_dir(home)}\\js-debug\\${r}" }
+	}
+	t.command = win.which("node")
+	if script != "" { t.args = [script, "{port}", "127.0.0.1"] } else { t.auto_ = how(t.id) }
+	if t.command == "" { t.needs = "precisa do Node.js instalado" }
+	t.installed = script != "" && t.command != ""
+}
+
+// As da pessoa: o mesmo id troca a de fábrica.
+fn _own_tools(home str, out []Tool) []Tool {
+	list := json_parse(win.read_all_of(home + "\\tools.json") or "[]") or return out
+	mine := make([]Tool, 0)
+	match list {
+		JList(xs) {
+			for v in xs {
+				id := base.text_at(v, "id")
+				cmd := base.text_at(v, "command")
+				if id == "" || cmd == "" { continue }
+				t := Tool{id: id, kind: "lsp", name: base.text_at(v, "name"), langs: base.texts_at(v, "langs"), args: base.texts_at(v, "args"), install: base.text_at(v, "install"), tcp: base.flag_at(v, "tcp"), command: win.which(cmd)}
+				if base.text_at(v, "kind") == "dap" { t.kind = "dap" }
+				if t.name == "" { t.name = id }
+				t.installed = t.command != ""
+				append(mine, t)
+			}
+		}
+		else { }
+	}
+	reverse(mine)
+	for t in out {
+		if !any(mine, m => m.id == t.id) { append(mine, t) }
+	}
+	return mine
+}
+
+fn _text_or_none(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
+}
+
+// Os campos vazios ficam de fora, como na versão em Rust.
+fn _tool_json(t Tool) str {
+	least := ""
+	if t.sdk_min > 0 { least = "${t.sdk_min}" }
+	return base.object(["id", base.quote(t.id), "kind", base.quote(t.kind), "name", base.quote(t.name), "langs", json_encode(t.langs), "command", base.quote(t.command), "args", json_encode(t.args), "install", base.quote(t.install), "tcp", "${t.tcp}", "installed", "${t.installed}", "auto", _text_or_none(t.auto_), "needs", _text_or_none(t.needs), "sdk", _text_or_none(t.sdk), "sdk_min", least])
+}
+
+// Procurar roda alguns programas: fica guardado até pedirem de novo, instalarem algo ou mudarem os SDKs.
+fn tools(h hub.Hub, home str, fresh bool) []Tool {
+	if !fresh {
+		if s := hub.get(h, _KEY) {
+			kept := json_decode[[]Tool](s) or []
+			if len(kept) > 0 { return kept }
+		}
+	}
+	turn := hub.claim(h, _KEY, 60000)
+	out := _find_tools(home)
+	hub.put(h, _KEY, json_encode(out), 86400000)
+	hub.free(h, _KEY, turn)
+	return out
+}
+
+fn forget_tools(h hub.Hub) { hub.drop(h, _KEY) }
+
+fn tools_json(h hub.Hub, home str, fresh bool) str { return "{\"tools\":${base.list_of(map(tools(h, home, fresh), _tool_json))}}" }
+
+fn tool_of(h hub.Hub, home str, id str) ?Tool {
+	for t in tools(h, home, false) {
+		if t.id == id { return t }
+	}
+	return none
+}
+
+test "ferramentas" {
+	h := hub.hub_start()
+	home := "${env("TEMP") or "."}\\bs-lang-${win.unique()}"
+	win.make_dirs(home + "\\tools\\clangd\\clangd_19\\bin")?
+	win.save(home + "\\tools\\clangd\\clangd_19\\bin\\clangd.exe", "x")?
+	win.save(home + "\\tools.json", "[{\"id\":\"meu\",\"kind\":\"dap\",\"command\":\"cmd\",\"langs\":[\"x\"]},{\"id\":\"zls\",\"command\":\"nao-existe\"},{\"id\":3}]")?
+	all_ := tools(h, home, true)
+	assert len(all_) == len(TOOLS) + 1
+	none_ := Tool{}
+	mine := tool_of(h, home, "meu") or none_
+	assert mine.kind == "dap" && mine.installed && !(tool_of(h, home, "zls") or none_).installed
+	c := tool_of(h, home, "clangd") or none_
+	assert c.installed && ends_with(c.command, "clangd_19\\bin\\clangd.exe")
+	assert contains(tools_json(h, home, false), "\"id\":\"clangd\"") && !contains(_tool_json(c), "needs")
+	win.delete_all(home)
+}

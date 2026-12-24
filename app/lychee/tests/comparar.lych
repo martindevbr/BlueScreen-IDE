@@ -9,6 +9,7 @@ import "../base"
 import "../win"
 import "amostra.lych"
 import "amostra_build.lych"
+import "comparar_lang.lych"
 
 struct Side { url str  dir str }
 
@@ -299,6 +300,41 @@ fn runs() [][]str {
 	return [["{\"project\":\"{T}/builds\",\"file\":\"rodar/oi.py\"}", "", "o acento de um programa em Windows-1252 sai certo"], ["${t}\"file\":\"rodar/pergunta.py\"}", "Ana"], ["${t}\"file\":\"rodar/oi.js\"}", ""], ["${t}\"file\":\"rodar/lote com espaço.cmd\"}", ""], ["${t}\"file\":\"rodar/Oi.java\"}", ""], ["${t}\"file\":\"rodar/longo.py\"}", "<parar>"], ["${t}\"title\":\"Dois passos\",\"steps\":[{\"kind\":\"cmd\",\"label\":\"node a\",\"program\":\"node\",\"args\":[\"-e\",\"console.log(process.env.X)\"],\"env\":{\"X\":\"é\"}},{\"kind\":\"cmd\",\"label\":\"falta\",\"program\":\"nao-existe-isto\"}]}", ""], ["${t}\"steps\":[{\"kind\":\"cmd\",\"label\":\"ruim\",\"program\":\"node\",\"args\":[\"-e\",\"process.exit(5)\"]},{\"kind\":\"cmd\",\"label\":\"nunca\",\"program\":\"node\"}]}", ""]]
 }
 
+fn compare_talks(sides []Side, t Tally) {
+	for w in talks() {
+		_judge(t, "conversa ${w.name}", talk_with(sides[0].url, sides[0].dir, w), talk_with(sides[1].url, sides[1].dir, w))
+	}
+	_judge(t, "depurador que não abre a porta", [""], [tells_dead(sides[1].url)])
+	_judge(t, "ferramenta encerrada com a página", [leaves_nothing(sides[0].url)], [leaves_nothing(sides[1].url)])
+}
+
+fn _judge(t Tally, name str, a []str, b []str) {
+	if a == b {
+		t.same += 1
+		return
+	}
+	t.bad += 1
+	println("DIFERENTE ${name}: ${len(a)} contra ${len(b)} mensagens")
+	for i in 0..max(len(a), len(b)) {
+		x := "(nada)"
+		y := "(nada)"
+		if i < len(a) { x = a[i] }
+		if i < len(b) { y = b[i] }
+		if x != y {
+			println("    ${i}: ${x[..min(200, len(x))]}\n       ${y[..min(200, len(y))]}")
+			return
+		}
+	}
+}
+
+fn lang_cases() []Case {
+	c := [without(get("/api/rpc/tools?fresh=1"), ["none"]), get("/api/rpc/tools")]
+	for x in ["rpc/install?tool=lemminx", "rpc/install?tool=nada"] { append(c, get("/api/${x}")) }
+	for x in ["nada", "lemminx", "rdbg"] { append(c, on(get("/api/rpc/ws?tool=${x}"), "o erro vai em JSON, como o das outras rotas")) }
+	for x in ["lemminx", "nada", ""] { append(c, post("/api/rpc/install?tool=${x}", "")) }
+	return c
+}
+
 fn _run_on(s Side, what []str) !str {
 	id := base.text_at(json_parse(ask(s, post("/api/build/run", what[0]))?.body)?, "id")
 	if id == "" { fail "não começou" }
@@ -403,6 +439,8 @@ fn main() ! {
 	for c in big_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in build_cases() { compare(sides[0], sides[1], c, t, all_) }
 	compare_runs(sides, t)
+	for c in lang_cases() { compare(sides[0], sides[1], c, t, all_) }
+	compare_talks(sides, t)
 	for c in history_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in writes() { compare(sides[0], sides[1], c, t, all_) }
 	println("\n${t.same} iguais, ${t.wanted} diferentes de propósito, ${t.bad} diferentes")

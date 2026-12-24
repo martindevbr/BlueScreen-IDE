@@ -1,0 +1,78 @@
+// A moldura do LSP e do DAP: cabeçalhos ("Content-Length: 12"), linha vazia e um JSON desse tamanho.
+
+struct Frames { buf []byte  at int  need int }
+
+// Um JSON maior que isto não é resposta de ferramenta nenhuma: é uma saída que não fala o protocolo.
+const MAX_FRAME = 268435456
+
+fn frames_new() Frames { return Frames{need: -1} }
+
+fn frame(text str) str { return "Content-Length: ${len(text)}\r\n\r\n${text}" }
+
+// As mensagens que `part` completou; o resto espera a próxima leva.
+fn frames_of(f Frames, part str) ![]str {
+	push(f.buf, part)
+	out := make([]str, 0)
+	while true {
+		if f.need < 0 && !_header(f)? { break }
+		if len(f.buf) - f.at < f.need { break }
+		append(out, str(f.buf[f.at..f.at + f.need]))
+		f.at += f.need
+		f.need = -1
+	}
+	// o que já saiu só é jogado fora quando compensa mover o resto
+	if f.at > 65536 || f.at == len(f.buf) {
+		rest := f.buf[f.at..]
+		f.buf = make([]byte, 0)
+		push(f.buf, str(rest))
+		f.at = 0
+	}
+	return out
+}
+
+// Lê os cabeçalhos; `false` se ainda não chegaram inteiros. O que a ferramenta escreve antes deles é pulado.
+fn _header(f Frames) !bool {
+	size := -1
+	i := f.at
+	from := i
+	while i < len(f.buf) {
+		if f.buf[i] != '\n' {
+			i += 1
+			continue
+		}
+		line := trim(str(f.buf[from..i]))
+		i += 1
+		from = i
+		if line == "" {
+			if size >= 0 {
+				f.at = i
+				f.need = size
+				return true
+			}
+			f.at = i
+			continue
+		}
+		if starts_with(lower(line), "content-length:") {
+			size = parse_int(trim(line[15..])) or -1
+			if size > MAX_FRAME { fail "mensagem grande demais (${size} bytes)" }
+		}
+	}
+	if i - f.at > 1048576 { fail "a ferramenta não fala o protocolo esperado" }
+	return false
+}
+
+test "molduras" {
+	f := frames_new()
+	a := frame("{\"a\":1}") + "Content-Type: x\r\ncontent-length: 2\r\n\r\n{}" + frame("ção")
+	assert frames_of(f, a)? == ["{\"a\":1}", "{}", "ção"]
+	got := make([]str, 0)
+	for c in a {
+		for m in frames_of(f, str([c]))? { append(got, m) }
+	}
+	assert got == ["{\"a\":1}", "{}", "ção"] && len(f.buf) == 0
+	assert frames_of(f, "aviso qualquer\r\n\r\nContent-Length: 1\r\n\r\n7")? == ["7"]
+	assert frames_of(f, "")? == []
+	big := repeat("x", 3000000)
+	assert len(frames_of(f, frame(big) + frame("y"))?) == 2 && len(f.buf) == 0
+	assert error_of(frames_of(frames_new(), "Content-Length: 999999999999\r\n\r\n")) != none
+}

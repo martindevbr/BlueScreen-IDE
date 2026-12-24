@@ -1,0 +1,65 @@
+// Uma conexão com um programa desta máquina em que uma thread lê enquanto outra escreve (as de std/net são de uma
+// thread só). É o que um depurador precisa: ele fala quando quer. Só conecta em 127.0.0.1.
+
+extern "ws2_32.dll" "WSAStartup" fn _net_start(version int, data ptr) i32
+extern "ws2_32.dll" "socket" fn _net_socket(family int, kind int, protocol int) int
+extern "ws2_32.dll" "connect" fn _net_connect(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "recv" fn _net_recv(s int, buf ptr, n int, flags int) i32
+extern "ws2_32.dll" "send" fn _net_send(s int, buf ptr, n int, flags int) i32
+extern "ws2_32.dll" "shutdown" fn _net_shutdown(s int, how int) i32
+extern "ws2_32.dll" "closesocket" fn _net_close(s int) i32
+extern "kernel32.dll" "SetHandleInformation" fn _keep_socket(h int, mask int, flags int) i32
+
+// 0 quando ninguém atende na porta.
+fn local_connect(port int) int {
+	_net_start(0x0202, make([]byte, 512, 0))
+	s := _net_socket(2, 1, 6)
+	if s <= 0 { return 0 }
+	// os programas que a IDE abrir não herdam a conexão
+	_keep_socket(s, 1, 0)
+	a := make([]byte, 16, 0)
+	a[0] = 2
+	a[2] = byte(port >> 8 & 255)
+	a[3] = byte(port & 255)
+	a[4] = 127
+	a[7] = 1
+	if _net_connect(s, a, 16) != 0 {
+		_net_close(s)
+		return 0
+	}
+	return s
+}
+
+// O que chegou, esperando se não há nada; "" quando a conexão acabou.
+fn socket_read(s int) str {
+	b := make([]byte, 65536, 0)
+	n := _net_recv(s, b, len(b), 0)
+	if n <= 0 { return "" }
+	return str(b[..n])
+}
+
+fn socket_write(s int, text str) bool {
+	b := bytes(text)
+	at := 0
+	while at < len(b) {
+		n := _net_send(s, b[at..min(len(b), at + 1048576)], min(len(b) - at, 1048576), 0)
+		if n <= 0 { return false }
+		at += n
+	}
+	return true
+}
+
+// Acorda quem está lendo; `socket_free` só depois que ele parou.
+fn socket_end(s int) { _net_shutdown(s, 2) }
+
+fn socket_free(s int) { _net_close(s) }
+
+// Lê até o fim e põe num canal, numa thread própria.
+fn socket_pump(s int, out chan str) {
+	while true {
+		t := socket_read(s)
+		if t == "" { break }
+		send(out, t)
+	}
+	close(out)
+}
