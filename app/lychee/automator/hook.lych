@@ -1,0 +1,144 @@
+// O Endpoint HTTP: quem chama o endereço começa o fluxo e recebe a resposta dele. Só vale para um fluxo ligado, com o
+// nome certo; o que um navegador manda de outra página é barrado antes, no porteiro (srv/gate.lych).
+
+import "std/encoding"
+import "std/http"
+import "../base"
+import "../win"
+
+fn _answer(code int, kind str, body str) Response { return Response{status: code, type: kind, body: body, headers: {"Cache-Control": "no-store"}} }
+
+const _JSON = "application/json; charset=utf-8"
+
+fn _no(code int, why str) Response { return _answer(code, _JSON, "{\"error\":${quoted(why)}}") }
+
+fn _unescape_part(s str) str { return base.lossy(url_decode(replace(s, "+", " "))) }
+
+fn _pairs(text str, sep str) Val {
+	o := nothing()
+	for kv in split(text, sep) {
+		p := clean(kv)
+		eq := find(p, "=")
+		k := p
+		v := ""
+		if eq >= 0 {
+			k = p[..eq]
+			v = p[eq + 1..]
+		}
+		if k != "" { put(o, _unescape_part(k), Txt(_unescape_part(v))) }
+	}
+	return o
+}
+
+// O usuário do login básico; a senha fica só no cabeçalho.
+fn _basic_user(rest str) str {
+	t := base.lossy(str(base64_decode(clean(rest)) or return ""))
+	return split(t, ":")[0]
+}
+
+fn _token_of(a Ask) str {
+	auth := a.headers["authorization"] or ""
+	if starts_with(auth, "Bearer ") || starts_with(auth, "bearer ") { return clean(auth[7..]) }
+	return clean(a.headers["x-api-key"] or a.q["token"] or "")
+}
+
+// Tudo o que dá para saber de uma chamada, em campos, para o fluxo decidir o que fazer com ela.
+fn hook_payload(a Ask, endpoint str) Val {
+	h := nothing()
+	for k, v in a.headers {
+		if !starts_with(k, "x-bluescreen-") { put(h, k, Txt(base.lossy(v))) }
+	}
+	query := nothing()
+	for k, v in a.q {
+		if k != "e" && k != "plugin" { put(query, k, Txt(v)) }
+	}
+	auth := a.headers["authorization"] or ""
+	cut := find(auth, " ")
+	scheme := auth
+	user := ""
+	if cut >= 0 {
+		scheme = auth[..cut]
+		if lower(scheme) == "basic" { user = _basic_user(auth[cut + 1..]) }
+	}
+	raw := base.lossy(a.body)
+	kind := lower(clean(split(a.headers["content-type"] or "", ";")[0]))
+	body := Nil
+	if raw != "" { body = val_parse(raw) or Txt(raw) }
+	form := Nil
+	if kind == "application/x-www-form-urlencoded" { form = _pairs(raw, "&") }
+	path := a.url
+	question := ""
+	if find(a.url, "?") >= 0 {
+		path = a.url[..find(a.url, "?")]
+		question = a.url[find(a.url, "?") + 1..]
+	}
+	now := win.now_ms()
+	return Obj({"endpoint": Txt(endpoint), "method": Txt(a.method), "url": Txt(a.url), "path": Txt(path), "query_string": Txt(question), "query": query, "headers": h, "cookies": _pairs(a.headers["cookie"] or "", ";"), "body": body, "form": form, "raw": Txt(raw), "content_type": Txt(kind), "content_length": Int(len(a.body)), "is_json": Yes(is_obj(body) || is_arr(body)), "token": Txt(_token_of(a)), "auth": Obj({"scheme": Txt(scheme), "user": Txt(user)}), "ip": Txt("127.0.0.1"), "remote": Yes(false), "host": Txt(a.headers["host"] or ""), "user_agent": Txt(a.headers["user-agent"] or ""), "referer": Txt(a.headers["referer"] or ""), "origin": Txt(a.headers["origin"] or ""), "language": Txt(a.headers["accept-language"] or ""), "time": Txt(iso_local(now)), "timestamp": Int(now)})
+}
+
+struct _Hook { flow Flow  node Node }
+
+fn _find_hook(b Book, name str) ?_Hook {
+	for f in b.flows {
+		if !f.active { continue }
+		for n in f.nodes {
+			if n.kind == "trigger.webhook" && !n.off && clean(txt(get(n.params, "name"))) == name { return _Hook{flow: f, node: n} }
+		}
+	}
+	return none
+}
+
+fn hook(d Desk, a Ask, plugins []Plugin) !Response {
+	if !enabled(plugins, "automator") { return _no(503, "o Automator está desligado") }
+	name := clean(a.q["e"] or "")
+	b := load(d)?
+	h := _find_hook(b, name) or return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado")
+	if !endpoint_name_ok(name) { return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado") }
+	p := h.node.params
+	want := txt(get(p, "method"))
+	if want != "" && want != "any" && upper(want) != a.method { return _no(405, "método não aceito por este endpoint") }
+	if len(a.body) > 1048576 { return _no(413, "corpo grande demais (mais de 1 MB)") }
+	record := start(d, b, h.flow, "trigger.webhook", hook_payload(a, name), plugins) catch e {
+		o := base.oops_of(e)
+		if o.status == 409 { return _no(503, "ocupado com outra chamada: tente de novo em instantes") }
+		return _no(500, o.text)
+	}
+	run := txt(get(record, "id"))
+	secs := min(300, max(1, whole(get(p, "wait_s")) or 30))
+	if !await_run(d, run, secs * 1000) { return _answer(202, _JSON, "{\"status\":\"running\",\"run\":${quoted(run)}}") }
+	return _reply_of(d, h.flow, run)?
+}
+
+fn _reply_of(d Desk, f Flow, run str) !Response {
+	text := ""
+	for r in load(d)?.runs {
+		if r.id == run { text = r.text }
+	}
+	if text == "" { return _no(500, "a execução sumiu do histórico") }
+	r := val_parse(text)?
+	if said := take_answer(d, run) { return _answer(whole(get(said, "status")) or 200, _reply_type(txt(get(said, "type"))), _reply_body(said)) }
+	if txt(get(r, "status")) == "completed" { return _answer(200, _JSON, "{\"ok\":true,\"run\":${quoted(run)}}") }
+	bad := filter(items(get(r, "nodes")), n => txt(get(n, "status")) == "failed")
+	if len(bad) > 0 {
+		last := bad[len(bad) - 1]
+		code := whole(get(last, "code")) or 500
+		// 4xx: a mensagem é para quem chamou; o resto fica só no histórico
+		if contains([400, 401, 403, 404, 429], code) { return _no(code, txt(get(last, "error"))) }
+	}
+	return _no(500, "o fluxo falhou: veja o histórico no Automator")
+}
+
+fn _reply_type(t str) str {
+	if t == "text" { return "text/plain; charset=utf-8" }
+	if t == "html" { return "text/html; charset=utf-8" }
+	return _JSON
+}
+
+// JSON: texto que já é JSON vai como está; o resto é escrito como JSON.
+fn _reply_body(said Val) str {
+	b := get(said, "body")
+	t := txt(get(said, "type"))
+	if t == "text" || t == "html" { return shown(b) }
+	if is_txt(b) && error_of(val_parse(txt(b))) == none { return txt(b) }
+	return val_text(b)
+}

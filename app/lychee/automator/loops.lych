@@ -1,0 +1,158 @@
+// Laços (Para cada item, Repetir, Repetir enquanto) e Tentar: rodam o trecho de dentro e entregam o que ficou.
+
+import "../base"
+
+fn _num(v Val, other float) float { return number_of(v) or other }
+
+fn _between(x float, lo float, hi float) float { return min(hi, max(lo, x)) }
+
+fn _forget(r Run, body []int) {
+	for i in body { delete(r.seen.out, r.f.nodes[i].id) }
+}
+
+fn _nap(secs float) { sleep(int(_between(secs, 0.0, 3600.0) * 1000.0)) }
+
+fn _rounds(r Run, note Val, text str) {
+	if note == Nil { return }
+	put(note, "rounds", Txt(text))
+	update_note(r, note)
+}
+
+// Roda o trecho uma vez: como terminou e o que o último nó dele entregou.
+fn _round(r Run, body []int, k int, loud bool) Turn {
+	quiet := r.quiet
+	round := r.round
+	last := r.last
+	r.last = Nil
+	r.quiet = quiet || !loud
+	r.round = k
+	s := steps(r, body)
+	got := r.last
+	r.last = last
+	r.quiet = quiet
+	r.round = round
+	return Turn{step: s, v: got}
+}
+
+fn container(r Run, n Node, body []int, input Val, note Val) Turn {
+	r.seen.input = input
+	t := _container(r, n, body, input, note) catch e {
+		o := base.oops_of(e)
+		return Turn{step: Failed(base.oops(o.status, friendly(n.kind, o.text))), v: Nil, own: true}
+	}
+	return t
+}
+
+fn _container(r Run, n Node, body []int, input Val, note Val) !Turn {
+	if n.kind == "logic.while" { return _while(r, n, body, input, note)? }
+	p := fill(n.params, r.seen)?
+	if n.kind == "logic.try" { return _try(r, n, p, body, input, note) }
+	each := n.kind == "logic.each"
+	list := make([]Val, 0)
+	total := 0
+	if each {
+		list = list_of(get(p, "list"))
+		total = len(list)
+		most := int(_between(_num(get(p, "max"), 1000.0), 1.0, 100000.0))
+		if total > most { fail base.oops(400, "a lista tem ${total} itens e o limite deste nó é ${most}: aumente o limite, ou corte a lista antes") }
+	} else {
+		times := _num(get(p, "times"), -1.0)
+		if !(times >= 0.0 && times <= 10000.0) { fail base.oops(400, "diga quantas vezes repetir: de 0 a 10000") }
+		total = int(times)
+	}
+	go_on := get(p, "on_error") == Txt("continue")
+	pause := _num(get(p, "wait_s"), 0.0)
+	results := make([]Val, 0)
+	errors := make([]Val, 0)
+	told := 0
+	for k in 0..total {
+		if k > 0 && pause > 0.0 { _nap(pause) }
+		item := input
+		inside := "loop"
+		if each {
+			item = list[k]
+			inside = "item"
+		}
+		_forget(r, body)
+		r.seen.out[n.id] = Obj({inside: item, "index": Int(k + 1), "total": Int(total)})
+		if k == 0 || time_ms() - told > 1000 {
+			told = time_ms()
+			_rounds(r, note, "${k + 1} de ${total}")
+		}
+		t := _round(r, body, k + 1, k < LOUD_ROUNDS)
+		match t.step {
+			Go { append(results, t.v) }
+			Next_item { }
+			Leave_loop { break }
+			Cancelled { return stopped(Cancelled) }
+			Failed(why) {
+				if !go_on { return stopped(Failed(base.oops(422, "${why} (na volta ${k + 1} de ${total})"))) }
+				append(errors, Obj({"index": Int(k + 1), "item": item, "error": Txt(why)}))
+			}
+		}
+	}
+	_rounds(r, note, "${total} de ${total}")
+	return done(Obj({"done": Arr(results), "total": Int(total), "errors": Arr(errors)}))
+}
+
+fn _while(r Run, n Node, body []int, input Val, note Val) !Turn {
+	most := int(_between(_num(get(n.params, "max"), 100.0), 1.0, 10000.0))
+	now := input
+	k := 0
+	told := 0
+	while true {
+		// a condição é lida de novo a cada volta: {{input}} é o que a volta anterior entregou
+		r.seen.input = now
+		p := fill(n.params, r.seen)?
+		if !condition(p)? { break }
+		if k >= most { fail base.oops(400, "passou de ${most} voltas e a condição continua valendo. Se for isso mesmo, aumente o limite do nó.") }
+		if k > 0 && _num(get(p, "wait_s"), 0.0) > 0.0 { _nap(_num(get(p, "wait_s"), 0.0)) }
+		k += 1
+		_forget(r, body)
+		r.seen.out[n.id] = Obj({"loop": now, "index": Int(k)})
+		if k <= LOUD_ROUNDS || time_ms() - told > 1000 {
+			told = time_ms()
+			_rounds(r, note, "volta ${k}")
+		}
+		t := _round(r, body, k, k <= LOUD_ROUNDS)
+		match t.step {
+			Go { now = t.v }
+			Next_item { }
+			Leave_loop { break }
+			Cancelled { return stopped(Cancelled) }
+			Failed(why) { return stopped(Failed(base.oops(422, "${why} (na volta ${k})"))) }
+		}
+	}
+	_rounds(r, note, "volta ${k}")
+	return done(Obj({"done": now, "rounds": Int(k)}))
+}
+
+fn _try(r Run, n Node, p Val, body []int, input Val, note Val) Turn {
+	attempts := int(_between(_num(get(p, "attempts"), 1.0), 1.0, 20.0))
+	caught := any(r.f.edges, e => (e.from == n.id && e.from_port == "error"))
+	last := ""
+	for a in 1..attempts + 1 {
+		if a > 1 { _nap(_num(get(p, "wait_s"), 0.0)) }
+		_forget(r, body)
+		r.seen.out[n.id] = Obj({"try": input, "attempt": Int(a)})
+		if attempts > 1 { _rounds(r, note, "tentativa ${a} de ${attempts}") }
+		k := a
+		if r.round >= 0 { k = r.round }
+		t := _round(r, body, k, !r.quiet)
+		match t.step {
+			Go {
+				v := t.v
+				if len(body) == 0 { v = input }
+				return done(Obj({"ok": v, "attempts": Int(a)}))
+			}
+			Failed(why) { last = why }
+			else { return t }
+		}
+	}
+	// ninguém ligado em "deu erro": a falha continua sendo falha do fluxo
+	if !caught {
+		if attempts > 1 { last = "${last} (depois de ${attempts} tentativas)" }
+		return stopped(Failed(base.oops(422, last)))
+	}
+	return done(Obj({"error": Obj({"error": Txt(last), "attempts": Int(attempts), "input": input})}))
+}

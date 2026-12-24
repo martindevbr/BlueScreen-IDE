@@ -1,0 +1,29 @@
+// Um servidor de mentira para os nós de rede: só nesta máquina, com respostas conhecidas.
+
+import "std/http"
+import "std/json"
+
+fn _reply(status int, kind str, body str) Response { return Response{status: status, type: kind, body: body} }
+
+fn _fake(req Request) !Response {
+	p := req.path
+	if p == "/json" { return _reply(200, "application/json", "{\"ok\":true,\"itens\":[{\"nome\":\"Ana\",\"v\":1.5}],\"grande\":9007199254740993}") }
+	if p == "/texto" { return _reply(200, "text/plain; charset=utf-8", "olá") }
+	if p == "/latin" { return _reply(200, "text/plain; charset=iso-8859-1", "a\xE7\xE3o") }
+	if p == "/404" { return _reply(404, "text/plain", "nada aqui") }
+	if p == "/500" { return _reply(500, "text/plain", "quebrou") }
+	if p == "/eco" {
+		h := {"metodo": req.method, "corpo": req.body, "consulta": req.query, "auth": req.headers["authorization"] or "", "chave": req.headers["x-api-key"] or "", "tipo": req.headers["content-type"] or "", "outro": req.headers["x-outro"] or ""}
+		return _reply(200, "application/json", json_encode(h))
+	}
+	if p == "/vai" { return Response{status: 302, type: "text/plain", body: "", headers: {"location": "/texto"}} }
+	if p == "/pagina" { return _reply(200, "text/html", "<title>T</title><a href=\"/texto\">a</a><a href='/404'>b</a><a href=\"/json\">c</a>") }
+	return _reply(404, "text/plain", "?")
+}
+
+fn _serve() { http_serve(0, _fake) catch e { eprintln(e) } }
+
+fn fake_server() !str {
+	spawn(_serve)
+	return "http://127.0.0.1:${http_port()?}"
+}

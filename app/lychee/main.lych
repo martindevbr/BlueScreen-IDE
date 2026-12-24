@@ -5,6 +5,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/http"
+import "automator"
 import "base"
 import "hub"
 import "srv"
@@ -48,6 +49,7 @@ fn _take_over(home str) {
 }
 
 fn main() {
+	if contains(args(), "--fluxo") { automator.flow_main() }
 	started := time_ms()
 	here := win.current_dir()
 	dir := _app_dir() or ""
@@ -68,7 +70,7 @@ fn main() {
 	// a biblioteca guarda o que chega por upload na pasta corrente
 	win.enter("${home}\\tmp")
 	win.set_env("LYCHEE_HOST", "127.0.0.1")
-	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start()}
+	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), desk: automator.open_desk(home, port)}
 	http_max_body("/api", 268435456)
 	http_max_conns(1000)
 	base.note(home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${port}  (${time_ms() - started} ms)")

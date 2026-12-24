@@ -2,12 +2,13 @@
 
 import "std/http"
 import "std/json"
+import "../automator"
 import "../base"
 import "../hub"
 import "../watch"
 import "../win"
 
-struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher }
+struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  desk automator.Desk }
 
 struct Req { app App  http Request  name str  q map[str]str }
 

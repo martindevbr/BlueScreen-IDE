@@ -1,0 +1,95 @@
+// O processo que roda um fluxo: pega o trabalho no núcleo, percorre os nós na ordem e conta cada passo. Um erro aqui
+// encerra só este processo; o núcleo vê e fecha a execução com o motivo.
+
+import "std/http"
+import "../base"
+import "../win"
+
+// Com que o processo fala com o núcleo. Os avisos vão por uma thread, na ordem, juntos quando se acumulam.
+struct Link { port int  run str  key str  notes chan str  done chan int }
+
+// O que um nó recebe. `p` são os parâmetros já com as expressões resolvidas.
+struct Job { node Node  p Val  input Val  w Worker }
+
+struct Worker { link Link  flow Flow  specs Specs  clis []Cli  home str  file str  tmp str  nodes map[str]fn(Job) !Val  secrets []str }
+
+fn out(v Val) Val { return Obj({"out": v}) }
+
+fn way(yes bool, v Val) Val {
+	if yes { return Obj({"true": v}) }
+	return Obj({"false": v})
+}
+
+fn port(name str, v Val) Val {
+	o := nothing()
+	put(o, name, v)
+	return o
+}
+
+fn _call(l Link, what str, body str) !str {
+	r := http_fetch("POST", "http://127.0.0.1:${l.port}/api/automator/inner/${what}?run=${l.run}", {H_KEY: l.key, "content-type": "text/plain"}, body)?
+	if r.status == 200 { return r.body }
+	fail base.oops(r.status, txt(get(val_parse(r.body) or Nil, "error")))
+}
+
+// Pede algo ao núcleo e espera a resposta.
+fn ask_core(w Worker, v Val) !Val { return val_parse(_call(w.link, "ask", val_text(v))?)? }
+
+fn _sender(l Link) {
+	while true {
+		first := recv(l.notes) or break
+		b := bytes(first)
+		// o que já está esperando vai junto; quem escreve depressa junta mais
+		while len(b) < 262144 {
+			more := recv(l.notes, 15) or break
+			append(b, '\n')
+			push(b, more)
+		}
+		for i in 0..3 {
+			if (_call(l, "log", str(b)) or "falhou") != "falhou" { break }
+			sleep(200)
+		}
+	}
+	send(l.done, 1)
+}
+
+// Os nós que não precisam de nada do motor; os outros estão em run.lych.
+fn all_nodes() map[str]fn(Job) !Val {
+	t := make(map[str]fn(Job) !Val)
+	time_nodes(t)
+	logic_nodes(t)
+	text_nodes(t)
+	data_nodes(t)
+	json_nodes(t)
+	file_nodes(t)
+	return t
+}
+
+// O começo do processo: BLUESCREEN_FLUXO diz a porta, a execução e a senha dela.
+fn flow_main() {
+	at := split(env(RUN_ENV) or "", " ")
+	if len(at) != 3 { exit(2) }
+	// o que o fluxo abrir não herda nem a senha nem o que é só da IDE
+	win.unset_env(RUN_ENV)
+	win.unset_env("LYCHEE_HOST")
+	link := Link{port: parse_int(at[0]) or 0, run: at[1], key: at[2], notes: make(chan str), done: make(chan int)}
+	http_timeout(60000)
+	text := _call(link, "take", "") catch e {
+		println("o núcleo não entregou o fluxo: ${base.oops_of(e).text}")
+		exit(3)
+	}
+	job := val_parse(text) or Nil
+	f := flow_of(get(job, "flow")) or Flow{ui: Nil}
+	tmp := win.current_dir()
+	win.enter(env("USERPROFILE") or "C:\\")
+	plugins := map(items(get(job, "plugins")), p => Plugin{id: txt(get(p, "id")), name: txt(get(p, "name")), dir: txt(get(p, "dir")), data: txt(get(p, "data"))})
+	clis := map(items(get(job, "clis")), c => cli_of(c))
+	w := Worker{link: link, flow: f, specs: specs_of(plugins, clis), clis: clis, home: txt(get(job, "home")), file: txt(get(job, "file")), tmp: tmp, nodes: all_nodes(), secrets: make([]str, 0)}
+	spawn(_sender, link)
+	e := run_flow(w, f, link.run, txt(get(job, "via")), get(job, "payload"), [f.id])
+	send(link.notes, "e ${link.run} ${val_text(Obj({"status": Txt(e.status), "error": e.error}))}")
+	close(link.notes)
+	recv(link.done, 20000) or 0
+	flush()
+	exit(0)
+}

@@ -1,0 +1,370 @@
+// O motor: percorre os nós na ordem, passa a saída de um para o outro e anota cada passo no histórico. Os laços e o
+// Tentar rodam o trecho de dentro deles (loops.lych).
+
+import "../base"
+import "../win"
+
+// Como um trecho terminou.
+enum Step { Go, Leave_loop, Next_item, Failed(str), Cancelled }
+
+struct Ending { status str  error Val  result Val }
+
+// Até quantas voltas de um laço o histórico guarda nó por nó; as seguintes só aparecem se falharem.
+const LOUD_ROUNDS = 20
+
+struct Run {
+	w Worker
+	f Flow
+	id str
+	via str
+	payload Val
+	trigger str
+	order []int
+	stack []str
+	feeds []([]Edge)
+	bodies map[str][]int
+	seen Seen
+	shown ?Val
+	last Val
+	quiet bool
+	round int
+	count int
+	hide []str
+}
+
+fn run_flow(w Worker, f Flow, id str, via str, payload Val, stack []str) Ending {
+	order := validate(f, w.specs) catch e { return Ending{status: "failed", error: Txt(base.oops_of(e).text), result: Nil} }
+	r := Run{w: w, f: f, id: id, via: via, payload: payload, trigger: via, order: order, stack: stack, feeds: map(f.nodes, n => filter(f.edges, e => e.to == n.id)), bodies: make(map[str][]int), seen: Seen{input: Nil, out: make(map[str]Val), vars: nothing()}, last: Nil, round: -1}
+	// o botão Executar segue pelo gatilho manual ou, sem ele, pelo primeiro que houver
+	if via == "" {
+		for n in f.nodes {
+			if is_trigger(n) && !n.off && (r.trigger == "" || (n.kind == "trigger.manual" && r.trigger != "trigger.manual")) { r.trigger = n.kind }
+		}
+	}
+	if via == "trigger.webhook" { _webhook_secrets(r) }
+	e := Ending{status: "completed", error: Nil, result: Nil}
+	match steps(r, order) {
+		Go { }
+		Failed(why) {
+			e.status = "failed"
+			e.error = Txt(why)
+		}
+		Cancelled { e.status = "cancelled" }
+		Leave_loop | Next_item {
+			e.status = "failed"
+			e.error = Txt("Sair do laço e Próximo item só funcionam dentro de um laço")
+		}
+	}
+	e.result = r.shown or r.last
+	return e
+}
+
+// ---------- o histórico ----------
+
+fn _note(r Run, at int, v Val) { send(r.w.link.notes, "n ${r.id} ${at} ${val_text(v)}") }
+
+// Anota um passo; devolve o registro para completar depois, ou Nil quando esta volta não é anotada.
+fn _begin_note(r Run, id str, status str) Val {
+	if r.quiet || r.count >= 3000 { return Nil }
+	v := Obj({"id": Txt(id), "status": Txt(status)})
+	if r.round >= 0 { put(v, "round", Int(r.round)) }
+	if status == "running" { put(v, "started_at", Int(win.now_ms())) }
+	put(v, "#", Int(r.count))
+	r.count += 1
+	update_note(r, v)
+	return v
+}
+
+fn update_note(r Run, v Val) {
+	at := whole(get(v, "#")) or return
+	shown := nothing()
+	for k, x in fields(v) {
+		if k != "#" { put(shown, k, x) }
+	}
+	_note(r, at, shown)
+}
+
+// A falha sempre fica no histórico, mesmo nas voltas que não são anotadas.
+fn _failed_note(r Run, v Val, n Node, ms int, why str, code int) {
+	x := v
+	if x == Nil {
+		if r.count >= 3200 { return }
+		x = Obj({"id": Txt(n.id), "#": Int(r.count)})
+		if r.round >= 0 { put(x, "round", Int(r.round)) }
+		r.count += 1
+	}
+	put(x, "status", Txt("failed"))
+	put(x, "ms", Int(ms))
+	put(x, "error", Txt(hide_text(why, r.hide)))
+	put(x, "code", Int(code))
+	update_note(r, x)
+}
+
+const _BRIEF = 16000
+
+fn _brief_one(v Val) Val {
+	s := shown(v)
+	if len(s) <= _BRIEF { return v }
+	end := _BRIEF
+	while end > 0 && int(s[end]) & 0xC0 == 0x80 { end -= 1 }
+	return Txt("${s[..end]}\n… (cortado no histórico: ${base.rune_count(s)} caracteres ao todo)")
+}
+
+// O que fica no histórico: saídas grandes entram cortadas. O próximo nó recebe o valor inteiro.
+fn _brief(v Val) Val {
+	match v {
+		Obj(m) {
+			o := nothing()
+			for k, x in m { put(o, k, _brief_one(x)) }
+			return o
+		}
+		else { return _brief_one(v) }
+	}
+}
+
+const _HIDE_KEYS = ["token", "authorization", "x-api-key", "cookie", "cookies", "set-cookie", "x-hub-signature", "x-hub-signature-256", "proxy-authorization"]
+
+// Histórico de uma chamada de endpoint: tokens, cookies e assinaturas não ficam gravados.
+fn _redact(v Val) Val {
+	match v {
+		Obj(m) {
+			o := nothing()
+			for k, x in m {
+				if contains(_HIDE_KEYS, lower(k)) && x != Nil && x != Txt("") { put(o, k, Txt(HIDDEN)) } else { put(o, k, _redact(x)) }
+			}
+			return o
+		}
+		Arr(xs) { return Arr(map(xs, x => _redact(x))) }
+		Txt(s) {
+			if contains(s, "\"token\"") || contains(lower(s), "\"authorization\"") { return Txt("(chamada de endpoint: conteúdo omitido do histórico)") }
+			return v
+		}
+		else { return v }
+	}
+}
+
+// Os valores que chegaram como senha numa chamada somem do histórico também onde aparecem soltos (no endereço, num texto
+// que um nó montou com eles).
+fn _webhook_secrets(r Run) {
+	h := get(r.payload, "headers")
+	for v in [get(r.payload, "token"), get(h, "authorization"), get(h, "x-api-key"), get(h, "cookie"), get(h, "x-hub-signature"), get(h, "x-hub-signature-256")] {
+		if len(txt(v)) >= 4 { append(r.hide, txt(v)) }
+	}
+	auth := txt(get(h, "authorization"))
+	if find(auth, " ") > 0 && len(auth) - find(auth, " ") > 4 { append(r.hide, auth[find(auth, " ") + 1..]) }
+}
+
+fn _for_history(r Run, v Val) Val {
+	x := _brief(v)
+	if r.via == "trigger.webhook" { x = _redact(x) }
+	return hide(hide(x, r.hide), r.w.secrets)
+}
+
+// ---------- os passos ----------
+
+// Os nós de dentro de um laço (ou de um Tentar), na ordem.
+fn body_of(r Run, n Node, port str) []int {
+	if b := r.bodies[n.id] { return b }
+	set := reach(r.f, n.id, port)
+	b := filter(r.order, i => has(set, r.f.nodes[i].id))
+	r.bodies[n.id] = b
+	return b
+}
+
+// O que chega num nó: o valor, ou a lista dos valores quando chegam vários fios.
+struct _Arrival { any bool  v Val }
+
+fn _arrival(r Run, i int) _Arrival {
+	got := make([]Val, 0)
+	for e in r.feeds[i] {
+		if o := r.seen.out[e.from] {
+			if has_key(o, e.from_port) { append(got, get(o, e.from_port)) }
+		}
+	}
+	if len(got) == 1 { return _Arrival{any: true, v: got[0]} }
+	return _Arrival{any: len(got) > 0, v: Arr(got)}
+}
+
+fn steps(r Run, list []int) Step {
+	inner := make(map[int]bool)
+	for i in list {
+		if has(inner, i) { continue }
+		n := r.f.nodes[i]
+		a := _arrival(r, i)
+		first := is_trigger(n)
+		if n.off || (first && n.kind != r.trigger) || (!first && !a.any) {
+			if r.round < 0 { _begin_note(r, n.id, "skipped") }
+			continue
+		}
+		note := _begin_note(r, n.id, "running")
+		began := time_ms()
+		s := Go
+		got := Nil
+		own := true
+		port := body_port(n.kind)
+		if port != "" {
+			body := body_of(r, n, port)
+			for j in body { inner[j] = true }
+			t := container(r, n, body, a.v, note)
+			own = t.own
+			s = t.step
+			got = t.v
+		} else {
+			t := _single(r, n, a.v, first)
+			s = t.step
+			got = t.v
+		}
+		ms := time_ms() - began
+		match s {
+			Go {
+				value := Nil
+				ks := names(got)
+				if len(ks) > 0 { value = get(got, ks[0]) }
+				if n.kind == "util.output" { r.shown = value }
+				r.last = value
+				r.seen.out[n.id] = got
+				if note != Nil {
+					put(note, "status", Txt("completed"))
+					put(note, "ms", Int(ms))
+					put(note, "output", _for_history(r, got))
+					update_note(r, note)
+				}
+			}
+			Failed(why) {
+				o := base.oops_of(why)
+				_failed_note(r, note, n, ms, o.text, o.status)
+				if !own { return Failed(o.text) }
+				return Failed("${node_title(r.w.specs, n)}: ${hide_text(o.text, r.hide)}")
+			}
+			Cancelled { return Cancelled }
+			Leave_loop | Next_item {
+				if note != Nil {
+					put(note, "status", Txt("completed"))
+					put(note, "ms", Int(ms))
+					update_note(r, note)
+				}
+				return s
+			}
+		}
+	}
+	return Go
+}
+
+// Como um nó terminou e, se deu certo, o que entregou (porta: valor).
+// `own`: a falha é do próprio nó, não de um de dentro dele.
+struct Turn { step Step  v Val  own bool }
+
+fn done(v Val) Turn { return Turn{step: Go, v: v} }
+
+fn stopped(s Step) Turn { return Turn{step: s, v: Nil} }
+
+fn _single(r Run, n Node, input Val, first bool) Turn {
+	if n.kind == "logic.break" { return stopped(Leave_loop) }
+	if n.kind == "logic.next" { return stopped(Next_item) }
+	r.seen.input = input
+	got := _work(r, n, input, first) catch e {
+		o := base.oops_of(e)
+		return stopped(Failed(base.oops(o.status, friendly(n.kind, o.text))))
+	}
+	return done(got)
+}
+
+fn _work(r Run, n Node, input Val, first bool) !Val {
+	p := fill(n.params, r.seen)?
+	if first && r.payload != Nil { return out(r.payload) }
+	if n.kind == "logic.var" { return _variable(r, p)? }
+	if n.kind == "flow.call" { return _call_flow(r, p)? }
+	v := _with_creds(r, n, p, input)?
+	if n.kind == "http.respond" { send(r.w.link.notes, "r ${r.id} ${val_text(get(v, "out"))}") }
+	return v
+}
+
+fn _run_kind(r Run, n Node, p Val, input Val) !Val {
+	f := r.w.nodes[n.kind] or fail base.oops(501, "${node_title(r.w.specs, n)}: este nó ainda não existe no núcleo em Lychee")
+	return f(Job{node: n, p: p, input: input, w: r.w})?
+}
+
+// Roda o nó com as credenciais no lugar das referências e tira os valores do que ele devolve, saída e erro.
+fn _with_creds(r Run, n Node, p Val, input Val) !Val {
+	text := val_text(p)
+	if !contains(text, "cred:") { return _run_kind(r, n, p, input)? }
+	marks := cred_marks(text)
+	if len(marks) == 0 { return _run_kind(r, n, p, input)? }
+	use := Obj({"what": Txt("used"), "names": strs(_unique(map(marks, m => m.name), 200)), "who": Txt("${r.f.name} › ${node_title(r.w.specs, n)}"), "ok": Yes(true), "why": Txt("")})
+	found := resolve_creds(r.w.file, text) catch e {
+		_refused(r, use, base.oops_of(e).text)
+		fail e
+	}
+	if n.kind == "windows.command" && contains(val_text(get(p, "args")) + val_text(get(p, "program")), "cred:") {
+		_refused(r, use, "credencial em argumento de programa")
+		fail base.oops(400, "credencial não vai em argumento de programa (outros programas do PC conseguem ler). Use o nó Script PowerShell: lá {{cred:nome}} chega por variável de ambiente.")
+	}
+	ask_core(r.w, use) catch e { }
+	strong := make([]str, 0)
+	for s in found {
+		// uma senha curta aparece por acaso em datas e nomes: apagá-la da saída estragaria o dado. Ela some só do histórico.
+		if base.rune_count(s.value) >= 8 { append(strong, s.value) } else if !contains(r.w.secrets, s.value) { append(r.w.secrets, s.value) }
+	}
+	// nó de plugin e script recebem por variável de ambiente; o Testar site troca na hora de usar
+	q := p
+	if !starts_with(n.kind, "plugin.") && n.kind != "windows.powershell" && n.kind != "browser.test" { q = put_creds(p, found) }
+	v := _run_kind(r, n, q, input) catch e { fail hide_text(e, map(found, s => s.value)) }
+	return hide(v, strong)
+}
+
+fn _refused(r Run, use Val, why str) {
+	put(use, "ok", Yes(false))
+	put(use, "why", Txt(why))
+	ask_core(r.w, use) catch e { }
+}
+
+fn _var_name_ok(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-' || c >= 128)) }
+
+// O nó Variável: um valor com nome que vale até o fim da execução.
+fn _variable(r Run, p Val) !Val {
+	name := clean(text_of(p, "name"))
+	if !_var_name_ok(name) { fail base.oops(400, "dê um nome à variável: letras, números, _ ou -") }
+	now := get(r.seen.vars, name)
+	v := get(p, "value")
+	blank := v == Nil || (is_txt(v) && clean(txt(v)) == "")
+	op := "set"
+	if is_txt(get(p, "op")) { op = txt(get(p, "op")) }
+	next := v
+	if op == "add" {
+		n := 1.0
+		if !blank { n = number_of(v) or fail base.oops(400, "para somar, o valor tem que ser um número (chegou \"${shown(v)}\")") }
+		next = number_val((number_of(now) or 0.0) + n)
+	} else if op == "append" {
+		l := [now]
+		if is_arr(now) { l = items(now)[..] } else if now == Nil { l = [] }
+		if !blank { append(l, v) }
+		next = Arr(l)
+	} else if op == "get" { next = now } else if op == "clear" { next = Nil } else if op != "set" { fail base.oops(400, "ação desconhecida: ${op}") }
+	put(r.seen.vars, name, next)
+	return out(next)
+}
+
+// O nó Chamar fluxo: roda outro fluxo salvo dentro desta execução. A dele ganha uma entrada própria no histórico.
+fn _call_flow(r Run, p Val) !Val {
+	want := clean(txt(get(p, "flow")))
+	if want == "" { fail base.oops(400, "escolha o fluxo que este nó chama") }
+	v := ask_core(r.w, Obj({"what": Txt("flow"), "want": Txt(want)}))?
+	if v == Nil { fail base.oops(404, "o fluxo chamado não existe mais: escolha outro no nó") }
+	f := flow_of(v)?
+	if contains(r.stack, f.id) { fail base.oops(400, "o fluxo \"${f.name}\" acabaria chamando a si mesmo, sem fim") }
+	if len(r.stack) >= 8 { fail base.oops(400, "fluxos chamando fluxos em mais de oito níveis") }
+	validate(f, r.w.specs)?
+	if !has_trigger(f) { fail base.oops(400, "o fluxo \"${f.name}\" não tem gatilho") }
+	// o que este nó entrega chega no lugar do que o gatilho de lá entregaria; vazio: o gatilho decide
+	payload := get(p, "input")
+	if is_txt(payload) && clean(txt(payload)) == "" { payload = Nil }
+	id := new_id()
+	send(r.w.link.notes, "o ${id} ${val_text(_head(id, f, false, "flow.call", r.f.name))}")
+	stack := r.stack[..]
+	append(stack, f.id)
+	e := run_flow(r.w, f, id, "", payload, stack)
+	send(r.w.link.notes, "e ${id} ${val_text(Obj({"status": Txt(e.status), "error": e.error}))}")
+	if e.status == "completed" { return out(e.result) }
+	if e.status == "cancelled" { fail base.oops(409, "cancelado") }
+	fail base.oops(422, "o fluxo \"${f.name}\" falhou em ${txt(e.error)}")
+}

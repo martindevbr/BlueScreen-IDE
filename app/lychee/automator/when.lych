@@ -1,0 +1,307 @@
+// Datas e horários: o que a pessoa escreve, os dias e horas em que um fluxo vale e o próximo disparo da Agenda. Um
+// momento é o número de milissegundos desde 1970; tudo usa o relógio e o fuso do PC.
+
+import "std/time"
+import "../base"
+import "../win"
+
+const HOUR = 3600000
+const DAY = 86400000
+
+fn here() Zone { return zone_local() or zone_fixed(0) }
+
+fn local(t int) Date { return zone_date(here(), _floor(t)) }
+
+fn _floor(t int) int {
+	if t < 0 && t % 1000 != 0 { return t / 1000 - 1 }
+	return t / 1000
+}
+
+fn moment(d Date) int { return zone_unix(here(), d) * 1000 }
+
+// O dia de `d`, às h:m.
+fn _at(d Date, h int, m int) Date { return Date{year: d.year, month: d.month, day: d.day, hour: h, minute: m, second: 0, weekday: d.weekday} }
+
+struct Clock { h int  m int }
+
+// "09:00"; none quando não é um horário.
+fn clock(s str) ?Clock {
+	p := split(clean(s), ":")
+	if len(p) != 2 || !is_digits(p[0]) || !is_digits(p[1]) || len(p[0]) > 4 || len(p[1]) > 4 { return none }
+	c := Clock{h: parse_int(p[0]) or 99, m: parse_int(p[1]) or 99}
+	if c.h > 23 || c.m > 59 { return none }
+	return c
+}
+
+// Dias da semana em que o intervalo começa (0 é domingo; nenhum: todos) e das HH:MM até as HH:MM.
+struct Window { days []int  part bool  from Clock  to Clock }
+
+fn week_days(v Val) []int {
+	out := make([]int, 0)
+	for d in items(v) {
+		match d {
+			Int(n) { append(out, n) }
+			Txt(s) { append(out, parse_int(s) or continue) }
+			else { }
+		}
+	}
+	return out
+}
+
+fn window_of(p Val) !Window {
+	w := Window{days: week_days(get(p, "days")), from: Clock{}, to: Clock{}}
+	if txt(get(p, "window")) == "between" {
+		w.part = true
+		w.from = clock(txt(get(p, "from"))) or fail base.oops(400, "informe os horários como HH:MM")
+		w.to = clock(txt(get(p, "to"))) or fail base.oops(400, "informe os horários como HH:MM")
+	}
+	return w
+}
+
+struct Span { start int  end int }
+
+// O intervalo que contém `t`, ou o próximo. Um fim menor ou igual ao início atravessa a meia-noite.
+fn work_window(t int, w Window) ?Span {
+	today := _at(local(t), 0, 0)
+	// começa por ontem: um intervalo que atravessa a meia-noite pode ainda estar valendo
+	for i in 0..10 {
+		d := date_add_days(today, i - 1)
+		if len(w.days) > 0 && !contains(w.days, d.weekday) { continue }
+		last := d
+		if w.to.h * 60 + w.to.m <= w.from.h * 60 + w.from.m { last = date_add_days(d, 1) }
+		s := Span{start: moment(_at(d, w.from.h, w.from.m)), end: moment(_at(last, w.to.h, w.to.m))}
+		if t < s.end { return s }
+	}
+	return none
+}
+
+// O próximo disparo da Agenda do fluxo depois de `from`.
+fn next_fire(f Flow, from int) ?int {
+	n := schedule_node(f) or return none
+	p := n.params
+	if txt(get(p, "mode")) != "daily" {
+		every := whole(get(p, "every_minutes")) or 0
+		if every <= 0 || every > 525600 { return none }
+		at := from + every * 60000
+		w := window_of(p) or return none
+		if len(w.days) == 0 && !w.part { return at }
+		// o disparo que cairia fora do horário fica para o começo do próximo intervalo
+		s := work_window(at, w) or return none
+		return max(at, s.start)
+	}
+	c := clock(txt(get(p, "time"))) or return none
+	days := week_days(get(p, "days"))
+	today := _at(local(from), c.h, c.m)
+	for i in 0..8 {
+		d := date_add_days(today, i)
+		if len(days) > 0 && !contains(days, d.weekday) { continue }
+		at := moment(d)
+		if at > from { return at }
+	}
+	return none
+}
+
+fn schedule_node(f Flow) ?Node {
+	for n in f.nodes {
+		if n.kind == "trigger.schedule" && !n.off { return n }
+	}
+	return none
+}
+
+fn _numbers(s str, sep str, n int) ?[]int {
+	p := split(s, sep)
+	if len(p) != n { return none }
+	out := make([]int, 0)
+	for x in p {
+		if !is_digits(x) || len(x) > 6 { return none }
+		append(out, parse_int(x) or return none)
+	}
+	return out
+}
+
+// 25/12/2026 ou 2026-12-25.
+fn parse_day(s str) ?Date {
+	if d := _numbers(s, "/", 3) { return _day(d[2], d[1], d[0]) }
+	if d := _numbers(s, "-", 3) { return _day(d[0], d[1], d[2]) }
+	return none
+}
+
+fn _day(year int, month int, day int) ?Date {
+	if month < 1 || month > 12 || day < 1 || year < 1 || year > 9999 || day > days_in_month(year, month) { return none }
+	return date_new(year, month, day)
+}
+
+// Uma data escrita de um dos jeitos comuns, com ou sem hora, ISO com fuso, ou o número de segundos ou milissegundos.
+// Vazio: agora.
+fn parse_when(v Val) !int {
+	t := clean(shown(v))
+	if t == "" || t == "null" { return win.now_ms() }
+	if n := _whole_text(t) {
+		ms := n
+		if abs(n) < 100000000000 { ms = n * 1000 }
+		if abs(ms) > 8000000000000000 { fail base.oops(400, "data fora do que dá para representar: ${t}") }
+		return ms
+	}
+	why := base.oops(400, "não entendi a data \"${t}\": use dia/mês/ano ou ano-mês-dia, com ou sem hora")
+	if len(t) > 19 && t[4] == '-' && (t[10] == 'T' || t[10] == 't' || t[10] == ' ') { return _iso(t) or fail why }
+	cut := find(t, " ")
+	if cut < 0 { cut = find(t, "T") }
+	if cut < 0 { return moment(parse_day(t) or fail why) }
+	d := parse_day(t[..cut]) or fail why
+	hour := trim(t[cut + 1..])
+	c := _numbers(hour, ":", 3) or _numbers(hour + ":00", ":", 3) or fail why
+	if c[0] > 23 || c[1] > 59 || c[2] > 59 { fail why }
+	d.hour = c[0]
+	d.minute = c[1]
+	d.second = c[2]
+	return moment(d)
+}
+
+fn _whole_text(t str) ?int {
+	if t == "" || (t[0] == '-' && !is_digits(t[1..])) || (t[0] != '-' && !is_digits(t)) { return none }
+	return parse_int(t) or return none
+}
+
+// 2026-12-25T14:30:00.123-03:00
+fn _iso(t str) !int {
+	ms := 0
+	s := t
+	if t[19] == '.' {
+		end := 20
+		while end < len(t) && is_digit(t[end]) { end += 1 }
+		if end == 20 { fail "data" }
+		ms = parse_int((t[20..end] + "000")[..3])?
+		s = t[..19] + t[end..]
+	}
+	return iso_to_unix(s[..10] + "T" + s[11..])? * 1000 + ms
+}
+
+const _WEEK = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"]
+
+fn iso_local(t int) str { return iso_text(_floor(t), here()) }
+
+fn day_text(t int, pattern str) str { return date_format(local(t), pattern) }
+
+fn time_fields(t int) Val {
+	d := local(t)
+	return Obj({"date": Txt(date_format(d, "%d/%m/%Y")), "time": Txt(date_format(d, "%H:%M")), "iso": Txt(iso_local(t)), "weekday": Int(d.weekday), "weekday_name": Txt(_WEEK[d.weekday]), "weekend": Yes(d.weekday == 0 || d.weekday == 6), "day": Int(d.day), "month": Int(d.month), "year": Int(d.year), "hour": Int(d.hour), "minute": Int(d.minute), "timestamp": Int(t)})
+}
+
+// Meses pelo calendário: 31/01 mais um mês é o último dia de fevereiro.
+fn shift_time(t int, n int, unit str) ?int {
+	if abs(n) > 100000000 { return none }
+	at := t + n * DAY
+	if unit == "minutes" { at = t + n * 60000 } else if unit == "hours" { at = t + n * HOUR } else if unit == "weeks" { at = t + 7 * n * DAY } else if unit == "months" {
+		if abs(n) > 90000 { return none }
+		at = moment(date_add_months(local(t), n)) + t - _floor(t) * 1000
+	}
+	if abs(at) > 200000000000000 { return none }
+	return at
+}
+
+fn _day_off(t int, list Val) !bool {
+	d := local(t)
+	for l in items(list) {
+		line := clean(txt(l))
+		if line == "" { continue }
+		why := base.oops(400, "dia de folga que não entendi: \"${line}\" (use 25/12, 02/11/2026 ou 2026-11-02)")
+		if len(split(line, "/")) == 2 {
+			p := _numbers(replace(line, " ", ""), "/", 2) or fail why
+			if d.day == p[0] && d.month == p[1] { return true }
+			continue
+		}
+		x := parse_day(line) or fail why
+		if x.year == d.year && x.month == d.month && x.day == d.day { return true }
+	}
+	return false
+}
+
+// ---------- os nós de data e hora ----------
+
+fn time_nodes(t map[str]fn(Job) !Val) {
+	t["time.window"] = _in_window
+	t["time.now"] = j => out(time_fields(win.now_ms()))
+	t["time.compare"] = _compare
+	t["time.shift"] = _shift
+	t["time.until"] = _until
+}
+
+fn _in_window(j Job) !Val {
+	t := parse_when(get(j.p, "when"))?
+	s := work_window(t, window_of(j.p)?) or return way(false, j.input)
+	// o dia de folga é o do começo do intervalo
+	return way(s.start <= t && !_day_off(s.start, get(j.p, "except"))?, j.input)
+}
+
+fn _unit(p Val) str {
+	if is_txt(get(p, "unit")) { return txt(get(p, "unit")) }
+	return "days"
+}
+
+fn _compare(j Job) !Val {
+	a := parse_when(get(j.p, "value"))?
+	b := parse_when(get(j.p, "other"))?
+	if clean(text_of(j.p, "value")) == "" { fail base.oops(400, "informe a data a comparar") }
+	op := txt(get(j.p, "op"))
+	if op == "after" { return way(a > b, j.input) }
+	if op == "same_day" { return way(day_text(a, "%Y%m%d") == day_text(b, "%Y%m%d"), j.input) }
+	if op == "older" || op == "newer" {
+		limit := shift_time(b, -abs(whole(get(j.p, "amount")) or 0), _unit(j.p)) or fail base.oops(400, "quantidade grande demais")
+		if op == "older" { return way(a < limit, j.input) }
+		return way(a >= limit && a <= b, j.input)
+	}
+	return way(a < b, j.input)
+}
+
+fn _shift(j Job) !Val {
+	t := shift_time(parse_when(get(j.p, "value"))?, whole(get(j.p, "amount")) or 0, _unit(j.p)) or fail base.oops(400, "a data calculada sai do calendário")
+	f := txt(get(j.p, "format"))
+	if f == "datetime" { return out(Txt(day_text(t, "%d/%m/%Y %H:%M"))) }
+	if f == "time" { return out(Txt(day_text(t, "%H:%M"))) }
+	if f == "iso" { return out(Txt(iso_local(t))) }
+	if f == "timestamp" { return out(Int(t)) }
+	if f == "fields" { return out(time_fields(t)) }
+	return out(Txt(day_text(t, "%d/%m/%Y")))
+}
+
+fn _until(j Job) !Val {
+	c := clock(txt(get(j.p, "time"))) or fail base.oops(400, "informe o horário como HH:MM")
+	now := win.now_ms()
+	at := moment(_at(local(now), c.h, c.m))
+	if at <= now { at = moment(date_add_days(_at(local(now), c.h, c.m), 1)) }
+	most := min(24, max(1, whole(get(j.p, "max_hours")) or 24))
+	if (at - now) / 1000 > most * 3600 { fail base.oops(400, "faltam mais de ${most} h para as ${pad2(c.h)}:${pad2(c.m)}; aumente o limite ou use a Agenda") }
+	sleep(at - now)
+	return out(j.input)
+}
+
+fn pad2(n int) str {
+	if n < 10 { return "0${n}" }
+	return str(n)
+}
+
+fn _when(s str) int { return parse_when(Txt(s)) or -1 }
+
+fn _agenda(params str) Flow { return Flow{name: "x", nodes: [Node{id: "t", kind: "trigger.schedule", params: _j(params), place: Nil, size: Nil}], ui: Nil} }
+
+test "datas escritas de vários jeitos" {
+	t := _when("25/12/2026 14:30")
+	assert day_text(t, "%Y-%m-%d %H:%M:%S") == "2026-12-25 14:30:00"
+	for s in ["2026-12-25 14:30", "2026-12-25T14:30:00", iso_local(t), str(t), str(t / 1000)] { assert _when(s) == t }
+	assert _when("2026-12-25T14:30:00.250Z") % 1000 == 250
+	for s in ["31/02/2026", "ontem", "25/12", "2026-13-01", "25/12/2026 25:00", "2026-12-25T14:30:00.Z"] { assert _when(s) == -1 }
+	assert day_text(shift_time(_when("31/01/2026"), 1, "months") or 0, "%d/%m/%Y") == "28/02/2026"
+	assert _day_off(t, _j("[\"25/12\"]"))? && !_day_off(t, _j("[\"26/12\",\"25/12/2025\"]"))? && error_of(_day_off(t, _j("[\"natal\"]"))) != none
+}
+
+test "próximo disparo" {
+	friday := _when("25/12/2026 17:50")
+	f := _agenda("{\"mode\":\"interval\",\"every_minutes\":15,\"days\":[1,2,3,4,5],\"window\":\"between\",\"from\":\"08:00\",\"to\":\"18:00\"}")
+	assert next_fire(f, friday) == _when("28/12/2026 08:00")
+	assert next_fire(f, _when("25/12/2026 10:00")) == _when("25/12/2026 10:15")
+	night := _agenda("{\"every_minutes\":30,\"days\":[5],\"window\":\"between\",\"from\":\"22:00\",\"to\":\"06:00\"}")
+	assert next_fire(night, _when("26/12/2026 01:00")) == _when("26/12/2026 01:30")
+	assert next_fire(night, _when("26/12/2026 07:00")) == _when("01/01/2027 22:00")
+	assert next_fire(_agenda("{\"mode\":\"daily\",\"time\":\"09:00\",\"days\":[]}"), friday) == _when("26/12/2026 09:00")
+	assert next_fire(_agenda("{\"every_minutes\":5}"), friday) == friday + 300000 && next_fire(_agenda("{\"every_minutes\":0}"), friday) == none
+}

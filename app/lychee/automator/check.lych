@@ -1,0 +1,310 @@
+// O que falta para o fluxo rodar bem, dito antes de executar: a estrutura, os campos sem os quais um nó não roda e o que
+// a estrutura não pega (parâmetro que não existe, referência a nó que não vem antes, senha escrita num nó).
+
+import "../base"
+import "../rx"
+
+const TOKEN_SHAPE = "\\b(ghp_[A-Za-z0-9]{30,}|github_pat_\\w{30,}|glpat-[\\w-]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\\w-]{10,}\\.[\\w-]{10,}\\.[\\w-]{5,})"
+
+fn _issue(node str, field str, text str) Val {
+	o := Obj({"node": Txt(node), "text": Txt(text)})
+	if field != "" { put(o, "field", Txt(field)) }
+	return o
+}
+
+fn _param(n Node, s Val, key str) Val {
+	v := get(n.params, key)
+	if v == Nil { return get(get(s, "params"), key) }
+	return v
+}
+
+// O campo aparece com os valores de agora?
+fn _visible(n Node, s Val, show Val) bool {
+	for k, list in fields(show) {
+		now := shown(_param(n, s, k))
+		if !any(items(list), x => shown(x) == now) { return false }
+	}
+	return true
+}
+
+fn _missing(n Node, s Val, out []Val) {
+	for f in items(get(s, "fields")) {
+		if !flag(f, "required") || !_visible(n, s, get(f, "show")) { continue }
+		v := _param(n, s, txt(get(f, "name")))
+		if v == Nil || v == Arr([]) || (is_txt(v) && clean(txt(v)) == "") { append(out, _issue(n.id, txt(get(f, "name")), "falta preencher \"${txt(get(f, "label"))}\"")) }
+	}
+}
+
+// Quem vem antes deste nó, por qualquer caminho.
+fn _before(f Flow, id str) map[str]bool {
+	seen := make(map[str]bool)
+	stack := [id]
+	while len(stack) > 0 {
+		x := pop(stack)
+		for e in f.edges {
+			if e.to == x && !has(seen, e.from) {
+				seen[e.from] = true
+				append(stack, e.from)
+			}
+		}
+	}
+	return seen
+}
+
+fn _node_at(f Flow, id str) ?Node {
+	for n in f.nodes {
+		if n.id == id { return n }
+	}
+	return none
+}
+
+fn check_flow(f Flow, x Specs, saved []Flow) []Val {
+	out := make([]Val, 0)
+	if why := error_of(validate(f, x)) { return [_issue("", "", base.oops_of(why).text)] }
+	for n in f.nodes {
+		if !n.off { _missing(n, x.of[n.kind] or Nil, out) }
+	}
+	// o primeiro Navegador do caminho precisa de um endereço (ou de um passo "Ir para endereço")
+	for n in f.nodes {
+		if n.off || !starts_with(n.kind, "browser.") || clean(txt(get(n.params, "url"))) != "" { continue }
+		before := _before(f, n.id)
+		if any(f.nodes, o => (has(before, o.id) && !o.off && starts_with(o.kind, "browser."))) { continue }
+		if any(items(get(n.params, "steps")), s => get(s, "do") == Txt("goto")) { continue }
+		append(out, _issue(n.id, "url", "falta preencher \"Endereço\": é o primeiro nó de navegador do fluxo, então ele precisa saber que site abrir"))
+	}
+	for t in flow_issues(f, x, saved) {
+		node := ""
+		text := t
+		for n in f.nodes {
+			cut := find(t, "): ")
+			if starts_with(t, "${n.id} (") && cut >= 0 {
+				node = n.id
+				text = t[cut + 3..]
+				break
+			}
+		}
+		append(out, _issue(node, "", text))
+	}
+	return out
+}
+
+fn _cut(s str, n int) str {
+	if base.rune_count(s) <= n { return s }
+	i := 0
+	for k in 0..n { i += max(1, base.rune_len(s, i)) }
+	return s[..i]
+}
+
+fn _field(s Val, name str) Val {
+	for f in items(get(s, "fields")) {
+		if get(f, "name") == Txt(name) { return f }
+	}
+	return Nil
+}
+
+fn _shape_wanted(kind str, v Val) str {
+	if kind == "number" && !is_num(v) { return "um número, sem aspas" }
+	if (kind == "lines" || kind == "checks") && !is_arr(v) { return "uma lista JSON, como [\"a\", \"b\"]" }
+	if kind == "json" && !is_obj(v) { return "um objeto JSON { \"nome\": \"valor\" }, não um texto" }
+	if kind == "rows" && (!is_arr(v) || !all(items(v), x => is_obj(x))) { return "uma lista de objetos, um por linha" }
+	return ""
+}
+
+fn _params_issues(n Node, s Val, name str, out []str) {
+	for k in names(n.params) {
+		v := get(n.params, k)
+		if !has_key(get(s, "params"), k) {
+			append(out, "${name}: o parâmetro '${k}' não existe neste nó")
+			continue
+		}
+		fd := _field(s, k)
+		want := _shape_wanted(txt(get(fd, "kind")), v)
+		if want != "" && !contains(txt(v), "{{") && v != Nil {
+			append(out, "${name}: '${k}' tem que ser ${want} (veio ${_cut(val_text(v), 60)})")
+			continue
+		}
+		if txt(get(fd, "kind")) == "select" && is_arr(get(fd, "options")) && !contains(shown(v), "{{") {
+			if !any(items(get(fd, "options")), o => (shown(get(o, "value")) == shown(v))) { append(out, "${name}: '${k}' não aceita o valor ${val_text(v)}") }
+		}
+	}
+}
+
+const _EXTRA_PORTS = ["index", "total", "errors", "attempt", "attempts", "rounds", "item"]
+
+// Uma referência ({{input.x}} ou {{nodes.ID.x}}) aponta para algo que vai existir?
+fn _reference(f Flow, x Specs, n Node, name str, key str, sources []str, before map[str]bool, out []str) {
+	parts := filter(split(key, "."), p => p != "")
+	from := ""
+	rest := make([]str, 0)
+	if parts[0] == "input" {
+		if len(sources) > 0 { from = sources[0] }
+		rest = parts[1..]
+	} else {
+		if len(parts) < 2 { return }
+		id := parts[1]
+		o := _node_at(f, id) or Node{params: Nil, place: Nil, size: Nil}
+		if o.id == "" {
+			append(out, "${name}: {{nodes.${id}}} aponta para um nó que não existe")
+			return
+		}
+		if !has(before, id) {
+			append(out, "${name}: {{nodes.${id}}} usa um nó que não vem antes deste no fluxo")
+			return
+		}
+		// {{nodes.ID}} lê a saída "out"; {{nodes.ID.x}} lê a saída "x", não um campo
+		port := "out"
+		if len(parts) > 2 { port = parts[2] }
+		ports := map(items(get(x.of[o.kind] or Nil, "outputs")), p => txt(p))
+		if len(ports) > 0 && !contains(ports, port) && !contains(_EXTRA_PORTS, port) {
+			append(out, "${name}: o nó ${id} não tem a saída '${port}' (tem: ${join(ports, ", ")}); para ler um campo use {{nodes.${id}.${ports[0]}.${port}}}")
+			return
+		}
+		from = id
+		rest = parts[min(3, len(parts))..]
+	}
+	if from == "" || len(rest) == 0 { return }
+	o := _node_at(f, from) or return
+	s := x.of[o.kind] or return
+	sample := get(s, "sample")
+	if is_obj(sample) {
+		if !has_key(sample, rest[0]) { append(out, "${name}: a saída de \"${txt(get(s, "name"))}\" não tem o campo '${rest[0]}' (tem: ${join(names(sample), ", ")})") }
+	} else if contains(["text", "number", "file", "image", "audio", "video"], txt(get(s, "gives"))) && !has_key(s, "sample") { append(out, "${name}: \"${txt(get(s, "name"))}\" devolve ${txt(get(s, "gives"))}, que não tem campos; para ler um campo, ponha um json.parse antes") }
+}
+
+// {{now}} e parecidos: o que está entre chaves e não é expressão.
+fn _invented(name str, text str, out []str) {
+	at := find(text, "{{")
+	while at >= 0 {
+		end := at + 2
+		while end < len(text) && text[end] != '{' && text[end] != '}' { end += 1 }
+		k := clean(text[at + 2..end])
+		if k != "" && end + 1 < len(text) && text[end] == '}' && text[end + 1] == '}' {
+			if k != "input" && !any(["input.", "nodes.", "vars.", "vault:", "cred:", "secret:"], p => starts_with(k, p)) { append(out, "${name}: {{${k}}} não é uma expressão que existe (use {{input}}, {{input.campo}} ou {{nodes.ID.out}})") }
+		}
+		at = find_from(text, "{{", at + 1)
+	}
+}
+
+fn has_token(text str) bool {
+	if !_has_any(text, ["ghp_", "github_pat_", "glpat-", "sk-", "xox", "AKIA", "eyJ"]) { return false }
+	re := rx.compile(TOKEN_SHAPE, false) or return false
+	return rx.search(re, text, 0) != none
+}
+
+fn flow_issues(f Flow, x Specs, saved []Flow) []str {
+	out := make([]str, 0)
+	for n in f.nodes {
+		s := x.of[n.kind] or continue
+		name := "${n.id} (${spec_name(x, n.kind)})"
+		sources := map(filter(f.edges, e => e.to == n.id), e => e.from)
+		if len(items(get(s, "inputs"))) > 0 && len(sources) == 0 { append(out, "${name}: nenhum nó está ligado nele, então ele nunca roda") }
+		_params_issues(n, s, name, out)
+		body := body_port(n.kind)
+		if body != "" && !any(f.edges, e => (e.from == n.id && e.from_port == body)) { append(out, "${name}: nada está ligado na saída '${body}', que é o trecho que este nó repete ou protege") }
+		if !n.off && len(sources) > 0 && all(sources, id => any(f.nodes, o => (o.id == id && o.off))) { append(out, "${name}: só recebe de um nó desligado, então nunca roda") }
+		text := val_text(n.params)
+		before := _before(f, n.id)
+		at := 0
+		while m := next_mark(text, at) {
+			if !starts_with(m.key, "vars.") { _reference(f, x, n, name, m.key, sources, before, out) }
+			at = m.end
+		}
+		_invented(name, text, out)
+		command := val_text(get(n.params, "args")) + val_text(get(n.params, "program"))
+		if n.kind == "windows.command" && (contains(command, "cred:") || contains(command, "vault:")) { append(out, "${name}: senha não vai em argumento de programa; use windows.powershell com {{cred:nome}} dentro do script") }
+		if n.kind == "flow.call" {
+			want := clean(txt(get(n.params, "flow")))
+			if want == "" { append(out, "${name}: falta dizer qual fluxo chamar em 'flow' (o id de um dos 'Fluxos salvos')") } else if !any(saved, o => (o.id == want || o.name == want)) { append(out, "${name}: 'flow' tem que ser o id de um dos 'Fluxos salvos'") }
+		}
+		if has_token(text) { append(out, "${name}: há um token escrito no nó; troque por {{cred:nome}} e liste o valor em 'secrets'") }
+	}
+	if !any(f.nodes, n => is_trigger(n)) { append(out, "o fluxo não tem gatilho: comece por um nó da categoria Gatilhos") }
+	return _unique(out, 20)
+}
+
+fn _unique(xs []str, most int) []str {
+	sort_strs(xs)
+	out := make([]str, 0)
+	for x in xs {
+		if (len(out) == 0 || out[len(out) - 1] != x) && len(out) < most { append(out, x) }
+	}
+	return out
+}
+
+// O que o fluxo faz que merece um olhar antes de ligar: roda programa, apaga arquivo, manda senha para fora, deixa um
+// agente alterar o PC, ou aceita ordem de quem chama um endereço. `request` é o pedido feito à IA, se houve.
+fn risk_notes(f Flow, request str) []str {
+	x := specs_of([], [])
+	hook := any(f.nodes, n => (n.kind == "trigger.webhook" && !n.off))
+	asked := base.fold_case(request)
+	out := make([]str, 0)
+	for n in f.nodes {
+		if n.off { continue }
+		name := node_title(x, n)
+		p := n.params
+		text := val_text(p)
+		what := _risk(n, p)
+		if what != "" { append(out, "\"${name}\" ${what}") }
+		if contains(text, "cred:") || contains(text, "vault:") {
+			h := _first_host(text)
+			if h != "" && !contains(asked, h) { append(out, "\"${name}\" manda uma credencial para ${h}, um endereço que o seu pedido não citou") }
+		}
+		if hook && contains(text, "{{input") && contains(["windows.powershell", "windows.command", "agent.cli", "ssh.run", "db.query"], n.kind) { append(out, "\"${name}\" usa o que chega pelo Endpoint HTTP: quem chamar o endereço influencia o que roda aqui. Ponha um Exigir token logo depois do gatilho") }
+	}
+	return _unique(out, 12)
+}
+
+fn _short(s str) str {
+	t := join(filter(split(replace(replace(s, "\n", " "), "\t", " "), " "), w => clean(w) != ""), " ")
+	if base.rune_count(t) > 90 { return _cut(t, 90) + "…" }
+	return t
+}
+
+fn _risk(n Node, p Val) str {
+	k := n.kind
+	if k == "windows.powershell" { return "roda um script no seu PC: ${_short(txt(get(p, "script")))}" }
+	if k == "windows.command" { return "roda o programa ${txt(get(p, "program"))} ${_short(join(map(items(get(p, "args")), a => shown(a)), " "))}" }
+	if k == "ssh.run" { return "roda um comando no servidor ${txt(get(p, "host"))}: ${_short(txt(get(p, "command")))}" }
+	if k == "agent.cli" && txt(get(p, "access")) == "full" { return "deixa o agente de IA rodar qualquer comando e alterar arquivos, sem perguntar" }
+	if k == "agent.cli" && txt(get(p, "access")) == "edit" {
+		dir := txt(get(p, "cwd"))
+		if dir == "" { dir = "de usuário" }
+		return "deixa o agente de IA alterar os arquivos da pasta ${dir}"
+	}
+	if k == "file.manage" && txt(get(p, "op")) == "trash" { return "manda arquivos para a Lixeira" }
+	if k == "file.manage" && txt(get(p, "op")) == "move" { return "move arquivos de lugar" }
+	if k == "db.query" && _has_any(lower(txt(get(p, "sql"))), ["delete ", "update ", "drop ", "insert ", "truncate ", "alter "]) { return "altera dados no banco: ${_short(txt(get(p, "sql")))}" }
+	if k == "mail.send" || k == "notify.telegram" || k == "notify.chat" { return "envia mensagens em seu nome" }
+	return ""
+}
+
+// O servidor do primeiro http(s):// de um texto.
+fn _first_host(text str) str {
+	low := lower(text)
+	for p in ["http://", "https://"] {
+		at := find(low, p)
+		if at < 0 { continue }
+		i := at + len(p)
+		end := i
+		while end < len(low) && (is_letter(low[end]) || is_digit(low[end]) || low[end] == '.' || low[end] == '-') { end += 1 }
+		if end > i { return low[i..end] }
+	}
+	return ""
+}
+
+fn _flow(text str) Flow { return flow_of(_j(text)) or Flow{ui: Nil} }
+
+test "estrutura" {
+	x := specs_of([], [])
+	ok := "{\"name\":\"x\",\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\"},{\"id\":\"a\",\"type\":\"util.text\"},{\"id\":\"b\",\"type\":\"util.output\"}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"a\",\"to_port\":\"in\"},{\"from\":\"a\",\"from_port\":\"out\",\"to\":\"b\",\"to_port\":\"in\"}]}"
+	assert validate(_flow(ok), x)? == [0, 1, 2]
+	for c in [["\"from_port\":\"out\",\"to\":\"b\"", "\"from_port\":\"bad\",\"to\":\"b\"", "porta inválida"], ["util.text", "llm.local", "não suportado"], ["\"from\":\"t\"", "\"from\":\"b\"", "ciclo"], ["\"id\":\"b\"", "\"id\":\"a\"", "repetido"], ["\"name\":\"x\"", "\"name\":\" \"", "dê um nome"], ["\"to\":\"b\"", "\"to\":\"z\"", "inexistente"]] { assert contains(error_of(validate(_flow(replace(ok, c[0], c[1])), x)) or "", c[2]) }
+}
+
+test "o que conferir" {
+	x := specs_of([], [])
+	f := _flow("{\"name\":\"x\",\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\"},{\"id\":\"a\",\"type\":\"file.read\",\"params\":{\"path\":\"\"}},{\"id\":\"b\",\"type\":\"util.text\",\"params\":{\"text\":\"{{now}} {{input.x}} {{nodes.c.out}} {{nodes.t.x}}\",\"zz\":1}},{\"id\":\"c\",\"type\":\"windows.powershell\",\"params\":{\"script\":\"x ghp_${repeat("a", 36)}\"}}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"a\",\"to_port\":\"in\"},{\"from\":\"a\",\"from_port\":\"out\",\"to\":\"b\",\"to_port\":\"in\"}]}")
+	text := val_text(Arr(check_flow(f, x, [])))
+	for part in ["falta preencher", "{{now}} não é uma expressão", "devolve text, que não tem campos", "não vem antes deste", "não tem a saída 'x'", "'zz' não existe", "há um token escrito", "nenhum nó está ligado"] { assert contains(text, part) }
+	assert len(risk_notes(f, "")) == 1 && contains(risk_notes(f, "")[0], "roda um script")
+}

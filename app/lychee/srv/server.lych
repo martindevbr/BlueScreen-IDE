@@ -7,7 +7,7 @@ import "../term"
 import "../win"
 
 // O que ainda não foi feito, pelo começo do nome da rota, e a etapa em que entra (docs/LYCHEE.md).
-const LATER = ["build/:Compilar e executar:3", "deps/:Dependências:3", "rpc/:Servidores de linguagem:3", "sdk/:SDKs:3", "repos:Vários repositórios:2", "timeline:Linha do tempo:2", "vcs/:Gravar no Git:2", "plugin/:Serviços dos plugins:4", "plugins/:Loja de plugins:4", "vault:Cofre:4", "automator/:Automator:5", "agents/:Agentes de IA:5", "agenda/:Agenda:5", "capture/:Captura de tela:6", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7", "update/:Atualização:8"]
+const LATER = ["build/:Compilar e executar:3", "deps/:Dependências:3", "rpc/:Servidores de linguagem:3", "sdk/:SDKs:3", "repos:Vários repositórios:2", "timeline:Linha do tempo:2", "vcs/:Gravar no Git:2", "plugin/:Serviços dos plugins:4", "plugins/:Loja de plugins:4", "vault:Cofre:4", "capture/:Captura de tela:6", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7", "update/:Atualização:8"]
 
 fn handle(req Request, app App) !Response {
 	why := gate(app, req)
@@ -32,6 +32,7 @@ fn _route(r Req) !Response {
 	if x := files(r)? { return x }
 	if x := workspace(r)? { return x }
 	if x := system(r)? { return x }
+	if x := flows(r)? { return x }
 	for l in LATER {
 		f := split(l, ":")
 		if starts_with(r.name, f[0]) { return reply(501, "{\"error\":${base.quote("${f[1]}: ainda não existe no núcleo em Lychee (etapa ${f[2]})")},\"missing\":true}") }
