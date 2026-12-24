@@ -42,6 +42,7 @@ const AT_COLORS = 120
 const AT_TEXT_COLOR = 128
 const AT_FIELD_BRUSH = 136
 const AT_DIM_COLOR = 144
+const AT_SCALE = 152
 const AT_BLOCK = 256
 
 fn block_new() int { return win.reserve(AT_BLOCK) }

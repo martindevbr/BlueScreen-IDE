@@ -84,7 +84,7 @@ fn _silent(s Setup) {
 
 // As escolhas; none quando se cancela.
 fn _ask(s Setup) ?instalar.Choices {
-	d := nativo.dialog_new("Instalar o BlueScreen", 520, true, false) or return none
+	d := nativo.dialog_new(nativo.DialogOptions{title: "Instalar o BlueScreen", width: 520, dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}) or return none
 	nativo.add_title(d, "BlueScreen ${s.version}")
 	nativo.add_text(d, "A instalação é só para o seu usuário e não pede administrador.")
 	nativo.add_label(d, "Pasta")

@@ -32,20 +32,17 @@ fn colors(dark bool) Colors {
 }
 
 // Uma caixa aberta. `y` é onde entra a próxima peça.
-struct Dialog { s int  h int  k int  font int  bold int  small int  y int  width int  colors Colors  controls []int  objects []int }
+// O conteúdo mora num painel, que rola quando a tela é baixa demais; o pé (o aviso e os botões) fica sempre à vista.
+struct Dialog { s int  h int  panel int  k int  font int  bold int  small int  y int  foot int  width int  dark bool  room int  colors Colors  controls []int  footers []int  objects []int  focused int }
 
-// O que cada peça é, guardado nela mesma: o desenho lê daí.
-const _BUTTON = 1
-const _PRIMARY = 2
-const _CHECK = 4
-const _ON = 8
-const _DIM = 16
-const _BAD = 32
-const _FRAME = 64
+// `secret`: a caixa não sai em gravações de tela nem em fotos de outros programas. `scale` e `room` são só dos testes:
+// outra escala (96 é 100%) e uma tela com essa altura.
+struct DialogOptions { title str  width int  dark bool  secret bool  scale int  room int }
 
 const DLG_OK = 1
 const DLG_CANCEL = 2
 const _MARGIN = 20
+const _SCROLL = 1000
 
 fn px(d Dialog, v int) int { return v * d.k / 96 }
 
@@ -87,6 +84,14 @@ fn _on_dialog(h int, m int, a int, b int) int {
 		push_event(s, EV_TIMER, a, 0, "")
 		return 0
 	}
+	if m == 0x115 {
+		push_event(s, _SCROLL, a & 0xffff, 0, "")
+		return 0
+	}
+	if m == 0x20a {
+		push_event(s, _SCROLL, -1, signed32((a >> 16 & 0xffff) << 16) / 65536, "")
+		return 0
+	}
 	if m == 0x10 {
 		push_event(s, EV_COMMAND, DLG_CANCEL, 0, "")
 		return 0
@@ -94,65 +99,10 @@ fn _on_dialog(h int, m int, a int, b int) int {
 	return _default(h, m, a, b)
 }
 
-// Um botão ou uma caixinha de marcar.
-fn _draw(s int, d []byte) {
-	h := win.get64(d, 24)
-	dc := win.get64(d, 32)
-	r := _rect_of(d, 40)
-	state := win.get32(d, 16)
-	kind := _long(h, -21)
-	whole := _rect_bytes(r)
-	_fill(dc, whole, cell(s, AT_BRUSH))
-	line := _color(s, 2)
-	back := _color(s, 1)
-	text := _color(s, 3)
-	box := r
-	if kind & _CHECK != 0 {
-		side := r.h * 3 / 4
-		box = Rect{x: r.x + 1, y: r.y + (r.h - side) / 2, w: side, h: side}
-	}
-	if kind & (_PRIMARY | _ON) != 0 {
-		back = _color(s, 5)
-		line = back
-	}
-	if kind & _PRIMARY != 0 { text = _color(s, 6) }
-	if state & 4 != 0 && kind & _FRAME == 0 {
-		back = _color(s, 2)
-		line = back
-		text = _color(s, 4)
-	}
-	if state & 0x10 != 0 { line = _color(s, 3) }
-	pen := _pen(0, max(1, min(2, r.h / 30)), line)
-	brush := _brush(back)
-	old_pen := _select(dc, pen)
-	old_brush := _select(dc, brush)
-	_round(dc, box.x, box.y, box.x + box.w, box.y + box.h, min(14, box.h / 3), min(14, box.h / 3))
-	_select(dc, old_pen)
-	_select(dc, old_brush)
-	_drop_object(pen)
-	_drop_object(brush)
-	_back_mode(dc, 1)
-	_text_color(dc, text)
-	n := _text_length(h) + 1
-	t := make([]byte, 2 * n, 0)
-	_get_text(h, t, n)
-	if kind & _CHECK == 0 {
-		_draw_text(dc, t, -1, _rect_bytes(r), 0x825)
-		return
-	}
-	if kind & _ON != 0 {
-		_text_color(dc, _color(s, 6))
-		_draw_text(dc, win.wide("✓"), -1, _rect_bytes(box), 0x825)
-		_text_color(dc, text)
-	}
-	_draw_text(dc, t, -1, _rect_bytes(Rect{x: box.x + box.w + r.h / 3, y: r.y, w: r.w - box.w - r.h / 3, h: r.h}), 0x824)
-}
-
-// `secret`: a caixa não sai em gravações de tela nem em fotos de outros programas.
-fn dialog_new(title str, width int, dark bool, secret bool) !Dialog {
+fn dialog_new(o DialogOptions) !Dialog {
 	dpi_aware_here()
 	s := block_new()
-	c := colors(dark)
+	c := colors(o.dark)
 	b := make([]byte, 80, 0)
 	name := held("BlueScreenDialogo")
 	win.put32(b, 0, 80)
@@ -163,7 +113,7 @@ fn dialog_new(title str, width int, dark bool, secret bool) !Dialog {
 	win.put64(b, 64, name)
 	win.put64(b, 72, app_icon())
 	_class(b)
-	h := _create(0x10008, win.wide("BlueScreenDialogo"), win.wide(title), 0x00c80000, 0, 0, 100, 100, 0, 0, _module(0), 0)
+	h := _create(0x10008, win.wide("BlueScreenDialogo"), win.wide(o.title), 0x02c80000, 0, 0, 100, 100, 0, 0, _module(0), 0)
 	if h == 0 {
 		win.release(s)
 		fail "o Windows não criou a janela: ${win.why(win.error_code())}"
@@ -177,10 +127,16 @@ fn dialog_new(title str, width int, dark bool, secret bool) !Dialog {
 	set_cell(s, AT_BRUSH, _brush(colorref(c.back)))
 	set_cell(s, AT_FIELD_BRUSH, _brush(colorref(c.field)))
 	_set_long(h, -21, s)
-	paint_frame(h, dark, c.back)
-	if secret { _affinity(h, 0x11) }
-	k := system_dpi()
-	d := Dialog{s: s, h: h, k: k, width: width, y: _MARGIN, colors: c}
+	paint_frame(h, o.dark, c.back)
+	if o.secret { _affinity(h, 0x11) }
+	k := o.scale
+	if k == 0 { k = system_dpi() }
+	set_cell(s, AT_SCALE, k)
+	panel := _create(0x10000, win.wide("BlueScreenDialogo"), win.wide(""), 0x56000000, 0, 0, 10, 10, h, 0, _module(0), 0)
+	_set_long(panel, -21, s)
+	d := Dialog{s: s, h: h, panel: panel, k: k, width: o.width, y: _MARGIN, dark: o.dark, room: o.room, colors: c}
+	_dark_bars(d, panel)
+	d.foot = px(d, 12)
 	d.font = _face(d, 14, 400)
 	d.bold = _face(d, 18, 600)
 	d.small = _face(d, 12, 400)
@@ -198,115 +154,6 @@ fn _face(d Dialog, size int, weight int) int {
 	return f
 }
 
-fn _height(d Dialog, text str, font int, width int) int {
-	dc := _dc(d.h)
-	old := _select(dc, font)
-	r := _rect_bytes(Rect{w: width})
-	_draw_text(dc, win.wide(text), -1, r, 0xc10)
-	_select(dc, old)
-	_dc_free(d.h, dc)
-	return _rect_of(r, 0).h
-}
-
-fn _piece(d Dialog, class str, text str, style int, r Rect, id int, font int, kind int) int {
-	h := _create(0, win.wide(class), win.wide(text), 0x54000000 | style, r.x, r.y, r.w, r.h, d.h, id, _module(0), 0)
-	_set_long(h, -21, kind)
-	_send(h, 0x30, font, 1)
-	append(d.controls, h)
-	return h
-}
-
-// Em pontos de 96 por polegada, dos lados ao espaço que vem depois.
-fn _row(d Dialog, h int, after int) Rect {
-	r := Rect{x: px(d, _MARGIN), y: px(d, d.y), w: px(d, d.width - 2 * _MARGIN), h: h}
-	d.y += (h * 96 + d.k - 1) / d.k + after
-	return r
-}
-
-fn add_title(d Dialog, text str) int { return _add_text(d, text, d.bold, 8, 0) }
-
-fn add_text(d Dialog, text str) int { return _add_text(d, text, d.font, 12, 0) }
-
-fn add_note(d Dialog, text str) int { return _add_text(d, text, d.small, 10, _DIM) }
-
-fn add_label(d Dialog, text str) int { return _add_text(d, text, d.font, 4, 0) }
-
-fn add_error(d Dialog) int { return _add_text(d, " ", d.small, 6, _BAD) }
-
-fn _add_text(d Dialog, text str, font int, after int, kind int) int {
-	h := _height(d, text, font, px(d, d.width - 2 * _MARGIN))
-	return _piece(d, "STATIC", text, 0x80, _row(d, h, after), 0, font, kind)
-}
-
-// Uma caixa de digitar. Com várias linhas o Windows não sabe esconder o que se digita.
-fn add_field(d Dialog, id int, text str, hidden bool, tall bool) int {
-	line := _height(d, "Ag", d.font, 1000)
-	h := line + px(d, 14)
-	style := 0x10080
-	if hidden && !tall { style = style | 0x20 }
-	if tall {
-		h = line * 6 + px(d, 14)
-		style = 0x211044
-	}
-	r := _row(d, h, 12)
-	pad := px(d, 7)
-	e := _piece(d, "EDIT", replace(replace(text, "\r\n", "\n"), "\n", "\r\n"), style, Rect{x: r.x + pad, y: r.y + pad, w: r.w - 2 * pad, h: r.h - 2 * pad}, id, d.font, 0)
-	_send(e, 0xc5, 16384, 0)
-	if hidden && !tall { _send(e, 0xcc, 0x25cf, 0) }
-	// a moldura fica atrás: entre irmãs, a que nasce depois
-	_piece(d, "BUTTON", "", 0x0800000b, r, 0, d.font, _FRAME)
-	return e
-}
-
-fn hide_letters(e int, hidden bool) {
-	c := 0
-	if hidden { c = 0x25cf }
-	_send(e, 0xcc, c, 0)
-	_invalidate(e, 0, 1)
-}
-
-fn add_check(d Dialog, id int, text str, on bool) int {
-	kind := _BUTTON | _CHECK
-	if on { kind = kind | _ON }
-	return _piece(d, "BUTTON", text, 0x1000b, _row(d, px(d, 24), 8), id, d.font, kind)
-}
-
-fn is_checked(c int) bool { return _long(c, -21) & _ON != 0 }
-
-fn toggle(c int) {
-	_set_long(c, -21, _long(c, -21) ^ _ON)
-	_invalidate(c, 0, 1)
-}
-
-// Os botões, da direita para a esquerda na ordem dada; o primeiro é o principal. Devolve as peças.
-fn add_buttons(d Dialog, names []str, ids []int) []int {
-	out := make([]int, 0)
-	d.y += 4
-	h := px(d, 34)
-	row := _row(d, h, _MARGIN)
-	right := row.x + row.w
-	for i, name in names {
-		w := max(px(d, 96), _width(d, name) + px(d, 32))
-		kind := _BUTTON
-		if i == 0 { kind = kind | _PRIMARY }
-		append(out, _piece(d, "BUTTON", name, 0x1000b, Rect{x: right - w, y: row.y, w: w, h: h}, ids[i], d.font, kind))
-		right -= w + px(d, 8)
-	}
-	return out
-}
-
-// Botões comuns, da esquerda para a direita.
-fn add_side_buttons(d Dialog, names []str, ids []int) {
-	h := px(d, 30)
-	row := _row(d, h, 14)
-	x := row.x
-	for i, name in names {
-		w := _width(d, name) + px(d, 28)
-		_piece(d, "BUTTON", name, 0x1000b, Rect{x: x, y: row.y, w: w, h: h}, ids[i], d.font, _BUTTON)
-		x += w + px(d, 8)
-	}
-}
-
 extern "user32.dll" "UpdateWindow" fn _repaint(h int) i32
 
 // Desenha já, antes de um trabalho que segura a thread.
@@ -315,54 +162,145 @@ fn dialog_paint(d Dialog) {
 	_repaint(d.h)
 }
 
-fn _width(d Dialog, text str) int {
-	dc := _dc(d.h)
-	old := _select(dc, d.font)
-	r := _rect_bytes(Rect{w: 4000})
-	_draw_text(dc, win.wide(text), -1, r, 0xc20)
-	_select(dc, old)
-	_dc_free(d.h, dc)
-	return _rect_of(r, 0).w
-}
-
-fn enable(h int, on bool) {
-	v := 0
-	if on { v = 1 }
-	_enable(h, v)
-	_invalidate(h, 0, 1)
-}
-
-fn is_enabled(h int) bool { return _enabled(h) != 0 }
-
 fn focus(h int) { _set_focus(h) }
 
 extern "user32.dll" "AdjustWindowRectExForDpi" fn _adjust(r ptr, style int, menu int, ex int, dpi int) i32
 
-// No tamanho das peças, no centro da tela em que está `near` (0: a principal). `quiet` é só dos testes.
+extern "user32.dll" "SetScrollInfo" fn _set_scroll(h int, bar int, i ptr, draw int) i32
+extern "user32.dll" "GetScrollInfo" fn _get_scroll(h int, bar int, i ptr) i32
+extern "user32.dll" "ScrollWindowEx" fn _scroll(h int, dx int, dy int, r int, clip int, region int, out int, how int) i32
+extern "user32.dll" "IsChild" fn _is_child(parent int, h int) i32
+extern "uxtheme.dll" "SetWindowTheme" fn _theme(h int, name ptr, id int) i32
+
+fn _dark_bars(d Dialog, h int) {
+	if d.dark { _theme(h, win.wide("DarkMode_Explorer"), 0) }
+}
+
+// No tamanho das peças, no centro da tela em que está `near` (0: a principal); o que não cabe nela rola. `quiet` é só
+// dos testes.
 fn dialog_show(d Dialog, near int, quiet bool) {
-	r := _rect_bytes(Rect{w: px(d, d.width), h: px(d, d.y)})
-	_adjust(r, 0x00c80000, 0, 0x10008, d.k)
-	size := _rect_of(r, 0)
 	at := near
 	if at == 0 || !is_window(at) { at = d.h }
 	a := work_area(at)
-	to := Rect{x: a.x + (a.w - size.w) / 2, y: a.y + max(0, (a.h - size.h) / 3), w: size.w, h: size.h}
+	if d.room > 0 { a.h = d.room }
+	b := _rect_bytes(Rect{w: 1000, h: 1000})
+	_adjust(b, 0x02c80000, 0, 0x10008, dpi_of(d.h))
+	edge := _rect_of(b, 0)
+	content := px(d, d.y)
+	view := max(px(d, 60), min(content, a.h - (edge.h - 1000) - d.foot))
+	w := px(d, d.width)
+	if view < content {
+		w += _metric(2, dpi_of(d.h))
+		_set_long(d.panel, -16, _long(d.panel, -16) & 0xffffffff | 0x200000)
+		line := _piece_in(d, d.h, "BUTTON", "", 0x0800000b, Rect{y: 0, w: w, h: max(1, d.k / 96)}, 0, d.font, _FRAME)
+		append(d.footers, line)
+	}
+	_place(d.panel, 0, 0, 0, w, view, 0x24)
+	for f in d.footers {
+		r := _in_parent(f, d.h)
+		_place(f, 0, r.x, r.y + view, r.w, r.h, 0x14)
+	}
+	_scroll_info(d, content, view)
+	to := Rect{w: w + edge.w - 1000, h: view + d.foot + edge.h - 1000}
+	to.x = a.x + (a.w - to.w) / 2
+	to.y = a.y + max(0, (a.h - to.h) / 3)
 	if quiet {
 		to.x = -20000
 		_set_long(d.h, -20, 0x08000088)
 	}
 	_place(d.h, -1, to.x, to.y, to.w, to.h, 0x10)
+	// a moldura que o Windows fez pode não ser a que ele anunciou (outra escala): o que conta é o lado de dentro
+	c := make([]byte, 16, 0)
+	_client(d.h, c)
+	in_ := _rect_of(c, 0)
+	if in_.w != w || in_.h != view + d.foot { _place(d.h, -1, to.x, to.y, to.w + w - in_.w, to.h + view + d.foot - in_.h, 0x10) }
 	if quiet { _show(d.h, 4) } else {
 		_show(d.h, 5)
 		_front(d.h)
 	}
+	// tudo desenhado já: ninguém vê uma caixa pela metade
+	_redraw(d.h, 0, 0, 0x185)
+}
+
+extern "user32.dll" "RedrawWindow" fn _redraw(h int, r int, region int, how int) i32
+extern "user32.dll" "ScreenToClient" fn _to_client(h int, p ptr) i32
+
+fn _in_parent(h int, parent int) Rect {
+	r := window_rect(h)
+	p := make([]byte, 8, 0)
+	win.put32(p, 0, r.x)
+	win.put32(p, 4, r.y)
+	_to_client(parent, p)
+	return Rect{x: signed32(win.get32(p, 0)), y: signed32(win.get32(p, 4)), w: r.w, h: r.h}
+}
+
+fn _scroll_info(d Dialog, content int, view int) {
+	i := make([]byte, 28, 0)
+	win.put32(i, 0, 28)
+	win.put32(i, 4, 3)
+	win.put32(i, 12, content - 1)
+	win.put32(i, 16, view)
+	_set_scroll(d.panel, 1, i, 1)
+}
+
+fn _scroll_state(d Dialog) []byte {
+	i := make([]byte, 28, 0)
+	win.put32(i, 0, 28)
+	win.put32(i, 4, 0x17)
+	_get_scroll(d.panel, 1, i)
+	return i
+}
+
+fn _scroll_to(d Dialog, y int) {
+	i := _scroll_state(d)
+	page := win.get32(i, 16)
+	was := win.get32(i, 20)
+	to := max(0, min(y, win.get32(i, 12) + 1 - page))
+	if to == was || page == 0 { return }
+	win.put32(i, 4, 4)
+	win.put32(i, 20, to)
+	_set_scroll(d.panel, 1, i, 1)
+	_scroll(d.panel, 0, was - to, 0, 0, 0, 0, 7)
+}
+
+// O fim do conteúdo já esteve à vista? Uma pergunta que rola não pode ser aceita sem isso.
+fn dialog_at_end(d Dialog) bool {
+	i := _scroll_state(d)
+	return win.get32(i, 16) == 0 || win.get32(i, 20) + win.get32(i, 16) >= win.get32(i, 12) + 1 - px(d, 16)
+}
+
+// Barra (0 a 7, como o Windows as numera) ou roda do mouse (-1).
+fn _scrolled(d Dialog, e Event) {
+	i := _scroll_state(d)
+	at := win.get32(i, 20)
+	page := win.get32(i, 16)
+	line := px(d, 40)
+	if e.a == -1 { _scroll_to(d, at - e.b * line / 60) } else if e.a == 0 { _scroll_to(d, at - line) } else if e.a == 1 { _scroll_to(d, at + line) } else if e.a == 2 { _scroll_to(d, at - page) } else if e.a == 3 { _scroll_to(d, at + page) } else if e.a == 4 || e.a == 5 { _scroll_to(d, win.get32(i, 24)) } else if e.a == 6 { _scroll_to(d, 0) } else if e.a == 7 { _scroll_to(d, 1000000) }
+}
+
+// Quem anda com Tab vê a peça em que está, com o nome dela em cima.
+fn _follow_focus(d Dialog) {
+	f := _focused()
+	if f == d.focused { return }
+	d.focused = f
+	if f == 0 || _is_child(d.panel, f) == 0 { return }
+	r := _in_parent(f, d.panel)
+	i := _scroll_state(d)
+	at := win.get32(i, 20)
+	page := win.get32(i, 16)
+	above := px(d, 36)
+	if r.y - above < 0 { _scroll_to(d, at + r.y - above) } else if r.y + r.h + px(d, 12) > page { _scroll_to(d, at + min(r.y - above, r.y + r.h + px(d, 12) - page)) }
 }
 
 // O próximo acontecimento da caixa: um botão (EV_COMMAND, a = qual) ou o relógio. Tab anda entre as peças, Esc cancela.
 // Enter aperta o botão que tem o foco e, numa caixa de digitar, vale `enter`.
 fn dialog_next(d Dialog, enter int) ?Event {
 	while true {
-		if e := take_event(d.s) { return e }
+		while e := take_event(d.s) {
+			if e.kind != _SCROLL { return e }
+			_scrolled(d, e)
+		}
+		_follow_focus(d)
 		m := make([]byte, 48, 0)
 		if _get(m, 0, 0, 0) <= 0 { return none }
 		if win.get32(m, 8) == 0x100 && win.get64(m, 16) == 13 {
@@ -371,7 +309,7 @@ fn dialog_next(d Dialog, enter int) ?Event {
 			tall := _long(f, -16) & 4 != 0 && kind & _BUTTON == 0
 			if !tall {
 				id := enter
-				if kind & _BUTTON != 0 && f != d.h { id = _long(f, -12) }
+				if kind & _BUTTON != 0 && f != d.h && f != d.panel { id = _long(f, -12) }
 				return Event{kind: EV_COMMAND, a: id}
 			}
 		}
@@ -383,11 +321,11 @@ fn dialog_next(d Dialog, enter int) ?Event {
 	return none
 }
 
-struct Question { caption str  title str  text str  yes str  no str  dark bool  near int  quiet bool }
+struct Question { caption str  title str  text str  yes str  no str  dark bool  near int  quiet bool  scale int  room int }
 
 // Uma pergunta simples. `text` tem parágrafos separados por linha em branco; Enter e o primeiro botão são o "sim".
 fn ask(q Question) bool {
-	d := dialog_new(q.caption, 460, q.dark, false) or return false
+	d := dialog_new(DialogOptions{title: q.caption, width: 460, dark: q.dark, scale: q.scale, room: q.room}) or return false
 	add_title(d, q.title)
 	for p in split(q.text, "\n\n") { add_text(d, p) }
 	add_buttons(d, [q.yes, q.no], [DLG_OK, DLG_CANCEL])
@@ -400,29 +338,6 @@ fn ask(q Question) bool {
 	}
 	dialog_close(d)
 	return said
-}
-
-// O que foi digitado, em UTF-16. É um bloco que quem recebe apaga com `wipe`.
-fn field_wide(e int) []byte {
-	n := _text_length(e)
-	b := make([]byte, 2 * n + 2, 0)
-	got := _get_text(e, b, n + 1)
-	if got == n && n > 0 {
-		b[2 * n] = byte(0)
-	}
-	return b
-}
-
-fn field_put(e int, text str) { _set_text_bytes(e, win.wide(text)) }
-
-// Escreve por cima do que foi digitado antes de soltar a memória da caixa.
-fn field_wipe(e int) {
-	n := _text_length(e)
-	if n == 0 { return }
-	b := make([]byte, 2 * n + 2, 0)
-	for i in 0..n { b[2 * i] = byte('x') }
-	_set_text_bytes(e, b)
-	_set_text_bytes(e, make([]byte, 2, 0))
 }
 
 fn dialog_close(d Dialog) {

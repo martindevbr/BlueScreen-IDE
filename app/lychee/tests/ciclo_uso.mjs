@@ -12,7 +12,14 @@ const snap = () => { const out = {}; const go = (d, r) => { for (const e of fs.r
 const setup = (...a) => spawnSync(EXE, ['--silencioso', ...a], { env, encoding: 'utf8' });
 // ---------- quem publica, de mentira ----------
 let now = null; const hits = [];
-const srv = http.createServer((q, r) => { hits.push(q.url); if (q.url === '/latest') return now ? r.end(JSON.stringify(now.json)) : (r.statusCode = 404, r.end()); const f = now?.files[decodeURIComponent(q.url.slice(1))]; if (!f) { r.statusCode = 404; return r.end(); } r.setHeader('content-length', f.length); r.end(f); }).listen(4850, '127.0.0.1');
+// `net`: como a rede se porta; 'cai' corta a cada 1,2 MB, 'surda' corta e não sabe continuar, 'para' fica muda uma vez
+let net = '', cuts = 0; const ranges = [];
+function serve(q, r, f) {
+  const big = f.length > 1e6; let from = +(/bytes=(\d+)-/.exec(q.headers.range || '')?.[1] || 0); if (net === 'surda') from = 0; if (q.headers.range) ranges.push(q.headers.range);
+  if (from) { r.statusCode = 206; r.setHeader('content-range', `bytes ${from}-${f.length - 1}/${f.length}`); } r.setHeader('content-length', f.length - from);
+  if (!big || !net || (net !== 'cai' && cuts >= 2)) return r.end(f.subarray(from)); cuts++; r.write(f.subarray(from, from + 1200000)); if (net === 'para') cuts = 9; else setTimeout(() => r.destroy(), 150);
+}
+const srv = http.createServer((q, r) => { hits.push(q.url); if (q.url === '/latest') return now ? r.end(JSON.stringify(now.json)) : (r.statusCode = 404, r.end()); const f = now?.files[decodeURIComponent(q.url.slice(1))]; if (!f) { r.statusCode = 404; return r.end(); } serve(q, r, f); }).listen(4850, '127.0.0.1');
 function publish(v, zip, o = {}) {
   const name = `BlueScreen-${v}-windows-x64.zip`, z = T + '\\w\\' + name; if (z !== zip) fs.copyFileSync(zip, z); ly('assinar.lych', 'pacote', z, o.signed || v, KEY);
   const files = { [name]: fs.readFileSync(z), [name + '.assinatura']: fs.readFileSync(z + '.assinatura') }; if (o.mangle) o.mangle(files, name);
@@ -47,6 +54,12 @@ try {
     ['assinatura de outra versão (pacote antigo como novo)', '3.0.9', { signed: '3.0.1' }], ['assinatura inventada', '3.0.1', { mangle: (f, n) => f[n + '.assinatura'] = Buffer.from('MEUCIQ' + 'A'.repeat(90)) }],
     ['maior que o anunciado', '3.0.1', { size: (n, l) => l - 10 }], ['endereço sem https', '3.0.1', { base: 'http://exemplo.invalid/' }], ['endereço de arquivo', '3.0.1', { base: 'file:///C:/' }], ['versão com caminho', '../../x', { signed: '1.0.0', mangle: () => { } }]]) {
     if (v.includes('/')) { publish('3.0.1', GOOD); now.json.tag_name = 'v../../x'; } else publish(v, GOOD, o); const r = await apply(); check('recusa: ' + what, !!r.error && !r.done && snap() === first, r.error);
+  }
+  // ---------- uma rede ruim: continua de onde parou ----------
+  for (const [how, what] of [['cai', 'a rede cai a cada pedaço'], ['surda', 'cai, e quem publica não sabe continuar'], ['para', 'a rede fica muda']]) {
+    publish('3.0.1', GOOD); net = how; cuts = 0; ranges.length = 0; const t1 = Date.now(); let lines = new Set(), told = false; await api('update/apply', '');
+    let s; for (;;) { s = await (await api('update/status')).json(); lines.add(Math.round(s.progress * 100)); told ||= /Tentando continuar/.test(s.line); if (!s.running) break; await sleep(100); if (how === 'cai' && told && !p.seen) { p.seen = 1; } }
+    check(what, s.done === true && told && ranges.length > 0, `${Date.now() - t1} ms, ${ranges.length} continuações, ${lines.size} avanços, ${s.error || ''}`); net = ''; fs.rmSync(dir + '\\.bs-update\\novo', { recursive: true, force: true }); fs.rmSync(dir + '\\.bs-update\\pronta.txt', { force: true });
   }
   publish('2.9.9', GOOD); check('versão mais velha não é oferecida', (await (await api('update/check?fresh=1')).json()).behind === 0 && /Nada para/.test((await apply()).error));
   check('reiniciar sem versão pronta', (await api('update/restart', '')).status === 409); check('só por POST', (await api('update/apply')).status === 405 && (await api('update/restart')).status === 405);

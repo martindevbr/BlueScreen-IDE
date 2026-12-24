@@ -46,7 +46,7 @@ try {
 $tools = Join-Path $PSScriptRoot 'ferramentas'
 & $Lychee run (Join-Path $tools 'selar.lych') (Join-Path $dist 'BlueScreen.exe') $icon $Versao 'BlueScreen'
 Feito 'não deu para pôr o ícone e a versão'
-Copy-Item $loader $dist
+Copy-Item $loader, (Join-Path $PSScriptRoot 'nativo\WebView2Loader.LICENSE.txt'), (Join-Path $PSScriptRoot 'nativo\WebView2Loader.NOTICE.txt') $dist
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\wwwroot') (Join-Path $dist 'wwwroot')
 foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '..\plugins') -Directory) {
   $to = New-Item -ItemType Directory -Force (Join-Path $dist "plugins\$($p.Name)")

@@ -1,0 +1,237 @@
+// As peças de uma caixa nossa: textos, campos, botões e caixinhas, e como elas se desenham.
+
+import "../win"
+
+// O que cada peça é, guardado nela mesma: o desenho lê daí.
+const _BUTTON = 1
+const _PRIMARY = 2
+const _CHECK = 4
+const _ON = 8
+const _DIM = 16
+const _BAD = 32
+const _FRAME = 64
+
+// A peça já se desenhou: é como o teste sabe, sem depender de uma foto.
+const _DRAWN = 128
+
+// Um botão ou uma caixinha de marcar.
+fn _draw(s int, d []byte) {
+	h := win.get64(d, 24)
+	dc := win.get64(d, 32)
+	r := _rect_of(d, 40)
+	state := win.get32(d, 16)
+	kind := _long(h, -21)
+	whole := _rect_bytes(r)
+	_fill(dc, whole, cell(s, AT_BRUSH))
+	line := _color(s, 2)
+	back := _color(s, 1)
+	text := _color(s, 3)
+	box := r
+	if kind & _CHECK != 0 {
+		side := r.h * 3 / 4
+		box = Rect{x: r.x + 1, y: r.y + (r.h - side) / 2, w: side, h: side}
+	}
+	if kind & (_PRIMARY | _ON) != 0 {
+		back = _color(s, 5)
+		line = back
+	}
+	if kind & _PRIMARY != 0 { text = _color(s, 6) }
+	if state & 4 != 0 && kind & _FRAME == 0 {
+		back = _color(s, 2)
+		line = back
+		text = _color(s, 4)
+	}
+	if state & 0x10 != 0 { line = _color(s, 3) }
+	// a linha e o canto seguem a escala da tela, e não o tamanho da peça: um campo alto é igual a um baixo
+	k := cell(s, AT_SCALE)
+	corner := min(12 * k / 96, box.h)
+	if kind & _CHECK != 0 { corner = box.h / 3 }
+	pen := _pen(0, max(1, k / 96), line)
+	brush := _brush(back)
+	old_pen := _select(dc, pen)
+	old_brush := _select(dc, brush)
+	_round(dc, box.x, box.y, box.x + box.w, box.y + box.h, corner, corner)
+	_select(dc, old_pen)
+	_select(dc, old_brush)
+	_drop_object(pen)
+	_drop_object(brush)
+	_back_mode(dc, 1)
+	_text_color(dc, text)
+	_set_long(h, -21, kind | _DRAWN)
+	n := _text_length(h) + 1
+	t := make([]byte, 2 * n, 0)
+	_get_text(h, t, n)
+	if kind & _CHECK == 0 {
+		_draw_text(dc, t, -1, _rect_bytes(r), 0x825)
+		return
+	}
+	if kind & _ON != 0 {
+		_text_color(dc, _color(s, 6))
+		_draw_text(dc, win.wide("✓"), -1, _rect_bytes(box), 0x825)
+		_text_color(dc, text)
+	}
+	_draw_text(dc, t, -1, _rect_bytes(Rect{x: box.x + box.w + r.h / 3, y: r.y, w: r.w - box.w - r.h / 3, h: r.h}), 0x824)
+}
+
+fn _height(d Dialog, text str, font int, width int) int {
+	dc := _dc(d.h)
+	old := _select(dc, font)
+	r := _rect_bytes(Rect{w: width})
+	// uma palavra comprida quebra onde for preciso: cortada na beirada, esconderia o fim de um endereço
+	_draw_text(dc, win.wide(text), -1, r, 0x2c10)
+	_select(dc, old)
+	_dc_free(d.h, dc)
+	return _rect_of(r, 0).h
+}
+
+fn _piece(d Dialog, class str, text str, style int, r Rect, id int, font int, kind int) int { return _piece_in(d, d.panel, class, text, style, r, id, font, kind) }
+
+fn _piece_in(d Dialog, parent int, class str, text str, style int, r Rect, id int, font int, kind int) int {
+	h := _create(0, win.wide(class), win.wide(text), 0x54000000 | style, r.x, r.y, r.w, r.h, parent, id, _module(0), 0)
+	_set_long(h, -21, kind)
+	_send(h, 0x30, font, 1)
+	append(d.controls, h)
+	return h
+}
+
+// Em pontos de 96 por polegada, dos lados ao espaço que vem depois.
+fn _row(d Dialog, h int, after int) Rect {
+	r := Rect{x: px(d, _MARGIN), y: px(d, d.y), w: px(d, d.width - 2 * _MARGIN), h: h}
+	d.y += (h * 96 + d.k - 1) / d.k + after
+	return r
+}
+
+fn add_title(d Dialog, text str) int { return _add_text(d, text, d.bold, 8, 0) }
+
+fn add_text(d Dialog, text str) int { return _add_text(d, text, d.font, 12, 0) }
+
+fn add_note(d Dialog, text str) int { return _add_text(d, text, d.small, 10, _DIM) }
+
+fn add_label(d Dialog, text str) int { return _add_text(d, text, d.font, 4, 0) }
+
+// Onde se diz o que falta. Fica no pé, com os botões: sempre à vista, mesmo numa caixa que rola.
+fn add_error(d Dialog) int {
+	h := _height(d, "Ag", d.small, 1000) * 2
+	e := _piece_in(d, d.h, "STATIC", "", 0x2080, Rect{x: px(d, _MARGIN), y: d.foot, w: px(d, d.width - 2 * _MARGIN), h: h}, 0, d.small, _BAD)
+	append(d.footers, e)
+	d.foot += h + px(d, 6)
+	return e
+}
+
+fn _add_text(d Dialog, text str, font int, after int, kind int) int {
+	h := _height(d, text, font, px(d, d.width - 2 * _MARGIN))
+	return _piece(d, "STATIC", text, 0x2080, _row(d, h, after), 0, font, kind)
+}
+
+// Uma caixa de digitar. Com várias linhas o Windows não sabe esconder o que se digita.
+fn add_field(d Dialog, id int, text str, hidden bool, tall bool) int {
+	line := _height(d, "Ag", d.font, 1000)
+	h := line + px(d, 14)
+	style := 0x10080
+	if hidden && !tall { style = style | 0x20 }
+	if tall {
+		h = line * 6 + px(d, 14)
+		style = 0x211044
+	}
+	r := _row(d, h, 12)
+	pad := px(d, 7)
+	e := _piece(d, "EDIT", replace(replace(text, "\r\n", "\n"), "\n", "\r\n"), style, Rect{x: r.x + pad, y: r.y + pad, w: r.w - 2 * pad, h: r.h - 2 * pad}, id, d.font, 0)
+	_dark_bars(d, e)
+	_send(e, 0xc5, 16384, 0)
+	if hidden && !tall { _send(e, 0xcc, 0x25cf, 0) }
+	// a moldura fica atrás: entre irmãs, a que nasce depois
+	_piece(d, "BUTTON", "", 0x0800000b, r, 0, d.font, _FRAME)
+	return e
+}
+
+fn hide_letters(e int, hidden bool) {
+	c := 0
+	if hidden { c = 0x25cf }
+	_send(e, 0xcc, c, 0)
+	_invalidate(e, 0, 1)
+}
+
+fn add_check(d Dialog, id int, text str, on bool) int {
+	kind := _BUTTON | _CHECK
+	if on { kind = kind | _ON }
+	return _piece(d, "BUTTON", text, 0x1000b, _row(d, px(d, 24), 8), id, d.font, kind)
+}
+
+fn is_checked(c int) bool { return _long(c, -21) & _ON != 0 }
+
+fn toggle(c int) {
+	_set_long(c, -21, _long(c, -21) ^ _ON)
+	_invalidate(c, 0, 1)
+}
+
+// Os botões, da direita para a esquerda na ordem dada; o primeiro é o principal. Devolve as peças.
+fn add_buttons(d Dialog, names []str, ids []int) []int {
+	out := make([]int, 0)
+	h := px(d, 34)
+	row := Rect{x: px(d, _MARGIN), y: d.foot, w: px(d, d.width - 2 * _MARGIN), h: h}
+	d.foot += h + px(d, _MARGIN)
+	right := row.x + row.w
+	for i, name in names {
+		w := max(px(d, 96), _width(d, name) + px(d, 32))
+		kind := _BUTTON
+		if i == 0 { kind = kind | _PRIMARY }
+		append(out, _piece_in(d, d.h, "BUTTON", name, 0x1000b, Rect{x: right - w, y: row.y, w: w, h: h}, ids[i], d.font, kind))
+		right -= w + px(d, 8)
+	}
+	for b in out { append(d.footers, b) }
+	return out
+}
+
+// Botões comuns, da esquerda para a direita.
+fn add_side_buttons(d Dialog, names []str, ids []int) {
+	h := px(d, 30)
+	row := _row(d, h, 14)
+	x := row.x
+	for i, name in names {
+		w := _width(d, name) + px(d, 28)
+		_piece(d, "BUTTON", name, 0x1000b, Rect{x: x, y: row.y, w: w, h: h}, ids[i], d.font, _BUTTON)
+		x += w + px(d, 8)
+	}
+}
+
+fn _width(d Dialog, text str) int {
+	dc := _dc(d.h)
+	old := _select(dc, d.font)
+	r := _rect_bytes(Rect{w: 4000})
+	_draw_text(dc, win.wide(text), -1, r, 0xc20)
+	_select(dc, old)
+	_dc_free(d.h, dc)
+	return _rect_of(r, 0).w
+}
+
+fn enable(h int, on bool) {
+	v := 0
+	if on { v = 1 }
+	_enable(h, v)
+	_invalidate(h, 0, 1)
+}
+
+fn is_enabled(h int) bool { return _enabled(h) != 0 }
+
+// O que foi digitado, em UTF-16. É um bloco que quem recebe apaga com `wipe`.
+fn field_wide(e int) []byte {
+	n := _text_length(e)
+	b := make([]byte, 2 * n + 2, 0)
+	got := _get_text(e, b, n + 1)
+	if got == n && n > 0 {
+		b[2 * n] = byte(0)
+	}
+	return b
+}
+
+fn field_put(e int, text str) { _set_text_bytes(e, win.wide(text)) }
+
+// Escreve por cima do que foi digitado antes de soltar a memória da caixa.
+fn field_wipe(e int) {
+	n := _text_length(e)
+	if n == 0 { return }
+	b := make([]byte, 2 * n + 2, 0)
+	for i in 0..n { b[2 * i] = byte('x') }
+	_set_text_bytes(e, b)
+	_set_text_bytes(e, make([]byte, 2, 0))
+}

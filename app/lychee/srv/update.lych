@@ -125,11 +125,15 @@ fn _locked_steps(app App, j _Job, dir str, s atualizar.Source, o atualizar.Offer
 	_log_line(j, "baixar ${o.url}")
 	_save_job(app, j)
 	pace := _Pace{}
-	data := atualizar.download(s, o, n => {
-		if time_ms() - pace.said < 200 { return }
+	data := atualizar.download(s, o, (n, tries) => {
+		if tries == 0 && time_ms() - pace.said < 200 { return }
 		pace.said = time_ms()
 		j.progress = 0.02 + 0.7 * min(1.0, float(n) / float(max(1, o.size)))
 		j.line = "${fmt(float(n) / 1048576.0, 1)} de ${fmt(float(o.size) / 1048576.0, 1)} MB"
+		if tries > 0 {
+			append(j.lines, "a rede parou em ${j.line}; tentativa ${tries}")
+			j.line = "A rede parou em ${j.line}. Tentando continuar (${tries})…"
+		}
 		_save_job(app, j)
 	})?
 	j.step = 1
