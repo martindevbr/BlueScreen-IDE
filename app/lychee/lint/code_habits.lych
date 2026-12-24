@@ -1,0 +1,340 @@
+// Os descuidos que se veem só pelo texto do programa: código que nunca roda, chave repetida, import sem uso, depuração
+// esquecida. São avisos, e um comentário de supressão de qualquer linter conhecido na linha (ou na de cima) os cala.
+
+import "../base"
+
+const _QUIET = ["noqa", "nolint", "eslint-disable", "unilint-disable", "biome-ignore", "pylint: disable", "phpcs:ignore", "phpstan-ignore", "rubocop:disable", "resharper disable", "cppcheck-suppress", "@suppress", "#[allow(", "#[expect(", "[suppressmessage", "#pragma warning disable", "shellcheck disable"]
+
+const _QUIET_FILE = ["ruff: noqa", "flake8: noqa", "unilint-disable-file", "biome-ignore-all", "phpcs:ignorefile", "@file:suppress", "#![allow(", "/* eslint-disable */", "/* eslint-disable\n", "/*eslint-disable*/", "unilint-disable\n"]
+
+const _SEMIS = ["js", "ts", "tsx", "java", "rs", "c", "cpp", "cs", "php"]
+
+struct _Found { x Code  out []Problem }
+
+fn habits(out []Problem, x Code, name str) {
+	low := lower(x.s)
+	if any(_QUIET_FILE, m => contains(low, m)) { return }
+	f := _Found{x: x, out: []}
+	id := x.g.id
+	if contains(_SEMIS, id) || contains(["go", "kt", "ps1"], id) { _dead_code(f) } else if id == "py" { _dead_lines(f) }
+	if id == "py" { _excepts(f) } else { _catches(f) }
+	_keys(f)
+	_left_behind(f)
+	_same_sides(f)
+	_same_tests(f)
+	// um __init__.py traz nomes para quem o importa
+	if name != "__init__.py" && contains(["py", "js", "ts", "tsx", "java", "kt"], id) { _imports(f) }
+	all_ := rows(low)
+	for p in f.out {
+		if !_quiet(all_[p.line - 1]) && (p.line < 2 || !_quiet(all_[p.line - 2])) { append(out, p) }
+	}
+	sort_by(out, p => p.col)
+	sort_by(out, p => p.line)
+}
+
+fn _quiet(l str) bool { return any(_QUIET, m => contains(l, m)) }
+
+fn _warn(f _Found, at int, msg str, rule str) { put_at(f.out, f.x.s, at, WARNING, msg, rule) }
+
+fn _jumps(id str) []str {
+	if id == "ps1" { return ["return", "throw", "break", "continue", "exit"] }
+	if id == "py" { return ["return", "raise", "break", "continue"] }
+	if id == "rs" { return ["return", "break", "continue"] }
+	if id == "go" || id == "c" { return ["return", "break", "continue", "goto"] }
+	return ["return", "throw", "break", "continue"]
+}
+
+// Pode vir depois de um return: o que se declara, o próximo caso, um rótulo.
+const _MAY_FOLLOW = " case default function async class interface type enum struct record static abstract fn impl use const mod trait macro_rules unsafe pub extern union fun func object break yield else "
+
+// Um comando que sai, no começo de uma linha ou logo depois de { } ou ; e o que vem depois dele no mesmo bloco.
+fn _dead_code(f _Found) {
+	t := f.x.toks
+	id := f.x.g.id
+	// sem ; no fim, o comando acaba com a linha
+	semis := contains(_SEMIS, id)
+	loose := !semis || contains(["js", "ts", "tsx"], id)
+	jumps := _jumps(id)
+	for i in 1..len(t) {
+		if t[i].kind != 'w' || !contains(jumps, t[i].text) { continue }
+		p := t[i - 1]
+		start := p.kind == 'o' && contains(["{", "}", ";"], p.text)
+		if !semis && t[i].nl && !start { start = p.kind != 'o' && !contains(["else", "do", "try"], p.text) }
+		if !start || contains([":", "=", "(", "."], _word(f.x, i + 1)) && id != "ps1" && _word(f.x, i + 1) != "(" { continue }
+		k := i + 1
+		// return(valor): T, um método com esse nome
+		if _word(f.x, k) == "?" || (_word(f.x, k) == "(" && t[k].mate > 0 && contains([":", "{"], _word(f.x, t[k].mate + 1))) { continue }
+		while k < len(t) && t[k].text != "}" && t[k].text != ")" && t[k].kind != 'p' {
+			if semis && t[k].text == ";" { break }
+			if t[k].nl && loose && !_goes_on(t[k - 1], t[k]) && !(id == "ps1" && t[k - 2].text == "-" && t[k - 2].end == t[k - 1].at) { break }
+			if t[k].mate > k { k = t[k].mate }
+			k += 1
+		}
+		if !loose || _word(f.x, k) == ";" {
+			if _word(f.x, k) != ";" { continue }
+			while _word(f.x, k) == ";" { k += 1 }
+		}
+		if k >= len(t) || t[k].kind == 'p' || contains(["}", ")", "#", "@", "[", "::"], t[k].text) || contains(_MAY_FOLLOW, " ${t[k].text} ") { continue }
+		// um nome todo em maiúsculas é um macro
+		if (id == "c" || id == "cpp") && t[k].kind == 'w' && upper(t[k].text) == t[k].text { continue }
+		// "var a, b;" no fim de uma função minificada só declara
+		if t[k].text == "var" && contains([",", ";", "}"], _word(f.x, k + 2)) { continue }
+		// return gen\n("..."): o parêntese continua a linha de cima
+		if contains(["js", "ts", "tsx"], id) && t[k].text == "(" && t[k - 1].text != ";" { continue }
+		if _word(f.x, k + 1) == ":" || (id == "cs" && _declares(f.x, k)) { continue }
+		_warn(f, t[k].at, "Código depois de '${t[i].text}' nunca roda", "unreachable")
+	}
+}
+
+// A linha de `n` continua a de `p`?
+fn _goes_on(p Tok, n Tok) bool {
+	if p.kind == 'o' && !contains([")", "]", "}", "++", "--"], p.text) { return true }
+	return n.kind == 'o' && !contains(["{", "(", "[", "@", "*", "&", "!", "-", "<"], n.text)
+}
+
+// "int f(...) {" ou "int f(...) =>": uma função local do C#.
+fn _declares(x Code, i int) bool {
+	k := i
+	while k < len(x.toks) && _word(x, k) != "(" && _word(x, k) != ";" && _word(x, k) != "=" { k += 1 }
+	return _word(x, k) == "(" && x.toks[k].mate > k && k > i + 1 && contains(["{", "=>", "where"], _word(x, x.toks[k].mate + 1))
+}
+
+fn _dead_lines(f _Found) {
+	x := f.x
+	list := logical(x)
+	for i in 1..len(list) {
+		l := list[i - 1]
+		n := list[i]
+		if l.indent != n.indent || !contains(_jumps("py"), _word(x, l.from)) || contains(["def", "class", "@", "yield", "async"], _word(x, n.from)) { continue }
+		_warn(f, x.toks[n.from].at, "Código depois de '${_word(x, l.from)}' nunca roda", "unreachable")
+	}
+}
+
+fn _excepts(f _Found) {
+	x := f.x
+	list := logical(x)
+	for i, l in list {
+		if _word(x, l.from) != "except" { continue }
+		bare := _word(x, l.from + 1) == ":"
+		wide := bare || (contains(["Exception", "BaseException"], _word(x, l.from + 1)) && contains([":", "as"], _word(x, l.from + 2)))
+		body := i + 1
+		only := body < len(list) && _word(x, list[body].from) == "pass" && list[body].to == list[body].from + 1 && (body + 1 >= len(list) || list[body + 1].indent < list[body].indent)
+		if wide && only && !contains(x.s[x.toks[l.from].at..x.toks[list[body].from].end], "#") { _warn(f, x.toks[l.from].at, "except vazio engole o erro", "empty-catch") }
+		if bare { _warn(f, x.toks[l.from].at, "except sem tipo captura até o Ctrl+C", "bare-except") }
+	}
+}
+
+fn _catches(f _Found) {
+	x := f.x
+	for i, t in x.toks {
+		if t.text != "catch" || t.kind != 'w' || i == 0 || x.toks[i - 1].text != "}" { continue }
+		k := i + 1
+		while k < len(x.toks) && _word(x, k) != "{" && _word(x, k) != ";" && _word(x, k) != "}" { k += 1 }
+		if _word(x, k) == "{" && x.toks[k].mate == k + 1 && trim(x.s[x.toks[k].end..x.toks[k + 1].at]) == "" { _warn(f, t.at, "catch vazio engole o erro", "empty-catch") }
+	}
+}
+
+// { a: 1, a: 2 }, {'a': 1}, { a = 1 } do Lua, 'a' => 1 do Ruby e do PHP.
+fn _keys(f _Found) {
+	x := f.x
+	id := x.g.id
+	if !contains(["js", "ts", "tsx", "py", "rb", "lua", "php"], id) { return }
+	for i, t in x.toks {
+		if t.mate <= i || t.text == "(" || (t.text == "[") != (id == "php") { continue }
+		if contains(["js", "ts", "tsx"], id) && !_object(x, i) { continue }
+		seen := make(map[str]bool)
+		k := i + 1
+		while k < t.mate {
+			key := x.toks[k]
+			j := k + 1
+			if id == "lua" && key.text == "[" && key.mate == k + 2 && x.toks[k + 1].kind != 'w' {
+				key = x.toks[k + 1]
+				j = k + 3
+			}
+			name := key.text
+			if key.kind == 's' && len(name) > 1 && one_of("'\"", name[0]) { name = name[1..len(name) - 1] } else if id == "py" || id == "php" { name = "#" + name }
+			mark := _word(x, j)
+			good := key.kind == 's' || key.kind == 'n' || (key.kind == 'w' && (id != "py" && id != "php"))
+			// "x" => 1 e x: 1 são chaves diferentes no Ruby
+			if id == "rb" { name += mark }
+			if good && !(key.kind == 's' && contains(name, "{")) && contains(pick(id == "lua", ["="], pick(id == "php", ["=>"], pick(id == "rb", [":", "=>"], [":"]))), mark) && name != "__proto__" {
+				if has(seen, name) { _warn(f, key.at, "Chave repetida: ${key.text}", "duplicate-key") }
+				seen[name] = true
+			}
+			while k < t.mate && x.toks[k].text != "," && !(id == "lua" && x.toks[k].text == ";") { k = max(k, x.toks[k].mate) + 1 }
+			k += 1
+		}
+	}
+}
+
+// A chave abre um objeto, e não um bloco nem um padrão que desmonta outro objeto?
+fn _object(x Code, i int) bool {
+	p := pick(i > 0, x.toks[max(0, i - 1)], Tok{kind: 'o', text: "{"})
+	if !contains(["=", "(", ",", ":", "[", "?", "=>", "return", "&&", "||", "??", "default"], p.text) { return false }
+	n := x.toks[i].mate + 1
+	if contains(["=", "of", "in"], _word(x, n)) { return false }
+	// ({a: x, a: y}) => ... e function f({a: x})
+	k := n
+	while k < len(x.toks) && !contains([")", "}", "]", ";"], x.toks[k].text) { k = max(k, x.toks[k].mate) + 1 }
+	return !(_word(x, k) == ")" && contains(["=>", "{", ":"], _word(x, k + 1)))
+}
+
+const _FOCUS = ["it", "test", "describe", "context", "suite", "specify"]
+
+// Um comando de depuração e um teste marcado para rodar sozinho.
+fn _left_behind(f _Found) {
+	x := f.x
+	id := x.g.id
+	js := contains(["js", "ts", "tsx"], id)
+	for i, t in x.toks {
+		if t.kind != 'w' { continue }
+		p := _word(x, i - 1)
+		n := _word(x, i + 1)
+		if contains([".", "->", "::", "function", "def", "fn", "?."], p) { continue }
+		debug := (js && t.text == "debugger" && (n == ";" || n == "" || x.toks[i + 1].nl) && contains(["", "{", "}", ";", ")"], p)) || (id == "py" && ((t.text == "breakpoint" && n == "(") || (contains(["pdb", "ipdb"], t.text) && _word(x, i + 2) == "set_trace"))) || (id == "rs" && t.text == "dbg" && n == "!" && _word(x, i + 2) == "(") || (id == "php" && contains(["var_dump", "dd", "dump"], t.text) && n == "(")
+		if debug { _warn(f, t.at, "Comando de depuração esquecido: ${t.text}", "debugger") }
+		focus := false
+		if js && t.nl {
+			k := i + 1
+			while _word(x, k) == "." && contains(["concurrent", "describe", "parallel", "serial"], _word(x, k + 1)) { k += 2 }
+			focus = (contains(_FOCUS, t.text) && _word(x, k) == "." && _word(x, k + 1) == "only" && contains(["(", "."], _word(x, k + 2))) || (contains(["fit", "fdescribe"], t.text) && n == "(" && x.toks[min(len(x.toks) - 1, i + 2)].kind == 's')
+		}
+		if id == "rb" && t.nl { focus = contains(["fit", "fdescribe", "fcontext", "fspecify", "fexample", "fscenario", "ffeature"], t.text) && i + 1 < len(x.toks) && x.toks[i + 1].kind == 's' }
+		if focus { _warn(f, t.at, "Teste focado: só ele roda, os outros são pulados", "focused-test") }
+	}
+}
+
+// Depois de a.b.c que começa em `i`.
+fn _chain(x Code, i int) int {
+	if i >= len(x.toks) || x.toks[i].kind != 'w' { return i }
+	k := i + 1
+	while contains([".", "->", "::"], _word(x, k)) && k + 1 < len(x.toks) && x.toks[k + 1].kind == 'w' { k += 2 }
+	return k
+}
+
+fn _said_same(x Code, a int, b int, n int) bool {
+	for k in 0..n {
+		if _word(x, a + k) != _word(x, b + k) { return false }
+	}
+	return true
+}
+
+// a = a; e a && a.
+fn _same_sides(f _Found) {
+	x := f.x
+	id := x.g.id
+	if id == "sh" || id == "ps1" || id == "lua" { return }
+	for i, t in x.toks {
+		if t.kind != 'w' { continue }
+		p := _word(x, i - 1)
+		e := _chain(x, i)
+		op := _word(x, e)
+		if !contains(["=", "&&", "||", "and", "or"], op) || _chain(x, e + 1) != e + 1 + e - i || !_said_same(x, i, e + 1, e - i) { continue }
+		after := pick(2 * e - i + 1 < len(x.toks), x.toks[min(len(x.toks) - 1, 2 * e - i + 1)], Tok{kind: 'o', text: ";"})
+		done := contains([")", ";", ",", "}", "{", "&&", "||", "?"], after.text) || (id == "py" && after.text == ":")
+		if op == "=" {
+			// no Python e no Ruby, "x = x" no corpo de uma classe copia o de fora
+			if t.nl && (after.text == ";" || (after.nl && after.kind != 'o')) && (e - i > 1 || contains(["js", "java", "c", "cpp", "cs"], id)) && !contains([",", "(", "."], p) { _warn(f, t.at, "'${x.s[t.at..x.toks[e - 1].end]}' recebe ele mesmo", "self-assign") }
+		} else if done && contains(["(", "&&", "||", "return", "=", ",", "{", ";", "if", "and", "or", "elif", "while"], p) { _warn(f, t.at, "Os dois lados de '${op}' são iguais", "self-compare") }
+	}
+}
+
+// if (a) ... else if (a), e if e else com o mesmo conteúdo. Chamadas podem responder diferente a cada vez.
+fn _same_tests(f _Found) {
+	x := f.x
+	if !contains(["js", "ts", "tsx", "java", "c", "cpp", "cs", "php", "kt"], x.g.id) { return }
+	for i, t in x.toks {
+		if t.text != "if" || t.kind != 'w' || _word(x, i + 1) != "(" || _word(x, i - 1) == "else" || contains([".", "#"], _word(x, i - 1)) { continue }
+		seen := make(map[str]bool)
+		k := i
+		while _word(x, k) == "if" && _word(x, k + 1) == "(" {
+			e := x.toks[k + 1].mate
+			if e < 0 { break }
+			said := join(map(x.toks[k + 2..e], q => q.text), " ")
+			if has(seen, said) { _warn(f, x.toks[k].at, "Condição repetida: este ramo nunca roda", "duplicate-condition") }
+			if !contains(said, "(") && !contains(said, "++") && !contains(said, "--") && !contains(said, " = ") { seen[said] = true }
+			if _word(x, e + 1) != "{" { break }
+			shut := x.toks[e + 1].mate
+			if shut < 0 || _word(x, shut + 1) != "else" { break }
+			o := shut + 2
+			if _word(x, o) == "{" && x.toks[o].mate - o == shut - e - 1 && shut - e > 3 && _said_same(x, e + 1, o, shut - e) { _warn(f, x.toks[k].at, "O if e o else fazem a mesma coisa", "identical-branches") }
+			k = o
+		}
+	}
+}
+
+// Um nome trazido de outro arquivo que não aparece em mais lugar nenhum, nem num comentário.
+fn _imports(f _Found) {
+	x := f.x
+	id := x.g.id
+	low := lower(x.s)
+	for i, t in x.toks {
+		if t.kind != 'w' || !t.nl || (t.text != "import" && !(id == "py" && t.text == "from")) { continue }
+		k := i
+		if id == "py" {
+			// num try ou num if, o import é a pergunta "existe?"
+			if t.at > 0 && x.s[t.at - 1] != '\n' { continue }
+			if t.text == "from" {
+				if _word(x, i + 1) == "__future__" { continue }
+				while k < len(x.toks) && _word(x, k) != "import" { k += 1 }
+			}
+		}
+		e := k + 1
+		while e < len(x.toks) && (!x.toks[e].nl || x.toks[e - 1].text == "," || x.toks[e].text == "}" || x.toks[e].text == ")" || x.toks[e - 1].text == "{" || x.toks[e - 1].text == "(") && x.toks[e].text != ";" { e += 1 }
+		for n in _brought(x, k + 1, e, t.text == "from") {
+			if !_used(x.s, n.text, t.at, x.toks[e - 1].end) && !(contains(["React", "h"], n.text) && id != "py") { _warn(f, n.at, "Import sem uso: ${n.text}", "unused-import") }
+		}
+	}
+	if contains(low, "__all__") && id == "py" { f.out = filter(f.out, p => p.rule != "unused-import") }
+}
+
+// Nomes que o Kotlin chama sem escrever: by, for, +, [].
+const _HIDDEN = " getValue setValue provideDelegate invoke plus minus times div rem contains get set iterator next hasNext compareTo rangeTo inc dec not unaryMinus unaryPlus plusAssign minusAssign component1 component2 "
+
+// Os nomes que o import de `from` até `to` põe no arquivo.
+fn _brought(x Code, from int, to int, py_from bool) []Tok {
+	id := x.g.id
+	out := make([]Tok, 0)
+	if from >= to { return out }
+	if id == "java" || id == "kt" {
+		n := x.toks[to - 1]
+		if n.kind == 'w' && !contains(_HIDDEN, " ${n.text} ") { append(out, n) }
+		return out
+	}
+	js := id != "py"
+	if js && !any(x.toks[from..to], q => q.text == "from") { return out }
+	k := from
+	while k < to && !(js && x.toks[k].text == "from" && x.toks[k].kind == 'w' && x.toks[min(len(x.toks) - 1, k + 1)].kind == 's') {
+		n := x.toks[k]
+		p := _word(x, k - 1)
+		// "import a.b" costuma ser pelo que o arquivo faz ao carregar
+		if !js && _word(x, k + 1) == "." {
+			while _word(x, k + 1) == "." { k += 2 }
+			if _word(x, k + 1) != "as" { k += 1 }
+			continue
+		}
+		if n.kind != 'w' || (js && n.text == "type") || n.text == "as" || p == "." {
+			k += 1
+			continue
+		}
+		if _word(x, k + 1) == "as" && k + 2 < to {
+			// "a as a" passa adiante
+			if _word(x, k + 2) != n.text { append(out, x.toks[k + 2]) }
+			k += 3
+			continue
+		}
+		append(out, n)
+		k += 1
+	}
+	return out
+}
+
+fn _used(s str, name str, from int, to int) bool {
+	at := find(s, name)
+	while at >= 0 {
+		end := at + len(name)
+		if (at < from || at >= to) && (at == 0 || !(word_byte(s[at - 1]) || s[at - 1] == '$')) && word_end(s, end, "$") == end { return true }
+		at = find_from(s, name, end)
+	}
+	return false
+}

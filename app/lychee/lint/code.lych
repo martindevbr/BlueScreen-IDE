@@ -1,0 +1,249 @@
+// A conferência embutida das linguagens de programação, sem servidor de linguagem nem ferramenta instalada: o que ficou
+// aberto, palavra fora do lugar, valor que falta (aqui) e os descuidos de code_habits.lych. Só acusa o que é certo pelo
+// texto: na dúvida, cala. Tipos, nomes que não existem e variáveis sem uso ficam para o servidor da linguagem.
+
+import "../base"
+
+const _SYNTAX = "syntax"
+
+// Os erros de um programa ou, se não há nenhum, os avisos. none: não é uma destas linguagens.
+fn code(name str, text str) ?Result {
+	g := tongue_of(lower(name[find_last(name, ".") + 1..])) or return none
+	x := read_code(text, g)
+	r := Result{tool: g.title, problems: []}
+	for t in x.open { append(x.bad, Bad{at: x.toks[t].at, msg: "'${x.toks[t].text}' não fechado"}) }
+	// ramos de #if que abrem e fecham em lugares diferentes: não dá para contar
+	if !x.uneven { _tell(r.problems, x, x.bad) }
+	if len(r.problems) > 0 { return r }
+	x.bad = []
+	id := g.id
+	if id == "py" { _python_lines(x) } else if id == "lua" || id == "rb" || id == "sh" { _ends(x) } else { _lost_words(x) }
+	if id != "sh" && id != "rb" { _missing_values(x) }
+	_tell(r.problems, x, x.bad)
+	if len(r.problems) == 0 { habits(r.problems, x, name) }
+	return r
+}
+
+fn _tell(out []Problem, x Code, list []Bad) {
+	sort_by(list, b => b.at)
+	for b in list[..min(20, len(list))] { put_at(out, x.s, b.at, ERROR, b.msg, _SYNTAX) }
+}
+
+// O Java que há num JSP: o resto vira espaço, e as posições continuam certas.
+fn jsp_code(text str) []Problem {
+	b := bytes(text)
+	k := 0
+	while k < len(b) {
+		open := find_from(text, "<%", k)
+		if open < 0 { open = len(b) }
+		from := open + 2
+		skip := has_at(text, from, "--") || has_at(text, from, "@") || has_at(text, from, "=")
+		if has_at(text, from, "!") { from += 1 }
+		close := find_from(text, pick(has_at(text, open, "<%--"), "--%>", "%>"), min(len(b), open + 2))
+		if close < 0 { close = len(b) }
+		blank_out(b, k, pick(skip, close, min(from, len(b))))
+		k = close
+		if k >= len(b) { break }
+		// um trecho acaba onde começa o HTML
+		b[k] = byte(pick(skip, ' ', ';'))
+		b[k + 1] = ' '
+		k += 2
+	}
+	r := code("a.java", str(b)) or return []
+	return filter(r.problems, p => p.sev == ERROR)
+}
+
+// `else`, `catch`... onde nada foi aberto antes, e if sem condição.
+fn _lost_words(x Code) {
+	id := x.g.id
+	if id == "rs" || id == "kt" || id == "ps1" { return }
+	for i, t in x.toks {
+		if t.kind != 'w' || i == 0 { continue }
+		p := x.toks[i - 1]
+		next := _word(x, i + 1)
+		if t.text == "else" && (p.text == "{" || p.text == "(" || p.text == "=") && p.kind == 'o' && !contains([":", "(", ",", "}", "=", ")"], next) { append(x.bad, Bad{at: t.at, msg: "'else' sem um 'if' antes"}) }
+		if contains(["if", "while", "switch"], t.text) && next == "(" && _word(x, i + 2) == ")" && contains(["{", "}", ";", "else"], p.text) && id != "go" { append(x.bad, Bad{at: t.at, msg: "'${t.text}' sem condição"}) }
+		if (id == "java" || id == "cs") && (t.text == "catch" || t.text == "finally") && p.text != "}" && (next == "(" || next == "{") && p.text != "." { append(x.bad, Bad{at: t.at, msg: "'${t.text}' sem um 'try' antes"}) }
+	}
+}
+
+fn _word(x Code, i int) str {
+	if i < 0 || i >= len(x.toks) { return "" }
+	return x.toks[i].text
+}
+
+const _NEEDS = ["=", "==", "===", "!=", "!==", "&&", "||", "+=", "-=", "*=", ":="]
+
+// "x = ;" e "(a && )". Só depois de um valor: num macro, "(==)" é um argumento.
+fn _missing_values(x Code) {
+	for i in 1..len(x.toks) - 1 {
+		t := x.toks[i]
+		// "T&&" do C++ é um tipo
+		if x.g.id == "cpp" && t.text == "&&" { continue }
+		if t.kind != 'o' || !contains(_NEEDS, t.text) { continue }
+		n := x.toks[i + 1]
+		p := x.toks[i - 1]
+		value := p.kind == 'n' || p.kind == 's' || p.text == ")" || p.text == "]" || (p.kind == 'w' && p.text != "operator")
+		if n.kind == 'o' && contains([")", "]", "}", ";", ","], n.text) && value && !(x.g.id == "ps1" && n.text == ",") { append(x.bad, Bad{at: t.at, msg: "Falta o valor depois de '${t.text}'"}) }
+	}
+}
+
+// Uma linha de Python, com as que continuam nela. `from` e `to`: os pedaços.
+struct Line { from int  to int  indent int }
+
+// Onde começa cada linha que não é continuação de outra.
+fn logical(x Code) []Line {
+	out := make([]Line, 0)
+	depth := 0
+	for i, t in x.toks {
+		if t.nl && depth == 0 {
+			from := t.at
+			while from > 0 && x.s[from - 1] != '\n' { from -= 1 }
+			col := 0
+			for k in from..t.at {
+				if x.s[k] == '\t' { col = col / 8 * 8 + 8 } else if x.s[k] == ' ' { col += 1 }
+			}
+			if len(out) > 0 { out[len(out) - 1].to = i }
+			append(out, Line{from: i, to: len(x.toks), indent: col})
+		}
+		if t.mate > i { depth += 1 } else if t.mate >= 0 { depth -= 1 }
+	}
+	return out
+}
+
+const _OPENS = " if elif else for while def class try except finally with async "
+
+fn _python_lines(x Code) {
+	levels := [0]
+	// a primeira palavra da última linha de cada nível
+	said := [""]
+	before := Line{}
+	wants := false
+	for l in logical(x) {
+		w := _word(x, l.from)
+		at := x.toks[l.from].at
+		top := levels[len(levels) - 1]
+		if wants && l.indent <= top { append(x.bad, Bad{at: x.toks[before.to - 1].at, msg: "Falta o bloco depois de ':'"}) }
+		if l.indent > top {
+			if !wants { append(x.bad, Bad{at: at, msg: "Recuo inesperado"}) }
+			append(levels, l.indent)
+			append(said, "")
+		}
+		while l.indent < levels[len(levels) - 1] {
+			pop(levels)
+			pop(said)
+		}
+		if l.indent != levels[len(levels) - 1] {
+			append(x.bad, Bad{at: at, msg: "Recuo que não bate com nenhum bloco"})
+			return
+		}
+		last := said[len(said) - 1]
+		if w == "async" { w = _word(x, l.from + 1) }
+		if (w == "elif" && !contains(["if", "elif"], last)) || (w == "else" && !contains(["if", "elif", "for", "while", "except"], last)) || ((w == "except" || w == "finally") && !contains(["try", "except", "else"], last)) { append(x.bad, Bad{at: at, msg: "'${w}' sem o que vem antes dele"}) }
+		said[len(said) - 1] = w
+		wants = _word(x, l.to - 1) == ":"
+		if contains(_OPENS, " ${w} ") && x.toks[l.from].kind == 'w' && !_has_colon(x, l) { append(x.bad, Bad{at: x.toks[l.to - 1].at, msg: "Falta ':' no fim de '${w}'"}) }
+		before = l
+	}
+	if wants { append(x.bad, Bad{at: x.toks[before.to - 1].at, msg: "Falta o bloco depois de ':'"}) }
+}
+
+fn _has_colon(x Code, l Line) bool {
+	k := l.from
+	while k < l.to {
+		if x.toks[k].text == ":" { return true }
+		if x.toks[k].mate > k { k = x.toks[k].mate }
+		k += 1
+	}
+	return false
+}
+
+struct _Opened { word str  at int }
+
+// Lua, Ruby e shell: o que abre com uma palavra fecha com outra.
+fn _ends(x Code) {
+	id := x.g.id
+	open := make([]_Opened, 0)
+	loop := false
+	for i, t in x.toks {
+		if t.nl { loop = false }
+		if t.kind != 'w' { continue }
+		w := t.text
+		starts := false
+		if id == "lua" {
+			if _word(x, i - 1) == "." || _word(x, i - 1) == ":" { continue }
+			starts = contains(["function", "if", "do", "repeat"], w)
+		} else if id == "rb" {
+			starts = _ruby_opens(x, i, loop)
+			if starts && (w == "while" || w == "until" || w == "for") { loop = true }
+			if _named(x, i) { continue }
+		} else {
+			if !_command(x, i) { continue }
+			starts = contains(["if", "case", "do", "{"], w)
+		}
+		if starts {
+			append(open, _Opened{word: w, at: t.at})
+			continue
+		}
+		want := _closed_by(id, w)
+		if want == "" { continue }
+		if len(open) == 0 || !contains(want, " ${open[len(open) - 1].word} ") {
+			if len(open) == 0 { append(x.bad, Bad{at: t.at, msg: "'${w}' sem nada aberto"}) } else {
+				o := open[len(open) - 1]
+				append(x.bad, Bad{at: o.at, msg: "'${o.word}' não fechado ('${w}' veio antes)"})
+			}
+			return
+		}
+		pop(open)
+	}
+	for o in open { append(x.bad, Bad{at: o.at, msg: "'${o.word}' sem o fim dele"}) }
+}
+
+// O que esta palavra fecha.
+fn _closed_by(id str, w str) str {
+	if id == "sh" { return pick(w == "fi", " if ", pick(w == "esac", " case ", pick(w == "done", " do ", pick(w == "}", " { ", "")))) }
+	if id == "lua" && w == "until" { return " repeat " }
+	if w != "end" { return "" }
+	return " function if do class module def begin case unless while until for "
+}
+
+// No shell, só vale no lugar de um comando: "echo if" não abre nada.
+fn _command(x Code, i int) bool {
+	t := x.toks[i]
+	if i == 0 { return true }
+	p := x.toks[i - 1]
+	if t.nl || (t.text == "{" && _word(x, i - 2) == "function") { return true }
+	return (p.kind == 'o' && contains([";", "&", "|", "&&", "||", "(", ")"], p.text)) || (contains(["then", "do", "else", "elif", "if", "while", "until", "!", "time", "{", "}", "fi", "done", "esac"], p.text) && _command(x, i - 1)) || (t.text == "do" && _word(x, i - 2) == "for")
+}
+
+// .end, :end, end: e "def end" são nomes.
+fn _named(x Code, i int) bool {
+	t := x.toks[i]
+	p := pick(i > 0, x.toks[max(0, i - 1)], Tok{kind: 'o'})
+	if contains([".", "?.", "def", "::"], p.text) || (p.text == "&" && _word(x, i - 2) == ".") { return true }
+	if p.text == ":" && p.end == t.at { return true }
+	return _word(x, i + 1) == ":" && x.toks[i + 1].at == t.end && t.text != "else"
+}
+
+fn _ruby_opens(x Code, i int, loop bool) bool {
+	w := x.toks[i].text
+	if _named(x, i) { return false }
+	if w == "do" { return !loop }
+	if w == "def" { return !_short_def(x, i) }
+	if w == "class" || w == "module" || w == "begin" || w == "case" { return true }
+	if !contains(["if", "unless", "while", "until", "for"], w) { return false }
+	// "x if y" não abre; "x = if y" abre
+	if i == 0 || x.toks[i].nl { return true }
+	p := x.toks[i - 1]
+	if p.kind == 'o' { return !contains([")", "]", "}"], p.text) }
+	return p.kind == 'w' && contains(["then", "else", "do", "begin", "and", "or", "not"], p.text)
+}
+
+// def nome(a) = valor
+fn _short_def(x Code, i int) bool {
+	k := i + 2
+	if _word(x, k) == "." { k += 2 }
+	if contains(["?", "!"], _word(x, k)) { k += 1 }
+	if _word(x, k) == "(" { k = x.toks[k].mate + 1 }
+	return _word(x, k) == "=" && !x.toks[k].nl && blank(x.s[x.toks[k].at - 1])
+}

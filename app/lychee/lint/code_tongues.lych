@@ -1,0 +1,408 @@
+// O que cada linguagem tem de seu ao ler o texto (code_text.lych): as formas de escrever um texto, #if, heredoc, JSX.
+// Cada função olha a posição `i` e devolve depois do pedaço que leu, ou 0 quando não há nada especial ali.
+
+import "../base"
+
+fn _word_before(s str, i int, letters str) bool { return i > 0 && one_of(letters, s[i - 1]) }
+
+fn _in_python(x Code, i int) int {
+	c := x.s[i]
+	if c != '"' && c != '\'' { return 0 }
+	q := repeat(chr(c), 3)
+	if has_at(x.s, i, q) { return _three(x, i, i + 3, q, true, "") }
+	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+}
+
+// JavaScript e TypeScript: crase, expressão regular e JSX.
+fn _in_script(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	if c == '"' || c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
+	if c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["\${"]) }
+	if c == '/' && !_after_value(x) {
+		e := _pattern(s, i + 1)
+		if e > 0 { return _add(x, 's', i, e) }
+	}
+	if c == '<' && !x.g.plain && x.g.id != "ts" && i + 1 < len(s) && (is_letter(s[i + 1]) || s[i + 1] == '>' || s[i + 1] == '_') && !_after_value(x) && !_type_args(s, i + 1) {
+		e := _element(x, i)
+		if e > 0 { return _add(x, 's', i, e) }
+		x.g.plain = true
+		if x.g.id == "tsx" { return _wrong(x, i, "<${s[i + 1..word_end(s, i + 1, ".-:")]}> não fechado") }
+	}
+	return 0
+}
+
+// O fim de /.../ e das letras depois; -1 quando a linha acaba antes: era uma divisão.
+fn _pattern(s str, i int) int {
+	k := i
+	set := false
+	while k < len(s) && s[k] != '\n' {
+		if s[k] == '\\' { k += 1 } else if s[k] == '[' { set = true } else if s[k] == ']' { set = false } else if s[k] == '/' && !set { return word_end(s, k + 1, "") }
+		k += 1
+	}
+	return -1
+}
+
+// <T,>(x) => ou <T extends U>(x) =>: tipos, não uma tag.
+fn _type_args(s str, i int) bool {
+	k := skip_blank(s, word_end(s, i, ""))
+	return has_at(s, k, ",") || has_at(s, k, "extends ") || (has_at(s, k, ">(") && k > i)
+}
+
+// Um elemento de JSX inteiro, com os filhos; -1 se não fecha.
+fn _element(x Code, i int) int {
+	s := x.s
+	k := word_end(s, i + 1, ".-:")
+	name := s[i + 1..k]
+	if k < len(s) && s[k] == '<' {
+		k = find_from(s, ">", k) + 1
+		if k == 0 { return -1 }
+	}
+	while true {
+		k = skip_blank(s, k)
+		if k >= len(s) { return -1 }
+		c := s[k]
+		if c == '>' { break }
+		if has_at(s, k, "/>") { return k + 2 }
+		if c == '{' { k = _until(x, k + 1, "}") } else if c == '<' { k = _element(x, k) } else if has_at(s, k, "//") { k = _line_end(s, k) } else if c == '"' || c == '\'' || has_at(s, k, "/*") {
+			close := pick(c == '/', "*/", chr(c))
+			e := find_from(s, close, k + len(close))
+			if e < 0 { return -1 }
+			k = e + len(close)
+		} else { k += 1 }
+		if k < 0 { return -1 }
+	}
+	k += 1
+	while k < len(s) {
+		if has_at(s, k, "</") {
+			e := find_from(s, ">", k)
+			if e < 0 || trim(s[k + 2..e]) != name { return -1 }
+			return e + 1
+		}
+		if s[k] == '{' { k = _until(x, k + 1, "}") } else if s[k] == '<' { k = _element(x, k) } else { k += 1 }
+		if k < 0 { return -1 }
+	}
+	return -1
+}
+
+// r#"..."# e parentes; o ' de um tempo de vida ('a) não abre nada.
+fn _in_rust(x Code, i int) int {
+	s := x.s
+	if s[i] == '"' { return _quotes(x, i, i + 1, '"', '\\', true, false, []) }
+	if s[i] == '\'' { return _letter(x, i) }
+	for p in ["r", "br", "cr"] {
+		if s[i] != p[0] || !has_at(s, i, p) || (i > 0 && word_byte(s[i - 1])) { continue }
+		k := i + len(p)
+		while k < len(s) && s[k] == '#' { k += 1 }
+		if k < len(s) && s[k] == '"' { return _raw(x, i, k + 1, "\"" + repeat("#", k - i - len(p))) }
+	}
+	return 0
+}
+
+// Uma letra entre aspas simples: '\n', 'ç'. Sem a segunda aspa logo depois, é outra coisa.
+fn _letter(x Code, i int) int {
+	s := x.s
+	if has_at(s, i + 1, "\\") {
+		e := find_from(s, "'", min(len(s), i + 3))
+		if e > 0 && e - i < 14 { return _add(x, 's', i, e + 1) }
+		return i + 1
+	}
+	k := i + 2
+	while k < len(s) && s[k] >= 128 && s[k] < 192 { k += 1 }
+	if k < len(s) && s[k] == '\'' { return _add(x, 's', i, k + 1) }
+	return i + 1
+}
+
+// Java, Kotlin e Go.
+fn _in_java(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	kt := x.g.id == "kt"
+	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
+	if c == '`' && x.g.id != "java" {
+		e := find_from(s, "`", i + 1)
+		if e < 0 { return _wrong(x, i, "Texto não fechado") }
+		// no Kotlin a crase dá um nome
+		return _add(x, byte(pick(kt, 'w', 's')), i, e + 1)
+	}
+	if c != '"' { return 0 }
+	if x.g.id != "go" && has_at(s, i, "\"\"\"") { return _three(x, i, i + 3, "\"\"\"", !kt, pick(kt, "\${", "")) }
+	if kt { return _quotes(x, i, i + 1, c, '\\', false, false, ["\${"]) }
+	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+}
+
+// C, C++ e C#.
+fn _in_c(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	if c == '#' && (x.nl || len(x.toks) == 0) { return _directive(x, i) }
+	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
+	if x.g.id == "cs" && (c == '"' || c == '$' || c == '@') {
+		k := i
+		while k < len(s) && (s[k] == '$' || s[k] == '@') { k += 1 }
+		if k >= len(s) || s[k] != '"' { return 0 }
+		q := k
+		while q < len(s) && s[q] == '"' { q += 1 }
+		if q - k >= 3 { return _three(x, i, q, repeat("\"", q - k), false, "") }
+		held := contains(s[i..k], "@")
+		if contains(s[i..k], "$") { return _holes(x, i, k + 1, held) }
+		if held { return _quotes(x, i, k + 1, '"', 0, true, true, []) }
+		return _quotes(x, i, k + 1, '"', '\\', false, false, [])
+	}
+	if c != '"' { return 0 }
+	if x.g.id == "cpp" && _word_before(s, i, "R") {
+		open := find_from(s, "(", i)
+		if open > 0 && open - i <= 17 { return _raw(x, i, open + 1, ")${s[i + 1..open]}\"") }
+	}
+	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+}
+
+// $"a {valor} b": {{ é uma chave só; dentro de { } vai código.
+fn _holes(x Code, at int, from int, held bool) int {
+	s := x.s
+	k := from
+	while k < len(s) {
+		c := s[k]
+		if c == '\\' && !held { k += 2 } else if c == '{' {
+			if has_at(s, k, "{{") { k += 2 } else {
+				k = _until(x, k + 1, "}")
+				if k < 0 { break }
+			}
+		} else if c == '"' {
+			if !held || !has_at(s, k, "\"\"") { return _add(x, 's', at, k + 1) }
+			k += 2
+		} else if c == '\n' && !held { break } else { k += 1 }
+	}
+	append(x.bad, Bad{at: at, msg: "Texto não fechado"})
+	return _add(x, 's', at, _line_end(s, at))
+}
+
+// Uma linha de # inteira. De um #if só se lê o primeiro ramo: os outros repetem o código de outro jeito.
+fn _directive(x Code, i int) int {
+	s := x.s
+	from := skip_blank(s, i + 1)
+	name := s[from..word_end(s, from, "")]
+	e := _directive_end(x, i)
+	rest := trim(s[min(e, from + len(name))..e])
+	_add(x, 'p', i, e)
+	if starts_with(name, "if") {
+		append(x.ifs, _If{depth: len(x.open), id: str(len(x.toks))})
+		// #if 0 e o que é só do C++ num arquivo que os dois leem
+		if rest == "0" || rest == "false" || contains(rest, "__cplusplus") { return _skip_branch(x, e, true) }
+		return e
+	}
+	if len(x.ifs) == 0 || !(starts_with(name, "el") || name == "endif") { return e }
+	if x.ifs[len(x.ifs) - 1].depth != len(x.open) { x.uneven = true }
+	if name == "endif" {
+		pop(x.ifs)
+		return e
+	}
+	return _skip_branch(x, e, false)
+}
+
+fn _directive_end(x Code, i int) int {
+	s := x.s
+	k := i
+	while k < len(s) && s[k] != '\n' {
+		if x.g.id != "cs" && has_at(s, k, "/*") {
+			e := find_from(s, "*/", k + 2)
+			if e < 0 { return len(s) }
+			k = e + 2
+			continue
+		}
+		if x.g.id != "cs" && s[k] == '\\' && (has_at(s, k + 1, "\n") || has_at(s, k + 1, "\r\n")) { k = find_from(s, "\n", k) }
+		k += 1
+	}
+	return k
+}
+
+// Pula até o #endif deste #if, ou até o #else quando `other`: aí é ele que se lê.
+fn _skip_branch(x Code, i int, other bool) int {
+	s := x.s
+	depth := 0
+	k := i
+	while k < len(s) {
+		k = _line_end(s, k) + 1
+		if k >= len(s) { break }
+		h := skip_blank(s, k)
+		if h >= len(s) || s[h] != '#' { continue }
+		k = h
+		n := skip_blank(s, h + 1)
+		if has_at(s, n, "if") { depth += 1 } else if depth > 0 {
+			if has_at(s, n, "endif") { depth -= 1 }
+		} else if has_at(s, n, "endif") || (other && has_at(s, n, "el")) {
+			if has_at(s, n, "endif") { pop(x.ifs) }
+			x.nl = true
+			return _directive_end(x, h)
+		}
+	}
+	return len(s)
+}
+
+fn _in_php(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	if has_at(s, i, "?>") {
+		_add(x, 'o', i, i + 2)
+		x.toks[len(x.toks) - 1].text = ";"
+		return _outside(x, i + 2)
+	}
+	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
+	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["{$"]) }
+	if !has_at(s, i, "<<<") { return 0 }
+	from := skip_blank(s, i + 3)
+	if from < len(s) && (s[from] == '"' || s[from] == '\'') { from += 1 }
+	id := s[from..word_end(s, from, "")]
+	if id == "" { return 0 }
+	k := _line_end(s, i)
+	while k < len(s) {
+		h := k + 1
+		while h < len(s) && (s[h] == ' ' || s[h] == '\t') { h += 1 }
+		if has_at(s, h, id) && word_end(s, h, "") == h + len(id) { return _add(x, 's', i, h + len(id)) }
+		k = _line_end(s, k + 1)
+	}
+	return _wrong(x, i, "<<<${id} não fechado")
+}
+
+// O HTML em volta do PHP.
+fn _outside(x Code, i int) int {
+	e := find_from(x.s, "<?", i)
+	while e >= 0 && !has_at(x.s, e, "<?php") && !has_at(x.s, e, "<?=") { e = find_from(x.s, "<?", e + 2) }
+	if e < 0 { return len(x.s) }
+	x.nl = true
+	if has_at(x.s, e, "<?=") { return e + 3 }
+	return e + 5
+}
+
+fn _late(x Code, i int) int {
+	s := x.s
+	k := i + 2
+	loose := k < len(s) && (s[k] == '-' || s[k] == '~')
+	if loose { k += 1 }
+	if x.g.id == "sh" { k = skip_blank(s, k) }
+	q := k < len(s) && one_of("'\"`\\", s[k])
+	if q { k += 1 }
+	e := word_end(s, k, "")
+	if e == k || is_digit(s[k]) || (x.g.id == "rb" && !loose && !q && (s[k] < 'A' || s[k] > 'Z')) { return 0 }
+	append(x.late, _Late{id: s[k..e], loose: loose, at: i})
+	if q && s[k - 1] != '\\' { e += 1 }
+	return _add(x, 's', i, e)
+}
+
+// O conteúdo dos <<TEXTO da linha que acabou.
+fn _bodies(x Code, i int) int {
+	k := i
+	while len(x.late) > 0 && k < len(x.s) {
+		e := _line_end(x.s, k)
+		l := x.s[k..e]
+		if x.late[0].loose { l = trim(l) }
+		if trim_end(l) == x.late[0].id { remove(x.late, 0) }
+		k = min(len(x.s), e + 1)
+	}
+	return k
+}
+
+fn _in_ruby(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	start := i == 0 || s[i - 1] == '\n'
+	if start && has_at(s, i, "=begin") {
+		e := find_from(s, "\n=end", i)
+		if e < 0 { return _wrong(x, i, "Comentário =begin não fechado") }
+		return _line_end(s, e + 1)
+	}
+	if start && has_at(s, i, "__END__") { return len(s) }
+	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
+	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["#{"]) }
+	if c == '$' && i + 1 < len(s) && !word_byte(s[i + 1]) { return _add(x, 'w', i, i + 2) }
+	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
+	// depois de um nome e um espaço, sem espaço em seguida: puts /a/, puts %w[a]
+	value := _after_value(x) && !(last_tok(x).kind == 'w' && blank(s[max(0, i - 1)]) && !blank(next) && next != '=')
+	if has_at(s, i, "<<") && !value { return _late(x, i) }
+	if value { return 0 }
+	if c == '/' { return _quotes(x, i, i + 1, c, '\\', true, false, ["#{"]) }
+	if c == '?' && !blank(next) && word_end(s, i + 1, "") <= i + 2 { return _add(x, 's', i, i + pick(next == '\\', 3, 2)) }
+	if c != '%' { return 0 }
+	k := i + 1
+	if one_of("wWiIqQrxs", next) { k += 1 }
+	if k >= len(s) || word_byte(s[k]) || blank(s[k]) { return 0 }
+	close := pick(s[k] == '(', ')', pick(s[k] == '[', ']', pick(s[k] == '{', '}', pick(s[k] == '<', '>', s[k]))))
+	depth := 1
+	open := s[k]
+	k += 1
+	while k < len(s) {
+		if s[k] == '\\' { k += 1 } else if s[k] == close {
+			depth -= 1
+			if depth == 0 { return _add(x, 's', i, word_end(s, k + 1, "")) }
+		} else if s[k] == open { depth += 1 }
+		k += 1
+	}
+	return _wrong(x, i, "Texto não fechado")
+}
+
+// [[ ]], [=[ ]=] e os comentários --[[ ]] do Lua.
+fn _long(x Code, i int) int {
+	s := x.s
+	note := s[i] == '-'
+	k := pick(note, i + 3, i + 1)
+	from := k
+	while k < len(s) && s[k] == '=' { k += 1 }
+	if k >= len(s) || s[k] != '[' { return 0 }
+	close := "]${s[from..k]}]"
+	e := find_from(s, close, k)
+	if e < 0 { return _wrong(x, i, pick(note, "Comentário --[[ não fechado", "Texto [[ não fechado")) }
+	if note { return e + len(close) }
+	return _add(x, 's', i, e + len(close))
+}
+
+fn _in_shell(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
+	if c == '\'' { return _raw(x, i, i + 1, "'") }
+	if c == '"' { return _quotes(x, i, i + 1, c, '\\', true, false, ["$(", "\${"]) }
+	if c == '`' { return i + 1 }
+	if c == '$' {
+		if next == '\'' { return _quotes(x, i, i + 2, '\'', '\\', true, false, []) }
+		if next == '{' {
+			e := _braces(s, i + 2)
+			if e < 0 { return _wrong(x, i, "'\${' não fechado") }
+			return _add(x, 's', i, e)
+		}
+		if next == '(' || next == '"' { return i + 1 }
+		return _add(x, 'w', i, word_end(s, i + 2, ""))
+	}
+	if has_at(s, i, "<<<") { return _add(x, 'o', i, i + 3) }
+	if has_at(s, i, "<<") {
+		// em ((1 << n)) é uma conta
+		sum := len(x.open) > 1 && x.toks[x.open[len(x.open) - 1]].at == x.toks[x.open[len(x.open) - 2]].at + 1
+		if !sum {
+			e := _late(x, i)
+			if e != 0 { return e }
+		}
+		return _add(x, 'o', i, i + 2)
+	}
+	if one_of(";&|<>()", c) { return 0 }
+	k := i
+	while k < len(s) && !blank(s[k]) && !one_of("'\"`\\$;&|<>()", s[k]) { k += 1 }
+	return _add(x, 'w', i, k)
+}
+
+fn _in_power(x Code, i int) int {
+	s := x.s
+	c := s[i]
+	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
+	if c == '`' { return i + pick(has_at(s, i + 1, "\r\n"), 3, 2) }
+	if c == '@' && next == '\'' { return _raw(x, i, i + 2, "\n'@") }
+	if c == '@' && next == '"' { return _three(x, i, i + 2, "\n\"@", false, "$(") }
+	if c == '\'' { return _quotes(x, i, i + 1, c, 0, true, true, []) }
+	if c == '"' { return _quotes(x, i, i + 1, c, '`', true, true, ["$("]) }
+	if c == '$' {
+		if next == '{' { return _raw(x, i, i + 2, "}") }
+		if next == '(' { return i + 1 }
+		if !word_byte(next) { return _add(x, 'w', i, min(len(s), i + 2)) }
+	}
+	// nomes com traço: Get-Item
+	if is_letter(c) { return _add(x, 'w', i, word_end(s, i, "-")) }
+	return 0
+}
