@@ -107,7 +107,7 @@ fn _ask(s Setup) ?instalar.Choices {
 		if e.a == _BROWSE {
 			start := base.parent(dir)
 			if !win.folder(start) { start = env("LOCALAPPDATA") or "C:\\" }
-			if p := win.pick_folder("Onde instalar", start) or none {
+			if p := win.pick_folder("Onde instalar", start, d.h) or none {
 				// uma pasta que já tem coisas vira a de cima da nossa
 				if instalar.dir_problem(p) != "" && len(p) > 3 { nativo.field_put(field, "${p}\\${instalar.TITLE}") } else { nativo.field_put(field, p) }
 			}
@@ -138,20 +138,9 @@ fn _ask(s Setup) ?instalar.Choices {
 }
 
 fn _done(c instalar.Choices) bool {
-	d := nativo.dialog_new("Instalar o BlueScreen", 460, true, false) or return false
-	nativo.add_title(d, "BlueScreen instalado")
-	nativo.add_text(d, c.dir)
-	if nativo.view_version("${c.dir}\\WebView2Loader.dll") == "" { nativo.add_text(d, "Este Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador.") }
-	nativo.add_buttons(d, ["Abrir o BlueScreen", "Fechar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
-	nativo.dialog_show(d, 0, false)
-	yes := false
-	while e := nativo.dialog_next(d, nativo.DLG_OK) {
-		if e.kind != nativo.EV_COMMAND || e.b != 0 { continue }
-		yes = e.a == nativo.DLG_OK
-		break
-	}
-	nativo.dialog_close(d)
-	return yes
+	text := c.dir
+	if nativo.view_version("${c.dir}\\WebView2Loader.dll") == "" { text += "\n\nEste Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador." }
+	return nativo.ask(nativo.Question{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", text: text, yes: "Abrir o BlueScreen", no: "Fechar", dark: true})
 }
 
 fn main() {

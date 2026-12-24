@@ -36,3 +36,12 @@ fn move_over(from str, to str) ! {
 
 // O programa deste processo, pelo caminho inteiro; "" quando ele já saiu ou é de outro usuário.
 fn program_of(pid int) str { return _process_file(pid) }
+
+extern "shell32.dll" "SHGetFolderPathW" fn _folder(owner int, which int, token int, flags int, out ptr) i32
+
+// As pastas do usuário onde o Windows as pôs (a área de trabalho pode estar no OneDrive): 2 é o menu Iniciar, 16 a mesa.
+fn special_folder(which int) str {
+	b := make([]byte, 65536, 0)
+	if _folder(0, which, 0, 0, b) != 0 { return "" }
+	return win.narrow_at(b, 0, 32000)
+}

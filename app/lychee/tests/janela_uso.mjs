@@ -1,7 +1,7 @@
 // O que a janela tem de fazer, e o que não pode deixar uma página hostil fazer.
 //   LAB=<pasta de trabalho> node janela_uso.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT } from './janela.mjs';
+import { fresh, open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url));
 const py = (pid, ...a) => execFileSync('python', [PY, String(pid), ...a.map(String)], { encoding: 'utf8' }).trim();
 const windows = pid => py(pid, 'lista').split('\n').filter(Boolean).map(l => { const [h, c, v, x, y, w, hh, t] = l.trim().split('|'); return { h, c, v: v === '1', x: +x, y: +y, w: +w, hh: +hh, t }; });
@@ -10,7 +10,7 @@ const started = p => until(() => p.js(`typeof S==='object'&&S.started===true`));
 const program = { 'x-bluescreen': 'takeover' };
 const P = LABDIR + '\\projeto'; fs.mkdirSync(P + '\\sub', { recursive: true });
 fs.writeFileSync(P + '\\a.txt', 'um\n'); fs.writeFileSync(P + '\\sub\\b.txt', 'dois\n'); fs.writeFileSync(P + '\\t.csv', 'a,b\n1,2\n');
-fs.rmSync(HOME, { recursive: true, force: true });
+await fresh(HOME);
 const all = [];
 const start = (...a) => { const o = open(...a); all.push(o); return o; };
 
@@ -102,6 +102,8 @@ async function tray() {
 }
 
 async function others() {
+  const stuck = start(); const sp = await page(stuck, PORT); await started(sp); sp.js(`for(;;){}`); await sleep(300); await api('quit', '', program);
+  check('página travada não prende a pessoa na IDE', await until(() => stuck.code === 0, 12000) >= 0, 'código ' + stuck.code);
   const d = start([P + '\\t.csv']); const p = await page(d, 'doc=');
   check('documento numa janela própria', await until(() => p.js(`BS_DOC===true&&typeof S==='object'&&S.tabs.length===1`)) >= 0);
   await sleep(1200); await p.shot('janela-documento'); py(d.p.pid, 'posta', main(d.p.pid).h, 0x10, 0, 0);

@@ -1,10 +1,10 @@
 // O cofre com as caixas de verdade, numa estação de janelas à parte (não toca na tela nem na área de transferência):
 //   LAB=<pasta> python estacao.py node cofre_uso.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync, execFile } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { open, until, api, check, kill, sleep, failures, HOME } from './janela.mjs';
+import { fresh, open, until, api, check, kill, sleep, failures, HOME } from './janela.mjs';
 const here = f => fileURLToPath(new URL('./' + f, import.meta.url));
 const run = (f, ...a) => execFileSync('python', [here(f), ...a.map(String)], { encoding: 'utf8' }).trim();
-fs.rmSync(HOME, { recursive: true, force: true });
+await fresh(HOME);
 const o = open(['--no-open']); const pid = () => o.p.pid;
 const box = () => { const l = run('janela.py', pid(), 'lista').split('\n').find(x => x.includes('BlueScreenDialogo')); return l && l.split('|')[0]; };
 const parts = h => run('janela.py', pid(), 'filhos', h).split('\n').map(l => { const [id, c, t] = l.trim().split('|'); return { id, c, t }; });

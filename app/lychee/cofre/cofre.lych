@@ -21,6 +21,9 @@ struct Plugin { id str  name str  enabled bool  asks Json }
 
 struct Vault { home str  hub hub.Hub  look Look  plugins []Plugin }
 
+// Desde 1970, como a página e a versão em Rust contam; time_ms() conta desde que o PC ligou.
+fn now_ms() int { return unix_time() * 1000 }
+
 const _DAY = 86400000
 
 fn _file(v Vault) str { return "${v.home}\\vault.json" }
@@ -66,7 +69,7 @@ fn _confirm(v Vault, title str, text str, yes str) ! {
 }
 
 fn audit(v Vault, plugin str, name str, target str, allowed bool, why str) {
-	line := base.object(["at", "${time_ms()}", "plugin", base.quote(plugin), "name", base.quote(plain_line(name, 80)), "target", base.quote(plain_line(target, 200)), "ok", "${allowed}", "why", base.quote(why)])
+	line := base.object(["at", "${now_ms()}", "plugin", base.quote(plugin), "name", base.quote(plain_line(name, 80)), "target", base.quote(plain_line(target, 200)), "ok", "${allowed}", "why", base.quote(why)])
 	t := hub.claim(v.hub, "cofre-registro", 2000)
 	old := split(hub.get(v.hub, "cofre-registro") or "", "\n")
 	hub.put(v.hub, "cofre-registro", join([line], "") + "\n" + join(old[..min(199, len(old))], "\n"), 30 * _DAY)
@@ -248,13 +251,13 @@ fn check(v Vault, plugin str, names []str, target Target) ! {
 		audit(v, plugin, n, where, why == "", why)
 		if why != "" { fail base.oops(403, why) }
 		// o último uso vai para o disco no máximo uma vez por minuto
-		if time_ms() - e.last_used > 60000 || e.last_by != plugin { append(used, e.name) }
+		if now_ms() - e.last_used > 60000 || e.last_by != plugin { append(used, e.name) }
 	}
 	if len(used) == 0 { return }
 	_change(v, fn(x Store) ! {
 		for name in used {
 			if e := entry_of(x, name) {
-				e.last_used = time_ms()
+				e.last_used = now_ms()
 				e.last_by = plugin
 			}
 		}

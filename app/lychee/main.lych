@@ -178,20 +178,7 @@ fn _uninstall(silent bool) {
 	dir := base.parent(base.absolute(exe_path(), "C:\\"))
 	if len(atualizar.installed(dir)) == 0 { _fatal(_home(dir), "Este BlueScreen não foi instalado: basta apagar a pasta dele.") }
 	if !silent {
-		d := nativo.dialog_new(instalar.TITLE, 460, true, false) or return
-		nativo.add_title(d, "Desinstalar o BlueScreen?")
-		nativo.add_text(d, "Saem o programa, os atalhos e o \"Abrir com\".")
-		nativo.add_text(d, "Suas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}.")
-		nativo.add_buttons(d, ["Desinstalar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
-		nativo.dialog_show(d, 0, false)
-		yes := false
-		while e := nativo.dialog_next(d, nativo.DLG_OK) {
-			if e.b == 0 && (e.a == nativo.DLG_OK || e.a == nativo.DLG_CANCEL) {
-				yes = e.a == nativo.DLG_OK
-				break
-			}
-		}
-		nativo.dialog_close(d)
+		yes := nativo.ask(nativo.Question{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}.", yes: "Desinstalar", no: "Cancelar", dark: true})
 		if !yes { return }
 	}
 	instalar.start_removal(dir) catch e { _fatal(_home(dir), "Não deu para desinstalar: ${e}") }

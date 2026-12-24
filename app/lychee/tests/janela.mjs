@@ -47,4 +47,6 @@ let bad = 0;
 export function check(what, ok, extra = '') { if (!ok) bad++; console.log(`${ok ? 'ok    ' : 'FALHOU'} ${what}${extra !== '' ? '  (' + extra + ')' : ''}`); }
 export const failures = () => bad;
 export const kill = o => { if (o.code === null) try { execFileSync('taskkill', ['/PID', String(o.p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } };
+// apaga a pasta de dados de antes; o navegador da janela anterior pode ainda estar saindo
+export async function fresh(dir) { for (let i = 0; i < 20; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(500); } }
 export const LABDIR = path.resolve(LAB);

@@ -20,6 +20,10 @@ Distribuídos junto do aplicativo, sem modificação. O texto completo de cada l
 
 As fontes vão embutidas no aplicativo e não são vendidas separadamente, como a OFL exige.
 
+## Janela da versão em Lychee (`app/lychee/nativo`)
+
+`WebView2Loader.dll` 1.0.3800.47, da Microsoft Corporation, sem modificação e com a assinatura dela. Vem do pacote [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2), sob a licença BSD de 3 cláusulas do pacote. **Falta** pôr aqui o texto exato (`LICENSE.txt` do pacote) antes de distribuir.
+
 ## Núcleo e plugins em Rust (`app/`)
 
 As bibliotecas abaixo são compiladas dentro de `bluescreen.exe` e do servidor do plugin unilint (Windows, x86_64). Vêm do [crates.io](https://crates.io) sem modificação; o código-fonte de cada uma está no endereço indicado.

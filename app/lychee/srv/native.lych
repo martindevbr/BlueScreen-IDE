@@ -62,7 +62,7 @@ fn _from_program(r Req) bool { return is_post(r) && (r.http.headers["x-bluescree
 
 // Com janela, quem decide é a página: ela pergunta antes se houver algo sem salvar.
 fn _quit(r Req) !Response {
-	if !_from_program(r) { fail base.oops(403, "só pelo próprio BlueScreen") }
+	if !_from_program(r) { fail base.oops(403, "use o comando --quit do BlueScreen") }
 	if !_tell(r.app, janela.ASK_QUIT) {
 		base.note(r.app.home, "Encerrando a pedido.")
 		spawn(_leave, 150)

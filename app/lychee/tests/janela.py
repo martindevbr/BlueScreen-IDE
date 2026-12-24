@@ -1,5 +1,5 @@
 # Olha e mexe numa janela por fora, como outro programa faria.
-#   python janela.py <pid> lista | filhos <hwnd> | ret <hwnd> | mover <hwnd> x y w h | msg <hwnd> mensagem a b
+#   python janela.py <pid> lista | dona <hwnd> | filhos <hwnd> | ret <hwnd> | mover <hwnd> x y w h | msg <hwnd> mensagem a b
 #                          | posta <hwnd> mensagem a b | foto <hwnd> <arquivo.bmp> | escrever <hwnd> texto | ler <hwnd>
 import ctypes as C, ctypes.wintypes as W, struct, sys
 u, g = C.windll.user32, C.windll.gdi32
@@ -68,6 +68,9 @@ if __name__ == '__main__':
         for h in children(n(0)): print(h, cls(h), text(h), sep='|')
     elif what == 'ret': print(*rect(n(0)), u.GetWindowLongW(P(n(0)), -16) & 0xffffffff)
     elif what == 'mover': u.SetWindowPos(P(n(0)), None, n(1), n(2), n(3), n(4), 0x14)
+    elif what == 'dona':
+        u.GetWindow.restype = P
+        print(u.GetWindow(P(n(0)), 4) or 0)
     elif what == 'msg': print(u.SendMessageW(n(0), n(1), n(2), n(3)))
     elif what == 'posta': u.PostMessageW(n(0), n(1), n(2), n(3))
     elif what == 'foto': photo(n(0), a[1])

@@ -14,21 +14,13 @@ const _KEY = "BlueScreenLychee"
 const _PROGID = "BlueScreenLychee.Planilha"
 const EXTENSIONS = [".csv", ".tsv", ".xlsx", ".xlsm"]
 
-extern "shell32.dll" "SHGetFolderPathW" fn _folder(owner int, which int, token int, flags int, out ptr) i32
-
 // Onde ficam atalhos e registro. Nos testes, BLUESCREEN_INSTALAR_TESTE=<pasta> leva tudo para um canto à parte.
 struct Places { menu str  desktop str  classes str  uninstall str }
-
-fn _special(which int) str {
-	b := make([]byte, 65536, 0)
-	if _folder(0, which, 0, 0, b) != 0 { return "" }
-	return win.narrow_at(b, 0, 32000)
-}
 
 fn places() Places {
 	t := env("BLUESCREEN_INSTALAR_TESTE") or ""
 	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenTeste\\Classes", uninstall: "Software\\BlueScreenTeste\\Uninstall\\${_KEY}"} }
-	return Places{menu: _special(2), desktop: _special(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
+	return Places{menu: nativo.special_folder(2), desktop: nativo.special_folder(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
 }
 
 fn default_dir() str { return "${env("LOCALAPPDATA") or "C:\\"}\\Programs\\${TITLE}" }
