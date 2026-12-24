@@ -3,6 +3,7 @@
 
 import "std/regex"
 import "../base"
+import "../hub"
 import "../win"
 
 const MAX_LINES = 30000
@@ -31,19 +32,18 @@ enum Msg {
 	About(int, _What)
 }
 
-struct Runs { inbox chan Msg }
+struct Runs { inbox chan Msg  seed chan bool }
 
 struct _All { list []_Run  last int }
 
 fn runs_start() Runs {
-	r := Runs{inbox: make(chan Msg)}
-	spawn(_keep, r.inbox)
-	return r
+	return Runs{inbox: make(chan Msg), seed: hub.seed()}
 }
 
 // Começa a rodar e devolve o número da execução.
 fn run_order(r Runs, o Order) int {
 	reply := make(chan int)
+	if hub.sprout(r.seed) { spawn(_keep, r.inbox) }
 	send(r.inbox, Begin(o, reply))
 	id := recv(reply) or 0
 	spawn(_work, r.inbox, id, o)
@@ -51,12 +51,14 @@ fn run_order(r Runs, o Order) int {
 }
 
 fn run_list(r Runs, dir str) str {
+	if !hub.sprouted(r.seed) { return "[]" }
 	reply := make(chan str)
 	send(r.inbox, List(dir, reply))
 	return recv(reply) or "[]"
 }
 
 fn run_read(r Runs, id int, from int) ?str {
+	if !hub.sprouted(r.seed) { return none }
 	reply := make(chan ?str)
 	send(r.inbox, About(id, Read(from, reply)))
 	return recv(reply) or none
@@ -68,9 +70,9 @@ fn _asked(inbox chan Msg, id int, what fn(chan bool) _What) bool {
 	return recv(reply) or false
 }
 
-fn run_stop(r Runs, id int) bool { return _asked(r.inbox, id, reply => Halt(reply)) }
+fn run_stop(r Runs, id int) bool { return hub.sprouted(r.seed) && _asked(r.inbox, id, reply => Halt(reply)) }
 
-fn run_input(r Runs, id int, text str) bool { return _asked(r.inbox, id, reply => Type(text, reply)) }
+fn run_input(r Runs, id int, text str) bool { return hub.sprouted(r.seed) && _asked(r.inbox, id, reply => Type(text, reply)) }
 
 fn _now() float { return float(unix_time()) * 1000.0 }
 

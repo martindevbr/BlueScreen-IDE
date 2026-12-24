@@ -3,6 +3,7 @@
 
 import "std/json"
 import "../base"
+import "../hub"
 import "../cofre"
 import "../win"
 
@@ -25,14 +26,13 @@ enum _Msg {
 	Reap([]str)
 }
 
-struct Procs { inbox chan _Msg }
+struct Procs { inbox chan _Msg  seed chan bool }
 
 const _MOST = 4194304
+const _GONE = "processo não existe (já saiu há mais de 5 minutos?)"
 
 fn procs_start() Procs {
-	p := Procs{inbox: make(chan _Msg)}
-	spawn(_keep, p.inbox)
-	return p
+	return Procs{inbox: make(chan _Msg), seed: hub.seed()}
 }
 
 struct _All { list []_Proc  last int  readers []_Reader }
@@ -193,6 +193,7 @@ fn proc_launch(ps Procs, who Caller, b Json) !str {
 	label := base.text_at(b, "label")
 	if label == "" { label = trim("${base.text_at(b, "program")} ${join(x.args, " ")}") }
 	reply := make(chan int)
+	if hub.sprout(ps.seed) { spawn(_keep, ps.inbox) }
 	send(ps.inbox, Begin(who.plugin, label, c, reply))
 	id := recv(reply)?
 	out := make(chan int)
@@ -204,10 +205,11 @@ fn proc_launch(ps Procs, who Caller, b Json) !str {
 }
 
 fn _look(ps Procs, plugin str, id int) !Look {
+	if !hub.sprouted(ps.seed) { fail base.oops(404, _GONE) }
 	reply := make(chan Look)
 	send(ps.inbox, Find(id, plugin, reply))
 	l := recv(reply)?
-	if !l.found { fail base.oops(404, "processo não existe (já saiu há mais de 5 minutos?)") }
+	if !l.found { fail base.oops(404, _GONE) }
 	return l
 }
 
@@ -225,18 +227,22 @@ fn proc_kill(ps Procs, plugin str, id int) ! { win.child_stop(_look(ps, plugin, 
 
 // O que saiu desde `since`, esperando até `wait_ms` por novidade.
 fn proc_read(ps Procs, plugin str, id int, since int, wait_ms int) !str {
+	if !hub.sprouted(ps.seed) { fail base.oops(404, _GONE) }
 	reply := make(chan str)
 	send(ps.inbox, Read(id, plugin, since, time_ms() + min(30000, max(0, wait_ms)), reply))
 	t := recv(reply)?
-	if t == "" { fail base.oops(404, "processo não existe (já saiu há mais de 5 minutos?)") }
+	if t == "" { fail base.oops(404, _GONE) }
 	return t
 }
 
 fn proc_list(ps Procs, plugin str) !str {
+	if !hub.sprouted(ps.seed) { return "{\"procs\":[]}" }
 	reply := make(chan str)
 	send(ps.inbox, List(plugin, reply))
 	return recv(reply)?
 }
 
 // Encerra os programas dos plugins que não estão mais ligados.
-fn proc_reap(ps Procs, active []str) { send(ps.inbox, Reap(active)) }
+fn proc_reap(ps Procs, active []str) {
+	if hub.sprouted(ps.seed) { send(ps.inbox, Reap(active)) }
+}
