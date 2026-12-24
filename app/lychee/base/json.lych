@@ -65,6 +65,16 @@ fn number_at(j Json, key str) ?float {
 	return none
 }
 
+fn items_at(j Json, key str) []Json {
+	if v := json_get(j, key) {
+		match v {
+			JList(xs) { return xs }
+			else { }
+		}
+	}
+	return []
+}
+
 fn texts_at(j Json, key str) []str {
 	out := make([]str, 0)
 	if v := json_get(j, key) {

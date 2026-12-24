@@ -1,0 +1,48 @@
+// Um "svn" de mentira para comparar os núcleos sem um servidor: responde sempre o mesmo ao que eles perguntam.
+//   lychee build svn_falso.lych -o <pasta>/svn.exe, e a pasta na frente do PATH dos dois.
+
+const LOG = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log>\n<logentry\n   revision=\"12\">\n<author>ana</author>\n<date>2026-01-05T10:20:30.123456Z</date>\n<paths>\n<path\n   text-mods=\"true\"\n   kind=\"file\"\n   action=\"M\"\n   prop-mods=\"false\">/trunk/p/README.md</path>\n<path\n   action=\"A\"\n   kind=\"file\">/trunk/p/a &amp; b.txt</path>\n<path action=\"D\" kind=\"dir\">/branches/velha</path>\n</paths>\n<msg>corrige o &lt;título&gt;\n\nsegundo parágrafo</msg>\n</logentry>\n<logentry\n   revision=\"9\">\n<author>rui</author>\n<date>2026-01-02T03:04:05.000000Z</date>\n<msg></msg>\n</logentry>\n</log>\n"
+
+fn main() {
+	a := filter(args(), x => x != "--non-interactive")
+	line := join(a, " ")
+	if starts_with(line, "status") {
+		println("M       README.md\n?       novo ação.txt\n!       sumiu.txt\nA  +    web\\novo.js\n?       target\n        > moved from x.js\n\n--- Changelist 'x':\nM  C    web\\index.html\nSummary of conflicts:\n  Tree conflicts: 1")
+		return
+	}
+	if starts_with(line, "info --show-item") {
+		println({"last-changed-revision": "12", "revision": "9", "relative-url": "^/trunk/p", "url": "http://svn/trunk/p", "wc-root": "."}[a[2]] or "")
+		return
+	}
+	if starts_with(line, "log") {
+		print(LOG)
+		return
+	}
+	if starts_with(line, "diff --summarize") {
+		println("M       README.md\nA       web\\novo.js\n M      so-propriedade.txt\nD       velho.txt")
+		return
+	}
+	if starts_with(line, "cat") {
+		if ends_with(line, "nada.txt") {
+			eprintln("svn: warning: W160013: path not found")
+			exit(1)
+		}
+		if a[2] == "8" { print("a\xE7\xE3o antiga\r\n") } else { print("versão ${a[2]}\nlinha\n") }
+		return
+	}
+	if starts_with(line, "blame") {
+		print("<?xml version=\"1.0\"?>\n<blame>\n<target path=\"README.md\">\n<entry\n   line-number=\"1\">\n<commit\n   revision=\"12\">\n<author>ana</author>\n</commit>\n</entry>\n<entry\n   line-number=\"2\">\n</entry>\n</target>\n</blame>\n")
+		return
+	}
+	if starts_with(line, "commit") {
+		if contains(line, "falha") {
+			eprintln("svn: E155011: Commit failed (details follow):\nsvn: E155011: File 'x' is out of date")
+			exit(1)
+		}
+		println("Sending        README.md\nTransmitting file data .done\nCommitting transaction...\nCommitted revision 13.")
+		return
+	}
+	if starts_with(line, "add") || starts_with(line, "delete") { return }
+	eprintln("svn: E205001: não sei responder: ${line}")
+	exit(1)
+}

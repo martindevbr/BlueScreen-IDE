@@ -1,0 +1,44 @@
+// Rotas do Git e do SVN. As que mudam o repositório só respondem a POST, e o que elas recusam volta como 400 com o motivo.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../vcs"
+
+fn history(r Req) !?Response {
+	n := r.name
+	h := r.app.hub
+	if n == "blame" { return ok(vcs.blame(h, project(r)?, arg(r, "file"), number(r, "line", 1), is_post(r), base.lossy(body_of(r)?))) }
+	if n == "summary" { return ok(vcs.summary(h, project(r)?)) }
+	if n == "changes" { return ok(vcs.changes(h, project(r)?, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
+	if n == "log" { return ok(vcs.log(h, project(r)?, number(r, "n", 30), arg(r, "file"))) }
+	if n == "diff" { return ok(vcs.diff(h, project(r)?, arg(r, "file"), arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
+	if n == "repos" { return ok("{\"repos\":${vcs.repos(h, project(r)?, number(r, "depth", 3))}}") }
+	if n == "timeline" { return ok(vcs.timeline(h, project(r)?, number(r, "since", 0), number(r, "until", 0), number(r, "n", 400))) }
+	if n == "vcs/branches" { return ok(vcs.branches(h, project(r)?) catch e { fail base.oops(400, e) }) }
+	if !contains(["vcs/commit", "vcs/checkout", "vcs/remote", "vcs/sync"], n) { return none }
+	need_post(r)?
+	dir := project(r)?
+	b := body_json(r)?
+	return ok(_change(r, dir, b) catch e { fail base.oops(400, e) })
+}
+
+fn _change(r Req, dir str, b Json) !str {
+	h := r.app.hub
+	if r.name == "vcs/checkout" { return vcs.checkout(h, dir, base.text_at(b, "name"), base.flag_at(b, "create"))? }
+	if r.name == "vcs/remote" { return vcs.remote(h, dir)? }
+	if r.name == "vcs/sync" { return vcs.sync(h, dir, base.text_at(b, "action"))? }
+	return vcs.commit(h, dir, _picks(b), base.text_at(b, "message"), base.flag_at(b, "amend"), base.flag_at(b, "all"))?
+}
+
+// { files: [{ path, code }] }
+fn _picks(b Json) []vcs.Pick {
+	out := make([]vcs.Pick, 0)
+	for f in base.items_at(b, "files") {
+		path := base.text_at(f, "path")
+		code := base.text_at(f, "code")
+		if code == "" { code = "M" }
+		if path != "" { append(out, vcs.Pick{path: path, code: code}) }
+	}
+	return out
+}

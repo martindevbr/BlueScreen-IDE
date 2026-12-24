@@ -44,8 +44,9 @@ fn encode(s str) str {
 }
 
 fn ask(s Side, c Case) !Response {
-	path := replace(c.path, "{P}", encode(base.slashes(s.dir)))
-	body := replace(c.body, "{P}", base.slashes(s.dir))
+	top := base.slashes(base.parent(s.dir))
+	path := replace(replace(c.path, "{P}", encode(base.slashes(s.dir))), "{T}", encode(top))
+	body := replace(replace(c.body, "{P}", base.slashes(s.dir)), "{T}", top)
 	h := {"content-type": "text/plain;charset=UTF-8"}
 	for k, v in c.headers { h[k] = v }
 	return http_fetch(c.method, s.url + path, h, body)?
@@ -53,8 +54,11 @@ fn ask(s Side, c Case) !Response {
 
 // A resposta sem o que é de cada lado: a pasta do projeto e o endereço.
 fn neutral(s Side, t str) str {
-	a := replace(t, replace(s.dir, "\\", "\\\\"), "<P>")
-	return replace(replace(a, s.dir, "<P>"), base.slashes(s.dir), "<P>")
+	out := t
+	for p in [[s.dir, "<P>"], [base.parent(s.dir), "<T>"]] {
+		for form in [replace(p[0], "\\", "\\\\"), p[0], base.slashes(p[0])] { out = replace(out, form, p[1]) }
+	}
+	return out
 }
 
 fn differences(a Json, b Json, at str, skip []str, out []str) {
@@ -247,6 +251,30 @@ fn writes() []Case {
 	return c
 }
 
+fn history_cases() []Case {
+	p := "?project={P}"
+	slash := "o caminho sai todo com barras do Windows, sem misturar as do pedido"
+	c := [on(get("/api/repos?project={T}"), slash), get("/api/repos?project={T}&depth=0"), get("/api/repos${p}"), get("/api/timeline${p}"), get("/api/timeline${p}&since=1&until=100"), get("/api/timeline${p}&n=1"), get("/api/timeline${p}/web"), get("/api/vcs/branches${p}"), get("/api/vcs/branches?project={T}/svn")]
+	append(c, get("/api/vcs/commit${p}"))
+	for b in ["{\"files\":[],\"message\":\"x\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\" \"}", "{\"files\":[{\"path\":\"../x\"}],\"message\":\"x\"}", "{\"files\":[{\"path\":\"nada.txt\"}],\"message\":\"x\"}", "{\"files\":[{\"path\":\"textos/windows.txt\",\"code\":\"M\"}],\"message\":\"ação \\\"entre aspas\\\" & 100%\\n\\ncorpo\"}", "{\"files\":[{\"path\":\"novo não versionado.txt\",\"code\":\"?\"}],\"message\":\"\",\"amend\":true}", "{\"files\":[{\"path\":\"textos/misto.txt\"}],\"message\":\"tudo\",\"all\":true}"] { append(c, post("/api/vcs/commit${p}", b)) }
+	append(c, on(post("/api/vcs/commit${p}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"nada mudou\"}"), "\"nothing added\" também vira a frase em português"))
+	append(c, get("/api/log${p}"))
+	append(c, get("/api/changes${p}"))
+	for b in ["{\"name\":\"nova\",\"create\":true}", "{\"name\":\"nova\",\"create\":true}", "{\"name\":\"main\"}", "{\"name\":\"-x\"}", "{\"name\":\"nao-existe\"}"] { append(c, post("/api/vcs/checkout${p}", b)) }
+	for b in ["{\"action\":\"push\"}", "{\"action\":\"fetch\"}", "{\"action\":\"pull\"}", "{\"action\":\"push\"}", "{\"action\":\"apagar\"}"] { append(c, post("/api/vcs/sync${p}", b)) }
+	append(c, without(post("/api/vcs/remote${p}", ""), ["fetched"]))
+	append(c, post("/api/vcs/checkout${p}", "{\"name\":\"origin/outra/branch\"}"))
+	append(c, get("/api/vcs/branches${p}"))
+	append(c, on(without(get("/api/repos?project={T}"), ["fetched"]), slash))
+	append(c, get("/api/timeline${p}"))
+	s := "?project={T}/svn"
+	for x in ["summary${s}", "changes${s}", "changes${s}&mode=last", "changes${s}&mode=last&rev=9", "changes${s}&mode=range&base=3&rev=9", "changes${s}&mode=range", "log${s}", "log${s}&file=README.md", "diff${s}&file=README.md", "diff${s}&file=README.md&mode=last&rev=9", "diff${s}&file=README.md&mode=last", "diff${s}&file=nada.txt&mode=range&base=2&rev=3", "diff${s}&file=README.md&mode=range&base=2", "blame${s}&file=README.md&line=1", "blame${s}&file=README.md&line=2", "blame${s}&file=README.md&line=7", "timeline${s}&since=1", "timeline${s}&since=1767500000", "timeline${s}&since=1&until=1767500000"] { append(c, get("/api/${x}")) }
+	for b in ["{\"files\":[{\"path\":\"README.md\",\"code\":\"M\"},{\"path\":\"web/novo.js\",\"code\":\"?\"},{\"path\":\"sumiu.txt\",\"code\":\"!\"}],\"message\":\"certo\\nmais\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"falha\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"tudo\",\"all\":true}"] { append(c, post("/api/vcs/commit${s}", b)) }
+	append(c, without(post("/api/vcs/remote${s}", ""), ["fetched"]))
+	append(c, post("/api/vcs/sync${s}", "{\"action\":\"push\"}"))
+	return c
+}
+
 fn big_cases() []Case {
 	q := "?project={P}&file=dados/grande.log"
 	c := [get("/api/big/info${q}"), get("/api/big/lines${q}&from=0&count=3"), get("/api/big/lines${q}&from=39998&count=10"), get("/api/big/lines${q}&from=99999&count=10"), get("/api/big/search${q}&q=valor%3D77%20"), get("/api/big/search${q}&q=LINHA&case=1"), get("/api/big/search${q}&q=9%5Cd%2B7%20linha&regex=1"), get("/api/big/search${q}&q=(&regex=1")]
@@ -284,12 +312,13 @@ fn main() ! {
 	sides := [Side{url: a[0], dir: work + "\\um\\exemplo"}, Side{url: a[1], dir: work + "\\dois\\exemplo"}]
 	make_sample(sides[0].dir)?
 	// a segunda pasta é cópia da primeira, com as mesmas datas
-	r := run(["robocopy", sides[0].dir, sides[1].dir, "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
+	r := run(["robocopy", base.parent(sides[0].dir), base.parent(sides[1].dir), "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
 	if r.code > 7 { fail "robocopy: ${r.out}" }
 	t := Tally{}
 	for c in cases() { compare(sides[0], sides[1], c, t, all_) }
 	for s in sides { wait_index(s) }
 	for c in big_cases() { compare(sides[0], sides[1], c, t, all_) }
+	for c in history_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in writes() { compare(sides[0], sides[1], c, t, all_) }
 	println("\n${t.same} iguais, ${t.wanted} diferentes de propósito, ${t.bad} diferentes")
 	delete_tree(work) catch e { println("sobrou ${work}: ${e}") }

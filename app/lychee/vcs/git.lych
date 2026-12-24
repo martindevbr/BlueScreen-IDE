@@ -1,4 +1,4 @@
-// Git só de leitura: resumo, alterações, histórico e diff. Tudo pelo programa git, com listas de argumentos (sem shell).
+// O que se pergunta ao repositório: resumo, alterações, histórico e diff. O SVN responde pelas funções de svn.lych.
 
 import "../base"
 import "../hub"
@@ -11,13 +11,6 @@ struct Changed { path str  code str  staged str  add int  del int  counted bool 
 
 const LINE = "%H%x1f%h%x1f%an%x1f%ct%x1f%s"
 
-// --no-optional-locks: uma consulta não mexe na pasta .git, senão a vigia veria a mudança e a página perguntaria de novo.
-fn git(dir str, args []str) RunResult {
-	cmd := ["git", "--no-optional-locks", "-c", "core.quotepath=off"]
-	for a in args { append(cmd, a) }
-	return run(cmd, RunOptions{dir: dir, timeout: 20000, env: {"LC_ALL": "C.UTF-8", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}}) or RunResult{code: -1}
-}
-
 // Uma versão pedida pela página: nunca uma opção ("--output=...") nem espaços.
 fn safe_rev(r str) bool {
 	if r == "" || len(r) > 256 || !(is_letter(r[0]) || is_digit(r[0]) || r[0] == '{') { return false }
@@ -26,8 +19,11 @@ fn safe_rev(r str) bool {
 
 fn _bad(r str) bool { return r != "" && !safe_rev(r) }
 
-// Hash inteiro: aponta sempre para o mesmo conteúdo, então a resposta pode ficar guardada.
+// Hash inteiro do Git: aponta sempre para o mesmo conteúdo, então a resposta pode ficar guardada.
 fn fixed(r str) bool { return (len(r) == 40 || len(r) == 64) && all(bytes(r), c => (is_digit(c) || (c >= 'a' && c <= 'f'))) }
+
+// Uma revisão do SVN também não muda.
+fn _fixed_svn(r str) bool { return is_digits(r) && len(r) < 12 }
 
 // A pasta dentro do repositório: "" na raiz, "sub/dir/" abaixo dela.
 fn _prefix(h hub.Hub, dir str) str {
@@ -51,23 +47,27 @@ fn _commit(line str) ?Commit {
 	return Commit{id: f[0], hash: f[1], author: f[2], ts: parse_int(f[3]) or 0, subject: join(f[4..], "\x1f")}
 }
 
-fn _commit_json(c Commit) str {
-	path := ""
-	if c.path != "" { path = base.quote(c.path) }
-	return base.object(["id", base.quote(c.id), "hash", base.quote(c.hash), "author", base.quote(c.author), "when", base.quote(base.ago(c.ts)), "subject", base.quote(c.subject), "ts", "${c.ts}", "path", path])
+fn _opt(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
 }
 
-fn _ask(dir str, args []str, out chan RunResult) { send(out, git(dir, args)) }
-
-// Várias perguntas ao mesmo tempo; as respostas na ordem em que foram feitas.
-fn _together(dir str, asks [][]str) []RunResult {
-	outs := map(asks, _ => make(chan RunResult))
-	for i, a in asks { spawn(_ask, dir, a, outs[i]) }
-	return map(outs, c => (recv(c) or RunResult{code: -1}))
+fn _commit_pairs(c Commit) []str {
+	when := ""
+	ts := ""
+	if c.ts != 0 {
+		when = base.ago(c.ts)
+		ts = "${c.ts}"
+	}
+	return ["id", _opt(c.id), "hash", base.quote(c.hash), "author", base.quote(c.author), "when", base.quote(when), "subject", base.quote(c.subject), "ts", ts, "path", _opt(c.path)]
 }
+
+fn _commit_json(c Commit) str { return base.object(_commit_pairs(c)) }
 
 fn summary(h hub.Hub, dir str) str {
-	if work.vcs_of(h, dir) != "git" { return "{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null}" }
+	kind := work.vcs_of(h, dir)
+	if kind == "svn" { return _svn_summary(dir) }
+	if kind != "git" { return "{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null}" }
 	r := _together(dir, [["status", "--porcelain", "--", "."], ["log", "-1", "--format=" + LINE, "--", "."], ["rev-parse", "--abbrev-ref", "HEAD"]])
 	last := "null"
 	if c := _commit(r[1].out) { last = _commit_json(c) }
@@ -76,7 +76,7 @@ fn summary(h hub.Hub, dir str) str {
 }
 
 // Arquivo novo dentro de saída de build não conta como alteração.
-fn _noise(f Changed) bool { return f.code == "?" && any(split(f.path, "/"), p => work.ignored(p)) }
+fn _noise(f Changed) bool { return (f.code == "?" || f.code == "I") && any(split(f.path, "/"), p => work.ignored(p)) }
 
 fn _count(files []Changed, out str, prefix str) {
 	stat := make(map[str][]int)
@@ -111,7 +111,7 @@ fn _raw(out str, prefix str) []Changed {
 	return files
 }
 
-fn _changes_json(files []Changed, rev str) str {
+fn _files_json(files []Changed) str {
 	out := make([]str, 0)
 	for f in files {
 		add := ""
@@ -122,18 +122,20 @@ fn _changes_json(files []Changed, rev str) str {
 		}
 		append(out, base.object(["path", base.quote(f.path), "code", base.quote(f.code), "staged", f.staged, "add", add, "del", del]))
 	}
-	r := ""
-	if rev != "" { r = base.quote(rev) }
-	return base.object(["vcs", "\"git\"", "files", base.list_of(out), "rev", r])
+	return base.list_of(out)
 }
+
+fn _changes_json(kind str, files []Changed, rev str) str { return base.object(["vcs", base.quote(kind), "files", _files_json(files), "rev", _opt(rev)]) }
 
 // mode: working (o que mudou na pasta), last (um commit) ou range (de `from` até `rev`, ou até o disco).
 fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
-	if work.vcs_of(h, dir) != "git" { return "{\"vcs\":null,\"files\":[]}" }
-	if _bad(rev) || _bad(from) { return _changes_json([], "") }
+	kind := work.vcs_of(h, dir)
+	if kind == "" { return "{\"vcs\":null,\"files\":[]}" }
+	if _bad(rev) || _bad(from) { return _changes_json(kind, [], "") }
+	if kind == "svn" { return _svn_changes(h, dir, mode, rev, from) }
 	prefix := _prefix(h, dir)
 	if mode == "working" {
-		r := _together(dir, [["status", "--porcelain", "-uall", "--", "."], ["diff", "--numstat", "HEAD", "--", "."]])
+		r := _together(dir, [["status", "--porcelain", "-uall", "--", "."], ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "HEAD", "--", "."]])
 		files := make([]Changed, 0)
 		for l in lines(r[0].out) {
 			if len(l) < 4 { continue }
@@ -148,9 +150,9 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 			if !_noise(f) { append(files, f) }
 		}
 		_count(files, r[1].out, prefix)
-		return _changes_json(files, "")
+		return _changes_json(kind, files, "")
 	}
-	args := ["diff", "--raw", "--numstat", "--end-of-options"]
+	args := ["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "--end-of-options"]
 	if mode == "range" {
 		start := from
 		if start == "" { start = "HEAD" }
@@ -159,7 +161,7 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 	} else {
 		target := rev
 		if target == "" { target = "HEAD" }
-		args = ["show", "--format=%H", "--raw", "--numstat", "-m", "--first-parent", "--end-of-options", target]
+		args = ["show", "--format=%H", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-m", "--first-parent", "--end-of-options", target]
 	}
 	append(args, "--")
 	append(args, ".")
@@ -174,14 +176,16 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 		first := trim(split(r.out, "\n")[0])
 		if fixed(first) { shown = first }
 	}
-	t := _changes_json(_raw(r.out, prefix), shown)
+	t := _changes_json(kind, _raw(r.out, prefix), shown)
 	if keep && r.code == 0 { hub.put(h, key, t, 3600000) }
 	return t
 }
 
 // Os `n` commits mais recentes; com `file`, só os que mexeram nele, seguindo as renomeações.
 fn log(h hub.Hub, dir str, n int, file str) str {
-	if work.vcs_of(h, dir) != "git" { return "[]" }
+	kind := work.vcs_of(h, dir)
+	if kind == "svn" { return _svn_log(dir, n, file) }
+	if kind != "git" { return "[]" }
 	args := ["log", "-n", "${min(5000, max(1, n))}", "--format=" + LINE]
 	if file != "" {
 		for a in ["--follow", "--name-only", "--", file] { append(args, a) }
@@ -203,7 +207,7 @@ fn log(h hub.Hub, dir str, n int, file str) str {
 struct _Side { text str  encoding str  bom bool }
 
 fn _show(dir str, spec str) _Side {
-	r := git(dir, ["show", "--end-of-options", spec])
+	r := git(dir, ["show", "--no-textconv", "--end-of-options", spec])
 	if r.code != 0 { return _Side{} }
 	return _Side{text: base.decode_text(r.out).text}
 }
@@ -217,7 +221,9 @@ fn _disk(path str) _Side {
 fn diff(h hub.Hub, dir str, file str, mode str, rev str, from str) str {
 	path := base.absolute(file, dir)
 	if _bad(rev) || _bad(from) || !base.within(dir, path) { return _pair(_Side{}, _Side{}) }
-	if work.vcs_of(h, dir) != "git" { return _pair(_Side{}, _disk(path)) }
+	kind := work.vcs_of(h, dir)
+	if kind == "svn" { return _svn_diff(h, dir, path, base.slashes(file), mode, rev, from) }
+	if kind != "git" { return _pair(_Side{}, _disk(path)) }
 	name := _prefix(h, dir) + base.slashes(file)
 	if mode == "working" { return _pair(_show(dir, "HEAD:${name}"), _disk(path)) }
 	if mode == "range" {

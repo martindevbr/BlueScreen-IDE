@@ -1,4 +1,4 @@
-// Rotas do projeto: abrir, árvore, índice, busca, vigia, arquivos grandes e o Git de leitura.
+// Rotas do projeto: abrir, árvore, índice, busca, vigia, arquivos grandes e conferência.
 
 import "std/http"
 import "../base"
@@ -38,11 +38,6 @@ fn workspace(r Req) !?Response {
 		if is_post(r) { text = body_of(r)? } else { text = base.decode_text(win.read_all_of(p.path) catch e { fail base.oops(404, e) }).text }
 		return ok(work.lint_json(p.rel, text))
 	}
-	if n == "blame" { return ok(vcs.blame(h, project(r)?, arg(r, "file"), number(r, "line", 1), is_post(r), base.lossy(body_of(r)?))) }
-	if n == "summary" { return ok(vcs.summary(h, project(r)?)) }
-	if n == "changes" { return ok(vcs.changes(h, project(r)?, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
-	if n == "log" { return ok(vcs.log(h, project(r)?, number(r, "n", 30), arg(r, "file"))) }
-	if n == "diff" { return ok(vcs.diff(h, project(r)?, arg(r, "file"), arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
 	return none
 }
 

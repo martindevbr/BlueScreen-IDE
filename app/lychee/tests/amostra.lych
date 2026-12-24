@@ -50,12 +50,27 @@ fn make_sample(d str) ! {
 	_put(d, "codigo/longo.js", "var a=1;" + repeat("função(x);", 300) + "procurado;" + repeat("y();", 200) + "\n")?
 	_put(d, "codigo/regex.txt", "foo food foobar\nFOO bar\n  \nab ab\ncafé cafe CAFÉ\n")?
 	_git(d, ["init", "-q", "-b", "main"])?
+	for c in [["user.name", "Teste"], ["user.email", "teste@exemplo.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] { _git(d, ["config", c[0], c[1]])? }
 	_git(d, ["add", "-A"])?
 	_git(d, ["commit", "-q", "-m", "primeiro: ação"])?
 	_put(d, "textos/sem-fim.txt", "sem quebra no fim\nmais uma")?
 	_git(d, ["add", "-A"])?
 	_git(d, ["commit", "-q", "-m", "segundo"])?
+	// o remoto é uma pasta ao lado, com um commit que esta cópia ainda não tem
+	_git(base.parent(d), ["init", "-q", "--bare", "-b", "main", "remoto.git"])?
+	_git(d, ["remote", "add", "origin", "../remoto.git"])?
+	_git(d, ["push", "-q", "-u", "origin", "main"])?
+	_git(d, ["commit", "-q", "--allow-empty", "-m", "do remoto"])?
+	_git(d, ["push", "-q", "origin", "main:main", "main:outra/branch"])?
+	_git(d, ["reset", "-q", "--hard", "HEAD~1"])?
+	_git(d, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+	_git(d, ["tag", "v1.0"])?
 	_put(d, "textos/windows.txt", "a\xE7\xE3o mudada\r\n")?
 	_put(d, "novo não versionado.txt", "novo\n")?
 	win.erase(base.join(d, "textos\\misto.txt"))
+	// e um projeto do SVN, que o svn de mentira atende
+	s := base.join(base.parent(d), "svn")
+	win.make_dirs(s + "\\.svn")?
+	_put(s, "README.md", "# do SVN\n")?
+	_put(s, "web/novo.js", "x\n")?
 }
