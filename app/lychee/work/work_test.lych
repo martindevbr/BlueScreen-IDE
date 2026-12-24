@@ -42,4 +42,5 @@ test "árvore, índice e busca" {
 	assert contains(r, "\"files\":1")
 	assert contains(overview(h, d, "[]"), "\"files\":5")
 	close(h.ask)
+	win.delete_all(d)
 }

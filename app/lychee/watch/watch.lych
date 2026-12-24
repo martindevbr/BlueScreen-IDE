@@ -228,4 +228,5 @@ test "vigia uma pasta" {
 	r = poll(w, d, parse_int(seq)?)
 	assert contains(r, "\"all\":true")
 	assert contains(poll(w, d + "\\nada", 0), "\"native\":false")
+	win.delete_all(d)
 }
