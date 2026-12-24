@@ -11,7 +11,8 @@ const DEADLINE = 8000
 const BATCH = 32
 const BINARY = ["png", "jpg", "jpeg", "gif", "ico", "webp", "bmp", "pdf", "jar", "war", "ear", "zip", "gz", "7z", "rar", "tar", "class", "exe", "dll", "so", "woff", "woff2", "ttf", "eot", "otf", "mp3", "mp4", "avi", "mov", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "dnx"]
 
-struct _Batch { number int  paths []str }
+// `paths`: um caminho por linha.
+struct _Batch { number int  paths str }
 
 struct _Part { number int  hits []str  files int }
 
@@ -19,7 +20,7 @@ fn _worker(project str, q Query, jobs chan _Batch, done chan _Part, until int) {
 	m := matcher(q) catch e { return }
 	for b in jobs {
 		p := _Part{number: b.number}
-		for rel in b.paths {
+		for rel in lines(b.paths) {
 			// um lote com mais do que cabe na resposta já pode parar
 			if time_ms() > until || len(p.hits) > MAX_HITS { break }
 			hits := search_file(m, base.join(project, replace(rel, "/", "\\")), rel, MAX_HITS)
@@ -31,41 +32,42 @@ fn _worker(project str, q Query, jobs chan _Batch, done chan _Part, until int) {
 	}
 }
 
-struct Searchable { paths []str  cut bool }
+// Os caminhos que a busca abre, um por linha.
+fn _paths_of(h hub.Hub, project str) str { return hub.get(h, _paths_key(project)) or "" }
 
-// Só os caminhos que a busca abre, sem montar o índice inteiro a cada pedido.
-fn searchable(h hub.Hub, project str) Searchable {
-	key := "caminhos:${base.fold_case(project)}"
-	if hub.get(h, _index_key(project)) != none {
-		if t := hub.get(h, key) {
-			all_ := split(t, "\n")
-			return Searchable{paths: filter(all_[1..], p => p != ""), cut: all_[0] == "1"}
-		}
-	}
-	ix := index_of(h, project, false)
-	paths := make([]str, 0)
-	for f in ix.files {
-		if f.size <= MAX_BYTES && !contains(BINARY, lower(base.extension(f.path))) { append(paths, f.path) }
-	}
-	first := "0"
-	if ix.cut { first = "1" }
-	hub.put(h, key, "${first}\n${join(paths, "\n")}", 60000)
-	return Searchable{paths: paths, cut: ix.cut}
-}
-
-fn search(h hub.Hub, project str, q Query) !str {
+fn search(h hub.Hub, project str, q Query, tmp str) !str {
 	if q.text == "" { return "{\"hits\":[],\"files\":0,\"truncated\":false}" }
 	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
 	matcher(q)?
-	list := searchable(h, project)
-	paths := list.paths
-	total := (len(paths) + BATCH - 1) / BATCH
+	// uma busca por vez: ela já ocupa todos os processadores, e várias juntas só gastariam mais memória
+	turn := hub.claim(h, "busca", DEADLINE + 2000)
+	ix := index_of(h, project, false, tmp) catch e {
+		hub.free(h, "busca", turn)
+		fail e
+	}
+	out := _search_all(_paths_of(h, project), project, q, ix.cut)
+	hub.free(h, "busca", turn)
+	return out
+}
+
+fn _search_all(paths str, project str, q Query, cut bool) str {
+	// onde começa cada lote: cortar a lista em 10.000 textos aqui os deixaria na memória deste pedido
+	starts := [0]
+	n := 0
+	for i in 0..len(paths) {
+		if paths[i] != '\n' { continue }
+		n += 1
+		if n % BATCH == 0 && i + 1 < len(paths) { append(starts, i + 1) }
+	}
+	append(starts, len(paths))
+	total := len(starts) - 1
+	if paths == "" { total = 0 }
 	jobs := make(chan _Batch)
 	done := make(chan _Part)
 	workers := min(cpus(), total)
 	until := time_ms() + DEADLINE
 	for i in 0..workers { spawn(_worker, project, q, jobs, done, until) }
-	truncated := list.cut
+	truncated := cut
 	hits := make([]str, 0)
 	files := 0
 	ready := make(map[int]_Part)
@@ -74,7 +76,7 @@ fn search(h hub.Hub, project str, q Query) !str {
 	while next < total && len(hits) < MAX_HITS {
 		// poucos lotes na frente: quando os primeiros já bastam, o resto nem é lido
 		while sent < total && sent < next + 4 * workers {
-			send(jobs, _Batch{number: sent, paths: paths[sent * BATCH..min(len(paths), (sent + 1) * BATCH)]})
+			send(jobs, _Batch{number: sent, paths: paths[starts[sent]..starts[sent + 1]]})
 			sent += 1
 		}
 		got := recv(done) or break

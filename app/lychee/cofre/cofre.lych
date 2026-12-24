@@ -1,0 +1,265 @@
+// Cofre: tokens e senhas que se guarda uma vez e se libera para os plugins que se quiser.
+//
+// Todo ui.js roda na mesma página, então um plugin pode se passar por outro e ler o que se digita nela. Por isso:
+//   - o valor é digitado numa caixa do Windows (caixa.lych) ou vem da área de transferência, lida aqui;
+//   - o que amplia o acesso (gravar, liberar um plugin, acrescentar sites ou programas) só vale depois do "Sim" numa
+//     caixa do Windows; a trava dela fica fechada até a gravação, para nada mudar entre a pergunta e o efeito;
+//   - o plugin usa o segredo sem vê-lo (resolve e check, para {{vault:nome}}), e ler o valor é só para um servidor de
+//     plugin, reconhecido pelo token que recebeu ao nascer, e só com "pode ver o valor";
+//   - cada uso e cada recusa entram no registro, sem o valor.
+// Limite: quem já roda como o mesmo usuário do Windows consegue decifrar o arquivo. O DPAPI protege contra outro usuário,
+// outro PC e cópia do arquivo, e não contra um programa malicioso desta conta.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../nativo"
+import "../win"
+
+// `asks`: o que os plugins pedem no plugin.json ("vault").
+struct Plugin { id str  name str  enabled bool  asks Json }
+
+struct Vault { home str  hub hub.Hub  look Look  plugins []Plugin }
+
+// Desde 1970, como a página e a versão em Rust contam; time_ms() conta desde que o PC ligou.
+fn now_ms() int { return unix_time() * 1000 }
+
+const _DAY = 86400000
+
+fn _file(v Vault) str { return "${v.home}\\vault.json" }
+
+fn _change(v Vault, f fn(Store) !) ! {
+	t := hub.claim(v.hub, "cofre", 20000)
+	_change_now(v, f) catch e {
+		hub.free(v.hub, "cofre", t)
+		fail e
+	}
+	hub.free(v.hub, "cofre", t)
+}
+
+fn _change_now(v Vault, f fn(Store) !) ! {
+	s := load(_file(v)) catch e { fail base.oops(500, e) }
+	f(s)?
+	sort_by(s.entries, e => e.name)
+	win.save(_file(v), store_text(s))?
+}
+
+fn _read(v Vault) !Store { return load(_file(v)) catch e { fail base.oops(500, e) } }
+
+// Uma caixa por vez: um plugin não empilha dezenas de pedidos. `again` a solta sozinha se o pedido morrer no meio.
+fn _open_box(v Vault) ! {
+	t := hub.claim(v.hub, "cofre-porta", 2000)
+	busy := hub.get(v.hub, "cofre-aberto") != none
+	if !busy { hub.put(v.hub, "cofre-aberto", "1", 2 * _PATIENCE) }
+	hub.free(v.hub, "cofre-porta", t)
+	if busy { fail base.oops(409, "já há uma janela do cofre aberta") }
+}
+
+fn _boxed(v Vault, f fn() !) ! {
+	_open_box(v)?
+	f() catch e {
+		hub.drop(v.hub, "cofre-aberto")
+		fail e
+	}
+	hub.drop(v.hub, "cofre-aberto")
+}
+
+fn _confirm(v Vault, title str, text str, yes str) ! {
+	if !confirm_box(title, text, yes, v.look) { fail base.oops(409, "cancelado") }
+}
+
+fn audit(v Vault, plugin str, name str, target str, allowed bool, why str) {
+	line := base.object(["at", "${now_ms()}", "plugin", base.quote(plugin), "name", base.quote(plain_line(name, 80)), "target", base.quote(plain_line(target, 200)), "ok", "${allowed}", "why", base.quote(why)])
+	t := hub.claim(v.hub, "cofre-registro", 2000)
+	old := split(hub.get(v.hub, "cofre-registro") or "", "\n")
+	hub.put(v.hub, "cofre-registro", join([line], "") + "\n" + join(old[..min(199, len(old))], "\n"), 30 * _DAY)
+	hub.free(v.hub, "cofre-registro", t)
+	if !allowed { base.note(v.home, "cofre: ${plugin} -> ${plain_line(name, 80)} (${plain_line(target, 200)}) recusado: ${why}") }
+}
+
+fn _list_or(names []str, empty str) str {
+	if len(names) == 0 { return empty }
+	return join(names, ", ")
+}
+
+fn _plugin_name(v Vault, id str) str {
+	for p in v.plugins {
+		if p.id == id { return "${plain_line(p.name, 60)} (${id})" }
+	}
+	return id
+}
+
+fn state_json(v Vault) !str {
+	s := _read(v)?
+	log := filter(split(hub.get(v.hub, "cofre-registro") or "", "\n"), l => l != "")
+	return base.object(["entries", base.list_of(map(s.entries, e => entry_json(e, false))), "requests", base.list_of(_requests(v, s)), "audit", base.list_of(log[..min(100, len(log))]), "kinds", kinds_json(), "file", base.quote(_file(v))])
+}
+
+fn _raw(j Json, key str) str {
+	x := json_get(j, key) or return "null"
+	return json_text(x)
+}
+
+fn _requests(v Vault, s Store) []str {
+	out := make([]str, 0)
+	for p in v.plugins {
+		for d in _items(p.asks) {
+			key := base.text_at(d, "key")
+			if !valid_name(key) { continue }
+			hit := find_for(s, p.id, key)
+			g := Grant{}
+			entry := "null"
+			if e := hit {
+				g = e.grants[p.id] or Grant{}
+				entry = base.quote(e.name)
+			}
+			hosts := names_of(json_get(d, "hosts") or JNull)
+			same := make([]str, 0)
+			if len(hosts) > 0 { same = map(filter(s.entries, e => _sorted(e.hosts) == hosts), e => e.name) }
+			append(out, base.object(["plugin", base.quote(p.id), "pluginName", base.quote(p.name), "enabled", "${p.enabled}", "key", base.quote(key), "label", _raw(d, "label"), "why", _raw(d, "why"), "hosts", _raw(d, "hosts"), "programs", _raw(d, "programs"), "reveal", "${base.flag_at(d, "reveal")}", "fields", _fields_json(fields_for(d)), "kind", _raw(d, "kind"), "exists", "${hit != none}", "entry", entry, "granted", "${g.use_}", "revealGranted", "${g.reveal}", "sameHosts", json_encode(same)]))
+		}
+	}
+	return out
+}
+
+fn _sorted(xs []str) []str {
+	c := xs[..]
+	sort_strs(c)
+	return c
+}
+
+fn _items(j Json) []Json {
+	match j {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}
+
+// O que um plugin enxerga dos segredos dele, pelo nome que ele usa e sem valores.
+fn status_json(v Vault, plugin str) !str {
+	s := _read(v)?
+	names := make([]str, 0)
+	for p in v.plugins {
+		if p.id != plugin { continue }
+		for d in _items(p.asks) {
+			if base.text_at(d, "key") != "" { append(names, base.text_at(d, "key")) }
+		}
+	}
+	for e in s.entries {
+		if g := e.grants[plugin] {
+			if g.use_ || g.reveal {
+				if g.alias != "" { append(names, g.alias) } else { append(names, e.name) }
+			}
+		}
+	}
+	out := make([]str, 0)
+	last := ""
+	for k in _sorted(names) {
+		if k == last { continue }
+		last = k
+		hosts := "null"
+		programs := "null"
+		fields := "null"
+		g := Grant{}
+		hit := find_for(s, plugin, k)
+		if e := hit {
+			g = e.grants[plugin] or Grant{}
+			hosts = json_encode(e.hosts)
+			programs = json_encode(e.programs)
+			fields = json_encode(map(e.fields, f => f.key))
+		}
+		append(out, base.object(["key", base.quote(k), "exists", "${hit != none}", "granted", "${g.use_}", "reveal", "${g.reveal}", "hosts", hosts, "programs", programs, "fields", fields]))
+	}
+	return "{\"items\":${base.list_of(out)}}"
+}
+
+struct _Name { name str  field str }
+
+fn _split_name(full str) _Name {
+	cut := find(full, "/")
+	if cut < 0 { return _Name{name: trim(full)} }
+	return _Name{name: trim(full[..cut]), field: trim(full[cut + 1..])}
+}
+
+// O valor cru. `verified`: quem pede provou ser o servidor do plugin; a página só diz um nome.
+fn reveal_json(v Vault, plugin str, verified bool, full str) !str {
+	n := _split_name(full)
+	if !valid_name(n.name) { fail base.oops(400, _BAD_NAME) }
+	if !verified {
+		audit(v, plugin, n.name, "valor", false, "pedido da página")
+		fail base.oops(403, "o valor do cofre só sai para servidores de plugin; na página, use {{vault:nome}} no fetch")
+	}
+	e := find_for(_read(v)?, plugin, n.name) or fail base.oops(404, "\"${n.name}\" não está no cofre")
+	g := e.grants[plugin] or Grant{}
+	if !g.reveal {
+		audit(v, plugin, n.name, "valor", false, "sem permissão para ver o valor")
+		fail base.oops(403, "o plugin ${plugin} não pode ver o valor de \"${n.name}\"")
+	}
+	value := value_of(e, n.field)?
+	all_ := "null"
+	if n.field == "" && len(e.fields) > 0 {
+		parts := make([]str, 0)
+		for f in e.fields {
+			append(parts, f.key)
+			append(parts, base.quote(value_of(e, f.key)?))
+		}
+		all_ = base.object(parts)
+	}
+	audit(v, plugin, full, "valor", true, "")
+	return "{\"value\":${base.quote(value)},\"fields\":${all_}}"
+}
+
+// Para o núcleo: o valor de `nome` ou `nome/campo` para um plugin liberado. O destino é conferido em `check`, antes.
+fn resolve(v Vault, plugin str, full str) !str {
+	n := _split_name(full)
+	hit := find_for(_read(v)?, plugin, n.name)
+	if hit == none { audit(v, plugin, n.name, "", false, "não existe no cofre") }
+	e := hit or fail base.oops(404, "\"${plain_line(n.name, 80)}\" não está no cofre. Crie em Plugins › Cofre.")
+	g := e.grants[plugin] or Grant{}
+	if !g.use_ {
+		audit(v, plugin, n.name, "", false, "plugin sem permissão")
+		fail base.oops(403, "o plugin ${plugin} não tem permissão para usar \"${n.name}\" (Plugins › Cofre)")
+	}
+	return value_of(e, n.field)?
+}
+
+enum Target { Site(str, str), Program(str) }
+
+// Os segredos podem ir para lá? Site(esquema, nome do servidor) ou Program(caminho). Registra o uso ou a recusa.
+fn check(v Vault, plugin str, names []str, target Target) ! {
+	s := _read(v)?
+	used := make([]str, 0)
+	for full in names {
+		n := _split_name(full).name
+		e := find_for(s, plugin, n) or continue
+		why := ""
+		where := ""
+		match target {
+			Site(scheme, host) {
+				where = host
+				local := contains(["localhost", "127.0.0.1", "[::1]", "::1"], host)
+				if scheme != "https" && !local { why = "\"${n}\" só vai por HTTPS" } else if len(e.hosts) == 0 { why = "\"${n}\" não tem sites liberados: defina para onde ele pode ir em Plugins › Cofre" } else if !any(e.hosts, p => host_ok(p, host)) { why = "\"${n}\" não pode ir para ${host} (liberados: ${join(e.hosts, ", ")})" }
+			}
+			Program(path) {
+				base_ := lower(base.file_name(replace(path, "/", "\\")))
+				dot := find_last(base_, ".")
+				if dot > 0 { base_ = base_[..dot] }
+				where = "programa ${base_}"
+				if !any(e.programs, p => lower(trim(p)) == base_) { why = "\"${n}\" não está liberado para o programa ${base_} (Plugins › Cofre)" }
+			}
+		}
+		audit(v, plugin, n, where, why == "", why)
+		if why != "" { fail base.oops(403, why) }
+		// o último uso vai para o disco no máximo uma vez por minuto
+		if now_ms() - e.last_used > 60000 || e.last_by != plugin { append(used, e.name) }
+	}
+	if len(used) == 0 { return }
+	_change(v, fn(x Store) ! {
+		for name in used {
+			if e := entry_of(x, name) {
+				e.last_used = now_ms()
+				e.last_by = plugin
+			}
+		}
+	}) catch e { base.note(v.home, "cofre: ${base.oops_of(e).text}") }
+}

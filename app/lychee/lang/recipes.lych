@@ -1,0 +1,123 @@
+// Instalar uma ferramenta de linguagem sem console: pelo gerenciador oficial da linguagem, quando ele existe, ou
+// baixando o pacote publicado para tools\<id>. Roda numa thread; a página pergunta como vai.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../win"
+
+// id | cmd | programa e argumentos | o que precisa haver
+// id | github | repositório | começo do nome do pacote | fim
+// id | url | endereço           (zip ou tar.gz)
+// id | file | endereço          (guardado como veio)
+const RECIPES = ["rust-analyzer|cmd|rustup component add rust-analyzer|Rust (rustup)", "rust-analyzer|github|rust-lang/rust-analyzer|rust-analyzer-x86_64-pc-windows-msvc|.zip", "tsserver|cmd|npm install -g typescript typescript-language-server|Node.js (npm)", "basedpyright|cmd|pip install --upgrade basedpyright|Python (pip)", "pyright|cmd|npm install -g pyright|Node.js (npm)", "pylsp|cmd|pip install --upgrade python-lsp-server|Python (pip)", "gopls|cmd|go install golang.org/x/tools/gopls@latest|Go", "clangd|github|clangd/clangd|clangd-windows-|.zip", "csharp-ls|cmd|dotnet tool install --global csharp-ls|.NET SDK", "kotlin|github|fwcd/kotlin-language-server|server|.zip", "intelephense|cmd|npm install -g intelephense|Node.js (npm)", "ruby-lsp|cmd|gem install ruby-lsp|Ruby (gem)", "solargraph|cmd|gem install solargraph|Ruby (gem)", "lua|github|LuaLS/lua-language-server||-win32-x64.zip", "html|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "css|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "json|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "yaml|cmd|npm install -g yaml-language-server|Node.js (npm)", "bash|cmd|npm install -g bash-language-server|Node.js (npm)", "zls|github|zigtools/zls||x86_64-windows.zip", "js-debug|github|microsoft/vscode-js-debug|js-debug-dap-v|.tar.gz", "rdbg|cmd|gem install debug|Ruby (gem)", "java-debug|file|https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar", "jdtls|url|https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz"]
+
+fn _recipes(id str) [][]str { return filter(map(RECIPES, r => split(r, "|")), p => p[0] == id) }
+
+// A que dá para usar nesta máquina.
+fn _pick(id str) ?[]str {
+	for p in _recipes(id) {
+		if p[1] != "cmd" || win.which(split(p[2], " ")[0]) != "" { return p }
+	}
+	return none
+}
+
+// Como a IDE vai instalar, para mostrar antes do clique; "" se não dá.
+fn how(id str) str {
+	p := _pick(id) or return ""
+	if p[1] == "cmd" { return p[2] }
+	if p[1] == "github" { return "download do GitHub (${p[2]})" }
+	return "download de ${kits.host_of(p[2])}"
+}
+
+fn lacking(id str) str {
+	for p in _recipes(id) {
+		if p[1] == "cmd" { return "precisa de ${p[3]} instalado" }
+	}
+	return ""
+}
+
+// O SDK que a IDE sabe baixar e que traz o gerenciador que falta.
+fn needs_sdk(id str) str {
+	if _pick(id) != none { return "" }
+	for p in _recipes(id) {
+		if p[1] == "cmd" { return kits.sdk_for(split(p[2], " ")[0]) }
+	}
+	return ""
+}
+
+// Um programa dentro do que a IDE baixou em tools\<id>, até quatro pastas abaixo.
+fn downloaded(home str, id str, prog str) str { return _below("${tools_dir(home)}\\${id}", map(["exe", "cmd", "bat"], e => lower("${prog}.${e}")), 4) }
+
+fn _below(dir str, names []str, depth int) str {
+	inside := win.list(dir)
+	for e in inside {
+		if !e.dir && contains(names, lower(e.name)) { return "${dir}\\${e.name}" }
+	}
+	if depth == 0 { return "" }
+	for e in inside {
+		if !e.dir || e.link { continue }
+		p := _below("${dir}\\${e.name}", names, depth - 1)
+		if p != "" { return p }
+	}
+	return ""
+}
+
+fn install_status(h hub.Hub, id str) str { return kits.job_status(h, "tool:${id}") }
+
+fn install_tool(h hub.Hub, home str, id str) !str {
+	why := lacking(id)
+	if why == "" { why = "a IDE ainda não sabe instalar esta ferramenta sozinha" }
+	p := _pick(id) or fail base.oops(400, why)
+	if w := kits.job_begin(h, "tool:${id}") { spawn(_install, w, home, id, p) }
+	return install_status(h, id)
+}
+
+fn _install(w kits.Work, home str, id str, p []str) {
+	failed := ""
+	_bring(w, home, id, p) catch e { failed = e }
+	if failed == "" {
+		// instalar um gerenciador ou um programa muda o PATH do Windows, não o deste processo
+		kits.apply_path(w.h, home, true)
+		found := filter(tools(w.h, home, true), t => t.id == id)
+		if len(found) == 0 || !found[0].installed {
+			failed = "a instalação terminou, mas o programa não foi encontrado; veja o log"
+			if len(found) > 0 && found[0].needs != "" { failed = "instalado, mas ainda ${found[0].needs}" }
+		}
+	}
+	if failed != "" { base.note(home, "[install ${id}] ${failed}") }
+	kits.job_end(w, failed)
+}
+
+fn _bring(w kits.Work, home str, id str, p []str) ! {
+	to := "${tools_dir(home)}\\${id}"
+	if p[1] == "cmd" {
+		line := split(p[2], " ")
+		kits.job_run(w, line[0], line[1..])?
+	} else if p[1] == "file" { kits.fetch_file(w, p[2], to)? } else if p[1] == "url" { kits.fetch_package(w, p[2], base.file_name(p[2]), 0, none, to, false)? } else {
+		kits.say_step(w, "Procurando a última versão em github.com/${p[2]}…")
+		rel := kits.get_json("https://api.github.com/repos/${p[2]}/releases/latest")?
+		a := _asset(rel, p[3], p[4])?
+		size := int(base.number_at(a, "size") or 0.0)
+		kits.say_line(w, "${base.text_at(rel, "tag_name")} · ${base.text_at(a, "name")} (${fmt(float(size) / 1048576.0, 1)} MB)")
+		kits.fetch_package(w, base.text_at(a, "browser_download_url"), base.text_at(a, "name"), size, kits.github_sum(a), to, false)?
+	}
+}
+
+fn _asset(rel Json, first str, last str) !Json {
+	for a in base.items_at(rel, "assets") {
+		n := base.text_at(a, "name")
+		if starts_with(n, first) && ends_with(n, last) && len(n) >= len(first) + len(last) { return a }
+	}
+	fail "a versão ${base.text_at(rel, "tag_name")} não tem pacote para Windows"
+}
+
+test "receitas" {
+	assert how("clangd") == "download do GitHub (clangd/clangd)" && how("jdtls") == "download de download.eclipse.org"
+	assert how("lemminx") == "" && lacking("lemminx") == "" && lacking("tsserver") == "precisa de Node.js (npm) instalado"
+	rel := json_parse("{\"tag_name\":\"19\",\"assets\":[{\"name\":\"clangd-linux-19.zip\"},{\"name\":\"clangd-windows-19.1.0.zip\",\"size\":5}]}")?
+	assert base.text_at(_asset(rel, "clangd-windows-", ".zip")?, "name") == "clangd-windows-19.1.0.zip"
+	assert error_of(_asset(rel, "x", ".zip")) != none
+	assert error_of(install_tool(hub.hub_start(), "C:\\nada", "lemminx")) != none
+}

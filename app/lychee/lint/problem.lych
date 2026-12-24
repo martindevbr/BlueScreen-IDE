@@ -1,0 +1,121 @@
+// O que uma conferência acha: onde, quanto pesa, o que dizer e que regra. As colunas contam letras, não bytes.
+
+import "../base"
+
+// `end_line` e `end_col`: o fim do trecho; 0 quando só se sabe o começo.
+struct Problem { line int  col int  sev str  msg str  rule str  end_line int  end_col int }
+
+// `client`: "ts" quando o verificador do próprio editor completa. `quiet`: este tipo não tem conferência ao vivo.
+struct Result { tool str  problems []Problem  note str  client str  quiet bool }
+
+const ERROR = "error"
+const WARNING = "warning"
+const INFO = "info"
+
+// Mais que isto numa só conferência não ajuda ninguém.
+const MOST = 200
+
+struct Spot { line int  col int }
+
+fn _lines_in(text str, to int) int {
+	n := 0
+	for i in 0..to {
+		if text[i] == '\n' { n += 1 }
+	}
+	return n
+}
+
+fn spot(text str, at int) Spot {
+	n := min(at, len(text))
+	from := find_last(text[..n], "\n") + 1
+	return Spot{line: _lines_in(text, n) + 1, col: base.rune_count(text[from..n]) + 1}
+}
+
+fn put(out []Problem, line int, col int, sev str, msg str, rule str) {
+	if len(out) < MOST { append(out, Problem{line: max(1, line), col: max(1, col), sev: sev, msg: msg, rule: rule}) }
+}
+
+// O mesmo, pela posição no texto.
+fn put_at(out []Problem, text str, at int, sev str, msg str, rule str) {
+	if len(out) >= MOST { return }
+	s := spot(text, at)
+	put(out, s.line, s.col, sev, msg, rule)
+}
+
+// As linhas sem a quebra, seja \n ou \r\n.
+fn rows(text str) []str {
+	return map(split(text, "\n"), l => {
+		if ends_with(l, "\r") { return l[..len(l) - 1] }
+		return l
+	})
+}
+
+fn has_at(s str, i int, what str) bool {
+	if i + len(what) > len(s) { return false }
+	for k in 0..len(what) {
+		if s[i + k] != what[k] { return false }
+	}
+	return true
+}
+
+// Quantos bytes depois de `from` aparece `what`; -1 se não há mais. Cortar o texto para procurar copiaria o resto dele.
+fn ahead(s str, from int, what str) int {
+	if from > len(s) { return -1 }
+	at := find_from(s, what, from)
+	if at < 0 { return -1 }
+	return at - from
+}
+
+fn one_of(set str, c byte) bool {
+	for x in set {
+		if x == c { return true }
+	}
+	return false
+}
+
+// Letra, dígito ou _; o que não é ASCII conta como letra.
+fn word_byte(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c >= 128 }
+
+// Onde acaba a palavra que começa em `i`; `also` são outros caracteres que valem nela.
+fn word_end(s str, i int, also str) int {
+	k := i
+	while k < len(s) && (word_byte(s[k]) || one_of(also, s[k])) { k += 1 }
+	return k
+}
+
+fn blank(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 12 || c == 11 }
+
+fn skip_blank(s str, i int) int {
+	k := i
+	while k < len(s) && blank(s[k]) { k += 1 }
+	return k
+}
+
+fn words(s str) []str { return filter(split(replace(replace(s, "\t", " "), "\r", " "), " "), w => w != "") }
+
+// Troca por espaços, sem mexer nas quebras: as posições do resto continuam certas.
+fn blank_out(b []byte, from int, to int) {
+	for i in from..min(to, len(b)) {
+		if b[i] != '\n' { b[i] = ' ' }
+	}
+}
+
+fn problem_json(p Problem) str {
+	a := ""
+	b := ""
+	if p.end_line > 0 { a = "${p.end_line}" }
+	if p.end_col > 0 { b = "${p.end_col}" }
+	return base.object(["line", "${p.line}", "col", "${p.col}", "sev", base.quote(p.sev), "msg", base.quote(p.msg), "rule", base.quote(p.rule), "end_line", a, "end_col", b])
+}
+
+fn result_json(r Result) str {
+	tool := "null"
+	if r.tool != "" { tool = base.quote(r.tool) }
+	note := ""
+	if r.note != "" { note = base.quote(r.note) }
+	client := ""
+	if r.client != "" { client = base.quote(r.client) }
+	live := ""
+	if r.quiet { live = "false" }
+	return base.object(["tool", tool, "problems", base.list_of(map(r.problems, problem_json)), "note", note, "client", client, "live", live])
+}

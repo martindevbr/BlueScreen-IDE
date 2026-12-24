@@ -35,8 +35,8 @@ fn to_trash(paths []str) ! {
 	if get32(op, 36) != 0 { fail "a exclusão foi cancelada" }
 }
 
-// A janela de escolher pasta do Windows; `none` quando se cancela.
-fn pick_folder(title str, start str) !?str {
+// A janela de escolher pasta do Windows; `none` quando se cancela. `owner` é a janela por cima da qual ela fica (0: nenhuma).
+fn pick_folder(title str, start str, owner int) !?str {
 	com_start()
 	d := com_create("dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7", "d57c7288-d4ad-4768-be02-9d969532d960")?
 	// só pastas, e só as que têm caminho
@@ -50,14 +50,14 @@ fn pick_folder(title str, start str) !?str {
 		com_call(d, 12, [get64(at, 0)])
 		com_free(get64(at, 0))
 	}
-	picked := _picked(d)
+	picked := _picked(d, owner)
 	release(text)
 	com_free(d)
 	return picked
 }
 
-fn _picked(d int) ?str {
-	if com_call(d, 3, [0]) != 0 { return none }
+fn _picked(d int, owner int) ?str {
+	if com_call(d, 3, [owner]) != 0 { return none }
 	item := com_out(d, 20, [])
 	if item == 0 { return none }
 	name := com_out(item, 5, [0x80058000])

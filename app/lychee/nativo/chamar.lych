@@ -1,0 +1,108 @@
+// O que falta à linguagem para falar com uma DLL aberta na hora: chamar um endereço. Quem chama é o DispCallFunc do
+// Windows, como em win/com.lych; sem objeto, ele chama o endereço que recebe.
+
+import "std/math"
+import "../win"
+
+extern "kernel32.dll" "LoadLibraryExW" fn _load(name ptr, zero int, flags int) int
+extern "kernel32.dll" "GetProcAddress" fn _proc(lib int, name ptr) int
+extern "oleaut32.dll" "DispCallFunc" fn _call_at(obj int, at int, kind int, ret int, n int, types ptr, args ptr, out ptr) i32
+extern "kernel32.dll" "lstrlenW" fn _wide_len(p int) i32
+
+// Só da pasta do Windows: uma DLL com o mesmo nome deixada ao lado do programa (ou em Downloads) nunca é usada.
+fn system_dll(name str) int { return _load(win.wide(name), 0, 0x800) }
+
+// Uma DLL nossa, pelo caminho inteiro; o que ela mesma pedir vem só da pasta do Windows.
+fn own_dll(path str) int { return _load(win.wide(win.native(path)), 0, 0x900) }
+
+fn proc_of(lib int, name str) int {
+	if lib == 0 { return 0 }
+	return _proc(lib, name + "\x00")
+}
+
+const INT = 20
+const REAL = 5
+
+fn _invoke(obj int, at int, kinds []int, values []int) int {
+	n := len(values)
+	types := make([]byte, 2 * n + 2, 0)
+	block := win.reserve(24 * n + 24)
+	where := make([]byte, 8 * n + 8, 0)
+	for i, v in values {
+		types[2 * i] = byte(kinds[i])
+		win.poke64(block + 24 * i, kinds[i])
+		win.poke64(block + 24 * i + 8, v)
+		win.put64(where, 8 * i, block + 24 * i)
+	}
+	out := make([]byte, 24, 0)
+	code := _call_at(obj, at, 4, INT, n, types, where, out)
+	win.release(block)
+	if code != 0 { return code }
+	return win.get64(out, 8)
+}
+
+// Chama o endereço `at` com números ou endereços; a resposta tem 64 bits.
+fn call_at(at int, args []int) int { return _invoke(0, at, map(args, _ => INT), args) }
+
+// O método `slot` com um número com vírgula como único argumento (o COM os recebe em outro registrador).
+fn com_real(obj int, slot int, v float) int { return _invoke(obj, 8 * slot, [REAL], [float_bits(v)]) }
+
+// Um texto em UTF-16 em memória que não anda. Devolver com win.release.
+fn held(s str) int {
+	w := win.wide(s)
+	p := win.reserve(len(w))
+	win.poke(p, w)
+	return p
+}
+
+fn text_at(p int) str {
+	if p == 0 { return "" }
+	n := _wide_len(p)
+	return win.narrow(win.peek(p, 2 * n), n)
+}
+
+// Um método que recebe um texto e nada mais.
+fn com_text(obj int, slot int, s str) int {
+	p := held(s)
+	r := win.com_call(obj, slot, [p])
+	win.release(p)
+	return r
+}
+
+// Um método que devolve um texto do COM.
+fn com_read(obj int, slot int) str {
+	p := win.com_out(obj, slot, [])
+	s := text_at(p)
+	if p != 0 { win.com_mem_free(p) }
+	return s
+}
+
+// O mesmo objeto por outra interface; 0 quando ele não a tem.
+fn com_as(obj int, iid str) int {
+	if obj == 0 { return 0 }
+	id := win.reserve(16)
+	win.poke(id, win.guid(iid))
+	r := win.com_out(obj, 0, [id])
+	win.release(id)
+	return r
+}
+
+fn read64(p int) int { return win.get64(win.peek(p, 8), 0) }
+
+fn signed32(v int) int {
+	n := v & 0xffffffff
+	if n > 0x7fffffff { return n - 0x100000000 }
+	return n
+}
+
+fn read32(p int) int { return signed32(win.get32(win.peek(p, 4), 0)) }
+
+test "chama uma função pelo endereço" {
+	k := system_dll("kernel32.dll")
+	assert k != 0 && proc_of(k, "NadaDisso") == 0
+	assert call_at(proc_of(k, "GetCurrentProcessId"), []) > 0
+	p := held("ação")
+	assert call_at(proc_of(k, "lstrlenW"), [p]) == 4 && text_at(p) == "ação"
+	win.release(p)
+	assert system_dll("nao-existe-mesmo.dll") == 0
+}

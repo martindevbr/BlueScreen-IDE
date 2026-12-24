@@ -1,0 +1,54 @@
+// Rotas do cofre. Quem pede é a tela da IDE, a página de um plugin (que só diz um nome) ou o servidor de um plugin, que
+// prova quem é com o token que recebeu ao nascer.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../cofre"
+import "../hub"
+import "../plugins"
+import "../win"
+
+const H_PLUGIN = "x-bluescreen-plugin-token"
+
+struct Caller { plugin str  verified bool }
+
+fn caller(r Req) !Caller {
+	said := arg(r, "plugin")
+	token := r.http.headers[H_PLUGIN] or ""
+	if token != "" {
+		id := plugins.token_owner(r.app.hub, token) or fail base.oops(403, "token de plugin desconhecido")
+		if said != "" && said != id { fail base.oops(403, "o token é de outro plugin") }
+		return Caller{plugin: id, verified: true}
+	}
+	if said == "" { fail base.oops(400, "plugin obrigatório") }
+	if !cofre.valid_plugin(said) { fail base.oops(400, "id de plugin inválido: ${said}") }
+	return Caller{plugin: said}
+}
+
+fn vault_of(app App) cofre.Vault {
+	off := plugins.switched_off(site(app))
+	asks := map(plugins.find_plugins(site(app)), p => {
+		name := base.text_at(p.json, "name")
+		if name == "" { name = p.id }
+		return cofre.Plugin{id: p.id, name: name, enabled: !contains(off, p.id), asks: json_get(p.json, "vault") or JNull}
+	})
+	place := json_parse(win.read_all_of("${app.home}\\window.json") or "{}") or JNull
+	return cofre.Vault{home: app.home, hub: app.hub, plugins: asks, look: cofre.Look{dark: json_get(place, "dark") != JBool(false), quiet: (env("BLUESCREEN_JANELA") or "") == "fora", near: window_of(app, "janela")}}
+}
+
+fn vault(r Req) !?Response {
+	if r.name == "vault" {
+		if has(r.http.headers, H_PLUGIN) { fail base.oops(403, "plugins não administram o cofre") }
+		v := vault_of(r.app)
+		if is_post(r) { cofre.manage(v, body_json(r)?)? }
+		return ok(cofre.state_json(v)?)
+	}
+	if r.name == "vault/status" { return ok(cofre.status_json(vault_of(r.app), caller(r)?.plugin)?) }
+	if r.name == "vault/reveal" {
+		c := caller(r)?
+		if arg(r, "key") == "" { fail base.oops(400, "key obrigatório") }
+		return ok(cofre.reveal_json(vault_of(r.app), c.plugin, c.verified, arg(r, "key"))?)
+	}
+	return none
+}

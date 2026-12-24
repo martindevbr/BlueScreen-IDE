@@ -4,7 +4,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "../base"
-import "../hub"
+import "../plugins"
 import "../term"
 import "../win"
 import "../work"
@@ -13,7 +13,7 @@ fn system(r Req) !?Response {
 	n := r.name
 	app := r.app
 	if n == "session" { return ok("{\"remote\":false,\"authed\":true}") }
-	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins_json(app), "desktop", "false"])) }
+	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins.list_json(site(app)), "desktop", "${window_of(app, "janela") != 0}"])) }
 	if n == "network" {
 		if !is_post(r) || json_get(body_json(r)?, "enable") == none { return ok(_network()) }
 		return none
@@ -22,9 +22,11 @@ fn system(r Req) !?Response {
 	if n == "plugins" {
 		if is_post(r) {
 			b := body_json(r)?
-			if base.text_at(b, "id") != "" { plugin_switch(app, base.text_at(b, "id"), base.flag_at(b, "enabled"))? }
+			id := base.text_at(b, "id")
+			if id != "" { plugins.switch(site(app), id, base.flag_at(b, "enabled"))? } else { plugins.load(site(app), true, "") }
+			plugins.proc_reap(app.procs, plugins.active_ids(site(app)))
 		}
-		return ok(base.object(["plugins", plugins_json(app), "dirs", json_encode(plugin_dirs(app)), "config", base.quote("${app.home}\\plugins.json")]))
+		return ok(base.object(["plugins", plugins.list_json(site(app)), "dirs", json_encode(plugins.plugin_dirs(site(app))), "config", base.quote("${app.home}\\plugins.json")]))
 	}
 	if n == "reveal" {
 		p := base.absolute(arg(r, "path"), app.root)
@@ -32,13 +34,6 @@ fn system(r Req) !?Response {
 		win.reveal(p)
 		return ok("{\"ok\":true}")
 	}
-	if n == "studio" {
-		if is_post(r) { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
-		return ok("{\"focus\":0,\"app\":\"\",\"close\":false}")
-	}
-	if n == "ide/open" { return _open_request(r)? }
-	if n == "quit" || n == "shutdown" { return _quit(r)? }
-	if n == "activate" { fail base.oops(409, "sem janela") }
 	if n == "logs/heavy" { return _heavy(r)? }
 	if n == "logs/trim" { return _trim(r)? }
 	if n == "terminal/shells" { return ok("{\"shells\":${term.shells_json(app.hub, flag(r, "fresh"))}}") }
@@ -58,19 +53,6 @@ fn _running(pids str) str {
 	return base.object(pairs)
 }
 
-fn _quit(r Req) !Response {
-	if !is_post(r) || (r.http.headers["x-bluescreen"] or "") != "takeover" { fail base.oops(403, "só pelo próprio BlueScreen") }
-	base.note(r.app.home, "Encerrando a pedido.")
-	spawn(_leave)
-	return ok("{\"ok\":true}")
-}
-
-// dá tempo de a resposta sair
-fn _leave() {
-	sleep(150)
-	exit(0)
-}
-
 fn _network() str { return "{\"enabled\":false,\"pin\":null,\"port\":0,\"urls\":[],\"lockedFor\":null,\"pinChanges\":0}" }
 
 fn _settings(r Req) !Response {
@@ -82,20 +64,6 @@ fn _settings(r Req) !Response {
 	text := win.read_all_of(file) or return ok("{}")
 	if error_of(json_parse(text)) != none { return ok("{}") }
 	return ok(text)
-}
-
-// O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido.
-fn _open_request(r Req) !Response {
-	if !is_post(r) {
-		v := hub.get(r.app.hub, "abrir") or return ok("{}")
-		hub.drop(r.app.hub, "abrir")
-		return ok(v)
-	}
-	b := body_json(r)?
-	path := trim(base.text_at(b, "path"))
-	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
-	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
-	return ok("{\"ok\":true}")
 }
 
 struct _Log { path str  name str  size int  mtime int  kind str }

@@ -1,0 +1,214 @@
+// O que um plugin só com ui.js precisaria de um servidor próprio para fazer: rodar um programa e esperar, e pedidos HTTP
+// a qualquer site. `{{secret:nome}}` (do próprio plugin) e `{{vault:nome}}` (do cofre, com licença da pessoa e só para os
+// destinos liberados) são trocados aqui; o valor é tirado do que volta para a página.
+
+import "std/encoding"
+import "std/json"
+import "std/url"
+import "../base"
+import "../cofre"
+import "../win"
+
+struct Caller { site Site  vault cofre.Vault  plugin str }
+
+struct Fill { who Caller  vault []str  values []str }
+
+fn _has_marker(s str) bool { return contains(s, "{{vault:") || contains(s, "{{secret:") }
+
+fn _fill(f Fill, s str) !str {
+	if !_has_marker(s) { return s }
+	out := make([]byte, 0)
+	rest := s
+	while true {
+		a := find(rest, "{{secret:")
+		v := find(rest, "{{vault:")
+		if a < 0 && v < 0 { break }
+		from_vault := a < 0 || (v >= 0 && v < a)
+		at := a
+		size := 9
+		if from_vault {
+			at = v
+			size = 8
+		}
+		push(out, rest[..at])
+		after := rest[at + size..]
+		end := find(after, "}}")
+		if end < 0 { fail base.oops(400, "{{secret:/{{vault: sem }}") }
+		key := trim(after[..end])
+		value := ""
+		if from_vault {
+			value = cofre.resolve(f.who.vault, f.who.plugin, key)?
+			if !contains(f.vault, key) { append(f.vault, key) }
+		} else { value = secret(f.who.site, f.who.plugin, key) or fail base.oops(400, "segredo \"${key}\" não configurado") }
+		append(f.values, value)
+		push(out, value)
+		rest = after[end + 2..]
+	}
+	push(out, rest)
+	return str(out)
+}
+
+fn _hide(f Fill, t str) str {
+	if len(f.values) == 0 { return t }
+	return cofre.scrub(t, f.values)
+}
+
+fn _strs(j Json, key str) []str {
+	return map(base.items_at(j, key), x => _plain(x))
+}
+
+fn _plain(x Json) str {
+	match x {
+		JStr(s) { return s }
+		else { return json_text(x) }
+	}
+}
+
+struct Command { program str  args []str  options win.ChildOptions }
+
+// Segredos valem nas variáveis de ambiente e na entrada, nunca nos argumentos, que qualquer programa da máquina enxerga.
+fn _command(b Json, f Fill) !Command {
+	name := trim(base.text_at(b, "program"))
+	if name == "" { fail base.oops(400, "program obrigatório") }
+	c := Command{program: win.which(name), args: _strs(b, "args"), options: win.ChildOptions{dir: base.text_at(b, "cwd")}}
+	if c.program == "" { fail base.oops(404, "${name} não encontrado. Instale ou adicione ao PATH.") }
+	if c.options.dir == "" { c.options.dir = env("USERPROFILE") or "C:\\" }
+	if base.is_unc(c.options.dir) || !win.folder(c.options.dir) { fail base.oops(400, "pasta não existe: ${c.options.dir}") }
+	if any(c.args, a => _has_marker(a)) { fail base.oops(400, "segredos vão em env (variáveis de ambiente) ou stdin, não nos argumentos") }
+	match json_get(b, "env") or JNull {
+		JObj(m) {
+			for k, v in m {
+				if v == JNull { c.options.vars[k] = "" } else { c.options.vars[k] = _fill(f, _plain(v))? }
+			}
+		}
+		else { }
+	}
+	return c
+}
+
+fn _allowed(f Fill, b Json) ! {
+	if len(f.vault) > 0 { cofre.check(f.who.vault, f.who.plugin, f.vault, cofre.Program(base.text_at(b, "program")))? }
+}
+
+fn _decode(text str, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
+
+fn _feed(c win.Child, text str, done chan int) {
+	win.child_write(c, text)
+	win.child_close_input(c)
+	close(done)
+}
+
+// Tudo que sai do programa, até ele acabar. `hold`: vive enquanto precisar, sem prazo.
+fn exec_json(who Caller, b Json) !str {
+	f := Fill{who: who}
+	x := _command(b, f)?
+	input := ""
+	given := true
+	if base.text_at(b, "stdinBase64") != "" { input = _decode(base.text_at(b, "stdinBase64"), "stdinBase64")? } else if json_get(b, "stdin") != none { input = _fill(f, base.text_at(b, "stdin"))? } else { given = false }
+	_allowed(f, b)?
+	x.options.no_input = !given
+	ms := min(3600000, max(100, int(base.number_at(b, "timeout") or 60000.0)))
+	if base.flag_at(b, "hold") { ms = 31536000000 }
+	c := win.child_start(x.program, x.args, x.options) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
+	fed := make(chan int)
+	if given { spawn(_feed, c, input, fed) } else { close(fed) }
+	out := make(chan str, 16)
+	err := make(chan str, 16)
+	spawn(win.child_pump, c.output, out)
+	spawn(win.child_pump, c.errors, err)
+	until := time_ms() + ms
+	said := make([]byte, 0)
+	complained := make([]byte, 0)
+	late := false
+	open := 2
+	gone := 0
+	while open > 0 {
+		i := select(out, err, 200)
+		if i == 0 {
+			part := recv(out) or ""
+			if part == "" {
+				open -= 1
+				out = make(chan str)
+			}
+			push(said, part)
+		}
+		if i == 1 {
+			part := recv(err) or ""
+			if part == "" {
+				open -= 1
+				err = make(chan str)
+			}
+			push(complained, part)
+		}
+		if !late && time_ms() > until {
+			late = true
+			win.child_stop(c)
+		}
+		// saiu, mas um filho dele ainda segura a saída: não se espera por ele
+		if i < 0 && win.child_wait(c, 0) != none {
+			gone += 1
+			if gone == 5 {
+				win.child_cut(c.output)
+				win.child_cut(c.errors)
+			}
+		}
+	}
+	code := win.child_wait(c, -1) or -1
+	while true { recv(fed) or break }
+	if given { c.input = 0 }
+	// o que ele abriu e deixou rodando (um adb, um editor) continua até a IDE fechar
+	win.child_free(c, !late)
+	if late { return "{\"ok\":false,\"code\":-1,\"out\":\"\",\"err\":\"tempo esgotado\",\"timedOut\":true}" }
+	return base.object(["ok", "${code == 0}", "code", "${code}", "out", base.quote(_hide(f, win.console_text(str(said)))), "err", base.quote(_hide(f, win.console_text(str(complained)))), "timedOut", "false"])
+}
+
+// Um pedido HTTP de qualquer site, sem as regras do navegador.
+fn fetch_json(who Caller, b Json, version str) !str {
+	asked := base.text_at(b, "url")
+	if asked == "" { fail base.oops(400, "url obrigatória") }
+	f := Fill{who: who}
+	m := Message{method: upper(trim(base.text_at(b, "method"))), url: clean_url(_fill(f, asked)?)}
+	if m.method == "" { m.method = "GET" }
+	u := url_parse(m.url) catch e { fail base.oops(400, "url inválida: ${asked}") }
+	if u.scheme != "http" && u.scheme != "https" { fail base.oops(400, "só http:// e https://") }
+	if !all(bytes(m.method), c => is_letter(c)) { fail base.oops(400, "método inválido") }
+	match json_get(b, "headers") or JNull {
+		JObj(h) {
+			for k, v in h {
+				match v {
+					JStr(t) {
+						append(m.names, k)
+						append(m.values, _fill(f, t)?)
+					}
+					else { }
+				}
+			}
+		}
+		else { }
+	}
+	body := json_get(b, "json") or JNull
+	if base.text_at(b, "bodyBase64") != "" { m.body = _decode(base.text_at(b, "bodyBase64"), "bodyBase64")? } else if base.text_at(b, "body") != "" { m.body = _fill(f, base.text_at(b, "body"))? } else if body != JNull {
+		m.body = _fill(f, json_text(body))?
+		append(m.names, "content-type")
+		append(m.values, "application/json")
+	}
+	if !has_header(m, "user-agent") {
+		append(m.names, "User-Agent")
+		append(m.values, "BlueScreen/${version}")
+	}
+	if len(f.vault) > 0 { cofre.check(who.vault, who.plugin, f.vault, cofre.Site(u.scheme, lower(u.host)))? }
+	m.until = time_ms() + min(600000, max(1000, int(base.number_at(b, "timeout") or 30000.0)))
+	r := request(m, len(f.values) > 0) catch e { fail base.oops(502, "${asked}: ${_hide(f, e)}") }
+	heads := make([]str, 0)
+	for k, v in r.headers {
+		append(heads, k)
+		append(heads, base.quote(_hide(f, v)))
+	}
+	// com um segredo no endereço, a página recebe de volta o que ela escreveu
+	final := r.url
+	if _has_marker(asked) { final = asked }
+	text := "null"
+	data := "null"
+	if base.text_at(b, "as") == "base64" { data = base.quote(base64_encode(bytes(_hide(f, r.body)))) } else { text = base.quote(_hide(f, win.console_text(r.body))) }
+	return base.object(["status", "${r.status}", "ok", "${r.status >= 200 && r.status < 300}", "url", base.quote(final), "headers", base.object(heads), "body", text, "bodyBase64", data])
+}

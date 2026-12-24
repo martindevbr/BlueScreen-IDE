@@ -1,0 +1,118 @@
+// O servidor de linguagem do Java (Eclipse JDT LS). Não é aberto pelo jdtls.bat, que precisa de Python e usa o Java do
+// JAVA_HOME, muitas vezes antigo: a IDE acha a pasta dele, um Java novo o bastante, e roda o lançador direto.
+
+import "../base"
+import "../kits"
+import "../win"
+
+// `missing`: o que falta; com `home` e `java` preenchidos dá para abrir.
+struct Jdtls { home str  java str  least int  missing str }
+
+fn _launcher(home str) str {
+	if win.regular(home + "\\plugins\\org.eclipse.equinox.launcher.jar") { return home + "\\plugins\\org.eclipse.equinox.launcher.jar" }
+	return _jar(home + "\\plugins", "org.eclipse.equinox.launcher_")
+}
+
+fn _jar(dir str, prefix str) str {
+	names := filter(win.list(dir), e => !e.dir && starts_with(e.name, prefix) && ends_with(e.name, ".jar"))
+	if len(names) == 0 { return "" }
+	sort_by(names, e => e.name)
+	return "${dir}\\${names[len(names) - 1].name}"
+}
+
+fn _jdtls_home(home str) str {
+	scoop := env("SCOOP") or "${env("USERPROFILE") or ""}\\scoop"
+	places := [tools_dir(home) + "\\jdtls", scoop + "\\apps\\jdtls\\current", "C:\\ProgramData\\scoop\\apps\\jdtls\\current"]
+	bat := win.which("jdtls")
+	if bat != "" { append(places, base.parent(base.parent(bat))) }
+	for p in places {
+		if _launcher(p) != "" { return p }
+	}
+	return ""
+}
+
+// A versão que o próprio jdtls instalado declara: com um Java mais velho ele sai na hora, sem dizer por quê.
+fn _least_java(home str) int {
+	jar := _jar(home + "\\plugins", "org.eclipse.jdt.core_")
+	if jar == "" { return 21 }
+	r := run(["${env("SystemRoot") or "C:\\Windows"}\\System32\\tar.exe", "-xOf", jar, "META-INF/MANIFEST.MF"], RunOptions{timeout: 15000}) or return 21
+	return _declared_java(r.out)
+}
+
+// O manifesto corta as linhas em 72 letras, no meio de uma palavra se for o caso.
+fn _declared_java(manifest str) int {
+	text := replace(replace(replace(manifest, "\r", ""), "\n", ""), " ", "")
+	most := 0
+	for mark in ["JavaSE-", "osgi.ee=JavaSE)(version="] {
+		for i, p in split(text, mark) {
+			if i > 0 { most = max(most, kits.version_key(p[..min(4, len(p))])[0]) }
+		}
+	}
+	if most == 0 { return 21 }
+	return most
+}
+
+fn find_jdtls(home str) Jdtls {
+	j := Jdtls{home: _jdtls_home(home), least: 25}
+	if j.home != "" { j.least = _least_java(j.home) }
+	list := kits.jdks(kits.chosen(home, "jdk"))
+	sort_by(list, k => -k.major)
+	for k in list {
+		if j.java == "" && k.major >= j.least && win.regular(k.home + "\\bin\\java.exe") { j.java = k.home + "\\bin\\java.exe" }
+	}
+	if j.java == "" {
+		at := win.which("java")
+		if at != "" && _major_of(at) >= j.least { j.java = at }
+	}
+	if j.java == "" {
+		j.missing = "precisa do Java ${j.least} ou mais novo (JDK) instalado"
+		if j.home != "" { j.missing = "o jdtls está instalado, mas precisa do Java ${j.least} ou mais novo (JDK)" }
+	}
+	return j
+}
+
+fn _major_of(java str) int {
+	r := run([java, "-version"], RunOptions{timeout: 15000}) or return 0
+	p := split(r.err + r.out, "\"")
+	if len(p) < 2 { return 0 }
+	return kits.java_major(p[1])
+}
+
+fn _look_jdtls(t Tool, j Jdtls) {
+	if j.missing != "" {
+		t.needs = j.missing
+		t.sdk = "jdk"
+		t.sdk_min = j.least
+		return
+	}
+	if j.home == "" { return }
+	t.command = j.java
+	t.installed = true
+	t.args = ["-Declipse.application=org.eclipse.jdt.ls.core.id1", "-Dosgi.bundles.defaultStartLevel=4", "-Declipse.product=org.eclipse.jdt.ls.core.product", "-Dosgi.checkConfiguration=true", "-Dosgi.sharedConfiguration.area=${j.home}\\config_win", "-Dosgi.sharedConfiguration.area.readOnly=true", "-Dosgi.configuration.cascaded=true", "-Xms256m", "--add-modules=ALL-SYSTEM", "--add-opens", "java.base/java.util=ALL-UNNAMED", "--add-opens", "java.base/java.lang=ALL-UNNAMED"]
+	if _major_of(j.java) >= 24 { t.args = _joined(["-Djdk.xml.maxGeneralEntitySizeLimit=0", "-Djdk.xml.totalEntitySizeLimit=0"], t.args) }
+	for a in ["-jar", _launcher(j.home), "-data", "{data}"] { append(t.args, a) }
+}
+
+fn _joined(a []str, b []str) []str {
+	for x in b { append(a, x) }
+	return a
+}
+
+// O depurador do Java é um plugin carregado dentro do jdtls, que abre a porta quando a página pede.
+fn _look_java_debug(home str, t Tool, j Jdtls) {
+	t.command = _jar(tools_dir(home) + "\\java-debug", "com.microsoft.java.debug.plugin")
+	ready := j.missing == "" && j.home != ""
+	t.installed = t.command != "" && ready
+	if t.command == "" { t.auto_ = how(t.id) }
+	if !ready { t.needs = "precisa do Eclipse JDT LS (jdtls), o servidor de linguagem do Java" }
+}
+
+test "jdtls" {
+	assert _declared_java("Bundle-RequiredExecutionEnvironment: Java\r\n SE-25\r\nRequire: osgi.ee;filter:=\"(&(osgi.ee=JavaSE)(version=21))\"") == 25
+	assert _declared_java("nada") == 21
+	home := "${env("TEMP") or "."}\\bs-jdtls-${win.unique()}"
+	win.make_dirs(home + "\\tools\\jdtls\\plugins")?
+	win.save(home + "\\tools\\jdtls\\plugins\\org.eclipse.equinox.launcher_1.7.jar", "x")?
+	assert _jdtls_home(home) == home + "\\tools\\jdtls"
+	win.delete_all(home)
+}

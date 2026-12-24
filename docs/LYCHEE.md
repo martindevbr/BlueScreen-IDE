@@ -44,9 +44,9 @@ O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets
 
 | | Rotas | WebSockets |
 |---|---|---|
-| Prontas | 33 | 1 |
-| Prontas em parte (o que falta está na tabela) | 11 | 0 |
-| Faltam (respondem 501 com aviso) | 72 | 3 |
+| Prontas | 111 | 3 |
+| Prontas em parte (o que falta está na tabela) | 1 | 0 |
+| Faltam (respondem 501 com aviso) | 4 | 1 |
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
@@ -54,23 +54,23 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 |---|---|---|---|---|---|
 | Porteiro, página, preview | `/`, `/plugins/*.js`, `/api/preview/*` | 578 | servidor HTTP, arquivo em pedaços | ok | pronto |
 | Projetos e arquivos | `projects`, `project/*` (3), `tree`, `file`, `file/*` (5), `raw`, `preview` | 285 | arquivos com data exata, troca atômica, Lixeira, diálogo de pasta | ok, com `extern` | pronto |
-| Índice, busca, visão geral | `index`, `search`, `overview` | 460 | threads, regex com `\b`, `(?i)` e Unicode | a regex da biblioteca não basta: `rx/` completa | pronto; `overview` ainda sem os sistemas de build |
+| Índice, busca, visão geral | `index`, `search`, `overview` | 460 | threads, regex com `\b`, `(?i)` e Unicode | a regex da biblioteca não basta: `rx/` completa | pronto |
 | Arquivos grandes | `big/*` (6) | 658 | ler trechos, estado comum | ok | pronto |
 | Vigia | `watch` | 248 | `ReadDirectoryChangesW` numa thread | ok | pronto |
 | Terminal | `terminal/shells`, `terminal/running`, WS `terminal/ws` | 261 | ConPTY, WebSocket binário | ok | pronto |
-| Sistema | `session`, `config`, `settings`, `plugins`, `reveal`, `logs/*` (2), `ide/open`, `studio`, `activate`, `quit`, `shutdown` | 215 | pouco | ok | pronto; `studio` e `activate` pedem a janela, `plugins` só os de página |
-| Git e SVN | `summary`, `changes`, `log`, `diff`, `blame`, `repos`, `timeline`, `vcs/*` (5) | 984 + 55 | rodar programas, várias saídas juntas | ok | 5 prontas para Git; faltam SVN e 7 rotas |
-| Lint | `lint` | 1.636 | regex com olhar em volta, Unicode | `rx/` | só a conferência geral |
-| Build e execução | `build/*` (7) | 1.254 + 137 | ler a saída de um programa enquanto ele roda, escrever na entrada, encerrar a árvore | falta na biblioteca; dá para fazer com `extern` como no terminal | falta |
-| LSP e DAP | `rpc/tools`, `rpc/install`, WS `rpc/ws` | 426 + 281 | o mesmo, com entrada e saída por canos | idem | falta |
-| Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, zip, SHA-256, registro do Windows | `http_stream`, `std/zip`, `std/hash`; registro por `extern` | falta |
-| Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP de um lado para o outro | repassar resposta em pedaços: falta | falta |
-| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | `extern`; a janela na etapa 6 | falta |
+| Sistema | `session`, `config`, `settings`, `plugins`, `reveal`, `logs/*` (2), `ide/open`, `studio`, `activate`, `quit`, `shutdown` | 215 | pouco | ok | pronto |
+| Git e SVN | `summary`, `changes`, `log`, `diff`, `blame`, `repos`, `timeline`, `vcs/*` (5) | 984 + 55 | rodar programas, várias saídas juntas | ok | pronto; o SVN só foi testado com um `svn` de mentira |
+| Lint | `lint` | 1.636 | Unicode, threads com fim | ok | pronto: 80 formatos só pelo texto, ferramentas de 10 linguagens, gancho dos plugins |
+| Build e execução | `build/*` (7) | 1.254 + 137 | ler a saída de um programa enquanto ele roda, escrever na entrada, encerrar a árvore | `win/child.lych`, com `extern` | pronto; Maven e Gradle de verdade não foram rodados |
+| LSP e DAP | `rpc/tools`, `rpc/install`, WS `rpc/ws` | 426 + 281 | o mesmo, e uma conexão lida e escrita ao mesmo tempo | `win/child.lych`, `win/socket.lych` | pronto; de verdade rodou o servidor do TypeScript, os depuradores só o de mentira |
+| Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, soma, registro do Windows | ok | pronto; instalar só foi testado contra um servidor desta máquina |
+| Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP sem seguir redirecionamento, resposta aos poucos | o cliente HTTP é nosso; os eventos saem por uma segunda porta local | pronto; os 24 plugins da loja são lidos, 8 foram instalados |
+| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | ok | pronto; falta uma segunda revisão antes de guardar segredos de verdade |
 | Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós e mais dois, os de plugins, a agenda, a IA, o gravador e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
-| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | COM provado | falta |
+| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | ok | pronto |
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
-| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | **provado**: `provas/janela.lych` | falta |
-| Atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | falta |
+| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
+| Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
 | Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
 | Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
 
@@ -89,12 +89,17 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 | Pacote | O que é |
 |---|---|
-| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer. Nenhuma outra pasta usa `extern` |
+| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer |
+| `nativo/`, `janela/`, `cofre/`, `captura/`, `atualizar/`, `instalar/`, `ferramentas/` | tudo em volta da janela: [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Só `win/` e `nativo/` usam `extern` |
 | `base/` | caminhos, codificação, JSON, erros com código HTTP, datas, registro |
 | `hub/` | a única memória comum: textos com validade, contadores e filas de espera, numa thread só |
 | `rx/` | expressões regulares para o que a biblioteca não faz |
-| `work/` | modelo do projeto, árvore, índice, busca, visão geral, lint geral |
-| `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git |
+| `work/` | modelo do projeto, árvore, índice, busca, visão geral |
+| `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git e SVN |
+| `tasks/`, `kits/` | build e execução; SDKs, dependências, downloads |
+| `lang/` | servidores de linguagem e depuradores: achar, instalar, ligar à página |
+| `lint/` | conferência de arquivos: `table.lych` diz o formato de cada extensão, um arquivo por família de regras |
+| `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `srv/` | porteiro e rotas |
 | `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |
@@ -110,7 +115,11 @@ Duas regras que a linguagem impõe:
 - **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
 - **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
 - **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
-- **A página de verdade:** `node app/lychee/tests/uso.mjs`, com o Edge escondido.
+- **A página de verdade:** `node app/lychee/tests/uso.mjs`, `uso_git_build.mjs` e `uso_plugins.mjs`, com o Edge escondido e sem conta (`--inprivate`: um perfil novo entra sozinho na conta do Windows).
+- **Memória e tempos com 10.000 arquivos:** `python app/lychee/tests/medir.py --rust <bluescreen.exe em Rust>`.
+- **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
+
+Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet.
 
 **Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só pelo `comparar.py` ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
@@ -120,14 +129,14 @@ Duas regras que a linguagem impõe:
 
 | | Rust | Lychee |
 |---|---|---|
-| Programa | 23,2 MB | 0,8 MB |
+| Programa | 23,2 MB | 3,6 MB, com o Automator |
 | Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
 | Do início até atender | 31 a 47 ms | 28 a 46 ms |
-| Memória parado (residente / privada) | 13 / 3 MB | 10 / 20 MB |
-| Memória com o projeto de 10.000 arquivos | 35 / 25 MB | **52 / 72 MB** |
+| Memória parado (privada) | 3 MB | **30 MB** |
+| Memória com o projeto de 10.000 arquivos, depois de índice, buscas e 30 arquivos (privada) | 11 MB | **59 MB** (eram 130) |
 | Índice, lendo o disco | 101 a 124 ms | **129 a 146 ms** |
 | Índice guardado | 8 a 11 ms | 2 ms |
-| Visão geral | 93 ms | 5 ms (sem os sistemas de build) |
+| Pico da memória no mesmo uso | 19 MB | **82 MB** (eram 212) |
 | Busca de texto raro | 149 a 370 ms | 149 a 151 ms |
 | Busca de texto comum | 24 a 67 ms | 5 ms |
 | Busca com regex | 151 a 175 ms | 151 a 203 ms |
@@ -138,12 +147,14 @@ Duas regras que a linguagem impõe:
 
 O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e igual nos dois.
 
-Comparação de respostas (`tests/comparar.lych`): 233 pedidos, 215 iguais, 18 diferentes de propósito, nenhum diferente sem motivo. `tests/seguranca.lych`: 24 pedidos hostis, todos recusados.
+A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
+
+Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 577 iguais, 39 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 46 pedidos hostis, todos recusados.
 
 ## Riscos
 
-1. **Erro numa thread solta derruba a IDE.** São assim o hub, a vigia, a leitura do terminal, as threads do índice e da busca, as consultas ao Git e o índice de arquivo grande. São trechos curtos e testados, mas a proteção certa é da linguagem.
-2. **O contador de memória.** Cada thread do servidor guarda a memória que usou. Em uso no navegador ficou em 64 MB contra 35 MB do Rust; com cem conexões novas passou de 110 MB e não volta.
+1. **Erro numa thread solta derruba a IDE.** São assim o hub, a vigia, a leitura do terminal e dos servidores de plugin, a varredura do projeto, as threads do índice e da busca, as consultas ao Git e o índice de arquivo grande. São trechos curtos e testados, mas a proteção certa é da linguagem.
+2. **Memória.** Cada thread do servidor guarda até 64 MB do que já usou. As partes grandes foram para threads que acabam, mas o núcleo novo ainda gasta cinco vezes o do Rust.
 3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
 4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
 5. **Automator.** Cada fluxo roda num processo próprio, então o risco 1 não vale para ele. O que ainda não foi rodado de verdade está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md).
@@ -159,6 +170,6 @@ As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 5. **Busca que mostra enquanto acha.** Hoje a resposta vem inteira, ou cortada aos 8 segundos. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
 6. **Índice que acompanha o disco.** O vigia atualiza o índice em vez de refazê-lo a cada 60 segundos. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
 7. **Abrir mais rápido.** A página pede dezenas de arquivos soltos ao abrir; juntos e já comprimidos são um pedido. Vê-se: tempo até poder digitar.
-8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Vê-se: nunca se fica sem IDE.
+8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Já feito. Vê-se: nunca se fica sem IDE.
 9. **Menos memória parada.** Vê-se no Gerenciador de Tarefas com a IDE minimizada.
 10. **Erro que diz o que fazer.** Toda falha chega como mensagem em português com o próximo passo; hoje algumas saem como o texto cru do sistema. Vê-se no aviso da tela.

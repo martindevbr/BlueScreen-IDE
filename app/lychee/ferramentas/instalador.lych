@@ -1,0 +1,161 @@
+// O instalador: um programa só, com o pacote no fim do próprio arquivo.
+//   BlueScreen-Setup.exe
+//   BlueScreen-Setup.exe --silencioso --aceito-a-licenca [--pasta <pasta>] [--sem-atalho] [--sem-abrir-com]
+// Só usa DLLs que o Windows entrega da pasta dele: uma deixada em Downloads ao lado do instalador não é carregada.
+
+import "std/encoding"
+import "std/hash"
+import "std/proc"
+import "std/zip"
+import "../atualizar"
+import "../base"
+import "../instalar"
+import "../nativo"
+import "../win"
+
+const MARK = "BLUESCREEN-ZIP-1"
+
+const _FIELD = 100
+const _BROWSE = 101
+const _LICENSE = 102
+const _DESKTOP = 103
+const _TYPES = 104
+const _ACCEPT = 105
+
+struct Setup { data str  version str  license str }
+
+// O pacote no fim deste arquivo, inteiro: um download cortado é dito aqui, e não vira uma instalação pela metade.
+fn _payload() !Setup {
+	all_ := win.read_all_of(exe_path())?
+	n := len(all_)
+	if n < 100 || all_[n - 16..] != MARK { fail "este instalador está incompleto: baixe de novo" }
+	size := win.get64(bytes(all_[n - 88..n - 80]), 0)
+	if size <= 0 || size > n - 88 { fail "este instalador está incompleto: baixe de novo" }
+	data := all_[n - 88 - size..n - 88]
+	if hex_encode(sha256(bytes(data))) != all_[n - 80..n - 16] { fail "este instalador chegou com defeito: baixe de novo" }
+	z := zip_from(data)?
+	return Setup{data: data, version: trim(zip_read(z, "versao.txt")?), license: zip_read(z, "LICENSE")?}
+}
+
+fn _install(s Setup, c instalar.Choices) ! {
+	why := instalar.dir_problem(c.dir)
+	if why != "" { fail why }
+	if instalar.running(c.dir) { fail "O BlueScreen está aberto. Saia dele pelo ícone ao lado do relógio e tente de novo." }
+	win.make_dirs(c.dir)?
+	l := atualizar.lock(c.dir)?
+	_place(s, c) catch e {
+		atualizar.unlock(l)
+		fail e
+	}
+	atualizar.unlock(l)
+	instalar.announce(c)?
+}
+
+fn _place(s Setup, c instalar.Choices) ! {
+	atualizar.prepare(c.dir, s.data, s.version)?
+	atualizar.swap(c.dir, "anterior", s.version)?
+	win.erase("${atualizar.work_dir(c.dir)}\\pronta.txt")
+	atualizar.confirm(c.dir)
+}
+
+fn _after(flag str) str {
+	a := args()
+	for i in 0..len(a) - 1 {
+		if a[i] == flag { return a[i + 1] }
+	}
+	return ""
+}
+
+fn _silent(s Setup) {
+	a := args()
+	if !contains(a, "--aceito-a-licenca") {
+		eprintln("Para instalar sem perguntas é preciso aceitar a licença: --aceito-a-licenca")
+		exit(2)
+	}
+	dir := _after("--pasta")
+	if dir == "" { dir = instalar.default_dir() }
+	c := instalar.Choices{dir: base.absolute(dir, win.current_dir()), desktop: !contains(a, "--sem-atalho"), open_with: !contains(a, "--sem-abrir-com"), version: s.version}
+	_install(s, c) catch e {
+		eprintln(e)
+		exit(1)
+	}
+	println("instalado em ${c.dir}")
+}
+
+// As escolhas; none quando se cancela.
+fn _ask(s Setup) ?instalar.Choices {
+	d := nativo.dialog_new("Instalar o BlueScreen", 520, true, false) or return none
+	nativo.add_title(d, "BlueScreen ${s.version}")
+	nativo.add_text(d, "A instalação é só para o seu usuário e não pede administrador.")
+	nativo.add_label(d, "Pasta")
+	field := nativo.add_field(d, _FIELD, instalar.default_dir(), false, false)
+	nativo.add_side_buttons(d, ["Escolher pasta…", "Ler a licença"], [_BROWSE, _LICENSE])
+	desktop := nativo.add_check(d, _DESKTOP, "Atalho na área de trabalho", true)
+	types := nativo.add_check(d, _TYPES, "Aparecer em \"Abrir com\" para planilhas (csv, xlsx)", true)
+	accept := nativo.add_check(d, _ACCEPT, "Li e aceito a licença", false)
+	bad := nativo.add_error(d)
+	nativo.add_buttons(d, ["Instalar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
+	nativo.dialog_show(d, 0, false)
+	nativo.focus(field)
+	while e := nativo.dialog_next(d, nativo.DLG_OK) {
+		if e.kind != nativo.EV_COMMAND || e.b != 0 { continue }
+		if e.a == nativo.DLG_CANCEL { break }
+		if e.a == _DESKTOP { nativo.toggle(desktop) }
+		if e.a == _TYPES { nativo.toggle(types) }
+		if e.a == _ACCEPT { nativo.toggle(accept) }
+		dir := trim(win.narrow_at(nativo.field_wide(field), 0, 16384))
+		if e.a == _BROWSE {
+			start := base.parent(dir)
+			if !win.folder(start) { start = env("LOCALAPPDATA") or "C:\\" }
+			if p := win.pick_folder("Onde instalar", start, d.h) or none {
+				// uma pasta que já tem coisas vira a de cima da nossa
+				if instalar.dir_problem(p) != "" && len(p) > 3 { nativo.field_put(field, "${p}\\${instalar.TITLE}") } else { nativo.field_put(field, p) }
+			}
+			nativo.focus(field)
+		}
+		if e.a == _LICENSE {
+			at := "${env("TEMP") or "."}\\licenca-bluescreen-${win.unique()}.txt"
+			win.save(at, s.license) catch x { continue }
+			win.open_with_shell(at, "")
+		}
+		if e.a != nativo.DLG_OK { continue }
+		c := instalar.Choices{dir: base.absolute(dir, "C:\\"), desktop: nativo.is_checked(desktop), open_with: nativo.is_checked(types), version: s.version}
+		why := instalar.dir_problem(dir)
+		if why == "" && !nativo.is_checked(accept) { why = "Para instalar, é preciso aceitar a licença." }
+		if why == "" {
+			nativo.field_put(bad, "Instalando…")
+			nativo.dialog_paint(d)
+			_install(s, c) catch x { why = x }
+		}
+		if why == "" {
+			nativo.dialog_close(d)
+			return c
+		}
+		nativo.field_put(bad, why)
+	}
+	nativo.dialog_close(d)
+	return none
+}
+
+fn _done(c instalar.Choices) bool {
+	text := c.dir
+	if nativo.view_version("${c.dir}\\WebView2Loader.dll") == "" { text += "\n\nEste Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador." }
+	return nativo.ask(nativo.Question{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", text: text, yes: "Abrir o BlueScreen", no: "Fechar", dark: true})
+}
+
+fn main() {
+	nativo.system_dlls_only()
+	nativo.console()
+	nativo.dpi_aware()
+	silent := contains(args(), "--silencioso")
+	s := _payload() catch e {
+		if silent { eprintln(e) } else { nativo.error_box(e) }
+		exit(1)
+	}
+	if silent {
+		_silent(s)
+		return
+	}
+	c := _ask(s) or return
+	if _done(c) { proc_start(["${c.dir}\\${atualizar.EXE}"], RunOptions{detached: true, dir: c.dir}) catch e { nativo.error_box(e) } }
+}

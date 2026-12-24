@@ -1,0 +1,150 @@
+// As duas caixas do cofre: a que pergunta e a em que se digita. São do Windows, não da página: nenhum script lê o que se
+// digita nem aperta "Sim". Não aparecem em gravações de tela.
+
+import "../base"
+import "../nativo"
+
+// `photo`: a caixa pode sair em fotos da tela. Só o programa que faz as imagens da documentação liga isto.
+struct Look { dark bool  quiet bool  near int  photo bool }
+
+// Um campo da caixa. `keep`: já tem valor, e vazio o mantém.
+struct Ask { label str  secret bool  optional bool  kind str  prefill str  keep bool }
+
+const _FIELDS = 100
+const _SHOW = 50
+const _T_WAKE = 1
+const _T_GIVE_UP = 2
+
+// Uma caixa esquecida aberta não pode segurar o cofre para sempre.
+const _PATIENCE = 300000
+
+// "Sim" só acorda depois de um segundo e o botão com o foco é o "Não": quem está digitando no editor quando a caixa
+// aparece não a aceita sem querer (nem um plugin que espere por esse momento).
+fn confirm_box(title str, text str, yes str, look Look) bool {
+	d := nativo.dialog_new("BlueScreen · Cofre", 460, look.dark, !look.photo) or return false
+	nativo.add_title(d, title)
+	for p in split(text, "\n\n") { nativo.add_text(d, p) }
+	b := nativo.add_buttons(d, ["Não", yes], [nativo.DLG_CANCEL, nativo.DLG_OK])
+	nativo.enable(b[1], false)
+	nativo.dialog_show(d, look.near, look.quiet)
+	nativo.focus(b[0])
+	nativo.timer(d.h, _T_WAKE, 1000)
+	nativo.timer(d.h, _T_GIVE_UP, _PATIENCE)
+	said := false
+	while e := nativo.dialog_next(d, nativo.DLG_CANCEL) {
+		if e.kind == nativo.EV_TIMER {
+			if e.a == _T_GIVE_UP { break }
+			nativo.timer(d.h, _T_WAKE, 0)
+			nativo.enable(b[1], true)
+		} else if e.kind == nativo.EV_COMMAND && e.b == 0 {
+			if e.a == nativo.DLG_CANCEL { break }
+			if e.a == nativo.DLG_OK && nativo.is_enabled(b[1]) {
+				said = true
+				break
+			}
+		}
+	}
+	nativo.dialog_close(d)
+	return said
+}
+
+// O que está errado no que se digitou, pelo formato do campo; "" quando serve.
+fn wrong(a Ask, w []byte, m Wide) str {
+	if m.from == m.to {
+		if a.optional || a.keep { return "" }
+		return "Preencha: ${a.label}"
+	}
+	if m.letters > LONGEST { return "${a.label}: grande demais" }
+	if a.kind == "" || a.kind == "multiline" { return "" }
+	blank := false
+	digits := true
+	at := -1
+	dot := false
+	for i in m.from..m.to {
+		c := int(w[2 * i]) | int(w[2 * i + 1]) << 8
+		if c <= 32 || c == 160 { blank = true }
+		if c < '0' || c > '9' { digits = false }
+		if c == '@' && at < 0 { at = i }
+		if c == '.' && at >= 0 && i > at { dot = true }
+	}
+	if a.kind == "url" && (blank || !(_starts(w, m, "https://") || _starts(w, m, "http://"))) { return "${a.label}: precisa ser um endereço que começa com https://" }
+	if a.kind == "email" && (blank || at <= m.from || !dot) { return "${a.label}: precisa ser um e-mail (nome@dominio.com)" }
+	if a.kind == "number" && !digits { return "${a.label}: só números" }
+	return ""
+}
+
+fn _starts(w []byte, m Wide, s str) bool {
+	if m.to - m.from < len(s) { return false }
+	for i, c in bytes(s) {
+		if w[2 * (m.from + i)] != c || w[2 * (m.from + i) + 1] != 0 { return false }
+	}
+	return true
+}
+
+// Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com nativo.wipe.
+fn type_box(title str, text str, fields []Ask, look Look) ?[][]byte {
+	d := nativo.dialog_new("BlueScreen · Cofre", 460, look.dark, !look.photo) or return none
+	nativo.add_title(d, title)
+	for p in split(text, "\n\n") { nativo.add_text(d, p) }
+	edits := make([]int, 0)
+	first := -1
+	for i, f in fields {
+		label := f.label
+		if f.keep && f.secret { label += " (em branco: mantém o atual)" } else if f.optional { label += " (opcional)" }
+		nativo.add_label(d, label)
+		append(edits, nativo.add_field(d, _FIELDS + i, f.prefill, f.secret, f.kind == "multiline"))
+		if first < 0 && f.prefill == "" { first = i }
+	}
+	hidden := filter(range_of(len(fields)), i => (fields[i].secret && fields[i].kind != "multiline"))
+	show := 0
+	if len(hidden) > 0 { show = nativo.add_check(d, _SHOW, "Mostrar o que eu digito", false) }
+	bad := nativo.add_error(d)
+	nativo.add_buttons(d, ["Guardar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
+	nativo.dialog_show(d, look.near, look.quiet)
+	nativo.focus(edits[max(0, first)])
+	nativo.timer(d.h, _T_GIVE_UP, _PATIENCE)
+	out := make([][]byte, 0)
+	done := false
+	while e := nativo.dialog_next(d, nativo.DLG_OK) {
+		if e.kind == nativo.EV_TIMER { break }
+		if e.a == nativo.DLG_CANCEL { break }
+		if e.a == _SHOW && e.b == 0 {
+			nativo.toggle(show)
+			for i in hidden { nativo.hide_letters(edits[i], !nativo.is_checked(show)) }
+		}
+		if e.a >= _FIELDS && e.b == 0x300 { nativo.timer(d.h, _T_GIVE_UP, _PATIENCE) }
+		if e.a == nativo.DLG_OK && e.b == 0 {
+			problem := -1
+			for i, f in fields {
+				w := nativo.field_wide(edits[i])
+				append(out, w)
+				why := wrong(f, w, measure(w))
+				if problem < 0 && why != "" {
+					problem = i
+					nativo.field_put(bad, why)
+				}
+			}
+			if problem < 0 {
+				done = true
+				break
+			}
+			wipe_all(out)
+			out = make([][]byte, 0)
+			nativo.focus(edits[problem])
+		}
+	}
+	for e in edits { nativo.field_wipe(e) }
+	nativo.dialog_close(d)
+	if !done { return none }
+	return out
+}
+
+fn wipe_all(list [][]byte) {
+	for w in list { nativo.wipe(w) }
+}
+
+fn range_of(n int) []int {
+	out := make([]int, 0)
+	for i in 0..n { append(out, i) }
+	return out
+}

@@ -1,3 +1,4 @@
+import "../base"
 import "../hub"
 import "../win"
 import "../work"
@@ -63,6 +64,7 @@ test "índice, linhas e busca" {
 	_ready(c)?
 	g := lines_json(c.h, c.home, c.f, 0, 5, false)?
 	assert contains(g, "\"cut\":[[0,1000]]") && contains(g, "\"fim\"")
+	win.delete_all(base.parent(c.f))
 }
 
 fn _change(c _Case, model []str, from int, to int, text str) ![]str {
@@ -112,6 +114,7 @@ test "editar, buscar e salvar" {
 		if ends { want += eol }
 		assert win.read_all_of(c.f)? == want
 		assert _all(c)? == model && !_ready(c)?.dirty
+		win.delete_all(base.parent(c.f))
 	}
 }
 
@@ -124,4 +127,5 @@ test "arquivo em Windows-1252 continua assim" {
 	_ready(c)?
 	edit(c.h, c.home, c.f, 1, 2, "日", false)?
 	assert error_of(save(c.h, c.home, c.f)) != none
+	win.delete_all(base.parent(c.f))
 }

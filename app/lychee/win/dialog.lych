@@ -1,7 +1,7 @@
 // As janelas "Abrir" e "Salvar como" do Windows.
 
-// `start` é a pasta onde ela abre; `name` o nome sugerido; `filters` são pares: o rótulo e o padrão ("*.exe;*.cmd").
-struct FileAsk { save bool  title str  start str  name str  filters []str  extension str }
+// `owner` é a janela na frente da qual ela abre; `start` a pasta onde ela abre; `name` o nome sugerido; `filters` são pares: o rótulo e o padrão ("*.exe;*.cmd").
+struct FileAsk { save bool  title str  start str  name str  filters []str  extension str  owner int }
 
 struct _Dialog { at int  texts []int }
 
@@ -57,7 +57,7 @@ fn _dialog_free(x _Dialog) {
 // O arquivo escolhido; `none` quando se cancela.
 fn pick_file(o FileAsk) !?str {
 	x := _dialog(o)?
-	got := _picked(x.at)
+	got := _picked(x.at, o.owner)
 	_dialog_free(x)
 	return got
 }

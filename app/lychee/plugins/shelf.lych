@@ -1,0 +1,224 @@
+// De onde vêm os plugins da loja oficial: o repositório inteiro num zip só, guardado em store-cache com a marca (ETag)
+// que deixa perguntar "mudou?" sem baixar de novo; ou uma pasta com a mesma forma (BLUESCREEN_PLUGIN_REPO), para testar
+// um plugin antes de publicar. O zip fica no disco: só o arquivo pedido passa pela memória.
+
+import "std/http"
+import "std/json"
+import "std/zip"
+import "../base"
+import "../hub"
+import "../kits"
+import "../win"
+
+const STORE = "github:martindevbr/BlueScreen-Plugins"
+const STORE_WEB = "https://github.com/martindevbr/BlueScreen-Plugins"
+const _STORE_ZIP = "https://codeload.github.com/martindevbr/BlueScreen-Plugins/zip/refs/heads/main"
+const _MOST_REPO = 536870912
+
+struct File { path str  size int }
+
+// `top`: a pasta que o GitHub põe por fora de tudo no zip.
+struct Pack { id str  json Json  files []File }
+
+struct Shelf { root str  zip ?Zip  top str  packs []Pack  stale str }
+
+fn _cache(s Site) str { return s.home + "\\store-cache" }
+
+fn local_repo() str { return env("BLUESCREEN_PLUGIN_REPO") or "" }
+
+fn etag_of(s Site) str { return trim(win.read_all_of(_cache(s) + "\\etag") or "") }
+
+// Baixa o zip, ou confirma que o guardado ainda vale. "" quando está em dia; senão, por que ficou o de antes.
+fn _refresh(s Site) !str {
+	file := _cache(s) + "\\repo.zip"
+	had := win.regular(file)
+	why := ""
+	_download_repo(s, file, had) catch e {
+		if !had { fail e }
+		why = e
+	}
+	return why
+}
+
+fn _download_repo(s Site, file str, had bool) ! {
+	h := {"User-Agent": "BlueScreen-IDE/${s.version}"}
+	if had && etag_of(s) != "" { h["If-None-Match"] = etag_of(s) }
+	http_timeout(20000)
+	r := http_stream("GET", kits.mirrored(_STORE_ZIP), h, "") catch e { fail net_why(_STORE_ZIP, e) }
+	if r.status == 304 && had {
+		http_stop(r)
+		return
+	}
+	if r.status != 200 {
+		http_stop(r)
+		fail "o GitHub respondeu ${r.status}"
+	}
+	win.make_dirs(_cache(s))?
+	tmp := "${file}.${win.unique()}"
+	f := win.create_new(tmp)?
+	_pour(r, f) catch e {
+		http_stop(r)
+		win.close_handle(f)
+		win.erase(tmp)
+		fail e
+	}
+	win.close_handle(f)
+	// só um zip que abre toma o lugar do guardado
+	z := zip_open(tmp) catch e {
+		win.erase(tmp)
+		fail "o pacote da loja não abriu: ${e}"
+	}
+	zip_close(z)
+	win.put_in_place(tmp, file)?
+	if t := r.headers["etag"] { win.save(_cache(s) + "\\etag", t)? } else { win.erase(_cache(s) + "\\etag") }
+}
+
+fn _pour(r HttpStream, f int) ! {
+	n := 0
+	while p := http_piece(r)? {
+		n += len(p)
+		if n > _MOST_REPO { fail "o repositório de plugins passou do tamanho aceito" }
+		win.write_all(f, p)?
+	}
+}
+
+// Abre a loja. Vale por dez minutos sem perguntar ao GitHub; `fresh` pergunta de novo.
+fn shelf(s Site, fresh bool) !Shelf {
+	if local_repo() != "" { return _from_dir(local_repo())? }
+	turn := hub.claim(s.hub, "loja", 180000)
+	why := hub.get(s.hub, "loja-em-dia")
+	failed := ""
+	if fresh || why == none || !win.regular(_cache(s) + "\\repo.zip") {
+		now := _refresh(s) catch e {
+			failed = e
+			""
+		}
+		why = now
+		if failed == "" { hub.put(s.hub, "loja-em-dia", now, 600000) }
+	}
+	hub.free(s.hub, "loja", turn)
+	if failed != "" { fail failed }
+	x := _from_zip(_cache(s) + "\\repo.zip")?
+	x.stale = why or ""
+	return x
+}
+
+fn shelf_close(x Shelf) {
+	if z := x.zip { zip_close(z) }
+}
+
+fn _from_zip(file str) !Shelf {
+	z := zip_open(file) catch e { fail "o pacote da loja não abriu: ${e}" }
+	x := Shelf{zip: z}
+	found := make(map[str][]File)
+	total := 0
+	for e in z.entries {
+		name := replace(e.name, "\\", "/")
+		cut := find(name, "/")
+		if cut < 0 || ends_with(name, "/") { continue }
+		if x.top == "" { x.top = name[..cut + 1] }
+		total += e.size
+		if e.size > MAX_ANSWER || total > _MOST_REPO {
+			zip_close(z)
+			fail "o repositório de plugins passou do tamanho aceito"
+		}
+		_sort_in(found, name[cut + 1..], e.size)
+	}
+	_packs(x, found)
+	return x
+}
+
+fn _from_dir(root str) !Shelf {
+	x := Shelf{root: base.absolute(root, win.current_dir())}
+	if !win.folder(x.root + "\\plugins") { fail "a pasta ${x.root}\\plugins não existe" }
+	found := make(map[str][]File)
+	_walk_repo(x.root, "plugins", found)
+	_packs(x, found)
+	return x
+}
+
+fn _walk_repo(root str, rel str, found map[str][]File) {
+	for e in win.list("${root}\\${replace(rel, "/", "\\")}") {
+		if contains([".git", "node_modules", ".origin.json"], e.name) || e.link { continue }
+		if e.dir { _walk_repo(root, "${rel}/${e.name}", found) } else { _sort_in(found, "${rel}/${e.name}", e.size) }
+	}
+}
+
+// "plugins/<id>/<caminho>" vai para a pilha do <id>; o resto do repositório não interessa.
+fn _sort_in(found map[str][]File, path str, size int) {
+	p := split(path, "/")
+	if len(p) < 3 || p[0] != "plugins" || !valid_id(p[1]) { return }
+	rel := join(p[2..], "/")
+	if !safe_rel(rel) || rel == ".origin.json" { return }
+	if !has(found, p[1]) { found[p[1]] = [] }
+	append(found[p[1]], File{path: rel, size: size})
+}
+
+// Só o que tem um plugin.json com o mesmo id da pasta.
+fn _packs(x Shelf, found map[str][]File) {
+	ids := keys(found)
+	sort_strs(ids)
+	for id in ids {
+		k := Pack{id: id, files: found[id], json: JNull}
+		sort_by(k.files, f => f.path)
+		k.json = parse_loose(shelf_read(x, k, "plugin.json") or "") or continue
+		if trim(base.text_at(k.json, "id")) == id { append(x.packs, k) }
+	}
+}
+
+fn _in_pack(k Pack, rel str) bool { return any(k.files, f => f.path == rel) }
+
+// Um arquivo do pacote; "" se ele não o tem.
+fn shelf_read(x Shelf, k Pack, rel str) !str {
+	if !_in_pack(k, rel) { return "" }
+	if z := x.zip { return zip_read(z, "${x.top}plugins/${k.id}/${rel}")? }
+	return win.read_all_of("${x.root}\\plugins\\${k.id}\\${replace(rel, "/", "\\")}")?
+}
+
+fn pack_of(x Shelf, id str) ?Pack {
+	for k in x.packs {
+		if k.id == id { return k }
+	}
+	return none
+}
+
+// Compara versões: os números um a um ("1.10" > "1.9"); com eles iguais, a sem sufixo ganha da com ("1.0" > "1.0-beta").
+fn version_cmp(a str, b str) int {
+	x := _version(a)
+	y := _version(b)
+	for i in 0..max(len(x.numbers), len(y.numbers)) {
+		m := 0
+		n := 0
+		if i < len(x.numbers) { m = x.numbers[i] }
+		if i < len(y.numbers) { n = y.numbers[i] }
+		if m != n { return _sign(m > n) }
+	}
+	if x.tail == y.tail { return 0 }
+	if x.tail == "" { return 1 }
+	if y.tail == "" { return -1 }
+	return _sign(x.tail > y.tail)
+}
+
+fn _sign(up bool) int {
+	if up { return 1 }
+	return -1
+}
+
+struct _Version { numbers []int  tail str }
+
+fn _version(v str) _Version {
+	t := split(trim(v), "+")[0]
+	while starts_with(t, "v") || starts_with(t, "V") { t = t[1..] }
+	cut := find(t, "-")
+	tail := ""
+	if cut >= 0 {
+		tail = t[cut..]
+		t = t[..cut]
+	}
+	return _Version{numbers: map(split(t, "."), n => parse_int(trim(n)) or 0), tail: tail}
+}
+
+test "versões" {
+	assert version_cmp("1.10.0", "1.9.9") > 0 && version_cmp("1.0", "1.0.0") == 0 && version_cmp("1.0.0", "1.0.0-beta") > 0
+	assert version_cmp("v2.0.0-beta.2", "2.0.0-beta.10") > 0 && version_cmp("0.1.0", "0.2.0") < 0
+}

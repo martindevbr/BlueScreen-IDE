@@ -1,0 +1,245 @@
+// A página dentro da janela: o WebView2, pela DLL pequena que o acompanha (WebView2Loader.dll, ao lado do programa).
+// O que a página pede para fora (abrir endereço, permissão, janela nova) é decidido aqui, pela origem de quem pede.
+
+import "../win"
+
+extern "kernel32.dll" "EncodePointer" fn _pointer3(f fn(int, int, int) int) int
+extern "kernel32.dll" "EncodePointer" fn _pointer1(f fn(int) int) int
+
+const _ENV = 1
+const _CONTROLLER = 2
+const _MESSAGE = 3
+const _NAVIGATE = 4
+const _NEW = 5
+const _PERMISSION = 6
+const _TITLE = 7
+const _FAILED = 8
+
+// Um objeto COM com um método só: {tabela, bloco da janela, o que fazer}. Vive até o fim do programa.
+fn _handler(s int, what int) int {
+	o := win.reserve(56)
+	win.poke64(o, o + 24)
+	win.poke64(o + 8, s)
+	win.poke64(o + 16, what)
+	win.poke64(o + 24, _plain(_pointer3(_query)))
+	win.poke64(o + 32, _plain(_pointer1(_count)))
+	win.poke64(o + 40, _plain(_pointer1(_count)))
+	win.poke64(o + 48, _plain(_pointer3(_on_event)))
+	return o
+}
+
+fn _query(this int, iid int, out int) int {
+	// só IUnknown; dizer sim a qualquer interface faria o Windows chamar métodos que não existem
+	if win.peek(iid, 16) != win.guid("00000000-0000-0000-c000-000000000046") {
+		win.poke64(out, 0)
+		return 0x80004002
+	}
+	win.poke64(out, this)
+	return 0
+}
+
+fn _count(this int) int { return 1 }
+
+fn _on_event(this int, a int, b int) int {
+	s := read64(this + 8)
+	what := read64(this + 16)
+	if cell(s, AT_WINDOW) == 0 { return 0 }
+	if what == _ENV {
+		if a & 0xffffffff != 0 || b == 0 {
+			push_event(s, EV_FAILED, a & 0xffffffff, 0, "")
+			return 0
+		}
+		win.com_call(b, 1, [])
+		set_cell(s, AT_ENVIRONMENT, b)
+		code := win.com_call(b, 3, [cell(s, AT_WINDOW), _handler(s, _CONTROLLER)])
+		if code != 0 { push_event(s, EV_FAILED, code, 0, "") }
+	} else if what == _CONTROLLER {
+		if a & 0xffffffff != 0 || b == 0 { push_event(s, EV_FAILED, a & 0xffffffff, 0, "") } else { _ready(s, b) }
+	} else if what == _MESSAGE {
+		from := com_read(b, 3)
+		text := com_read(b, 5)
+		// as mensagens da IDE são curtas; uma enorme só serviria para encher a memória
+		if len(text) < 1000000 { push_event(s, EV_MESSAGE, 0, 0, from + "\n" + text) }
+		if files := _files(b) { push_event(s, EV_DROPPED, 0, 0, from + "\n" + files) }
+	} else if what == _NAVIGATE {
+		uri := com_read(b, 3)
+		if !_ours(s, uri) {
+			win.com_call(b, 8, [1])
+			if win.com_out(b, 4, []) & 1 != 0 { push_event(s, EV_OUTSIDE, 0, 0, uri) }
+		}
+	} else if what == _NEW {
+		uri := com_read(b, 3)
+		if !_ours(s, uri) {
+			win.com_call(b, 6, [1])
+			// sem um clique por trás, uma página do projeto abriria janelas do navegador sem parar
+			if win.com_out(b, 8, []) & 1 != 0 { push_event(s, EV_OUTSIDE, 0, 0, uri) }
+		}
+	} else if what == _PERMISSION {
+		answer := 2
+		if _ours(s, com_read(b, 3)) { answer = 1 }
+		win.com_call(b, 7, [answer])
+	} else if what == _TITLE {
+		push_event(s, EV_TITLE, 0, 0, com_read(cell(s, AT_VIEW), 48))
+	} else if what == _FAILED {
+		push_event(s, EV_CRASHED, win.com_out(b, 3, []) & 0xff, 0, "")
+	}
+	return 0
+}
+
+fn _ours(s int, uri str) bool {
+	if uri == "about:blank" { return true }
+	o := origin_of(uri)
+	return o != "" && (o == text_at(cell(s, AT_ORIGIN)) || o == text_at(cell(s, AT_OTHER)))
+}
+
+// Os caminhos dos arquivos soltos na página, um por linha.
+fn _files(args int) ?str {
+	more := com_as(args, "06fc7ab7-c90c-4297-9389-33ca01cf6d5e")
+	if more == 0 { return none }
+	list := win.com_out(more, 6, [])
+	win.com_free(more)
+	if list == 0 { return none }
+	out := make([]str, 0)
+	for i in 0..min(64, win.com_out(list, 3, []) & 0xffffffff) {
+		x := win.com_out(list, 4, [i])
+		f := com_as(x, "f2c19559-6bc1-4583-a757-90021be9afec")
+		if f != 0 { append(out, com_read(f, 3)) }
+		win.com_free(f)
+		win.com_free(x)
+	}
+	win.com_free(list)
+	if len(out) == 0 { return none }
+	return join(out, "\n")
+}
+
+fn _ready(s int, c int) {
+	win.com_call(c, 1, [])
+	set_cell(s, AT_CONTROLLER, c)
+	v := win.com_out(c, 25, [])
+	set_cell(s, AT_VIEW, v)
+	view_fit(s)
+	// dito com todas as letras: criada numa janela ainda escondida, a página se acharia escondida e não pintaria
+	win.com_call(c, 4, [1])
+	back := com_as(c, "c979903e-d4ca-4228-92eb-47ee3fa96eab")
+	if back != 0 {
+		rgb := cell(s, AT_COLORS)
+		win.com_call(back, 27, [255 | (rgb >> 16 & 255) << 8 | (rgb >> 8 & 255) << 16 | (rgb & 255) << 24])
+		win.com_free(back)
+	}
+	// o lugar que recebe o número de cada registro, que ninguém usa
+	token := win.reserve(8)
+	for pair in [[34, _MESSAGE], [7, _NAVIGATE], [44, _NEW], [23, _PERMISSION], [46, _TITLE], [25, _FAILED]] { win.com_call(v, pair[0], [_handler(s, pair[1]), token]) }
+	win.release(token)
+	push_event(s, EV_READY, 0, 0, "")
+}
+
+// Começa a abrir o WebView2; o resultado chega como EV_READY ou EV_FAILED. Quando nem começou, devolve o motivo.
+fn view_open(s int, loader str, data str, back int) str {
+	set_cell(s, AT_COLORS, back)
+	at := proc_of(own_dll(loader), "CreateCoreWebView2EnvironmentWithOptions")
+	if at == 0 { return "WebView2Loader.dll não está ao lado do programa" }
+	d := held(data)
+	code := call_at(at, [0, d, 0, _handler(s, _ENV)]) & 0xffffffff
+	win.release(d)
+	if code != 0 { return win.why(code) }
+	return ""
+}
+
+// A versão do WebView2 instalado; "" quando não há.
+fn view_version(loader str) str {
+	at := proc_of(own_dll(loader), "GetAvailableCoreWebView2BrowserVersionString")
+	if at == 0 { return "" }
+	out := win.reserve(8)
+	code := call_at(at, [0, out]) & 0xffffffff
+	p := read64(out)
+	win.release(out)
+	if code != 0 || p == 0 { return "" }
+	v := text_at(p)
+	win.com_mem_free(p)
+	return v
+}
+
+struct ViewOptions { devtools bool  script str  origin str }
+
+fn view_setup(s int, o ViewOptions) {
+	v := cell(s, AT_VIEW)
+	set_text(s, AT_ORIGIN, o.origin)
+	set := win.com_out(v, 3, [])
+	tools := 0
+	if o.devtools { tools = 1 }
+	win.com_call(set, 10, [0])
+	win.com_call(set, 12, [tools])
+	win.com_call(set, 14, [tools])
+	win.com_call(set, 16, [0])
+	win.com_call(set, 18, [0])
+	// F5, Ctrl+P, Ctrl+F... são atalhos da IDE, não do navegador
+	shortcuts := com_as(set, "fdb5ab74-af33-4854-84f0-0a631deb5eba")
+	if shortcuts != 0 { win.com_call(shortcuts, 24, [0]) }
+	win.com_free(shortcuts)
+	// nada do que se digita na IDE vai para o preenchimento automático nem para as senhas do navegador
+	saved := com_as(set, "cb56846c-4168-4d53-b04f-03b6d6796ff2")
+	if saved != 0 {
+		win.com_call(saved, 26, [0])
+		win.com_call(saved, 28, [0])
+	}
+	win.com_free(saved)
+	win.com_free(set)
+	p := held(o.script)
+	win.com_call(v, 27, [p, 0])
+	win.release(p)
+}
+
+fn view_go(s int, url str) int { return com_text(cell(s, AT_VIEW), 5, url) }
+
+// A outra origem que também fica na janela (o espaço de trabalho de outro PC); "" tira.
+fn view_other(s int, origin str) { set_text(s, AT_OTHER, origin) }
+
+fn view_run(s int, script str) {
+	v := cell(s, AT_VIEW)
+	if v == 0 { return }
+	p := held(script)
+	win.com_call(v, 29, [p, 0])
+	win.release(p)
+}
+
+fn view_zoom(s int, factor float) {
+	if cell(s, AT_CONTROLLER) != 0 { com_real(cell(s, AT_CONTROLLER), 8, factor) }
+}
+
+fn view_devtools(s int) { win.com_call(cell(s, AT_VIEW), 51, []) }
+
+// Janela escondida: a página continua rodando, mas o navegador devolve a memória que puder.
+fn view_rest(s int, resting bool) {
+	v := com_as(cell(s, AT_VIEW), "6921f954-79b0-437f-a997-c85811897c68")
+	if v == 0 { return }
+	level := 0
+	if resting { level = 1 }
+	win.com_call(v, 120, [level])
+	win.com_free(v)
+}
+
+fn view_fit(s int) {
+	c := cell(s, AT_CONTROLLER)
+	if c == 0 || is_min(cell(s, AT_WINDOW)) { return }
+	r := make([]byte, 16, 0)
+	_client(cell(s, AT_WINDOW), r)
+	// uma estrutura de 16 bytes vai por endereço
+	p := win.reserve(16)
+	win.poke(p, r)
+	win.com_call(c, 6, [p])
+	win.release(p)
+}
+
+fn view_moved(s int) {
+	if cell(s, AT_CONTROLLER) != 0 { win.com_call(cell(s, AT_CONTROLLER), 23, []) }
+}
+
+fn view_focus(s int) {
+	if cell(s, AT_CONTROLLER) != 0 { win.com_call(cell(s, AT_CONTROLLER), 12, [0]) }
+}
+
+fn view_close(s int) {
+	if cell(s, AT_CONTROLLER) != 0 { win.com_call(cell(s, AT_CONTROLLER), 24, []) }
+	set_cell(s, AT_CONTROLLER, 0)
+	set_cell(s, AT_VIEW, 0)
+}

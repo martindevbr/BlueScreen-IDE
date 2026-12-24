@@ -295,7 +295,31 @@ fn pages(port int) []Val { return filter(items(browser_ask(port, "GET", "/json")
 
 struct NewTab { tab Tab  id str }
 
+// Só nos testes: a aba nova na janela privada. A de /json/new abriria no perfil comum.
+fn _private_tab(port int) !NewTab {
+	v := browser_ask(port, "GET", "/json/version")?
+	w := ws_connect(txt(get(v, "webSocketDebuggerUrl")))?
+	b := Tab{ws: w, inbox: ws_messages(w), open: true, answers: make(map[int]Val)}
+	usual := get(cdp(b, "Target.getBrowserContexts", nothing())?, "defaultBrowserContextId")
+	for p in items(get(cdp(b, "Target.getTargets", nothing())?, "targetInfos")) {
+		if get(p, "type") != Txt("page") || get(p, "browserContextId") == usual { continue }
+		known := map(pages(port), x => txt(get(x, "id")))
+		from := tab_open("ws://127.0.0.1:${port}/devtools/page/${txt(get(p, "targetId"))}")?
+		cdp(from, "Runtime.evaluate", Obj({"expression": Txt("void window.open('about:blank', '_blank', 'noopener')"), "userGesture": Yes(true)}))?
+		until := time_ms() + 5000
+		while time_ms() < until {
+			for x in pages(port) {
+				id := txt(get(x, "id"))
+				if !contains(known, id) { return NewTab{tab: tab_open(txt(get(x, "webSocketDebuggerUrl")))?, id: id} }
+			}
+			sleep(30)
+		}
+	}
+	fail base.oops(500, "não consegui uma aba na janela privada do navegador de teste")
+}
+
 fn new_tab(port int) !NewTab {
+	if env("BLUESCREEN_PROVA_PRIVADO") != none { return _private_tab(port)? }
 	t := browser_ask(port, "PUT", "/json/new?about:blank") catch e { fail closed_text() }
 	at := txt(get(t, "webSocketDebuggerUrl"))
 	if at == "" { fail base.oops(500, "o navegador não abriu uma aba nova") }

@@ -1,0 +1,205 @@
+// O que é um plugin: uma pasta com plugin.json, em plugins\ do programa ou da pasta da pessoa (que ganha). ui.js e
+// style.css rodam na página; um servidor próprio é um programa à parte (server.lych).
+
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+// Onde a IDE está, para quem abre e atende plugins. `light`: a janela de um documento só, que não abre servidores.
+struct Site { version str  dir str  home str  port int  token str  hub hub.Hub  light bool }
+
+struct Plugin { id str  order float  dir str  user bool  json Json  broken str }
+
+// o que saiu da pasta do programa e hoje vem da loja
+const RETIRED = ["agents", "qautils", "iamaker", "navegador"]
+
+fn plugin_dirs(s Site) []str { return ["${s.dir}\\plugins", "${s.home}\\plugins"] }
+
+fn data_dir(s Site, id str) str { return "${s.home}\\plugin-data\\${id}" }
+
+fn valid_id(id str) bool { return id != "" && len(id) <= 64 && (is_letter(id[0]) || is_digit(id[0])) && all(bytes(id), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+
+// Caminho relativo que fica dentro da pasta: sem raiz, sem "..", sem nome que o Windows entende de outro jeito.
+fn safe_rel(p str) bool {
+	if p == "" || len(p) > 400 || contains(p, "\\") || contains(p, ":") { return false }
+	return all(split(p, "/"), c => (c != "" && !ends_with(c, ".") && !ends_with(c, " ") && all(bytes(c), x => (x >= 32 && x != 127 && !contains("*?\"<>|", chr(x))))))
+}
+
+fn config(s Site) Json {
+	j := json_parse(win.read_all_of("${s.home}\\plugins.json") or "{}") or JNull
+	match j {
+		JObj(m) { return j }
+		else { return JObj(make(map[str]Json)) }
+	}
+}
+
+fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
+
+// Muda plugins.json. Um arquivo estragado não é tocado: gravar por cima perderia o resto do que a pessoa escolheu.
+fn save_config(s Site, key str, value Json) ! {
+	file := "${s.home}\\plugins.json"
+	c := make(map[str]Json)
+	if win.regular(file) {
+		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(409, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
+		match j {
+			JObj(m) { c = m }
+			else { fail base.oops(409, "${file} não é um objeto JSON") }
+		}
+	}
+	c[key] = value
+	win.save(file, json_text(JObj(c)))?
+}
+
+// Na ordem em que carregam, sem olhar as dependências.
+fn find_plugins(s Site) []Plugin {
+	found := make(map[str]Plugin)
+	for rank, dir in plugin_dirs(s) {
+		for e in win.list(dir) {
+			at := "${dir}\\${e.name}"
+			if !e.dir || !win.regular(at + "\\plugin.json") || (rank == 0 && contains(RETIRED, e.name)) { continue }
+			p := Plugin{id: e.name, order: 999.0, dir: at, user: rank == 1, json: JNull}
+			_read_manifest(p) catch why { p.broken = why }
+			found[p.id] = p
+		}
+	}
+	out := map(keys(found), k => found[k])
+	sort_by(out, p => p.id)
+	sort_by(out, p => p.order)
+	return out
+}
+
+fn _read_manifest(p Plugin) ! {
+	p.json = parse_loose(win.read_all_of(p.dir + "\\plugin.json")?) catch why { fail "plugin.json inválido: ${why}" }
+	id := trim(base.text_at(p.json, "id"))
+	if id != "" {
+		if !valid_id(id) { fail "id de plugin inválido: \"${id}\"" }
+		p.id = id
+	}
+	p.order = base.number_at(p.json, "order") or 100.0
+}
+
+// JSON que pode começar com a marca do UTF-8, como o Bloco de Notas grava.
+fn parse_loose(t str) !Json {
+	if starts_with(t, "\xef\xbb\xbf") { return json_parse(t[3..])? }
+	return json_parse(t)?
+}
+
+fn read_json(path str) Json { return parse_loose(win.read_all_of(path) or "null") or JNull }
+
+// Quem depende de outro vem depois dele; num círculo, a ordem é a de sempre e a conferência de cada um acusa.
+fn in_order(list []Plugin) []Plugin {
+	waiting := list[..]
+	ids := map(list, p => p.id)
+	done := make(map[str]bool)
+	out := make([]Plugin, 0)
+	while len(waiting) > 0 {
+		at := 0
+		for i in 0..len(waiting) {
+			k := len(waiting) - 1 - i
+			if all(base.texts_at(waiting[k].json, "requires"), q => (has(done, q) || !contains(ids, q))) { at = k }
+		}
+		done[waiting[at].id] = true
+		append(out, waiting[at])
+		remove(waiting, at)
+	}
+	return out
+}
+
+// Gancho do núcleo -> rota do plugin.
+fn hooks_of(p Plugin) map[str]str {
+	out := make(map[str]str)
+	for k in base.names_at(p.json, "hooks") {
+		h := json_get(p.json, "hooks") or continue
+		r := base.text_at(h, k)
+		if starts_with(r, "/") { r = r[1..] }
+		if starts_with(r, "api/") { r = r[4..] }
+		if r != "" { out[k] = r }
+	}
+	return out
+}
+
+const IMAGES = ["svg:image/svg+xml", "png:image/png", "jpg:image/jpeg", "jpeg:image/jpeg", "webp:image/webp"]
+
+// O nome do arquivo do ícone: o que o plugin.json diz, ou icon.svg e icon.png quando existem.
+fn icon_name(j Json, there fn(str) bool) str {
+	name := base.slashes(trim(base.text_at(j, "icon")))
+	for f in ["icon.svg", "icon.png"] {
+		if name == "" && there(f) { name = f }
+	}
+	if !safe_rel(name) { return "" }
+	return name
+}
+
+// Um ícone para a página, que só o usa em <img>, onde um SVG não roda script. Até 64 KB; "" quando não serve.
+fn icon_uri(name str, data str) str {
+	if name == "" || data == "" || len(data) > 65536 { return "" }
+	for m in IMAGES {
+		p := split(m, ":")
+		if p[0] == lower(base.extension(name)) { return "data:${p[1]};base64,${base64_encode(bytes(data))}" }
+	}
+	return ""
+}
+
+fn _icon(p Plugin) str {
+	name := icon_name(p.json, f => win.regular("${p.dir}\\${f}"))
+	u := icon_uri(name, win.read_all_of("${p.dir}\\${replace(name, "/", "\\")}") or "")
+	if name == "" || u == "" { return "null" }
+	return base.quote(u)
+}
+
+fn _part(j Json, key str, other str) str {
+	v := json_get(j, key) or return other
+	return json_text(v)
+}
+
+// As listas de configurações e de segredos pedidos: só o que tem `key`.
+fn keyed(j Json, key str) []Json { return filter(base.items_at(j, key), x => base.text_at(x, "key") != "") }
+
+fn _text_or(j Json, key str, other str) str {
+	v := base.text_at(j, key)
+	if v == "" { return base.quote(other) }
+	return base.quote(v)
+}
+
+fn has_ui(p Plugin) bool { return win.regular(p.dir + "\\ui.js") || win.regular(p.dir + "\\style.css") }
+
+// Como o plugin está, para a página.
+fn status_json(s Site, p Plugin, on bool, why str, routes []str) str {
+	failed := "null"
+	if on && why != "" { failed = base.quote(why) }
+	server := has_server(s, p)
+	kind := "\"ui\""
+	if server { kind = "\"process\"" }
+	hooks := make([]str, 0)
+	h := hooks_of(p)
+	names := keys(h)
+	sort_strs(names)
+	for k in names {
+		append(hooks, k)
+		append(hooks, base.quote(h[k]))
+	}
+	return base.object(["id", base.quote(p.id), "name", _text_or(p.json, "name", p.id), "version", _text_or(p.json, "version", "0.0.0"), "description", _text_or(p.json, "description", ""), "author", _text_or(p.json, "author", ""), "kind", kind, "path", base.quote(p.dir), "enabled", "${on}", "error", failed, "ui", "${on && why == "" && has_ui(p)}", "server", "${server}", "order", "${p.order}", "requires", json_encode(base.texts_at(p.json, "requires")), "routes", json_encode(routes), "hooks", base.object(hooks), "origin", json_text(read_json(p.dir + "\\.origin.json")), "user", "${p.user}", "icon", _icon(p), "settings", base.list_of(map(keyed(p.json, "settings"), json_text)), "data_dir", base.quote(data_dir(s, p.id)), "vaultKeys", base.list_of(map(keyed(p.json, "vault"), json_text))])
+}
+
+// ui.js e style.css de um plugin num script só; none quando não há o que rodar.
+fn bundle(p Plugin) ?str {
+	ui := win.read_all_of(p.dir + "\\ui.js") or ""
+	css := win.read_all_of(p.dir + "\\style.css") or ""
+	if ui == "" && css == "" { return none }
+	name := base.quote(p.id)
+	return "/* BlueScreen: plugin ${p.id} */\n(function(){\n'use strict';\nvar css=${base.quote(css)};\nif(css){var s=document.createElement('style');s.dataset.plugin=${name};s.textContent=css;document.head.appendChild(s);}\nBS.define(${name}, function(bs, plugin){\n${ui}\n});\n})();\n"
+}
+
+test "manifestos" {
+	assert valid_id("sheets") && !valid_id("-x") && !valid_id("a/b") && !valid_id("")
+	assert safe_rel("ui.js") && safe_rel("lib/a b.js")
+	for bad in ["../x", "/x", "a\\b", "C:/x", "a//b", "a/./b", "a/b.", "a/b ", "a/<b", "", "a\nb"] { assert !safe_rel(bad) }
+	mk := fn(id str, requires str) Plugin { return Plugin{id: id, json: json_parse("{\"requires\":[${requires}],\"hooks\":{\"lint\":\"/api/x/y\",\"n\":3}}") or JNull} }
+	ids := fn(l []Plugin) str { return join(map(in_order(l), p => p.id), " ") }
+	assert ids([mk("a", "\"c\""), mk("b", "\"a\""), mk("c", "")]) == "c a b"
+	assert ids([mk("a", "\"b\""), mk("b", "\"a\""), mk("c", "\"nada\"")]) == "c a b"
+	assert hooks_of(mk("a", "")) == {"lint": "x/y"}
+	assert starts_with(icon_uri("a.SVG", "<svg/>"), "data:image/svg+xml;base64,") && icon_uri("a.exe", "x") == "" && icon_uri("", "x") == ""
+}

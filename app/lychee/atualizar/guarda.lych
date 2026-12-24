@@ -1,0 +1,115 @@
+// Quem troca a versão é uma cópia da versão antiga, à parte: ela espera a IDE sair, troca os arquivos, abre a nova e
+// fica olhando. Se a nova não abrir, desfaz e abre a antiga de novo. É um programa que se sabe que funciona.
+
+import "std/fs"
+import "std/proc"
+import "../base"
+import "../nativo"
+import "../win"
+
+const GUARD = "--guarda"
+
+// Tempo para a página da versão nova dar sinal de vida.
+const _PATIENCE = 90000
+
+fn _say(home str, text str) { base.note(home, "atualização: ${text}") }
+
+fn _alive(dir str) bool { return win.exists("${work_dir(dir)}\\viva.txt") }
+
+// A página da versão em prova carregou e está falando com o núcleo.
+fn mark_alive(dir str) { win.save("${work_dir(dir)}\\viva.txt", "1") catch e { } }
+
+fn on_trial(dir str) bool {
+	p := read_plan(dir) or return false
+	x := p or return false
+	return x.state == TRIAL
+}
+
+// Abre a cópia que vai fazer a troca e volta; quem chamou deve sair logo. `more`: com que argumentos a IDE reabre.
+fn hand_over(dir str, home str, more []str) ! {
+	if ready(dir) == "" { fail "não há versão pronta para instalar" }
+	place := "${work_dir(dir)}\\guarda"
+	win.make_dirs(place)?
+	exe := "${place}\\${EXE}"
+	copy_file("${dir}\\${EXE}", exe)?
+	cmd := [exe, GUARD, dir, "${proc_id()}", home]
+	for m in more { append(cmd, m) }
+	proc_start(cmd, RunOptions{detached: true, dir: place})?
+}
+
+// O trabalho da cópia. `args` é o que veio depois de --guarda.
+fn guard(args []str) {
+	if len(args) < 3 { return }
+	dir := args[0]
+	pid := parse_int(args[1]) or 0
+	home := args[2]
+	exe := "${dir}\\${EXE}"
+	// só mexe numa instalação nossa, e quem a abriu foi o programa dela
+	if len(installed(dir)) == 0 || !base.same(base.parent(base.absolute(exe_path(), dir)), "${work_dir(dir)}\\guarda") { return }
+	for i in 0..300 {
+		if !base.same(nativo.program_of(pid), exe) { break }
+		sleep(100)
+	}
+	cmd := [exe]
+	for m in args[3..] { append(cmd, m) }
+	if _others(exe) {
+		_say(home, "há outra janela do BlueScreen aberta; a versão nova entra no próximo início")
+		return
+	}
+	l := lock(dir) catch e {
+		_say(home, e)
+		return
+	}
+	bad := _install(dir, home, cmd)
+	unlock_file(l)
+	if bad == "" { return }
+	_say(home, bad)
+	proc_start(cmd, RunOptions{detached: true, dir: dir, env: {"BLUESCREEN_AVISO": bad}}) catch e { nativo.error_box("O BlueScreen não abriu: ${e}") }
+}
+
+// A própria versão rodando em outra porta ou numa janela de documento.
+fn _others(exe str) bool {
+	for p in win.processes() {
+		if lower(p.name) == lower(EXE) && base.same(nativo.program_of(p.id), exe) { return true }
+	}
+	return false
+}
+
+// "" quando a versão nova ficou; senão, por que a antiga voltou.
+fn _install(dir str, home str, cmd []str) str {
+	to := ready(dir)
+	if to == "" { return "não há versão pronta para instalar" }
+	from := trim(win.read_all_of("${work_dir(dir)}\\de.txt") or "")
+	win.erase("${work_dir(dir)}\\viva.txt")
+	win.erase("${work_dir(dir)}\\pronta.txt")
+	swap(dir, from, to) catch e { return "a versão ${to} não foi instalada: ${e}" }
+	_say(home, "versão ${to} no lugar; abrindo")
+	why := ""
+	p := proc_start(cmd, RunOptions{detached: true, dir: dir}) catch e {
+		why = "não abriu: ${e}"
+		Proc{}
+	}
+	started := time_ms()
+	while why == "" {
+		if code := proc_wait(p, 500) {
+			// saiu sozinha e em paz: a pessoa fechou. O próximo início continua a prova
+			if code == 0 { return "" }
+			why = "parou ao abrir (código ${code})"
+		} else if _alive(dir) { return "" } else if time_ms() - started > (parse_int(env("BLUESCREEN_PROVA_MS") or "") or _PATIENCE) {
+			why = "abriu, mas a tela dela não respondeu"
+			proc_stop(p, 0)
+			sleep(500)
+		}
+	}
+	refuse_version(dir, to)
+	undo(dir) catch e { return "a versão ${to} ${why}, e a anterior ainda não voltou: ${e}" }
+	return "A versão ${to} ${why}. A versão ${from} voltou, com tudo como estava."
+}
+
+// Sobras de uma troca: a cópia que a fez e programas renomeados porque estavam rodando.
+fn tidy(dir str) {
+	for e in win.list(work_dir(dir)) {
+		if starts_with(e.name, "saiu-") && ends_with(e.name, ".exe") { win.erase("${work_dir(dir)}\\${e.name}") }
+	}
+	if win.exists("${work_dir(dir)}\\guarda") { delete_tree("${work_dir(dir)}\\guarda") catch e { } }
+}

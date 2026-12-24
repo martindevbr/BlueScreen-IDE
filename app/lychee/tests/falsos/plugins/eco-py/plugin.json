@@ -1,0 +1,1 @@
+{ "id": "eco-py", "name": "Eco Python", "version": "0.1", "order": 20, "server": "server.py" }

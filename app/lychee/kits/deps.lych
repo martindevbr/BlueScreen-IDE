@@ -253,4 +253,5 @@ test "dependências por baixar" {
 	assert ignore_need(d, d, json_parse("{\"dir\":\"web\",\"ignore\":false}")?)? == []
 	assert error_of(ignore_need(d, d, json_parse("{\"dir\":\"../x\"}")?)) != none
 	assert _under_ignored("web/app", "web") && !_under_ignored("website", "web") && !_under_ignored("web", "")
+	win.delete_all(d)
 }

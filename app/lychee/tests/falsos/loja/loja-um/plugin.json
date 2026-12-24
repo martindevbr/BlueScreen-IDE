@@ -1,0 +1,1 @@
+{ "id": "loja-um", "name": "Loja Um", "version": "1.10.0", "license": "MIT", "category": "midia", "keywords": ["música", " ", 3], "contributors": ["Ana"], "server": "server.mjs", "description": "ação" }

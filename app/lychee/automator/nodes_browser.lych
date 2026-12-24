@@ -137,7 +137,10 @@ fn open_browser(d Desk, v Val) ! {
 	profile := txt(get(v, "profile"))
 	// só os perfis do Automator: nunca o do navegador da pessoa
 	if !base.within(browser_dir(d.file), profile) && !starts_with(base.file_name(profile), _CLEAN_NAME) { fail base.oops(400, "perfil inválido") }
-	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--window-size=${whole(get(v, "w")) or 1280},${whole(get(v, "h")) or 900}"]
+	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-features=msImplicitSignin", "--disable-component-update", "--disable-background-networking", "--window-size=${whole(get(v, "w")) or 1280},${whole(get(v, "h")) or 900}"]
+	// sem os dois de cima o Edge entra sozinho na conta do Windows e começa a sincronizar um perfil que é só do Automator.
+	// Nos testes, além disso, sempre em janela privada
+	if env("BLUESCREEN_PROVA_PRIVADO") != none { append(args, "--inprivate") }
 	// só nos testes: uma janela "à vista" que não aparece na tela de ninguém
 	if flag(v, "hidden") || env("BLUESCREEN_PROVA_NAVEGADOR") != none { append(args, "--headless=new") }
 	append(args, "about:blank")

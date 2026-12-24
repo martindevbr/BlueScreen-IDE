@@ -1,0 +1,288 @@
+// O que há em vault.json, no formato da versão em Rust: cada segredo com o valor cifrado, para onde pode ir e quem usa.
+
+import "std/json"
+import "../base"
+import "../win"
+
+struct Field { key str  label str  secret bool  optional bool  kind str }
+
+// `use_` usa sem ver; `reveal` lê o valor. `alias`: o nome pelo qual o plugin chama este segredo.
+struct Grant { use_ bool  reveal bool  alias str }
+
+struct Entry {
+	name str
+	value str
+	fields []Field
+	label str
+	note str
+	hosts []str
+	programs []str
+	grants map[str]Grant
+	hint str
+	length int
+	created int
+	updated int
+	last_used int
+	last_by str
+}
+
+struct Store { entries []Entry }
+
+// Formatos que a janela confere. "secret" e "password" são texto escondido.
+const FIELD_TYPES = ["text", "secret", "password", "multiline", "url", "email", "number"]
+
+// Tipos prontos, um por linha: id | rótulo | campos (chave;rótulo;s=secreto o=opcional;formato).
+const KINDS = ["token|Um token (ou chave de API)|value;Token;s;", "basic|Usuário e senha|user;Usuário;;/password;Senha;s;", "domain|Usuário, senha e domínio (Windows/AD)|user;Usuário;;/password;Senha;s;/domain;Domínio;o;", "apiKeySecret|Chave e segredo de API|key;Chave (key \x01 id);;/secret;Segredo (secret);s;", "oauthClient|OAuth: client ID e client secret|client_id;Client ID;;/client_secret;Client secret;s;/tenant;Tenant \x01 realm;o;", "aws|AWS: access key e secret key|access_key_id;Access key ID;;/secret_access_key;Secret access key;s;/session_token;Session token;so;/region;Região;o;", "database|Banco de dados: servidor, usuário e senha|host;Servidor;;/port;Porta;o;number/database;Banco;o;/user;Usuário;;/password;Senha;s;", "connectionString|String de conexão|value;String de conexão;s;", "webhook|URL de webhook (com o segredo na URL)|value;URL do webhook;s;url", "sshKey|Chave SSH ou privada (PEM)|private_key;Chave privada (cole o texto inteiro);s;multiline/passphrase;Senha da chave;so;", "certificate|Certificado e chave (PEM)|cert;Certificado (PEM);;multiline/key;Chave privada (PEM);s;multiline/passphrase;Senha da chave;so;", "pin|PIN ou código numérico|value;PIN;s;number", "text|Texto livre (várias linhas)|value;Texto;s;multiline"]
+
+fn preset(id str) []Field {
+	for k in KINDS {
+		p := split(k, "|")
+		if lower(p[0]) == lower(id) { return map(split(p[2], "/"), f => _preset_field(f)) }
+	}
+	return []
+}
+
+fn _preset_field(t str) Field {
+	x := split(t, ";")
+	return Field{key: x[0], label: replace(x[1], "\x01", "/"), secret: contains(x[2], "s"), optional: contains(x[2], "o"), kind: x[3]}
+}
+
+fn kinds_json() str {
+	return base.list_of(map(KINDS, k => {
+		p := split(k, "|")
+		return base.object(["id", base.quote(p[0]), "label", base.quote(p[1]), "fields", _fields_json(preset(p[0]))])
+	}))
+}
+
+fn _fields_json(fs []Field) str {
+	return base.list_of(map(fs, f => {
+		kind := ""
+		if f.kind != "" { kind = base.quote(f.kind) }
+		return base.object(["key", base.quote(f.key), "label", base.quote(f.label), "secret", "${f.secret}", "optional", "${f.optional}", "type", kind])
+	}))
+}
+
+fn _list(j Json, key str) []Json {
+	v := json_get(j, key) or return []
+	match v {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}
+
+// Texto de fora que aparece numa caixa nossa: uma linha só, sem letras invisíveis nem de direção, e curto. Senão, um
+// rótulo com quinhentas linhas empurraria para fora da tela o destino do segredo.
+fn plain_line(s str, most int) str {
+	out := make([]byte, 0)
+	i := 0
+	n := 0
+	t := base.lossy(s)
+	while i < len(t) && n < most {
+		k := max(1, base.rune_len(t, i))
+		c := base.rune_at(t, i, k)
+		hidden := c < 32 || c == 127 || (c >= 0x80 && c < 0xa0) || c == 0xad || c == 0x61c || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || c == 0x3164
+		if hidden { append(out, byte(32)) } else { push(out, t[i..i + k]) }
+		i += k
+		n += 1
+	}
+	if i < len(t) { push(out, "…") }
+	return trim(str(out))
+}
+
+// Os campos que um plugin pede: [{ key, label, secret, optional, type }] ou só os nomes. Sem `secret`, só usuário,
+// e-mail e endereços aparecem ao digitar.
+fn fields_of(list []Json) []Field {
+	out := make([]Field, 0)
+	open := ["user", "username", "usuario", "login", "email", "url", "host", "domain", "tenant", "org", "account", "client_id", "clientid"]
+	for f in list[..min(8, len(list))] {
+		key := base.text_at(f, "key")
+		match f {
+			JStr(s) { key = s }
+			else { }
+		}
+		key = trim(key)
+		if key == "" || len(key) > 32 || !all(bytes(key), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) || any(out, x => x.key == key) { continue }
+		kind := lower(trim(base.text_at(f, "type")))
+		if !contains(FIELD_TYPES, kind) { kind = "" }
+		x := Field{key: key, label: plain_line(base.text_at(f, "label"), 80), optional: base.flag_at(f, "optional")}
+		x.secret = kind == "secret" || kind == "password" || base.flag_at(f, "secret") || (json_get(f, "secret") != JBool(false) && !contains(open, lower(key)))
+		if x.label == "" { x.label = key }
+		if kind != "text" && kind != "secret" && kind != "password" { x.kind = kind }
+		append(out, x)
+	}
+	return out
+}
+
+fn fields_for(d Json) []Field {
+	f := fields_of(_list(d, "fields"))
+	if len(f) > 0 { return f }
+	return preset(base.text_at(d, "kind"))
+}
+
+// O campo de `{{vault:nome}}` sem /campo: o primeiro secreto, ou o primeiro.
+fn main_field(fs []Field) str {
+	for f in fs {
+		if f.secret { return f.key }
+	}
+	if len(fs) > 0 { return fs[0].key }
+	return ""
+}
+
+fn valid_name(n str) bool { return n != "" && len(n) <= 64 && all(bytes(n), c => (is_letter(c) || is_digit(c) || c == '_' || c == '.' || c == '-')) }
+
+fn valid_plugin(n str) bool { return n != "" && len(n) <= 64 && (is_letter(n[0]) || is_digit(n[0])) && all(bytes(n), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+
+// Sites ou programas, de uma lista ou de um texto separado por vírgula, espaço, linha ou ponto e vírgula.
+fn names_of(v Json) []str {
+	raw := make([]str, 0)
+	match v {
+		JStr(s) { raw = split(replace(replace(replace(s, ";", ","), " ", ","), "\n", ","), ",") }
+		JList(xs) {
+			for x in xs {
+				match x {
+					JStr(s) { append(raw, s) }
+					else { }
+				}
+			}
+		}
+		else { }
+	}
+	out := make([]str, 0)
+	for r in raw {
+		t := trim(r)
+		for p in ["https://", "http://"] {
+			while starts_with(t, p) { t = t[len(p)..] }
+		}
+		while ends_with(t, "/") { t = t[..len(t) - 1] }
+		t = lower(t)
+		if t != "" && !contains(out, t) { append(out, t) }
+	}
+	sort_strs(out)
+	return out
+}
+
+// Um destino que se pode ler e entender na caixa: letras sem acento (as parecidas de outros alfabetos enganam), e o
+// curinga só abaixo de um domínio de alguém, nunca "*.com".
+fn check_hosts(hosts []str) ! {
+	if len(hosts) > 20 { fail base.oops(400, "sites demais de uma vez: até 20") }
+	for h in hosts {
+		t := h
+		if starts_with(t, "*.") {
+			t = t[2..]
+			if !contains(t, ".") || (len(split(t, ".")) == 2 && contains(["com.br", "co.uk", "com.au", "co.jp", "org.br", "net.br", "gov.br", "github.io", "com.mx", "com.ar"], t)) { fail base.oops(400, "\"${h}\" é aberto demais: escreva o domínio, como *.empresa.com") }
+		}
+		if t == "[::1]" { continue }
+		if len(h) > 253 || !all(bytes(t), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-' || c == '_')) || starts_with(t, ".") || contains(t, "..") { fail base.oops(400, "site inválido: \"${plain_line(h, 60)}\" (use só o nome, como api.github.com)") }
+	}
+}
+
+fn check_programs(programs []str) ! {
+	if len(programs) > 20 { fail base.oops(400, "programas demais de uma vez: até 20") }
+	for p in programs {
+		if len(p) > 64 || !all(bytes(p), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-' || c == '_' || c == '+')) { fail base.oops(400, "programa inválido: \"${plain_line(p, 60)}\" (use só o nome, como git)") }
+	}
+}
+
+fn _int(j Json, key str) int { return int(base.number_at(j, key) or 0.0) }
+
+fn _entry(name str, j Json) Entry {
+	e := Entry{name: name, value: base.text_at(j, "value"), label: base.text_at(j, "label"), note: base.text_at(j, "note"), hosts: base.texts_at(j, "hosts"), programs: base.texts_at(j, "programs"), hint: base.text_at(j, "hint"), length: _int(j, "length"), created: _int(j, "created"), updated: _int(j, "updated"), last_used: _int(j, "lastUsed"), last_by: base.text_at(j, "lastBy")}
+	for f in _list(j, "fields") { append(e.fields, Field{key: base.text_at(f, "key"), label: base.text_at(f, "label"), secret: base.flag_at(f, "secret"), optional: base.flag_at(f, "optional"), kind: base.text_at(f, "type")}) }
+	if g := json_get(j, "grants") {
+		match g {
+			JObj(m) {
+				for k, v in m { e.grants[k] = Grant{use_: base.flag_at(v, "use"), reveal: base.flag_at(v, "reveal"), alias: base.text_at(v, "as")} }
+			}
+			else { }
+		}
+	}
+	return e
+}
+
+// Um cofre que não se lê é um erro, nunca "vazio": a gravação seguinte apagaria todos os segredos.
+fn load(file str) !Store {
+	s := Store{}
+	if !win.exists(file) { return s }
+	text := win.read_all_of(file) catch e { fail "o cofre não pôde ser lido: ${e}" }
+	odd := "o cofre (${file}) está num formato inesperado; nada foi gravado"
+	j := json_parse(text) or fail odd
+	entries := json_get(j, "entries") or fail odd
+	match entries {
+		JObj(m) {
+			for k, v in m { append(s.entries, _entry(k, v)) }
+		}
+		else { fail odd }
+	}
+	sort_by(s.entries, e => e.name)
+	return s
+}
+
+fn _text_or_none(s str) str {
+	if s == "" { return "null" }
+	return base.quote(s)
+}
+
+// O segredo como a página vê (`file` false: sem o valor cifrado e com o nome dentro) ou como fica no arquivo.
+fn entry_json(e Entry, file bool) str {
+	name := base.quote(e.name)
+	value := ""
+	if file {
+		name = ""
+		value = base.quote(e.value)
+	}
+	fields := ""
+	if len(e.fields) > 0 { fields = _fields_json(e.fields) }
+	grants := make([]str, 0)
+	ids := keys(e.grants)
+	sort_strs(ids)
+	for id in ids {
+		g := e.grants[id]
+		alias := ""
+		if g.alias != "" { alias = base.quote(g.alias) }
+		append(grants, id)
+		append(grants, base.object(["use", "${g.use_}", "reveal", "${g.reveal}", "as", alias]))
+	}
+	used := "null"
+	if e.last_used > 0 { used = "${e.last_used}" }
+	return base.object(["name", name, "value", value, "fields", fields, "label", base.quote(e.label), "note", base.quote(e.note), "hosts", json_encode(e.hosts), "programs", json_encode(e.programs), "grants", base.object(grants), "hint", base.quote(e.hint), "length", "${e.length}", "created", "${e.created}", "updated", "${e.updated}", "lastUsed", used, "lastBy", _text_or_none(e.last_by)])
+}
+
+fn store_text(s Store) str {
+	parts := make([]str, 0)
+	for e in s.entries {
+		append(parts, e.name)
+		append(parts, entry_json(e, true))
+	}
+	return "{\"entries\":${base.object(parts)}}\n"
+}
+
+fn entry_of(s Store, name str) ?Entry {
+	for e in s.entries {
+		if e.name == name { return e }
+	}
+	return none
+}
+
+// O segredo que um plugin quer dizer com `name`: o de mesmo nome liberado para ele, ou o que ele recebeu com esse
+// apelido; sem nenhum dos dois, o de mesmo nome (para a mensagem de "sem permissão").
+fn find_for(s Store, plugin str, name str) ?Entry {
+	exact := entry_of(s, name)
+	if e := exact {
+		if g := e.grants[plugin] {
+			if g.use_ || g.reveal { return e }
+		}
+	}
+	for e in s.entries {
+		if g := e.grants[plugin] {
+			if g.alias != "" && g.alias == name { return e }
+		}
+	}
+	return exact
+}
+
+fn host_ok(pattern str, host str) bool {
+	p := lower(trim(pattern))
+	h := lower(host)
+	if starts_with(p, "*.") { return h == p[2..] || ends_with(h, p[1..]) }
+	return p == h
+}

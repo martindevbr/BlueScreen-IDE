@@ -1,0 +1,211 @@
+// Um pedido HTTP em que se sabe, a cada passo, para onde ele vai: quem usa segredos não pode ser levado por um
+// redirecionamento a um site que a pessoa não liberou. (O cliente da linguagem segue todos e não diz o endereço final.)
+
+import "std/net"
+import "std/url"
+import "../base"
+
+const MAX_ANSWER = 67108864
+
+struct Message { method str  url str  names []str  values []str  body str  until int }
+
+struct Answer { status int  url str  headers map[str]str  body str }
+
+// O endereço com o que um navegador codificaria sozinho: espaços, letras com acento, aspas.
+fn clean_url(s str) str {
+	b := make([]byte, 0)
+	for c in trim(s) {
+		if c <= 32 || c >= 127 || contains("\"<>\\^`{|}", chr(c)) {
+			h := "0123456789ABCDEF"
+			push(b, "%")
+			append(b, h[int(c) >> 4])
+			append(b, h[int(c) & 15])
+		} else { append(b, c) }
+	}
+	return str(b)
+}
+
+fn _one_line(s str) bool { return !contains(s, "\r") && !contains(s, "\n") && !contains(s, "\x00") }
+
+fn _left(until int) !int {
+	n := until - time_ms()
+	if n <= 0 { fail "tempo esgotado" }
+	return n
+}
+
+fn has_header(m Message, name str) bool { return any(m.names, n => lower(n) == name) }
+
+// Um pedido e a resposta dele, sem seguir redirecionamento.
+fn exchange(m Message) !Answer {
+	u := url_parse(m.url)?
+	secure := u.scheme == "https"
+	port := u.port
+	if port == 0 {
+		port = 80
+		if secure { port = 443 }
+	}
+	host := u.host
+	if starts_with(host, "[") { host = host[1..len(host) - 1] }
+	at := u.host
+	if u.port != 0 { at = "${u.host}:${u.port}" }
+	target := u.path
+	if target == "" { target = "/" }
+	if u.query != "" { target += "?${u.query}" }
+	b := make([]byte, 0)
+	push(b, "${m.method} ${target} HTTP/1.1\r\n")
+	if !has_header(m, "host") { push(b, "Host: ${at}\r\n") }
+	if !has_header(m, "accept") { push(b, "Accept: */*\r\n") }
+	for i in 0..len(m.names) {
+		n := m.names[i]
+		if n == "" || !all(bytes(n), c => (c > 32 && c < 127 && c != ':')) || !_one_line(m.values[i]) { fail "cabeçalho inválido: ${n}" }
+		if contains(["connection", "content-length", "transfer-encoding"], lower(n)) { continue }
+		push(b, "${n}: ${m.values[i]}\r\n")
+	}
+	if m.body != "" || contains(["POST", "PUT", "PATCH"], m.method) { push(b, "Content-Length: ${len(m.body)}\r\n") }
+	push(b, "Connection: close\r\n\r\n")
+	push(b, m.body)
+	_left(m.until)?
+	c := net_connect(host, port)?
+	r := _talk(c, m, host, secure, b) catch e {
+		net_close(c)
+		if starts_with(e, "timed out") { fail "tempo esgotado" }
+		fail e
+	}
+	net_close(c)
+	return r
+}
+
+fn _talk(c NetConn, m Message, host str, secure bool, b []byte) !Answer {
+	net_timeout(c, _left(m.until)?)?
+	if secure { net_tls(c, host)? }
+	net_write(c, b)?
+	r := Answer{url: m.url}
+	while r.status < 200 {
+		net_timeout(c, _left(m.until)?)?
+		first := split(net_read_line(c)?, " ")
+		if len(first) < 2 || !starts_with(first[0], "HTTP/1.") { fail "a resposta não é HTTP" }
+		r.status = parse_int(first[1]) or fail "a resposta não é HTTP"
+		if r.status == 101 { fail "o servidor trocou de protocolo" }
+		r.headers = _read_headers(c)?
+	}
+	if m.method == "HEAD" || r.status == 204 || r.status == 304 { return r }
+	if contains(lower(r.headers["transfer-encoding"] or ""), "chunked") {
+		r.body = _chunks(c, m.until)?
+		return r
+	}
+	size := -1
+	if t := r.headers["content-length"] { size = parse_int(split(t, ",")[0]) or fail "a resposta não é HTTP" }
+	if size > MAX_ANSWER { fail "resposta grande demais (mais de 64 MB)" }
+	body := make([]byte, 0)
+	while size < 0 || len(body) < size {
+		net_timeout(c, _left(m.until)?)?
+		if size >= 0 {
+			push(body, net_read(c, min(65536, size - len(body)))?)
+			continue
+		}
+		part := net_read_some(c)?
+		if part == "" { break }
+		push(body, part)
+		if len(body) > MAX_ANSWER { fail "resposta grande demais (mais de 64 MB)" }
+	}
+	r.body = str(body)
+	return r
+}
+
+fn _read_headers(c NetConn) !map[str]str {
+	out := make(map[str]str)
+	n := 0
+	while true {
+		l := net_read_line(c)?
+		if l == "" { return out }
+		n += 1
+		if n > 200 { fail "a resposta tem cabeçalhos demais" }
+		at := find(l, ":")
+		if at <= 0 { continue }
+		k := lower(trim(l[..at]))
+		v := base.lossy(trim(l[at + 1..]))
+		if old := out[k] { out[k] = "${old}, ${v}" } else { out[k] = v }
+	}
+	return out
+}
+
+fn _chunks(c NetConn, until int) !str {
+	body := make([]byte, 0)
+	while true {
+		net_timeout(c, _left(until)?)?
+		n := _hex(split(trim(net_read_line(c)?), ";")[0])?
+		if n == 0 { break }
+		if len(body) + n > MAX_ANSWER { fail "resposta grande demais (mais de 64 MB)" }
+		push(body, net_read(c, n)?)
+		net_read_line(c)?
+	}
+	while net_read_line(c)? != "" { }
+	return str(body)
+}
+
+fn _hex(s str) !int {
+	t := lower(trim(s))
+	if t == "" || len(t) > 8 { fail "a resposta não é HTTP" }
+	n := 0
+	for c in t {
+		d := find("0123456789abcdef", chr(c))
+		if d < 0 { fail "a resposta não é HTTP" }
+		n = n * 16 + d
+	}
+	return n
+}
+
+// Para onde um redirecionamento manda.
+fn next_url(from str, to str) !str {
+	t := clean_url(split(to, "#")[0])
+	if starts_with(lower(t), "http://") || starts_with(lower(t), "https://") { return t }
+	u := url_parse(from)?
+	top := "${u.scheme}://${u.host}"
+	if starts_with(t, "//") { return "${u.scheme}:${t}" }
+	if u.port != 0 { top += ":${u.port}" }
+	if starts_with(t, "/") { return top + t }
+	if starts_with(t, "?") { return "${top}${u.path}${t}" }
+	if contains(split(t, "/")[0], ":") { fail "redirecionamento para um endereço que não é http" }
+	return "${top}${u.path[..find_last(u.path, "/") + 1]}${t}"
+}
+
+fn site_of(url str) str {
+	u := url_parse(url) or return ""
+	return "${u.scheme}://${lower(u.host)}:${u.port}"
+}
+
+const KEEP_HOME = ["authorization", "cookie", "cookie2", "proxy-authorization", "www-authenticate"]
+
+// Segue até dez redirecionamentos. `careful`: há segredos no pedido, e ele não sai do site para onde foi mandado.
+fn request(m Message, careful bool) !Answer {
+	now := m
+	for i in 0..11 {
+		r := exchange(now)?
+		to := r.headers["location"] or ""
+		if to == "" || !contains([301, 302, 303, 307, 308], r.status) { return r }
+		url := next_url(now.url, to)?
+		away := site_of(url) != site_of(now.url)
+		if careful && away { return r }
+		next := Message{method: now.method, url: url, body: now.body, until: now.until}
+		if (r.status == 303 && now.method != "HEAD") || (r.status < 303 && now.method == "POST") {
+			next.method = "GET"
+			next.body = ""
+		}
+		for k in 0..len(now.names) {
+			n := lower(now.names[k])
+			if (away && contains(KEEP_HOME, n)) || (next.body == "" && starts_with(n, "content-")) || n == "host" { continue }
+			append(next.names, now.names[k])
+			append(next.values, now.values[k])
+		}
+		now = next
+	}
+	fail "redirecionamentos demais"
+}
+
+test "endereços de redirecionamento" {
+	f := "https://a.com:8443/x/y?z=1"
+	assert next_url(f, "/b")? == "https://a.com:8443/b" && next_url(f, "b?c")? == "https://a.com:8443/x/b?c" && next_url(f, "?q")? == "https://a.com:8443/x/y?q"
+	assert next_url(f, "//b.com/c")? == "https://b.com/c" && next_url(f, "http://b.com")? == "http://b.com" && error_of(next_url(f, "file:///c")) != none
+	assert clean_url(" http://a/é b?\"") == "http://a/%C3%A9%20b?%22"
+	assert site_of("http://A.com/x") == site_of("http://a.com/y") && site_of("http://a.com") != site_of("https://a.com")
+}

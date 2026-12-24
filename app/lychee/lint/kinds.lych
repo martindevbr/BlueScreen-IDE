@@ -1,0 +1,152 @@
+// De que família é um arquivo: pelo nome, pela extensão (table.lych) e, nas que várias linguagens dividem, pelo começo
+// do conteúdo. "" quando não é um formato que se confere só pelo texto.
+
+// Regras das famílias: "code:<linguagem>" confere pares (pairs.lych); as outras têm conferência própria.
+
+import "../base"
+
+struct Names { base str  ext str }
+
+fn _row(table []str, key str) []str {
+	out := make([]str, 0)
+	for r in table {
+		cut := find_last(r, "|")
+		if contains(" ${r[cut + 1..]} ", " ${key} ") { append(out, r[..cut]) }
+	}
+	return out
+}
+
+// O nome e a extensão em minúsculas; sem extensão, a primeira linha (#!/usr/bin/env python3) decide.
+fn names_of(rel str, text str) Names {
+	n := Names{base: base.fold_case(base.file_name(replace(rel, "/", "\\")))}
+	dot := find_last(n.base, ".")
+	if dot > 0 { n.ext = n.base[dot + 1..] }
+	if n.ext == "" { n.ext = shebang(text) }
+	return n
+}
+
+const _SHELLS = ["sh|sh bash dash ash ksh mksh", "zsh|zsh", "fish|fish", "py|python pypy", "js|node nodejs deno bun", "pl|perl", "rb|ruby", "php|php", "ps1|pwsh powershell", "lua|lua luajit", "mk|make", "awk|awk gawk", "tcl|tclsh wish", "r|Rscript", "jl|julia", "exs|elixir", "escript|escript", "groovy|groovy", "scala|scala", "kts|kotlin"]
+
+fn shebang(text str) str {
+	if !starts_with(text, "#!") { return "" }
+	line := text
+	nl := find(text, "\n")
+	if nl >= 0 { line = text[..nl] }
+	w := words(line[2..])
+	if len(w) == 0 { return "" }
+	prog := w[0][find_last(w[0], "/") + 1..]
+	if prog == "env" {
+		rest := filter(w[1..], x => !starts_with(x, "-"))
+		if len(rest) == 0 { return "" }
+		prog = rest[0]
+	}
+	while prog != "" && (is_digit(prog[len(prog) - 1]) || prog[len(prog) - 1] == '.') { prog = prog[..len(prog) - 1] }
+	for r in _row(_SHELLS, prog) { return r }
+	return ""
+}
+
+fn is_binary(ext str) bool { return ext != "" && contains(" ${BINARY} ", " ${ext} ") }
+
+const _READ_ME = "readme license licence copying changelog changes authors news install todo thanks credits"
+
+fn classify(base_ str, ext str, text str) str {
+	head := text[..min(len(text), 4000)]
+	h := head[skip_blank(head, 0)..]
+	for k in _row(NAMES, base_) { return k }
+	if contains([".prettierrc", ".eslintrc", ".stylelintrc", ".markdownlintrc", ".htmlhintrc", ".lintstagedrc"], base_) {
+		if starts_with(h, "{") { return "jsonc" }
+		return "yaml"
+	}
+	if starts_with(base_, ".env.") || ends_with(base_, ".env") { return "env" }
+	other := contains(" ${OTHERS} ", " ${ext} ")
+	if (starts_with(base_, "dockerfile.") && !other) || ends_with(base_, ".dockerfile") { return "docker" }
+	if starts_with(base_, "makefile.") && !other { return "make" }
+	if (starts_with(base_, "tsconfig") || starts_with(base_, "jsconfig")) && ext == "json" { return "jsonc" }
+	// README.cmake, LICENSE.vim: texto, seja qual for a extensão
+	if contains(" ${_READ_ME} ", " ${base_[..word_end(base_, 0, "")]} ") && !contains(["md", "markdown", "html", "htm", "rst", "adoc", "txt", "json", "xml", "yml", "yaml"], ext) { return "plain" }
+	if starts_with(base_, "requirements") && ext == "txt" { return "plain" }
+	for k in _row(EXTENSIONS, ext) {
+		if k[0] != '?' { return k }
+		r := _by_content(k, ext, lower(head), head, h)
+		if r == "none" { return "" }
+		if r != "" { return r }
+	}
+	return ""
+}
+
+// Alguma linha começa (depois dos espaços) com um destes?
+fn _line_starts(head str, marks []str) bool { return any(rows(head), l => any(marks, m => starts_with(l[skip_blank(l, 0)..], m))) }
+
+fn _any_word(low str, list []str) bool {
+	i := 0
+	while i < len(low) {
+		if !word_byte(low[i]) {
+			i += 1
+			continue
+		}
+		e := word_end(low, i, "")
+		if contains(list, low[i..e]) { return true }
+		i = e
+	}
+	return false
+}
+
+// "" quando a linha da tabela não vale para este conteúdo e a busca segue; "none" quando não há o que conferir.
+fn _by_content(k str, ext str, low str, head str, h str) str {
+	open := starts_with(h, "<")
+	lisp := starts_with(h, "(") || starts_with(h, ";")
+	if k == "?tag" && open { return "xml" }
+	if k == "?xml" && open && !starts_with(h, "<%") && !starts_with(h, "<?php") { return "xml" }
+	if k == "?sql" && (contains(["sql", "ddl", "dml", "psql", "pgsql", "mysql", "plsql", "tsql", "mssql"], ext) || _any_word(low, ["select", "create", "insert", "update", "delete", "begin", "package", "procedure", "function", "table"])) { return "sql" }
+	if k == "?cls" {
+		if contains(low, "version 1.0 class") || contains(low, "attribute vb_") { return "vb" }
+		if any(["ProvidesClass", "NeedsTeXFormat", "LoadClass", "def", "newcommand", "RequirePackage"], w => contains(head, "\\" + w)) { return "latex" }
+		return "code:c_like"
+	}
+	if k == "?frm" && any(["version", "begin vb", "attribute vb_"], w => starts_with(lower(h[..min(20, len(h))]), w)) { return "vb" }
+	if k == "?shader" {
+		if ext == "fs" && !_line_starts(head, ["#version", "uniform", "varying", "in ", "out ", "precision", "void main"]) { return "code:fsharp" }
+		return "code:shader"
+	}
+	if k == "?el" && !lisp { return "none" }
+	if k == "?cl" {
+		if lisp { return "code:lisp" }
+		return "code:shader"
+	}
+	if k == "?prolog" && _line_starts(head, [":-"]) { return "code:prolog" }
+	if k == "?matlab" && !_line_starts(head, ["#import", "#include", "@interface", "@implementation", "@protocol", "@end"]) { return "code:matlab" }
+	if k == "?sv" && !_line_starts(head, ["module", "package", "interface", "class", "program", "`include", "`timescale", "`define", "import"]) { return "none" }
+	if k == "?v" {
+		if ext == "v" && !_line_starts(head, ["module", "`timescale", "`include", "`define"]) { return "code:c_dq" }
+		return "code:shader"
+	}
+	return ""
+}
+
+const _TITLES = ["html|html/jsp", "template|html/template", "jsonc|json (com comentários)", "jsonl|json lines", "ini+|ini", "env|.env", "scss|css", "less|css", "md|markdown", "docker|dockerfile", "make|makefile", "po|gettext", "vtt|webvtt", "gotpl|go template", "plain|texto"]
+
+// O nome curto, para a barra de status.
+fn title_of(k str) str {
+	if starts_with(k, "code:") { return language(k[5..]).name }
+	if starts_with(k, "csv") { return "csv" }
+	for t in _TITLES {
+		p := split(t, "|")
+		if p[0] == k { return p[1] }
+	}
+	return k
+}
+
+test "famílias" {
+	k := fn(rel str, text str) str {
+		n := names_of(rel, text)
+		return classify(n.base, n.ext, text)
+	}
+	assert k("Dockerfile", "") == "docker" && k("a/login.feature", "") == "gherkin" && k("x.psv", "") == "csv:|" && k("t.TSV", "") == "csv:tab"
+	assert k("a.m", "function y = f(x)\n% c") == "code:matlab" && k("a.m", "#import <Foundation/Foundation.h>") == "code:c_like"
+	assert k("web.config", "<?xml version=\"1.0\"?><configuration/>") == "xml" && k("a.cfg", "[x]") == "ini+"
+	assert k("a.cls", "VERSION 1.0 CLASS\nBEGIN") == "vb" && k("a.cls", "\\ProvidesClass{x}") == "latex" && k("a.java", "") == "" && k("a.el", "x") == ""
+	assert k("README.cmake", "") == "plain" && k("tsconfig.app.json", "") == "jsonc" && k(".eslintrc", "{") == "jsonc" && k("sem", "") == ""
+	assert shebang("#!/usr/bin/env python3\nprint(1)") == "py" && shebang("#!/bin/bash -e") == "sh" && shebang("#!/usr/bin/env -S node") == "js"
+	assert is_binary("png") && !is_binary("txt") && !is_binary("")
+	for r in EXTENSIONS { assert r[0] == '?' || !starts_with(r, "code:") || language(split(r, "|")[0][5..]).name != "" }
+}

@@ -8,8 +8,8 @@ import "../win"
 
 struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str }
 
-// Um pedido, já separado.
-struct Ask { name str  method str  q map[str]str  headers map[str]str  body str  url str }
+// Um pedido, já separado. `window`: a janela da IDE, para uma janela do Windows abrir na frente dela; 0 sem ela.
+struct Ask { name str  method str  q map[str]str  headers map[str]str  body str  url str  window int }
 
 // Quantas coisas rodam ao mesmo tempo (fluxos e pedidos à IA).
 const SLOTS = 4

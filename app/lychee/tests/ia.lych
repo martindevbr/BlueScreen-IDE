@@ -92,7 +92,7 @@ fn main() ! {
 		r := post(s, "agents/clis", _j("{\"cli\":{\"name\":\"Falso\",\"kind\":\"claude\",\"program\":${automator.quoted(s.dir + "\\falso.exe")},\"model\":\"m-1\"}}"))
 		s.agent = field(r, "id")
 		if r.status != 200 { fail "${name}: ${r.body}" }
-		for c in ["senha-loja", "senha-vista", "token-github", "token", "outra", "prova"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
+		for c in ["senha-loja", "senha-vista", "token-github", "token", "outra"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
 		for f in automator.items(_j((http_get("${s.url}/api/automator/flows") or Response{}).body)) { post(s, "automator/flows", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(f, "id"))}}")) }
 		append(sides, s)
 	}
