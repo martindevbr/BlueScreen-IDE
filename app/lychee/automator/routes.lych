@@ -31,7 +31,7 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 		v := _body(a)?
 		return _ok(edit(d, b => _change_events(b, v))?)
 	}
-	if n == "automator/catalog" { return _ok(val_text(Arr(catalog(list(), clis(load(d)?))))) }
+	if n == "automator/catalog" { return _ok(catalog_text(list(), clis(load(d)?))) }
 	plugins := list()
 	need(plugins, "automator")?
 	if n == "automator/flows" {

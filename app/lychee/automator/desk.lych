@@ -41,8 +41,7 @@ fn open_desk(home str, port int) Desk {
 	if file == "" { file = home + "\\automation.json" }
 	d := Desk{home: home, file: file, port: port, hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int), secret: hex_encode(random_bytes(20))}
 	spawn(_keeper, d.keep)
-	spawn(_scribe, d.bell, port, d.secret)
-	spawn(_metronome, port, d.secret)
+	spawn(_metronome, d.bell, port, d.secret)
 	return d
 }
 

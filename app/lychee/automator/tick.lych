@@ -6,12 +6,23 @@ import "../base"
 import "../hub"
 import "../win"
 
-fn _metronome(port int, secret str) {
+// A campainha `bell` toca quando há execuções para gravar; o que se juntou vai de uma vez. Uma thread só para as duas
+// coisas: cada uma custa 1 MB.
+fn _metronome(bell chan int, port int, secret str) {
 	while !_tell(port, secret, "boot") { sleep(100) }
 	first := "?first=1"
+	next := time_ms() + 5000
 	while true {
-		sleep(5000)
+		if (recv(bell, max(1, next - time_ms())) or 0) != 0 {
+			while (recv(bell, 20) or 0) != 0 { }
+			if !_tell(port, secret, "save") {
+				sleep(300)
+				_tell(port, secret, "save")
+			}
+		}
+		if time_ms() < next { continue }
 		if _tell(port, secret, "tick${first}") { first = "" }
+		next = time_ms() + 5000
 	}
 }
 

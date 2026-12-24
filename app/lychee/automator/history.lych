@@ -1,5 +1,5 @@
 // O histórico das execuções, num arquivo só dele ao lado do automation.json: é a parte grande, e nenhum pedido sobre os
-// fluxos precisa abri-lo. Cada execução passa como texto. Quem grava é sempre a mesma conexão (ver _scribe), para a
+// fluxos precisa abri-lo. Cada execução passa como texto. Quem grava é sempre a mesma conexão (ver _metronome), para a
 // memória de um histórico grande não ficar presa em cada pedido.
 
 import "std/fs"
@@ -124,17 +124,6 @@ fn put_run(rows []RunRow, r RunRow) []RunRow {
 }
 
 // ---------- quem grava ----------
-
-// A campainha toca quando há o que gravar; o que se juntou vai de uma vez.
-fn _scribe(bell chan int, port int, secret str) {
-	for _ in bell {
-		while (recv(bell, 20) or 0) != 0 { }
-		if !_tell(port, secret, "save") {
-			sleep(300)
-			_tell(port, secret, "save")
-		}
-	}
-}
 
 fn row_of(l Live) RunRow {
 	status := "running"

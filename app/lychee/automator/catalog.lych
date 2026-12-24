@@ -112,6 +112,55 @@ fn catalog(plugins []Plugin, clis []Cli) []Val {
 	return all
 }
 
+// O mesmo, como texto e sem montar os 119 nós na memória: a página o pede inteiro, e cada thread que o montasse ficaria
+// com uns 2 MB para sempre. Só as duas linhas que dependem deste PC são trocadas.
+fn catalog_text(plugins []Plugin, clis []Cli) str {
+	more := make(map[str][]str)
+	for n in plugin_nodes(plugins) {
+		c := txt(get(n, "category"))
+		if !has(more, c) { more[c] = [] }
+		append(more[c], val_text(n))
+	}
+	b := make([]byte, 0)
+	append(b, '[')
+	for f in _files() {
+		at := 0
+		while at < len(f) {
+			end := find_from(f, "\n", at)
+			if end < 0 { end = len(f) }
+			line := f[at..end]
+			at = end + 1
+			if len(line) < 3 { continue }
+			if ends_with(line, ",") { line = line[..len(line) - 1] }
+			if contains(line, "\"options\":[]") { line = _with_choices(line, clis) }
+			if len(b) > 1 { append(b, ',') }
+			push(b, line)
+		}
+		// os nós de plugin numa categoria de sempre vêm depois dos dela
+		for c in keys(more) {
+			if !contains(f, "\"category\":${quoted(c)}") { continue }
+			_push_all(b, more[c])
+			delete(more, c)
+		}
+	}
+	for _, list in more { _push_all(b, list) }
+	append(b, ']')
+	return str(b)
+}
+
+fn _push_all(b []byte, list []str) {
+	for t in list {
+		append(b, ',')
+		push(b, t)
+	}
+}
+
+fn _with_choices(line str, clis []Cli) str {
+	n := val_parse(line) or return line
+	_fill_choices([n], clis)
+	return val_text(n)
+}
+
 // O catálogo por tipo de nó.
 struct Specs { of map[str]Val }
 
@@ -134,5 +183,7 @@ test "o catálogo" {
 	assert len(x.of) == 119
 	assert has_port(x, "logic.if", "outputs", "true") && !has_port(x, "logic.if", "outputs", "out")
 	assert spec_name(x, "util.text") == "Texto" && spec_name(x, "nada") == "nada"
+	p := [Plugin{id: "nada", dir: "C:\\nada"}]
+	assert val_parse(catalog_text(p, [Cli{id: "codex", name: "Codex"}]))? == Arr(catalog(p, [Cli{id: "codex", name: "Codex"}]))
 	assert len(items(get(items(get(x.of["agent.cli"], "fields"))[0], "options"))) == 1
 }
