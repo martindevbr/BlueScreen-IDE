@@ -193,6 +193,14 @@ fn secrets(a App, t Tally) {
 	api(a, "automator/run", "{\"flow_id\":\"${missing}\"}")
 	m := automator.val_text(settled(a, missing, 5000))
 	check(t, "credencial que falta diz o nome", contains(m, "a credencial \\\"nenhuma\\\" não existe"), m)
+	// quem chama um endpoint escreve o nome da credencial no corpo: continua sendo texto
+	echo := a.dir + "\\eco.txt"
+	save(a, "Eco", "${node("t", "trigger.webhook", "{\"name\":\"eco\",\"method\":\"POST\",\"who\":\"local\",\"wait_s\":10}")},${node("w", "file.write", "{\"path\":${automator.quoted(echo)},\"content\":\"{{input.raw}}\",\"mode\":\"replace\"}")},${node("r", "http.respond", "{\"status\":200,\"type\":\"text\",\"body\":\"{{nodes.t.out.raw}}\"}")}", ["t:out>w", "w:out>r"], true)
+	back := call(a, "POST", "e=eco", {"content-type": "text/plain"}, "x {{cred:loja}} {{ cred:loja.user }}")
+	check(t, "uma credencial pedida por quem chama não é trocada", back.body == "x {{cred:loja}} {{ cred:loja.user }}" && (win.read_all_of(echo) or "") == back.body, back.body)
+	save(a, "Eco no script", "${node("t", "trigger.webhook", "{\"name\":\"eco2\",\"method\":\"POST\",\"who\":\"local\",\"wait_s\":20}")},${node("w", "windows.powershell", "{\"script\":\"Write-Output '{{input.raw}}'\"}")}", ["t:out>w"], true)
+	back = call(a, "POST", "e=eco2", {"content-type": "text/plain"}, "{{cred:loja}}")
+	check(t, "nem num script: o nó recusa", back.status >= 400, "${back.status} ${back.body}")
 }
 
 // O que passa de uma execução para outra: o último valor visto e o aviso de que um fluxo falhou.

@@ -278,12 +278,14 @@ fn _single(r Run, n Node, input Val, first bool) Turn {
 }
 
 fn _work(r Run, n Node, input Val, first bool) !Val {
-	p := fill(n.params, r.seen)?
+	filled := fill_node(n.params, r.seen)?
+	p := plain(filled, filled.v)
 	if first && r.payload != Nil { return out(r.payload) }
 	if n.kind == "logic.var" { return _variable(r, p)? }
 	if n.kind == "logic.changed" { return _changed(r, n, p)? }
 	if n.kind == "flow.call" { return _call_flow(r, p)? }
-	v := _with_creds(r, n, p, input)?
+	refuse_foreign(n.kind, filled)?
+	v := _with_creds(r, n, filled, input)?
 	if n.kind == "http.respond" { send(r.w.link.notes, "r ${r.id} ${val_text(get(v, "out"))}") }
 	return v
 }
@@ -295,11 +297,12 @@ fn _run_kind(r Run, n Node, p Val, input Val) !Val {
 }
 
 // Roda o nó com as credenciais no lugar das referências e tira os valores do que ele devolve, saída e erro.
-fn _with_creds(r Run, n Node, p Val, input Val) !Val {
+fn _with_creds(r Run, n Node, f Filled, input Val) !Val {
+	p := f.v
 	text := val_text(p)
-	if !contains(text, "cred:") { return _run_kind(r, n, p, input)? }
+	if !contains(text, "cred:") { return _run_kind(r, n, plain(f, p), input)? }
 	marks := cred_marks(text)
-	if len(marks) == 0 { return _run_kind(r, n, p, input)? }
+	if len(marks) == 0 { return _run_kind(r, n, plain(f, p), input)? }
 	use := Obj({"what": Txt("used"), "names": strs(_unique(map(marks, m => m.name), 200)), "who": Txt("${r.f.name} › ${node_title(r.w.specs, n)}"), "ok": Yes(true), "why": Txt("")})
 	found := resolve_creds(r.w.file, text) catch e {
 		_refused(r, use, base.oops_of(e).text)
@@ -318,7 +321,7 @@ fn _with_creds(r Run, n Node, p Val, input Val) !Val {
 	// nó de plugin e script recebem por variável de ambiente; o Testar site troca na hora de usar
 	q := p
 	if !starts_with(n.kind, "plugin.") && n.kind != "windows.powershell" && n.kind != "browser.test" { q = put_creds(p, found) }
-	v := _run_kind(r, n, q, input) catch e { fail hide_text(e, map(found, s => s.value)) }
+	v := _run_kind(r, n, plain(f, q), input) catch e { fail hide_text(e, map(found, s => s.value)) }
 	return hide(v, strong)
 }
 
