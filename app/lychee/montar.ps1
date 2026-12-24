@@ -1,17 +1,28 @@
-﻿# Compila o núcleo em Lychee e põe o programa em app\target\lychee\bluescreen.exe (de lá ele acha app\wwwroot).
-#   .\montar.ps1 [-Lychee <lychee.exe>] [-Testes]
-#   .\montar.ps1 -Pacote [-Versao 3.0.1] [-Fonte <atualizacao.json>] [-Saida <pasta>]
+﻿# Compila o BlueScreen em app\target\lychee\bluescreen.exe (de lá ele acha app\wwwroot).
+#   .\montar.ps1
+#   .\montar.ps1 -Testes [-Parte 1/3]     só os testes; a esteira divide os pacotes entre máquinas
+#   .\montar.ps1 -Servidor               só o servidor de plugins da equipe, em app\target\lychee
+#   .\montar.ps1 -Pacote [-Versao 3.0.1] [-Fonte <atualizacao.json>] [-Apk <app.apk>] [-Saida <pasta>]
 #        monta <Saida>\BlueScreen (o que se instala), BlueScreen-<versão>-windows-x64.zip e BlueScreen-Setup-<versão>.exe.
 #        A assinatura do zip é outro passo, no PC de quem publica: ferramentas\assinar.lych
-param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Saida = '')
+# O compilador é o de compilador.ps1; -Lychee ou BLUESCREEN_LYCHEE usam outro.
+param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [string]$Parte = '1/1', [switch]$Servidor, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Apk = '', [string]$Saida = '')
 $ErrorActionPreference = 'Stop'
-if (-not $Lychee) { $Lychee = 'lychee' }
+if (-not $Lychee) { $Lychee = & (Join-Path $PSScriptRoot 'compilador.ps1') }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }
 if ($Testes) {
-  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'kits', 'tasks', 'term', 'lang', 'lint', 'plugins', 'automator', 'nativo', 'janela', 'cofre', 'captura', 'atualizar', 'instalar', 'trust', 'entry', 'srv') {
-    & $Lychee test (Join-Path $PSScriptRoot $p)
-    Feito "teste falhou: $p"
+  if ($Parte -notmatch '^([1-9]\d?)/([1-9]\d?)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "-Parte é 1/3, 2/3..." }
+  $which = [int]$Matches[1] - 1; $of = [int]$Matches[2]
+  # todo pacote que tem algum teste, sem lista para esquecer de atualizar
+  $all = @(Get-ChildItem $PSScriptRoot -Directory | Where-Object { $_.Name -ne 'tests' -and (Select-String -Path "$($_.FullName)\*.lych" -Pattern '^test "' -Quiet) } | Sort-Object Name)
+  $bad = @()
+  for ($i = $which; $i -lt $all.Count; $i += $of) {
+    Write-Host "== $($all[$i].Name)"
+    & $Lychee test $all[$i].FullName
+    if ($LASTEXITCODE) { $bad += $all[$i].Name }
   }
+  if ($bad) { throw "teste falhou: $($bad -join ', ')" }
+  return
 }
 $out = Join-Path $PSScriptRoot '..\target\lychee'
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -19,6 +30,14 @@ $loader = Join-Path $PSScriptRoot 'nativo\WebView2Loader.dll'
 $icon = Join-Path $PSScriptRoot '..\..\assets\bluescreen.ico'
 $main = Join-Path $PSScriptRoot 'main.lych'
 $code = [regex]::Match([IO.File]::ReadAllText($main), '(?m)^const VERSION = "([^"]+)"').Groups[1].Value
+
+if ($Servidor) {
+  $exe = Join-Path $out 'bluescreen-plugin-server.exe'
+  & $Lychee build (Join-Path $PSScriptRoot 'equipe\servidor.lych') -o $exe
+  Feito 'o servidor de plugins não compilou'
+  Write-Host "pronto: $((Resolve-Path $exe).Path)"
+  return
+}
 
 if (-not $Pacote) {
   $exe = Join-Path $out 'bluescreen.exe'
@@ -48,12 +67,16 @@ $tools = Join-Path $PSScriptRoot 'ferramentas'
 Feito 'não deu para pôr o ícone e a versão'
 Copy-Item $loader, (Join-Path $PSScriptRoot 'nativo\WebView2Loader.LICENSE.txt'), (Join-Path $PSScriptRoot 'nativo\WebView2Loader.NOTICE.txt') $dist
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\wwwroot') (Join-Path $dist 'wwwroot')
+if ($Apk) {
+  # a página /instalar entrega o app do Android pela rede local
+  Copy-Item -LiteralPath $Apk (Join-Path (New-Item -ItemType Directory -Force (Join-Path $dist 'wwwroot\mobile')) 'BlueScreen.apk')
+}
 foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '..\plugins') -Directory) {
   $to = New-Item -ItemType Directory -Force (Join-Path $dist "plugins\$($p.Name)")
   foreach ($f in 'plugin.json', 'ui.js', 'style.css', 'icon.svg', 'icon.png', 'GUIA.md') { if (Test-Path "$($p.FullName)\$f") { Copy-Item "$($p.FullName)\$f" $to } }
 }
 # a biblioteca dos servidores de plugin em Node e Python; o núcleo a copia para a pasta da pessoa
-Copy-Item -Recurse (Join-Path $PSScriptRoot '..\sdk\scripts') (New-Item -ItemType Directory -Force (Join-Path $dist 'sdk'))
+Copy-Item -Recurse (Join-Path $PSScriptRoot '..\sdk') (Join-Path $dist 'sdk')
 Copy-Item (Join-Path $PSScriptRoot '..\..\LICENSE'), (Join-Path $PSScriptRoot '..\..\THIRD-PARTY-NOTICES.md') $dist
 [IO.File]::WriteAllText((Join-Path $dist 'versao.txt'), $Versao)
 if ($Fonte) { Copy-Item -LiteralPath $Fonte (Join-Path $dist 'atualizacao.json') }

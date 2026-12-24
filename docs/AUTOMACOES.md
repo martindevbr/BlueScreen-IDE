@@ -374,7 +374,7 @@ Os gatilhos valem enquanto o BlueScreen estiver aberto, inclusive na bandeja. El
 
 O gatilho **Endpoint HTTP** dá um endereço ao fluxo. Quem chama esse endereço dispara o fluxo e recebe a resposta dele.
 
-1. Ponha o nó **Endpoint HTTP** e dê um nome a ele (`pedidos`, por exemplo). O painel mostra o endereço **Neste PC**, com um botão para copiar: `http://127.0.0.1:4747/api/automator/hook?e=pedidos`.
+1. Ponha o nó **Endpoint HTTP** e dê um nome a ele (`pedidos`, por exemplo). O painel mostra o endereço **Neste PC**, com um botão para copiar: `http://127.0.0.1:4790/api/automator/hook?e=pedidos`.
 2. Logo depois, ponha os nós de **Segurança** que fizerem sentido: **Exigir token**, **Limitar chamadas**, **Exigir campos**, **Conferir assinatura**.
 3. Faça o trabalho (gravar num arquivo, chamar outro serviço, perguntar a um agente) e termine com **Responder ao endpoint**.
 4. Acenda o interruptor **Ligado**. O modelo **Endpoint com token** já vem montado assim.
@@ -398,7 +398,7 @@ O gatilho entrega a chamada inteira em campos, para você montar as regras que q
 | `endpoint` | O nome do endpoint. |
 
 ```
-curl -X POST "http://127.0.0.1:4747/api/automator/hook?e=pedidos" -H "Authorization: Bearer MEU-TOKEN" -H "Content-Type: application/json" -d "{\"nome\": \"Ana\"}"
+curl -X POST "http://127.0.0.1:4790/api/automator/hook?e=pedidos" -H "Authorization: Bearer MEU-TOKEN" -H "Content-Type: application/json" -d "{\"nome\": \"Ana\"}"
 ```
 
 O que o endpoint devolve:
@@ -416,7 +416,7 @@ O que o endpoint devolve:
 Sobre a segurança:
 
 - **Quem pode chamar** começa em **Só este PC**. O endereço que começa com `127.0.0.1` só funciona neste PC: de outro aparelho ele não abre, nem trocando pelo IP.
-- Com **A rede local também**, o painel do nó mostra o endereço **Na rede**, com o IP deste PC e a porta do acesso pela rede local (4748, se você não mudou): `http://192.168.0.10:4748/api/automator/hook?e=pedidos`. É esse que o celular ou outro PC da casa chama. Ligar o fluxo com essa opção liga o acesso pela rede local do BlueScreen; se ele estiver desligado, o painel tem o botão **Ligar o acesso pela rede**. Na primeira vez, o Windows pode pedir para liberar o BlueScreen no Firewall.
+- Com **A rede local também**, o painel do nó mostra o endereço **Na rede**, com o IP deste PC e a porta do acesso pela rede local (4791, se você não mudou): `http://192.168.0.10:4791/api/automator/hook?e=pedidos`. É esse que o celular ou outro PC da casa chama. Ligar o fluxo com essa opção liga o acesso pela rede local do BlueScreen; se ele estiver desligado, o painel tem o botão **Ligar o acesso pela rede**. Na primeira vez, o Windows pode pedir para liberar o BlueScreen no Firewall.
 - Quem chama o endpoint pela rede não precisa do PIN da IDE (um programa não tem como digitar): por isso ponha **Exigir token** logo depois do gatilho. O resto do BlueScreen continua pedindo o PIN. Ele não fica exposto na internet.
 - No **Exigir token** e no **Conferir assinatura**, escreva `{{cred:nome}}` (Credenciais do Automator) ou `{{vault:nome}}` (um segredo do Cofre liberado para o Automator). Um token digitado direto no nó fica gravado no fluxo, em texto.
 - O histórico de uma chamada não guarda o token, o `Authorization`, os cookies nem a assinatura.
@@ -751,16 +751,8 @@ A Biblioteca de plugins deu lugar à **Loja de plugins**, que abre pelo ícone P
 
 ## Dados e testes
 
-Fluxos, fila, compromissos e execuções ficam em `~/.bluescreen/automation.json`. O histórico guarda as últimas execuções até o limite que você escolher (cem, de fábrica); saídas muito grandes entram cortadas. Depois de uma queda do processo, o que estava rodando aparece como `interrompido`. Os tokens ficam no Cofre; as credenciais do Automator, em `automator-credentials.json`, na mesma pasta. Essas rotas só respondem pelo PC local.
+Fluxos e compromissos ficam em `~/.bluescreen-lychee/automation.json`; as execuções, em `automation-historico.json`. O histórico guarda as últimas execuções até o limite que você escolher (cem, de fábrica); saídas muito grandes entram cortadas. Depois de uma queda do processo, o que estava rodando aparece como `interrompido`. Os tokens ficam no Cofre; as credenciais do Automator, em `automator-credentials.json`, na mesma pasta. Essas rotas só respondem pelo PC local.
 
-`BLUESCREEN_AUTOMATION_FILE` aponta outro arquivo de dados (os testes usam uma pasta temporária).
+`BLUESCREEN_AUTOMATION_FILE` aponta outro arquivo de dados (os testes usam uma pasta à parte).
 
-Na pasta `app`:
-
-```powershell
-cargo test -p bluescreen --offline
-cargo build -p bluescreen --offline
-python tests/automation_api.py
-```
-
-A suíte usa programas e servidor MCP simulados: não chama modelos nem gasta tokens.
+Os testes estão em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md): usam programas e servidores de mentira, não chamam modelos nem gastam tokens.

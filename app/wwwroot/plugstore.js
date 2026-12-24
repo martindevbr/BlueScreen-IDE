@@ -1,5 +1,5 @@
 /* BlueScreen: Loja de plugins. O catálogo oficial é o repositório github.com/martindevbr/BlueScreen-Plugins
-   (plugins/remote.rs baixa o zip do branch num pedido só e guarda com o ETag). O painel Plugins (Alt+7) fica com os
+   (app/lychee/plugins baixa o zip do branch num pedido só e guarda com o ETag). O painel Plugins (Alt+7) fica com os
    plugins instalados na esquerda e a loja abre como aba fixa na área grande: busca, filtros, cartões e a página de
    cada plugin (README, nós do Automator, arquivos). Instalar e atualizar não recarregam a janela.
    Alguns segundos depois de abrir, e de meia em meia hora, a IDE pergunta à loja: havendo versão maior de um plugin

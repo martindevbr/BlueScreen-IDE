@@ -1,6 +1,6 @@
 # BlueScreen no celular
 
-A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`http://<ip-do-pc>:4748`, com PIN). O que muda é como ela chega ao celular:
+A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`https://<ip-do-pc>:4791`, com PIN). O que muda é como ela chega ao celular:
 
 | Aparelho | Como instala | O que é |
 |---|---|---|
@@ -8,19 +8,19 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 | Android | **APK** baixado do próprio PC (ou do Release) | um app leve (155 KB) que acha o PC na rede, guarda o endereço e abre a IDE em tela cheia |
 | Qualquer um | só abrir o endereço no navegador | o mesmo de sempre |
 
-> No núcleo em Lychee a rede usa **HTTPS** (`https://<ip-do-pc>:4748`) com um certificado do próprio PC: na primeira vez o navegador avisa, e a pessoa compara a impressão com a das Configurações. O app do Android ainda só fala HTTP; para ele, ligue **Sem criptografia, para o app do Android**. No iPhone, o app da Tela de Início ainda não foi testado com esse certificado.
+> A rede usa **HTTPS** com um certificado do próprio PC: na primeira vez o navegador avisa, e a pessoa compara a impressão com a das Configurações. O app do Android ainda só fala HTTP; para ele, ligue **Sem criptografia, para o app do Android**. No iPhone, o app da Tela de Início ainda não foi testado com esse certificado.
 
 ## Instalar
 
 1. No PC: **Configurações** (engrenagem) › **Rede local** › ligue **Permitir acesso pela rede**.
-2. Aponte a câmera do celular para o **QR code** que aparece ali. Ele abre `http://<ip-do-pc>:4748/instalar`, uma página que reconhece o aparelho:
+2. Aponte a câmera do celular para o **QR code** que aparece ali. Ele abre `https://<ip-do-pc>:4791/instalar`, uma página que reconhece o aparelho:
    - **iPhone:** mostra os passos do "Adicionar à Tela de Início" (e avisa quando o link foi aberto dentro do Instagram, Gmail etc., que não instalam apps: aí é copiar e abrir no Safari).
    - **Android:** botão **Baixar o app**, servido pelo próprio PC, sem internet. Depois de instalado, **Já tenho o app: abrir este PC** abre direto nele (`bluescreen://abrir?url=...`).
 3. Abra pelo ícone e digite o PIN.
 
 ### App Android
 
-- **Escolher o PC:** os PCs já usados ficam no topo. **Na rede** lista quem está com a Rede local ligada: o anúncio UDP do BlueScreen (porta 4749) traz o nome do PC e o projeto aberto, e uma varredura da porta 4748 na sub-rede do Wi-Fi cobre as redes que bloqueiam broadcast. Dá também para digitar o IP (com `:porta`, se o PC usa `BLUESCREEN_LAN_PORT`).
+- **Escolher o PC:** os PCs já usados ficam no topo. **Na rede** lista quem está com a Rede local ligada: o anúncio UDP do BlueScreen (porta 4749) traz o nome do PC e o projeto aberto, e uma varredura da sub-rede do Wi-Fi cobre as redes que bloqueiam broadcast. A varredura ainda procura na porta 4748, a da versão anterior: nessas redes, digite o IP com `:4791`.
 - **Ao abrir pelo ícone**, ele volta direto para o último PC. Se o PC não responder, a tela de escolha aparece com o motivo.
 - **Voltar:** o primeiro toque fecha o que estiver aberto na IDE (como `Esc`); o segundo, em até 2 s, volta à escolha do PC.
 - **Arquivos:** enviar (seletor do Android) e baixar (vão para Downloads) funcionam, inclusive os relatórios gerados na hora pela página.
@@ -37,15 +37,15 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 O `.github/workflows/release.yml` publica tudo junto a cada push na `main` que mexe em `app/`, `assets/` ou `mobile/`:
 
 ```
-versão ─┬─ Windows (testes + compilação) ─┐
+versão ─┬─ Windows (testes, em 3 partes) ─┐
         ├─ Android (testes + lint + APK) ─┼─ pacote e Release
         └─ iOS (app instalável conferido) ┘
 ```
 
-- **Windows:** `cargo test` e `build.ps1`, como antes.
+- **Windows:** `app/lychee/montar.ps1 -Testes`, com os pacotes divididos entre três máquinas.
 - **Android:** testes da JVM, lint e `assembleRelease` com a versão do Release (`-PbsVersion`); a assinatura é conferida com o `apksigner`.
 - **iOS:** não há o que compilar; `node mobile/ios/verificar-pwa.mjs` confere manifesto, ícones (o da Tela de Início sem transparência), as tags do Safari nas páginas, a rota `/instalar` e o QR code.
-- **Pacote e Release:** o APK entra em `wwwroot/mobile/BlueScreen.apk` (é dali que a página `/instalar` entrega), depois saem o instalador, o zip e o `BlueScreen-X.Y.Z-android.apk`, cada um com `.sha256`.
+- **Pacote e Release:** o APK entra em `wwwroot/mobile/BlueScreen.apk` (é dali que a página `/instalar` entrega), e `montar.ps1 -Pacote` faz o instalador e o zip; saem também o `BlueScreen-X.Y.Z-android.apk`, cada um com `.sha256`.
 
 O `.github/workflows/ci.yml` roda as mesmas conferências em PRs e branches, sem publicar, e deixa o APK de teste como artefato da execução.
 
@@ -77,16 +77,15 @@ cd mobile\android
 gradlew testReleaseUnitTest lintRelease assembleRelease
 ```
 
-Sem `BS_ANDROID_KEYSTORE` (e as senhas em `BS_ANDROID_KEYSTORE_PASSWORD`, `BS_ANDROID_KEY_ALIAS`, `BS_ANDROID_KEY_PASSWORD`), o APK sai com a chave de debug da máquina. A versão vem do `app/Cargo.toml`.
+Sem `BS_ANDROID_KEYSTORE` (e as senhas em `BS_ANDROID_KEYSTORE_PASSWORD`, `BS_ANDROID_KEY_ALIAS`, `BS_ANDROID_KEY_PASSWORD`), o APK sai com a chave de debug da máquina. A versão vem do `VERSION` em `app/lychee/main.lych`.
 
-Para pôr o APK na IDE compilada (a página `/instalar` passa a entregar ele):
+Para fazer um pacote da IDE com o APK dentro (a página `/instalar` passa a entregar ele):
 
 ```
-cd app
-powershell -File build.ps1 -Apk ..\mobile\android\app\build\outputs\apk\release\app-release.apk
+powershell -File app\lychee\montar.ps1 -Pacote -Apk mobile\android\app\build\outputs\apk\release\app-release.apk
 ```
 
-Testar no emulador: o PC aparece para ele como `10.0.2.2`. Com a Rede local ligada na porta 4748, **Procurar de novo** já acha o PC; em outra porta, digite `10.0.2.2:<porta>`.
+Testar no emulador: o PC aparece para ele como `10.0.2.2`. Digite `10.0.2.2:4791`.
 
 | Arquivo | O que faz |
 |---|---|

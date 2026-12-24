@@ -94,6 +94,17 @@ fn short(j Json) str {
 	return t[..min(len(t), 90)]
 }
 
+// O unilint vem só com o programa em Rust.
+fn _shipped(j Json) Json {
+	match j {
+		JObj(m) {
+			if len(base.items_at(j, "plugins")) > 0 { m["plugins"] = JList(filter(base.items_at(j, "plugins"), p => base.text_at(p, "id") != "unilint")) }
+			return JObj(m)
+		}
+		else { return j }
+	}
+}
+
 fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
 	out := make([]str, 0)
 	ra := ask(a, c) catch e { Response{status: 0, body: e} }
@@ -104,7 +115,7 @@ fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
 		x := neutral(a, ra.body)
 		y := neutral(b, rb.body)
 		if starts_with(ra.type, "application/json") {
-			jx := json_parse(x) catch e { JStr("não é JSON: ${e}") }
+			jx := _shipped(json_parse(x) catch e { JStr("não é JSON: ${e}") })
 			jy := json_parse(y) catch e { JStr("não é JSON: ${e}") }
 			differences(jx, jy, "", c.skip, out)
 		} else if x != y { append(out, "corpo de ${len(x)} contra ${len(y)} bytes") }

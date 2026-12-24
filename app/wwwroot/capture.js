@@ -1,5 +1,5 @@
 /* BlueScreen: bs.capture — captura de tela, janela e som do computador para plugins, sem a janela "Escolha o que
-   compartilhar" do navegador. Por baixo é a captura nativa do núcleo (src/capture.rs: rota capture/sources e o
+   compartilhar" do navegador. Por baixo é a captura nativa do núcleo (app/lychee/captura: rota capture/sources e o
    WebSocket /api/capture/ws); aqui ela vira MediaStream, para o plugin usar como usaria o getDisplayMedia:
      const fontes = await bs.capture.sources();                 // { screens: [...], windows: [...] } com miniaturas
      const som = await bs.capture.audio();                      // som do computador: som.stream (MediaStream)

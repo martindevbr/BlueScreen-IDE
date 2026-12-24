@@ -62,10 +62,10 @@ ok(/env\(safe-area-inset-top/.test(ler('app/wwwroot/app.css')), 'app.css sem as 
 ok(/id="netQr"/.test(ler('app/wwwroot/index.html')), 'index.html: falta o QR code da Rede local');
 
 // ---- servidor ----
-const srv = ler('app/src/server.rs');
-ok(/"\/instalar"/.test(srv), 'server.rs: falta a rota /instalar');
-ok(/"webmanifest" => "application\/manifest\+json"/.test(srv), 'server.rs: tipo do .webmanifest');
-ok(/"apk" => "application\/vnd\.android\.package-archive"/.test(srv), 'server.rs: tipo do .apk');
+const srv = ler('app/lychee/srv/static.lych');
+ok(/"\/instalar"/.test(srv), 'static.lych: falta a rota /instalar');
+ok(/"webmanifest:application\/manifest\+json"/.test(srv), 'static.lych: tipo do .webmanifest');
+ok(/"apk:application\/vnd\.android\.package-archive"/.test(srv), 'static.lych: tipo do .apk');
 
 // ---- QR code: estrutura (os três padrões de canto) e tamanho por versão ----
 const qr = createRequire(import.meta.url)(join(www, 'qr.js'));

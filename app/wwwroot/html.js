@@ -3,7 +3,7 @@
        ("/x" procura a partir da raiz web, a pasta com WEB-INF; "#id" vai ao id="..." do próprio arquivo)
      - completar caminhos de arquivo dentro desses atributos
      - em .jsp/.jspf/.tag: diretivas, scriptlets, ações jsp:* e as tags mais usadas da JSTL (c:, fmt:)
-   Os erros vêm do lint ao vivo do núcleo (lint.rs, regras html/jsp), ligado em app.js. Com o servidor de linguagem
+   Os erros vêm do lint ao vivo do núcleo (app/lychee/lint, regras html/jsp), ligado em app.js. Com o servidor de linguagem
    de HTML instalado, os dois somam. */
 (function (bs) {
 const { S } = bs;

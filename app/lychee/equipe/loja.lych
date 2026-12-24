@@ -1,0 +1,192 @@
+// A loja da equipe: uma pasta com os plugins e as versões deles, e as rotas por onde as IDEs os baixam.
+//   GET /api/index      GET /api/plugins/<id>[?version=]      GET /  (a lista, para pessoas)
+// Só de leitura: publicar é soltar a pasta do plugin em <dir>, e ela vai sozinha para <dir>/<id>/<versão>.
+
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../plugins"
+import "../win"
+
+const VERSION = "1.0.0"
+// O que uma IDE aceita baixar são 256 MB já em base64.
+const MAX_BYTES = 188743680
+const MAX_FILES = 10000
+
+struct Store { dir str  name str  hub hub.Hub }
+
+struct Pack { items []plugins.Item  size int }
+
+fn _log(text str) { println("[${base.stamp(unix_time(), "%H:%M:%S")}] ${text}") }
+
+fn valid_version(v str) bool {
+	return v != "" && len(v) <= 40 && is_digit(v[0]) && !ends_with(v, ".") && all(bytes(v), c => (is_letter(c) || is_digit(c) || contains(".-+", chr(c))))
+}
+
+// O que começa com "." ou "_" é do servidor: nomes de passagem e os recusados.
+fn _internal(name str) bool { return starts_with(name, ".") || starts_with(name, "_") }
+
+fn _manifest(dir str) Json { return plugins.read_json(dir + "\\plugin.json") }
+
+// As versões de um plugin, da maior para a menor.
+fn _versions(st Store, id str) []str {
+	out := map(filter(win.list("${st.dir}\\${id}"), e => (e.dir && !e.link && valid_version(e.name) && win.regular("${st.dir}\\${id}\\${e.name}\\plugin.json"))), e => e.name)
+	sort(out, (a, b) => plugins.version_cmp(a, b) > 0)
+	return out
+}
+
+// Os arquivos de uma versão. Atalhos e o que começa com "." não viajam: um atalho levaria para fora da pasta.
+fn _read(dir str) !Pack {
+	p := Pack{items: make([]plugins.Item, 0)}
+	_collect(dir, "", p)?
+	return p
+}
+
+fn _collect(dir str, rel str, p Pack) ! {
+	for e in win.list(dir) {
+		if e.link || starts_with(e.name, ".") { continue }
+		path := rel + e.name
+		if !plugins.safe_rel(path) { fail "nome de arquivo inválido: ${path}" }
+		if e.dir {
+			_collect("${dir}\\${e.name}", path + "/", p)?
+			continue
+		}
+		if p.size + e.size > MAX_BYTES || len(p.items) >= MAX_FILES { fail "o plugin passa de ${MAX_BYTES / 1048576} MB ou de ${MAX_FILES} arquivos" }
+		data := win.read_all_of("${dir}\\${e.name}")?
+		p.size += len(data)
+		append(p.items, plugins.Item{path: path, data: data})
+	}
+}
+
+struct Sum { sha256 str  size int }
+
+// Uma versão publicada não muda: a soma é feita uma vez.
+fn _sum(st Store, dir str) !Sum {
+	if s := hub.get(st.hub, dir) { return json_decode[Sum](s)? }
+	p := _read(dir)?
+	s := Sum{sha256: plugins.bundle_hash(p.items)?, size: p.size}
+	hub.put(st.hub, dir, json_encode(s), hub.ALWAYS)
+	return s
+}
+
+// Põe as pastas soltas no lugar delas, uma vez de cada vez.
+fn file_drops(st Store) {
+	hub.alone(st.hub, "arquivar", 60000, fn() !bool {
+		for e in win.list(st.dir) {
+			if e.dir && !e.link && !_internal(e.name) && win.regular("${st.dir}\\${e.name}\\plugin.json") { _file(st, e.name) }
+		}
+		return true
+	}) catch e { _log(e) }
+}
+
+fn _file(st Store, name str) {
+	from := "${st.dir}\\${name}"
+	m := _manifest(from)
+	id := trim(base.text_at(m, "id"))
+	if id == "" { id = name }
+	version := trim(base.text_at(m, "version"))
+	dest := "${st.dir}\\${id}\\${version}"
+	why := ""
+	if !plugins.valid_id(id) { why = "id inválido \"${id}\"" } else if !valid_version(version) { why = "versão inválida \"${version}\" no plugin.json" } else if win.exists(dest) { why = "${id} ${version} já está publicado (aumente o version do plugin.json)" }
+	if why != "" {
+		to := "${st.dir}\\_recusados\\${name}-${win.unique()}"
+		_carry(from, to) catch e {
+			_log("pasta ${name} recusada: ${why} (e não deu para tirá-la dali: ${e})")
+			return
+		}
+		_log("pasta ${name} recusada: ${why} (movida para ${to})")
+		return
+	}
+	// a pasta costuma ter o nome do id e não cabe dentro dela mesma: passa antes por um nome que a lista ignora
+	step := "${st.dir}\\.${id}-${win.unique()}"
+	_carry(from, step) catch e {
+		_log("não deu para arquivar ${name}: ${e} (tento de novo em instantes)")
+		return
+	}
+	_carry(step, dest) catch e {
+		win.move(step, from) catch e2 { _log("${step} ficou fora do lugar: ${e2}") }
+		_log("não deu para arquivar ${name}: ${e} (tento de novo em instantes)")
+		return
+	}
+	_log("publicado ${id} ${version}")
+}
+
+fn _carry(from str, to str) ! {
+	win.make_dirs(base.parent(to))?
+	win.move(from, to)?
+}
+
+struct Listed { id str  version str  versions []str  sha256 str  size int  updated int  name str  description str  author str  requires Json  icon ?str }
+
+fn _entry(st Store, id str) !Listed {
+	vs := _versions(st, id)
+	if len(vs) == 0 { fail "" }
+	dir := "${st.dir}\\${id}\\${vs[0]}"
+	m := _manifest(dir)
+	s := _sum(st, dir)?
+	icon := plugins.icon_name(m, f => win.regular("${dir}\\${f}"))
+	name := base.text_at(m, "name")
+	if name == "" { name = id }
+	at := win.stat(dir) or win.Entry{}
+	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: name, description: base.text_at(m, "description"), author: base.text_at(m, "author"), requires: json_get(m, "requires") or JNull, icon: base.opt(_icon(dir, icon))}
+}
+
+fn _icon(dir str, name str) str {
+	if name == "" { return "" }
+	e := win.stat("${dir}\\${name}") or return ""
+	if e.link || e.size > 65536 { return "" }
+	return plugins.icon_uri(name, win.read_all_of("${dir}\\${name}") or "")
+}
+
+fn _index(st Store) []Listed {
+	file_drops(st)
+	out := make([]Listed, 0)
+	ids := map(filter(win.list(st.dir), e => (e.dir && !e.link && plugins.valid_id(e.name))), e => e.name)
+	sort_strs(ids)
+	for id in ids {
+		append(out, _entry(st, id) catch e {
+			if e != "" { _log("${id} ficou fora da lista: ${e}") }
+			continue
+		})
+	}
+	return out
+}
+
+fn _json(status int, body str) Response { return Response{status: status, type: "application/json", body: body, headers: {"X-Content-Type-Options": "nosniff"}} }
+
+fn _no(status int, text str) Response { return _json(status, base.object(["error", base.quote(text)])) }
+
+fn _bundle(st Store, id str, wanted str) Response {
+	if !plugins.valid_id(id) { return _no(400, "id inválido") }
+	vs := _versions(st, id)
+	if wanted == "" && len(vs) > 0 { wanted = vs[0] }
+	if !contains(vs, wanted) { return _no(404, "plugin ${id} não está neste servidor") }
+	dir := "${st.dir}\\${id}\\${wanted}"
+	p := _read(dir) catch e { return _no(500, e) }
+	sha := plugins.bundle_hash(p.items) catch e { return _no(500, e) }
+	files := map(p.items, x => base.object(["path", base.quote(x.path), "data", "\"${base64_encode(bytes(x.data))}\""]))
+	return _json(200, base.object(["id", base.quote(id), "version", base.quote(wanted), "sha256", base.quote(sha), "size", "${p.size}", "manifest", json_encode(_manifest(dir)), "files", base.list_of(files)]))
+}
+
+fn _page(st Store, host str) Response {
+	list := _index(st)
+	table := "<div class=empty>Nenhum plugin publicado ainda. Para publicar, solte a pasta do plugin (a que tem o plugin.json) na pasta de dados do servidor.</div>"
+	if len(list) > 0 {
+		rows := map(list, p => "<tr><td><b>${html_escape(p.name)}</b><div class=d>${html_escape(p.description)}</div></td><td><code>${p.id}</code></td><td>${p.version}</td><td class=d>${join(p.versions, ", ")}</td></tr>")
+		table = "<table><tr><th>Plugin</th><th>id</th><th>Versão</th><th>Todas as versões</th></tr>${join(rows, "")}</table>"
+	}
+	html := replace(replace(replace(embed("pagina.html"), "@nome@", html_escape(st.name)), "@host@", html_escape(host)), "@tabela@", table)
+	return Response{status: 200, type: "text/html; charset=utf-8", body: html, headers: {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "X-Content-Type-Options": "nosniff"}}
+}
+
+fn handle(req Request, st Store) !Response {
+	if req.method != "GET" && req.method != "HEAD" { return _no(405, "este servidor é só de leitura") }
+	if req.path == "/" { return _page(st, req.headers["host"] or "localhost") }
+	if req.path == "/api/index" {
+		return _json(200, base.object(["server", "\"bluescreen-plugin-server\"", "version", base.quote(VERSION), "name", base.quote(st.name), "plugins", base.json(_index(st))]))
+	}
+	if starts_with(req.path, "/api/plugins/") { return _bundle(st, url_decode(req.path[13..]), query_get(req.query, "version") or "") }
+	return _no(404, "não encontrado")
+}

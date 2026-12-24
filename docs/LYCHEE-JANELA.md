@@ -19,7 +19,7 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 ## Montar e testar
 
 ```
-app\lychee\montar.ps1 -Testes                                    compila e roda os testes de cada pacote
+app\lychee\montar.ps1 -Testes                                    roda os testes de cada pacote
 app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e instalador em app\target\lychee\pacote
 ```
 
