@@ -8,9 +8,10 @@ import "../hub"
 import "../nativo"
 import "../win"
 
+// `notice`: um aviso a mostrar quando a janela aparecer.
 // `guest`: a janela de um BlueScreen que já roda sem janela; fechar encerra só ela.
 // `mode`: "ide", "doc" ou "studio". `quiet`: fora da tela e sem foco, para os testes.
-struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  hub hub.Hub }
+struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  notice str  hub hub.Hub }
 
 const WELCOME_W = 920
 const WELCOME_H = 620
@@ -24,6 +25,8 @@ const ASK_LEAVE = 4
 const _T_SHOW = 1
 const _T_SAVE = 2
 const _T_OPEN = 3
+const _T_AGAIN = 4
+const _T_QUIT = 5
 
 struct _Win {
 	o Options
@@ -40,6 +43,7 @@ struct _Win {
 	shown bool
 	ready bool
 	crashes int
+	waits int
 	crashed_at int
 	origin str
 	why str
@@ -112,6 +116,7 @@ fn _appear(w _Win) {
 	if w.o.quiet { nativo.show(w.h, nativo.SHOW_QUIET) } else if w.max { nativo.show(w.h, nativo.SHOW_MAX) } else { nativo.show(w.h, nativo.SHOW_NORMAL) }
 	if !w.o.quiet { nativo.bring_front(w.h) }
 	base.note(w.o.home, "janela na tela")
+	if w.o.notice != "" && w.tray { nativo.tray_notify(w.h, "Atualização do BlueScreen", w.o.notice) }
 }
 
 fn _front(w _Win) {
@@ -134,6 +139,10 @@ fn _on(w _Win, e nativo.Event) bool {
 		nativo.view_go(w.s, w.o.url)
 		// a janela aparece quando a página já pintou ("shown"); se ela demorar, aparece assim mesmo
 		if !w.shown { nativo.timer(w.h, _T_SHOW, 1500) }
+	} else if k == nativo.EV_FAILED && (e.a == 0x8007139f || e.a == 0x800700aa) && w.waits < 20 {
+		// o navegador de uma janela que acabou de fechar ainda está saindo e segura a pasta de dados
+		w.waits += 1
+		nativo.timer(w.h, _T_AGAIN, 500)
 	} else if k == nativo.EV_FAILED {
 		w.why = "o WebView2 não abriu: ${win.why(e.a)}"
 		return false
@@ -166,6 +175,8 @@ fn _on(w _Win, e nativo.Event) bool {
 
 fn _tick(w _Win, id int) bool {
 	nativo.timer(w.h, id, 0)
+	if id == _T_QUIT { return !_leave_anyway(w) }
+	if id == _T_AGAIN { return _open_view(w) }
 	if id == _T_SHOW { _appear(w) } else if id == _T_SAVE { _save(w) } else if id == _T_OPEN {
 		w.why = "o WebView2 não respondeu em 30 segundos"
 		return false
@@ -195,6 +206,10 @@ fn _crashed(w _Win, kind int) bool {
 		return true
 	}
 	nativo.view_close(w.s)
+	return _open_view(w)
+}
+
+fn _open_view(w _Win) bool {
 	w.why = nativo.view_open(w.s, w.o.loader, w.o.data, nativo.color_of(w.caption))
 	return w.why == ""
 }
@@ -234,7 +249,16 @@ fn _quit(w _Win) bool {
 	}
 	if !w.ready { return false }
 	_front(w)
-	nativo.view_run(w.s, "window.BS_APP_QUIT ? BS_APP_QUIT() : window.ipc.postMessage('{\"type\":\"quit\"}')")
+	// a página responde "ouvi" antes de perguntar o que for preciso; travada, ela não pode prender a pessoa na IDE
+	nativo.timer(w.h, _T_QUIT, 6000)
+	nativo.view_run(w.s, "window.ipc.postMessage('{\"type\":\"ouvi\"}');window.BS_APP_QUIT ? BS_APP_QUIT() : window.ipc.postMessage('{\"type\":\"quit\"}')")
+	return true
+}
+
+fn _leave_anyway(w _Win) bool {
+	base.note(w.o.home, "a página não respondeu ao pedido de sair")
+	if !w.o.quiet && !nativo.ask(nativo.Question{caption: "BlueScreen", title: "A tela do BlueScreen não responde", text: "Sair mesmo assim? O que não foi salvo se perde.", yes: "Sair", no: "Esperar", dark: w.dark, near: w.h}) { return false }
+	_save(w)
 	return true
 }
 
@@ -268,6 +292,7 @@ fn _message(w _Win, from str, text str) bool {
 	m := json_parse(text) or return true
 	kind := base.text_at(m, "type")
 	mine := from == w.origin
+	if kind == "ouvi" { nativo.timer(w.h, _T_QUIT, 0) }
 	if kind == "shown" { _appear(w) }
 	if kind == "theme" {
 		w.dark = !_is_false(m, "dark")

@@ -295,6 +295,26 @@ fn add_buttons(d Dialog, names []str, ids []int) []int {
 	return out
 }
 
+// Botões comuns, da esquerda para a direita.
+fn add_side_buttons(d Dialog, names []str, ids []int) {
+	h := px(d, 30)
+	row := _row(d, h, 14)
+	x := row.x
+	for i, name in names {
+		w := _width(d, name) + px(d, 28)
+		_piece(d, "BUTTON", name, 0x1000b, Rect{x: x, y: row.y, w: w, h: h}, ids[i], d.font, _BUTTON)
+		x += w + px(d, 8)
+	}
+}
+
+extern "user32.dll" "UpdateWindow" fn _repaint(h int) i32
+
+// Desenha já, antes de um trabalho que segura a thread.
+fn dialog_paint(d Dialog) {
+	for c in d.controls { _repaint(c) }
+	_repaint(d.h)
+}
+
 fn _width(d Dialog, text str) int {
 	dc := _dc(d.h)
 	old := _select(dc, d.font)
@@ -361,6 +381,25 @@ fn dialog_next(d Dialog, enter int) ?Event {
 		}
 	}
 	return none
+}
+
+struct Question { caption str  title str  text str  yes str  no str  dark bool  near int  quiet bool }
+
+// Uma pergunta simples. `text` tem parágrafos separados por linha em branco; Enter e o primeiro botão são o "sim".
+fn ask(q Question) bool {
+	d := dialog_new(q.caption, 460, q.dark, false) or return false
+	add_title(d, q.title)
+	for p in split(q.text, "\n\n") { add_text(d, p) }
+	add_buttons(d, [q.yes, q.no], [DLG_OK, DLG_CANCEL])
+	dialog_show(d, q.near, q.quiet)
+	said := false
+	while e := dialog_next(d, DLG_OK) {
+		if e.kind != EV_COMMAND || e.b != 0 { continue }
+		said = e.a == DLG_OK
+		break
+	}
+	dialog_close(d)
+	return said
 }
 
 // O que foi digitado, em UTF-16. É um bloco que quem recebe apaga com `wipe`.

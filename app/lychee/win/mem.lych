@@ -1,5 +1,5 @@
 // Apoio para falar com as DLLs do Windows: textos em UTF-16, números dentro de blocos de bytes e memória fora do
-// heap da linguagem (para estruturas que guardam ponteiros). É a única pasta do núcleo que usa `extern`.
+// heap da linguagem (para estruturas que guardam ponteiros). Só esta pasta e nativo/ usam `extern`.
 
 import "std/net"
 

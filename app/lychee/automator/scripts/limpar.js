@@ -1,0 +1,1 @@
+el.scrollIntoView({ block: 'center' }); el.focus(); if ('value' in el) { const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); d && d.set ? d.set.call(el, '') : (el.value = ''); el.dispatchEvent(new Event('input', { bubbles: true })); } else if (el.isContentEditable) el.textContent = ''; return {};

@@ -44,9 +44,9 @@ O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets
 
 | | Rotas | WebSockets |
 |---|---|---|
-| Prontas | 88 | 3 |
+| Prontas | 111 | 3 |
 | Prontas em parte (o que falta está na tabela) | 1 | 0 |
-| Faltam (respondem 501 com aviso) | 27 | 1 |
+| Faltam (respondem 501 com aviso) | 4 | 1 |
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
@@ -65,12 +65,12 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | LSP e DAP | `rpc/tools`, `rpc/install`, WS `rpc/ws` | 426 + 281 | o mesmo, e uma conexão lida e escrita ao mesmo tempo | `win/child.lych`, `win/socket.lych` | pronto; de verdade rodou o servidor do TypeScript, os depuradores só o de mentira |
 | Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, soma, registro do Windows | ok | pronto; instalar só foi testado contra um servidor desta máquina |
 | Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP sem seguir redirecionamento, resposta aos poucos | o cliente HTTP é nosso; os eventos saem por uma segunda porta local | pronto; os 24 plugins da loja são lidos, 8 foram instalados |
-| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | `extern`; a janela na etapa 6 | falta |
-| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som por `extern` | falta |
-| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | COM provado | falta |
+| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | ok | pronto; falta uma segunda revisão antes de guardar segredos de verdade |
+| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós, a agenda, o histórico e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
+| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | ok | pronto |
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
-| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | **provado**: `provas/janela.lych` | falta |
-| Atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | falta |
+| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
+| Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
 | Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
 | Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
 
@@ -89,7 +89,8 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 | Pacote | O que é |
 |---|---|
-| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer. Nenhuma outra pasta usa `extern` |
+| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer |
+| `nativo/`, `janela/`, `cofre/`, `captura/`, `atualizar/`, `instalar/`, `ferramentas/` | tudo em volta da janela: [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Só `win/` e `nativo/` usam `extern` |
 | `base/` | caminhos, codificação, JSON, erros com código HTTP, datas, registro |
 | `hub/` | a única memória comum: textos com validade, contadores e filas de espera, numa thread só |
 | `rx/` | expressões regulares para o que a biblioteca não faz |
@@ -99,6 +100,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `lang/` | servidores de linguagem e depuradores: achar, instalar, ligar à página |
 | `lint/` | conferência de arquivos: `table.lych` diz o formato de cada extensão, um arquivo por família de regras |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
+| `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `srv/` | porteiro e rotas |
 | `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |
 | `provas/` | provas de coisas difíceis para as próximas etapas |
@@ -127,14 +129,14 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 | | Rust | Lychee |
 |---|---|---|
-| Programa | 23,2 MB | 2,1 MB |
+| Programa | 23,2 MB | 3,6 MB, com o Automator |
 | Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
 | Do início até atender | 31 a 47 ms | 28 a 46 ms |
-| Memória parado (privada) | 3 MB | **25 MB** |
-| Memória com o projeto de 10.000 arquivos, depois de índice, buscas e 30 arquivos (privada) | 11 MB | **55 MB** (eram 130) |
+| Memória parado (privada) | 3 MB | **30 MB** |
+| Memória com o projeto de 10.000 arquivos, depois de índice, buscas e 30 arquivos (privada) | 11 MB | **59 MB** (eram 130) |
 | Índice, lendo o disco | 101 a 124 ms | **129 a 146 ms** |
 | Índice guardado | 8 a 11 ms | 2 ms |
-| Pico da memória no mesmo uso | 19 MB | **76 MB** (eram 212) |
+| Pico da memória no mesmo uso | 19 MB | **82 MB** (eram 212) |
 | Busca de texto raro | 149 a 370 ms | 149 a 151 ms |
 | Busca de texto comum | 24 a 67 ms | 5 ms |
 | Busca com regex | 151 a 175 ms | 151 a 203 ms |
@@ -145,9 +147,9 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e igual nos dois.
 
-A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 25 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido, 40 MB e pico de 67.
+A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido antes de juntar o Automator, 40 MB contra 55 e pico de 67 contra 76.
 
-Comparação de respostas (`tests/comparar.lych`): 572 pedidos, execuções e conversas; 534 iguais, 38 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 37 pedidos hostis, todos recusados.
+Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 577 iguais, 39 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 46 pedidos hostis, todos recusados.
 
 ## Riscos
 
@@ -155,7 +157,7 @@ Comparação de respostas (`tests/comparar.lych`): 572 pedidos, execuções e co
 2. **Memória.** Cada thread do servidor guarda até 64 MB do que já usou. As partes grandes foram para threads que acabam, mas o núcleo novo ainda gasta cinco vezes o do Rust.
 3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
 4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
-5. **Tamanho do Automator.** É um terço do núcleo e tem estado próprio; é a etapa mais longa.
+5. **Automator.** Cada fluxo roda num processo próprio, então o risco 1 não vale para ele. O que ainda não foi rodado de verdade está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md).
 
 ## Melhorias
 
@@ -168,6 +170,6 @@ As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 5. **Busca que mostra enquanto acha.** Hoje a resposta vem inteira, ou cortada aos 8 segundos. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
 6. **Índice que acompanha o disco.** O vigia atualiza o índice em vez de refazê-lo a cada 60 segundos. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
 7. **Abrir mais rápido.** A página pede dezenas de arquivos soltos ao abrir; juntos e já comprimidos são um pedido. Vê-se: tempo até poder digitar.
-8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Vê-se: nunca se fica sem IDE.
+8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Já feito. Vê-se: nunca se fica sem IDE.
 9. **Menos memória parada.** Vê-se no Gerenciador de Tarefas com a IDE minimizada.
 10. **Erro que diz o que fazer.** Toda falha chega como mensagem em português com o próximo passo; hoje algumas saem como o texto cru do sistema. Vê-se no aviso da tela.

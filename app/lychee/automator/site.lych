@@ -1,0 +1,195 @@
+// O nó Testar site: o roteiro como teste. Cada passo vira uma linha do placar (passou, falhou, não rodou), a falha guarda
+// a tela daquela hora, e no fim sai um relatório em HTML. Segue por sim (passou) ou por não (falhou).
+
+import "std/encoding"
+import "../base"
+import "../win"
+
+fn _row(n int, it Val) Val { return Obj({"n": Int(n), "do": get(it, "do"), "name": Txt(action_name(txt(get(it, "do")))), "on": Txt(clean(text_of(it, "on"))), "value": Txt(text_of(it, "value"))}) }
+
+fn _missed(row Val) {
+	put(row, "skipped", Yes(true))
+	put(row, "note", Txt("não achou: pulou"))
+}
+
+fn _wrong(row Val, began int, why str, secrets []str) {
+	put(row, "ok", Yes(false))
+	put(row, "ms", Int(time_ms() - began))
+	put(row, "error", Txt(hide_text(base.oops_of(why).text, secrets)))
+}
+
+fn _test_site(j Job) !Val {
+	// as senhas entram só na hora de usar: no placar e no relatório fica a referência, não o valor
+	found := resolve_creds(j.w.file, val_text(j.p))?
+	secrets := filter(map(found, f => f.value), v => v != "")
+	p := put_creds(j.p, found)
+	list := steps_of(p)
+	url := clean(text_of(p, "url"))
+	s := session_of(j, p, url == "" && len(list) == 0)?
+	first := s.tab
+	// erros de JavaScript e pedidos que falharam, para o relatório
+	try_cdp(first, "Network.enable", nothing())
+	first.errors = []
+	first.bad = []
+	screen_size(first, txt(get(p, "device")))
+	stamp := stamp_now()
+	x := script_for(j, j.p, s, stamp)
+	began := time_ms()
+	rows := make([]Val, 0)
+	over := false
+	if url != "" {
+		row := Obj({"n": Int(0), "do": Txt("goto"), "name": Txt("Abrir o site"), "on": Txt(clean(text_of(j.p, "url"))), "ok": Yes(true)})
+		at := time_ms()
+		if why := error_of(go_to(first, url)) {
+			_wrong(row, at, why, secrets)
+			over = true
+		} else { put(row, "ms", Int(time_ms() - at)) }
+		append(rows, row)
+	}
+	_run_rows(x, p, list, steps_of(j.p), rows, over, secrets)
+	settle(s.tab)
+	info := try_js(s.tab, "({ url: location.href, title: document.title })")
+	errors := first.errors[..]
+	bad := first.bad[..]
+	// um passo pode ter trocado de aba: junta o que as duas viram
+	if s.tab.main != first.main {
+		_add_all(errors, s.tab.errors)
+		for b in s.tab.bad { append(bad, b) }
+	}
+	if txt(get(p, "js_errors")) == "fail" && len(errors) > 0 { append(rows, Obj({"n": Int(len(list) + 1), "do": Txt("js"), "name": Txt("Sem erros de JavaScript"), "on": Txt(""), "ok": Yes(false), "ms": Int(0), "error": Txt(join(errors[..min(3, len(errors))], " | "))})) }
+	good := len(filter(rows, r => get(r, "ok") == Yes(true)))
+	failed := len(filter(rows, r => get(r, "ok") == Yes(false)))
+	title := txt(get(info, "title"))
+	name := "Teste"
+	for t in [clean(text_of(j.p, "url")), title, clean(text_of(j.p, "name"))] {
+		if t != "" { name = t }
+	}
+	v := Obj({"ok": Yes(failed == 0), "name": Txt(name), "passed": Int(good), "failed": Int(failed), "skipped": Int(len(filter(rows, r => flag(r, "skipped")))), "total": Int(len(rows)), "ms": Int(time_ms() - began), "url": Txt(txt(get(info, "url"))), "title": Txt(title), "values": Obj(x.values), "steps": Arr(rows), "js_errors": strs(errors[..min(20, len(errors))]), "bad_requests": Arr(bad[..min(30, len(bad))]), "report": Txt("")})
+	// o que a página mostrou pode trazer a senha de volta: sai antes de ir para o relatório
+	v = hide(v, filter(secrets, t => base.rune_count(t) >= 8))
+	file := "${x.dir}\\relatorios\\teste-${stamp}.html"
+	// sem relatório, o resultado ainda vale
+	if error_of(save_file(file, test_page(v))) == none { put(v, "report", Txt(file)) }
+	// falhou com a janela à vista: ela fica aberta, para dar para ver onde parou
+	s.keep = txt(get(p, "after")) == "keep"
+	if failed > 0 { s.keep = txt(get(p, "after")) != "close_always" }
+	return way(failed == 0, v)
+}
+
+// `written` são os passos como a pessoa os escreveu, com {{cred:nome}} no lugar da senha.
+fn _run_rows(x Script, p Val, list []Val, written []Val, rows []Val, already_over bool, secrets []str) {
+	over := already_over
+	usual := x.wait
+	skipping := false
+	for i, it in list {
+		row := _row(i + 1, written[i])
+		append(rows, row)
+		// "se não achar, pula", como no nó Navegador
+		optional := txt(get(it, "opt")) == "skip"
+		if !optional { skipping = false }
+		if over {
+			put(row, "skipped", Yes(true))
+			continue
+		}
+		if skipping {
+			_missed(row)
+			continue
+		}
+		if optional { x.wait = min(4000, usual) }
+		x.note = ""
+		x.shot = ""
+		at := time_ms()
+		why := error_of(step(x, it, i + 1))
+		x.wait = usual
+		if e := why {
+			if optional && not_there(x, e) {
+				skipping = true
+				_missed(row)
+				continue
+			}
+			_wrong(row, at, e, secrets)
+			put(row, "shot", Txt(_evidence(x, i + 1)))
+			if txt(get(p, "on_fail")) != "continue" || !x.s.tab.open { over = true }
+			continue
+		}
+		put(row, "ok", Yes(true))
+		put(row, "ms", Int(time_ms() - at))
+		if x.note != "" { put(row, "note", Txt(x.note)) }
+	}
+}
+
+// A tela na hora da falha, ou a imagem das diferenças na comparação visual.
+fn _evidence(x Script, n int) str {
+	if x.shot != "" { return x.shot }
+	png := maybe_picture(x.s.tab) or return ""
+	file := "${x.evidence}\\passo-${n}.png"
+	if error_of(save_file(file, png)) != none { return "" }
+	return file
+}
+
+fn _long(ms Val) str {
+	n := whole(ms) or return ""
+	return "${replace(_secs(n), ".", ",")} s"
+}
+
+fn _inline_picture(path str) str {
+	if path == "" { return "" }
+	data := win.read_all_of(path) or return ""
+	return "<img src=\"data:image/png;base64,${base64_encode(bytes(data))}\" alt=\"Tela na hora da falha\">"
+}
+
+fn _test_row(s Val) str {
+	class := "bad"
+	mark := "✕"
+	time := _long(get(s, "ms"))
+	more := ""
+	if flag(s, "skipped") {
+		class = "skip"
+		mark = "–"
+		time = "não rodou"
+	} else if flag(s, "ok") {
+		class = "ok"
+		mark = "✓"
+	} else { more = "<div class=\"err\">${_esc(text_of(s, "error"))}</div>${_inline_picture(text_of(s, "shot"))}" }
+	n := ""
+	if (whole(get(s, "n")) or 0) > 0 { n = text_of(s, "n") }
+	on := text_of(s, "on")
+	if on != "" { on = " <code>${_esc(on)}</code>" }
+	value := text_of(s, "value")
+	if value != "" && !contains(value, "vault:") { value = " <span class=\"v\">${_esc(value)}</span>" } else { value = "" }
+	note := text_of(s, "note")
+	if note != "" { note = "<div class=\"note\">${_esc(note)}</div>" }
+	return "<tr class=\"${class}\"><td class=\"st\">${mark}</td><td class=\"n\">${n}</td><td><b>${_esc(text_of(s, "name"))}</b>${on}${value}${note}${more}</td><td class=\"ms\">${time}</td></tr>"
+}
+
+fn _card(value str, label str, class str) str { return "<div class=\"k${class}\"><b>${value}</b><span>${label}</span></div>" }
+
+// O relatório numa página só, com as telas dentro, para anexar num chamado.
+fn test_page(r Val) str {
+	more := make([]byte, 0)
+	values := get(r, "values")
+	if len(names(values)) > 0 {
+		cells := map(names(values), k => "<tr><td class=\"n\">${_esc(k)}</td><td>${_esc(text_of(values, k))}</td></tr>")
+		push(more, "<h2>Campos lidos da tela</h2><table>${join(cells, "")}</table>")
+	}
+	errors := map(items(get(r, "js_errors")), e => "<li>${_esc(shown(e))}</li>")
+	if len(errors) > 0 { push(more, "<h2>Erros de JavaScript na página</h2><ul>${join(errors, "")}</ul>") }
+	bad := map(items(get(r, "bad_requests")), b => "<li><b>${text_of(b, "status")}</b> ${_esc(text_of(b, "url"))}</li>")
+	if len(bad) > 0 { push(more, "<h2>Pedidos que falharam</h2><ul>${join(bad, "")}</ul>") }
+	class := " res bad"
+	verdict := "Falhou"
+	if flag(r, "ok") {
+		class = " res ok"
+		verdict = "Passou"
+	}
+	name := _esc(text_of(r, "name"))
+	head := "<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${name} · relatório de teste</title><style>${embed("scripts/teste.css")}</style>"
+	cards := _card(verdict, "resultado", class) + _card(text_of(r, "passed"), "passaram", "") + _card(text_of(r, "failed"), "falharam", "") + _card(_long(get(r, "ms")), "duração", "")
+	rows := join(map(items(get(r, "steps")), s => _test_row(s)), "")
+	return "${head}<main><h1>${name}</h1><div class=\"sub\">${day_text(win.now_ms(), "%d/%m/%Y %H:%M:%S")} · ${_esc(text_of(r, "url"))}</div>\n<div class=\"kp\">${cards}</div>\n<table>${rows}</table>\n${str(more)}</main></html>"
+}
+
+test "relatório do teste" {
+	page := test_page(_j("{\"ok\":false,\"name\":\"<x>\",\"passed\":1,\"failed\":1,\"ms\":1500,\"steps\":[{\"n\":1,\"name\":\"Clicar\",\"on\":\"#a\",\"value\":\"{{cred:x}}\",\"ok\":true,\"ms\":10},{\"n\":2,\"name\":\"Ler\",\"ok\":false,\"error\":\"a<b\",\"ms\":5}],\"values\":{\"k\":[1]}}"))
+	assert contains(page, "&lt;x&gt;") && contains(page, "a&lt;b") && contains(page, "Falhou") && contains(page, "{{cred:x}}") && contains(page, "1,5 s")
+}

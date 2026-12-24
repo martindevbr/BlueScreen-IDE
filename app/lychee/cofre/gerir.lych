@@ -32,6 +32,13 @@ fn _known(v Vault, name str) !Entry { return entry_of(_read(v)?, name) or fail b
 
 fn _given(b Json, key str) bool { return (json_get(b, key) or JNull) != JNull }
 
+fn _is_text(b Json, key str) bool {
+	match json_get(b, key) or JNull {
+		JStr(t) { return true }
+		else { return false }
+	}
+}
+
 struct _Reach { hosts []str  programs []str }
 
 // Para onde o segredo vai poder ir: o que o pedido diz ou, sem dizer, o que já era. Só o que é novo é conferido: um
@@ -48,9 +55,9 @@ fn _reach(b Json, cur ?Entry) !_Reach {
 }
 
 fn _describe(e Entry, b Json) {
-	if _given(b, "label") { e.label = trim(base.text_at(b, "label")) }
-	if _given(b, "note") { e.note = trim(base.text_at(b, "note")) }
-	e.updated = time_ms()
+	if _is_text(b, "label") { e.label = trim(base.text_at(b, "label")) }
+	if _is_text(b, "note") { e.note = trim(base.text_at(b, "note")) }
+	e.updated = now_ms()
 }
 
 // O texto da pergunta quando o segredo ganha destinos; "" quando nada foi acrescentado.
@@ -90,7 +97,7 @@ fn _edit(v Vault, b Json, name str) ! {
 // Troca ou cria o segredo com o valor já cifrado.
 fn _store(v Vault, b Json, name str, r _Reach, sealed str, fields []Field, hint str, letters int) ! {
 	_change(v, fn(s Store) ! {
-		e := entry_of(s, name) or Entry{name: name, created: time_ms()}
+		e := entry_of(s, name) or Entry{name: name, created: now_ms()}
 		if entry_of(s, name) == none { append(s.entries, e) }
 		e.value = sealed
 		e.fields = fields

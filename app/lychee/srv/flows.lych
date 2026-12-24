@@ -1,0 +1,28 @@
+// A ponte para o Automator e a agenda: o pedido já passou pelo porteiro, e daqui em diante quem responde é automator/.
+
+import "std/http"
+import "std/json"
+import "../automator"
+import "../base"
+import "../plugins"
+
+fn _flow_plugins(app App) []automator.Plugin {
+	out := make([]automator.Plugin, 0)
+	match json_parse(plugins.list_json(site(app))) or JNull {
+		JList(xs) {
+			for p in xs {
+				if base.flag_at(p, "enabled") && base.text_at(p, "error") == "" { append(out, automator.Plugin{id: base.text_at(p, "id"), name: base.text_at(p, "name"), dir: base.text_at(p, "path"), data: base.text_at(p, "data_dir")}) }
+			}
+		}
+		else { }
+	}
+	return out
+}
+
+fn flows(r Req) !?Response {
+	if !automator.mine(r.name) { return none }
+	app := r.app
+	url := "http://${r.http.headers["host"] or ""}${r.http.path}"
+	if r.http.query != "" { url += "?${r.http.query}" }
+	return automator.route(app.desk, automator.Ask{name: r.name, method: r.http.method, q: r.q, headers: r.http.headers, body: body_of(r)?, url: url}, () => _flow_plugins(app))?
+}

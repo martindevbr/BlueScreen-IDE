@@ -1,0 +1,200 @@
+// O arquivo dos fluxos e da agenda (automation.json), no formato de sempre: um arquivo de hoje abre aqui e
+// o daqui abre no núcleo em Rust.
+
+import "std/crypto"
+import "std/encoding"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Cli { id str  name str  kind str  program str  model str  effort str  args []str }
+
+struct Pending { flow str  scheduled bool  at int  via str  payload Val }
+
+// `old_runs`: o histórico que a versão em Rust guarda aqui dentro; ao abrir ele passa para o arquivo dele.
+struct Book { clis []Cli  flows []Flow  folders []str  colors map[str]str  keep_runs int  events []Event  old_runs str  pending []Pending }
+
+fn new_id() str { return hex_encode(random_bytes(8)) }
+
+// ---------- ler ----------
+
+// Os campos de um objeto JSON, cada um com o texto do valor como está no arquivo.
+fn top_fields(s str) !map[str]str {
+	r := _Scan{s: s}
+	out := make(map[str]str)
+	_blank(r)
+	if r.i >= len(s) || s[r.i] != '{' { fail "não é um objeto JSON" }
+	if _open(r, '}') { return out }
+	while true {
+		_blank(r)
+		if r.i >= len(s) || s[r.i] != '"' { fail _where(r, "falta o nome do campo") }
+		k := _string(r)?
+		_blank(r)
+		if r.i >= len(s) || s[r.i] != ':' { fail _where(r, "faltam os dois pontos") }
+		r.i += 1
+		out[k] = _slice(r)?
+		if _more(r, '}')? { return out }
+	}
+	return out
+}
+
+fn top_items(s str) ![]str {
+	r := _Scan{s: s}
+	out := make([]str, 0)
+	_blank(r)
+	if r.i >= len(s) || s[r.i] != '[' { fail "não é uma lista JSON" }
+	if _open(r, ']') { return out }
+	while true {
+		append(out, _slice(r)?)
+		if _more(r, ']')? { return out }
+	}
+	return out
+}
+
+// Passa por cima de um valor e devolve o texto dele.
+fn _slice(r _Scan) !str {
+	_blank(r)
+	s := r.s
+	from := r.i
+	depth := 0
+	i := from
+	while i < len(s) {
+		c := s[i]
+		if c == '"' {
+			i += 1
+			while i < len(s) && s[i] != '"' {
+				if s[i] == '\\' { i += 1 }
+				i += 1
+			}
+		} else if c == '{' || c == '[' { depth += 1 } else if c == '}' || c == ']' {
+			if depth == 0 { break }
+			depth -= 1
+		} else if c == ',' && depth == 0 { break }
+		i += 1
+	}
+	r.i = min(i, len(s))
+	if depth != 0 || i > len(s) || r.i == from { fail _where(r, "o JSON acabou antes da hora") }
+	return trim_end(s[from..r.i])
+}
+
+fn cli_of(v Val) Cli {
+	return Cli{id: txt(get(v, "id")), name: txt(get(v, "name")), kind: txt(get(v, "kind")), program: txt(get(v, "program")), model: txt(get(v, "model")), effort: txt(get(v, "effort")), args: map(items(get(v, "args")), a => txt(a))}
+}
+
+fn cli_text(c Cli) str { return "{\"id\":${quoted(c.id)},\"name\":${quoted(c.name)},\"kind\":${quoted(c.kind)},\"program\":${quoted(c.program)},\"model\":${quoted(c.model)},\"effort\":${quoted(c.effort)},\"args\":${val_text(strs(c.args))}}" }
+
+fn _plain(f map[str]str, key str) str { return txt(val_parse(f[key] or "null") or Nil) }
+
+fn book_of(text str) !Book {
+	f := top_fields(text)?
+	b := Book{colors: make(map[str]str)}
+	for v in items(val_parse(f["clis"] or "[]")?) { append(b.clis, cli_of(v)) }
+	for v in items(val_parse(f["flows"] or "[]")?) { append(b.flows, flow_of(v)?) }
+	b.folders = map(items(val_parse(f["folders"] or "[]")?), v => txt(v))
+	for k, v in fields(val_parse(f["folder_colors"] or "{}")?) { b.colors[k] = txt(v) }
+	b.keep_runs = max(0, whole(val_parse(f["keep_runs"] or "0")?) or 0)
+	for v in items(val_parse(f["events"] or "[]")?) { append(b.events, event_of(v)?) }
+	b.old_runs = f["runs"] or "[]"
+	for v in items(val_parse(f["pending"] or "[]")?) { append(b.pending, Pending{flow: txt(get(v, "flow_id")), scheduled: flag(v, "scheduled"), at: whole(get(v, "at")) or 0, via: txt(get(v, "via")), payload: get(v, "payload")}) }
+	return b
+}
+
+// Espera quem está gravando: no meio da troca o arquivo pode aparecer vazio.
+fn load(d Desk) !Book {
+	ticket := hub.claim(d.hub, "automator", 20000)
+	b := _read_book(d) catch e {
+		hub.free(d.hub, "automator", ticket)
+		fail e
+	}
+	hub.free(d.hub, "automator", ticket)
+	return b
+}
+
+fn _read_book(d Desk) !Book {
+	if !win.exists(d.file) { return Book{colors: make(map[str]str), old_runs: "[]"} }
+	return book_of(win.read_all_of(d.file)?) catch e { fail base.oops(500, "${d.file} não pôde ser lido: ${base.oops_of(e).text}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
+}
+
+// ---------- gravar ----------
+
+fn _pending_text(p Pending) str { return "{\"flow_id\":${quoted(p.flow)},\"scheduled\":${p.scheduled},\"at\":${p.at},\"via\":${quoted(p.via)},\"payload\":${val_text(p.payload)}}" }
+
+// Um item por linha: dá para ler e comparar.
+fn _rows(xs []str) str {
+	if len(xs) == 0 { return "[]" }
+	return "[\n${join(xs, ",\n")}\n]"
+}
+
+fn book_text(b Book) str {
+	colors := make(map[str]Val)
+	for k, v in b.colors { colors[k] = Txt(v) }
+	old := b.old_runs
+	if old == "" { old = "[]" }
+	return "{\n\"clis\": ${_rows(map(b.clis, c => cli_text(c)))},\n\"flows\": ${_rows(map(b.flows, f => flow_text(f)))},\n\"folders\": ${val_text(strs(b.folders))},\n\"folder_colors\": ${val_text(Obj(colors))},\n\"keep_runs\": ${b.keep_runs},\n\"events\": ${_rows(map(b.events, e => event_text(e)))},\n\"runs\": ${old},\n\"pending\": ${_rows(map(b.pending, p => _pending_text(p)))}\n}\n"
+}
+
+// Lê, muda e grava, um de cada vez. Se `change` falhar, nada é gravado.
+fn edit[T](d Desk, change fn(Book) !T) !T {
+	ticket := hub.claim(d.hub, "automator", 20000)
+	got := _edit(d, change) catch e {
+		hub.free(d.hub, "automator", ticket)
+		fail e
+	}
+	hub.free(d.hub, "automator", ticket)
+	return got
+}
+
+fn _edit[T](d Desk, change fn(Book) !T) !T {
+	b := _read_book(d)?
+	was := book_text(b)
+	got := change(b)?
+	now := book_text(b)
+	if now != was {
+		win.make_dirs(base.parent(d.file))?
+		win.save(d.file, now) catch e { fail base.oops(500, "não deu para gravar ${d.file}: ${e}") }
+	}
+	return got
+}
+
+// ---------- contas sobre o que está guardado ----------
+
+fn keep_runs(b Book) int {
+	if b.keep_runs == 0 { return 100 }
+	return min(1000, max(5, b.keep_runs))
+}
+
+fn flow_at(b Book, id str) ?Flow {
+	for f in b.flows {
+		if f.id == id { return f }
+	}
+	return none
+}
+
+// Os agentes de IA: Codex e Claude Code sempre existem, com o que a pessoa tiver trocado; depois, os que ela criou.
+fn clis(b Book) []Cli {
+	out := make([]Cli, 0)
+	for pair in [["codex", "Codex"], ["claude", "Claude Code"]] {
+		c := Cli{}
+		for x in b.clis {
+			if x.id == pair[0] { c = x }
+		}
+		c.id = pair[0]
+		c.kind = pair[0]
+		if clean(c.name) == "" { c.name = pair[1] }
+		append(out, c)
+	}
+	for x in b.clis {
+		if x.id != "codex" && x.id != "claude" { append(out, x) }
+	}
+	return out
+}
+
+test "o arquivo de sempre vai e volta" {
+	old := "{\"clis\":[],\"flows\":[{\"id\":\"a\",\"name\":\"F\",\"description\":\"\",\"active\":true,\"locked\":false,\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\",\"title\":null,\"params\":{\"sample\":\"x\"},\"position\":[60.0,100.5],\"disabled\":false}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"t\",\"to_port\":\"in\"}],\"ui\":{\"x\":1},\"updated_at\":null,\"next_run\":5}],\"folders\":[\"P\"],\"folder_colors\":{\"P\":\"#112233\"},\"runs\":[{\"id\":\"r1\",\"flow_id\":\"a\",\"status\":\"completed\",\"nodes\":[{\"o\":\"]},\\\"\"}]}, {\"id\":\"r2\",\"status\":\"running\"}],\"events\":[{\"id\":\"e\",\"title\":\"T\",\"at\":9}]}"
+	b := book_of(old)?
+	assert len(b.flows) == 1 && b.flows[0].next_run == 5 && _rows_of(b.old_runs)?[0].status == "completed" && _rows_of(b.old_runs)?[0].flow == "a" && _rows_of(b.old_runs)?[1].status == "running" && len(b.events) == 1
+	again := book_text(b)
+	assert book_text(book_of(again)?) == again && val_parse(again)? == val_parse(book_text(book_of(again)?))?
+	assert contains(again, "{\"o\":\"]},\\\"\"}") && contains(again, "\"position\":[60.0,100.5]")
+	for bad in ["", "[]", "{\"flows\":[", "{\"flows\":[{\"nodes\":[1]}]}"] { assert error_of(book_of(bad)) != none }
+}

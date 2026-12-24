@@ -1,0 +1,11 @@
+// A hora do relógio em milissegundos desde 1970. O `time_ms` da linguagem conta desde que o Windows ligou.
+
+extern "kernel32.dll" "GetSystemTimePreciseAsFileTime" fn _file_time(out ptr)
+
+fn now_ms() int {
+	t := make([]byte, 8, 0)
+	_file_time(t)
+	return get64(t, 0) / 10000 - 11644473600000
+}
+
+test "a hora" { assert abs(now_ms() / 1000 - unix_time()) <= 1 }

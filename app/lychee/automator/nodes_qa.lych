@@ -1,0 +1,358 @@
+// Ferramentas de QA que não precisam de navegador: teste de API, dados de teste, carga leve e o relatório.
+
+import "std/crypto"
+import "std/encoding"
+import "../base"
+import "../win"
+
+fn qa_nodes(t map[str]fn(Job) !Val) {
+	t["qa.api"] = _api_test
+	t["qa.data"] = _people
+	t["qa.load"] = _load
+	t["qa.report"] = _report
+}
+
+// ---------- testar uma API ----------
+
+fn _rule(op str) str {
+	return {"ne": "ser diferente de", "contains": "conter", "not_contains": "não conter", "gt": "ser maior que", "lt": "ser menor que", "not_empty": "existir", "empty": "estar vazio"}[op] or "ser igual a"
+}
+
+// Uma conferência da resposta: o que é, o que veio e se bate.
+fn api_check(c Val, r Reply, text str, parsed Val, ms int) Val {
+	what := txt(get(c, "what"))
+	path := clean(text_of(c, "path"))
+	op := txt(get(c, "op"))
+	if op == "" { op = "eq" }
+	label := "Status"
+	got := Int(r.status)
+	if what == "time" {
+		label = "Tempo (ms)"
+		got = Int(ms)
+	} else if what == "body" {
+		label = "Texto da resposta"
+		got = Txt(text)
+	} else if what == "field" {
+		label = "Campo ${path}"
+		got = dig(parsed, path) or Nil
+	} else if what == "header" {
+		label = "Cabeçalho ${path}"
+		got = Nil
+		if v := r.headers[lower(path)] { got = Txt(v) }
+	}
+	good := compare(got, op, get(c, "value")) or false
+	short := _cut(shown(got), 160)
+	row := Obj({"name": Txt(label), "ok": Yes(good), "got": got, "expected": get(c, "value")})
+	if what == "body" { put(row, "got", Txt(short)) }
+	if !good {
+		why := "devia ${_rule(op)} \"${shown(get(c, "value"))}\", mas veio \"${short}\""
+		if op == "not_empty" || op == "empty" { why = "devia ${_rule(op)}, mas veio \"${short}\"" }
+		put(row, "error", Txt(why))
+	}
+	return row
+}
+
+fn _api_test(j Job) !Val {
+	url := clean(text_of(j.p, "url"))
+	if url == "" { fail base.oops(400, "informe o endereço da API") }
+	method := upper(clean(txt(get(j.p, "method"))))
+	if method == "" { method = "GET" }
+	body := ""
+	if method != "GET" && method != "HEAD" { body = text_of(j.p, "body") }
+	began := time_ms()
+	r := fetch(method, url, headers_of(get(j.p, "headers")), body, min(300, max(1, whole(get(j.p, "timeout_s")) or 30)) * 1000)?
+	ms := time_ms() - began
+	text := body_text(r)
+	parsed := val_parse(text) or Nil
+	checks := map(items(get(j.p, "checks")), c => api_check(c, r, text, parsed, ms))
+	bad := len(filter(checks, c => !flag(c, "ok")))
+	name := text_of(j.p, "name")
+	if clean(name) == "" { name = "${method} ${url}" }
+	// resposta grande não vai inteira para o histórico: fica o começo dela
+	part := Txt(_cut(text, 2000))
+	if len(text) <= 8000 && error_of(val_parse(text)) == none { part = parsed }
+	return way(bad == 0, Obj({"ok": Yes(bad == 0), "name": Txt(name), "passed": Int(len(checks) - bad), "failed": Int(bad), "total": Int(len(checks)), "status": Int(r.status), "ms": Int(ms), "checks": Arr(checks), "body": part}))
+}
+
+// ---------- dados de teste ----------
+
+// Sorteio que não se repete entre dois fluxos que começam juntos.
+fn _dice(n int) int {
+	b := random_bytes(4)
+	return (int(b[0]) << 24 | int(b[1]) << 16 | int(b[2]) << 8 | int(b[3])) % n
+}
+
+fn _one_of(xs []str) str { return xs[_dice(len(xs))] }
+
+const _FIRST = ["Ana", "Bruno", "Carla", "Diego", "Eduarda", "Felipe", "Gabriela", "Henrique", "Isabela", "João", "Karina", "Lucas", "Mariana", "Nicolas", "Olívia", "Pedro", "Rafaela", "Samuel", "Tatiana", "Vinícius", "Yasmin", "Caio", "Lívia", "Thiago"]
+const _LAST = ["Silva", "Santos", "Oliveira", "Souza", "Pereira", "Costa", "Rodrigues", "Almeida", "Nascimento", "Lima", "Araújo", "Fernandes", "Carvalho", "Gomes", "Martins", "Rocha", "Ribeiro", "Alves", "Monteiro", "Barbosa"]
+const _STREETS = ["Rua das Flores", "Avenida Brasil", "Rua Sete de Setembro", "Rua XV de Novembro", "Avenida Paulista", "Rua da Praia", "Rua São João", "Avenida Independência", "Rua Bela Vista", "Travessa do Sol"]
+const _CITIES = ["São Paulo/SP", "Rio de Janeiro/RJ", "Belo Horizonte/MG", "Porto Alegre/RS", "Curitiba/PR", "Salvador/BA", "Recife/PE", "Fortaleza/CE"]
+const _COMPANIES = ["Aurora Tecnologia", "Mercado Bom Preço", "Clínica Vida", "Transportes Rota Sul", "Padaria Pão Quente", "Estúdio Prisma", "Construtora Horizonte", "Escola Saber"]
+const _WORDS = ["teste", "pedido", "cliente", "entrega", "urgente", "confirmar", "cadastro", "novo", "sistema", "ajuste", "verificar", "pagamento", "contato", "amanhã", "relatório", "suporte"]
+const _LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+// Os dois dígitos verificadores de um CPF (9 números) ou CNPJ (12).
+fn _with_digits(d []int) []int {
+	person := len(d) == 9
+	for k in 0..2 {
+		total := 0
+		n := len(d)
+		for i, x in d {
+			if person { total += x * (n + 1 - i) } else { total += x * (2 + (n - 1 - i) % 8) }
+		}
+		r := total % 11
+		if r < 2 { append(d, 0) } else { append(d, 11 - r) }
+	}
+	return d
+}
+
+fn _document(n int) str {
+	d := make([]int, 0)
+	for i in 0..n { append(d, _dice(10)) }
+	// CNPJ: matriz, 0001
+	if n == 12 {
+		for i, x in [0, 0, 0, 1] { d[8 + i] = x }
+	}
+	t := join(_with_digits(d), "")
+	if n == 9 { return "${t[..3]}.${t[3..6]}.${t[6..9]}-${t[9..]}" }
+	return "${t[..2]}.${t[2..5]}.${t[5..8]}/${t[8..12]}-${t[12..]}"
+}
+
+fn _uuid() str {
+	b := random_bytes(16)
+	b[6] = byte(0x40 | (int(b[6]) & 15))
+	b[8] = byte(0x80 | (int(b[8]) & 63))
+	h := hex_encode(b)
+	return "${h[..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..]}"
+}
+
+fn _made_up(field str, first str, last str) str {
+	if field == "nome" { return "${first} ${last}" }
+	if field == "email" { return "${base.sort_key(first)}.${base.sort_key(last)}${_dice(900) + 100}@exemplo.com" }
+	if field == "cpf" { return _document(9) }
+	if field == "cnpj" { return _document(12) }
+	if field == "telefone" { return "(${_dice(8) + 1}1) 9${_zeros(_dice(10000), 4)}-${_zeros(_dice(10000), 4)}" }
+	if field == "nascimento" { return "${pad2(_dice(28) + 1)}/${pad2(_dice(12) + 1)}/${1960 + _dice(45)}" }
+	if field == "cep" { return "${_dice(89999) + 10000}-${_zeros(_dice(1000), 3)}" }
+	if field == "endereco" { return "${_one_of(_STREETS)}, ${_dice(1900) + 10} - ${_one_of(_CITIES)}" }
+	if field == "empresa" { return _one_of(_COMPANIES) }
+	if field == "senha" {
+		t := ""
+		for i in 0..10 { t += chr(_LETTERS[_dice(len(_LETTERS))]) }
+		return t + _one_of(["!7", "@4", "#9", "\$2"])
+	}
+	if field == "uuid" { return _uuid() }
+	if field == "texto" {
+		w := make([]str, 0)
+		for i in 0.._dice(5) + 5 { append(w, _one_of(_WORDS)) }
+		t := join(w, " ")
+		return "${upper(t[..1])}${t[1..]}."
+	}
+	return ""
+}
+
+fn _person(list []str) Val {
+	first := _one_of(_FIRST)
+	last := _one_of(_LAST)
+	o := nothing()
+	for f in list {
+		v := _made_up(f, first, last)
+		if v != "" { put(o, f, Txt(v)) }
+	}
+	return o
+}
+
+fn _people(j Job) !Val {
+	list := filter(map(items(get(j.p, "fields")), f => txt(f)), f => f != "")
+	if len(list) == 0 { fail base.oops(400, "escolha pelo menos um dado para gerar") }
+	n := min(500, max(1, whole(get(j.p, "count")) or 1))
+	if n == 1 { return out(_person(list)) }
+	all := make([]Val, 0)
+	for i in 0..n { append(all, _person(list)) }
+	return out(Arr(all))
+}
+
+// ---------- carga leve ----------
+
+struct _Hit { status int  ms int }
+
+fn _hammer(at Place, limit int, work chan int, done chan _Hit) {
+	for _ in work {
+		began := time_ms()
+		r := visit(at, limit) or Reply{}
+		send(done, _Hit{status: r.status, ms: time_ms() - began})
+	}
+}
+
+fn _at_part(xs []int, q float) int { return xs[min(len(xs), max(1, ceil(float(len(xs)) * q))) - 1] }
+
+fn _tenth(x float) float { return float(round(x * 10.0)) / 10.0 }
+
+fn _load(j Job) !Val {
+	url := clean(text_of(j.p, "url"))
+	at := place_of(url) or fail base.oops(400, "informe o endereço completo, com http:// ou https://")
+	total := min(500, max(1, whole(get(j.p, "total")) or 50))
+	limit := min(120, max(1, whole(get(j.p, "timeout_s")) or 15)) * 1000
+	work := make(chan int)
+	done := make(chan _Hit)
+	for i in 0..total { send(work, i) }
+	close(work)
+	began := time_ms()
+	for i in 0..min(20, max(1, whole(get(j.p, "concurrency")) or 5)) { spawn(_hammer, at, limit, work, done) }
+	hits := make([]_Hit, 0)
+	for i in 0..total { append(hits, recv(done)?) }
+	secs := max(0.001, float(time_ms() - began) / 1000.0)
+	times := map(hits, h => h.ms)
+	sort_ints(times)
+	bad := len(filter(hits, h => (h.status == 0 || h.status >= 400)))
+	count := nothing()
+	for h in hits {
+		k := str(h.status)
+		if h.status == 0 { k = "sem resposta" }
+		put(count, k, Int((whole(get(count, k)) or 0) + 1))
+	}
+	percent := float(bad) * 100.0 / float(total)
+	why := make([]str, 0)
+	most := real(get(j.p, "max_error_percent")) or 0.0
+	if percent > most { append(why, "${_fixed(percent, 1)}% das chamadas falharam (o aceito é ${_plain_number(most)}%)") }
+	p95 := whole(get(j.p, "max_p95_ms")) or 0
+	if p95 > 0 && _at_part(times, 0.95) > p95 { append(why, "95% das chamadas levaram até ${_at_part(times, 0.95)} ms (o limite é ${p95} ms)") }
+	good := len(why) == 0
+	return way(good, Obj({"ok": Yes(good), "name": Txt("Carga em ${place_text(at)}"), "requests": Int(total), "succeeded": Int(total - bad), "failed": Int(bad), "error_percent": Num(_tenth(percent)), "avg_ms": Int(sum(times) / total), "p50_ms": Int(_at_part(times, 0.5)), "p95_ms": Int(_at_part(times, 0.95)), "max_ms": Int(times[len(times) - 1]), "seconds": Num(_tenth(secs)), "per_second": Num(_tenth(float(total) / secs)), "statuses": count, "error": Txt(join(why, "; "))}))
+}
+
+fn _plain_number(x float) str { return shown(number_val(x)) }
+
+// ---------- relatório ----------
+
+// Um caso do relatório. `went`: 1 passou, 0 falhou, -1 não rodou.
+struct Case { suite str  name str  went int  ms int  why str }
+
+// Os passos de Testar site, as conferências de Testar API, ou o resultado sozinho.
+fn cases_of(v Val) []Case {
+	all := make([]Case, 0)
+	for x in list_of(json_in(v)) {
+		r := json_in(x)
+		suite := txt(get(r, "name"))
+		if clean(suite) == "" { suite = "Teste" }
+		rows := items(get(r, "steps"))
+		if !is_arr(get(r, "steps")) { rows = items(get(r, "checks")) }
+		for y in rows {
+			parts := make([]str, 0)
+			n := whole(get(y, "n")) or 0
+			if n > 0 { append(parts, "${n}.") }
+			append(parts, shown(get(y, "name")))
+			append(parts, txt(get(y, "on")))
+			went := 0
+			if flag(y, "ok") { went = 1 }
+			if flag(y, "skipped") { went = -1 }
+			append(all, Case{suite: suite, name: join(filter(parts, p => p != ""), " "), went: went, ms: whole(get(y, "ms")) or 0, why: txt(get(y, "error"))})
+		}
+		if len(rows) == 0 {
+			went := 0
+			if flag(r, "ok") || get(r, "failed") == Int(0) { went = 1 }
+			append(all, Case{suite: suite, name: suite, went: went, ms: whole(get(r, "ms")) or 0, why: txt(get(r, "error"))})
+		}
+	}
+	return all
+}
+
+fn _esc(s str) str { return replace(html_text(s), "\"", "&quot;") }
+
+fn _secs(ms int) str { return _fixed(float(ms) / 1000.0, 1) }
+
+fn _mark(c Case) str {
+	if c.went == 1 { return "✓" }
+	if c.went == 0 { return "✕" }
+	return "–"
+}
+
+fn _count_went(all []Case, went int) int { return len(filter(all, c => c.went == went)) }
+
+fn _junit(all []Case, title str) str {
+	suites := make([]str, 0)
+	for name in _in_seen_order(map(all, c => c.suite)) {
+		mine := filter(all, c => c.suite == name)
+		rows := make([]str, 0)
+		for c in mine {
+			inside := ""
+			if c.went < 0 { inside = "<skipped/>" } else if c.went == 0 { inside = "<failure message=\"${_esc(c.why)}\"/>" }
+			append(rows, "    <testcase classname=\"${_esc(name)}\" name=\"${_esc(c.name)}\" time=\"${_secs(c.ms)}\">${inside}</testcase>")
+		}
+		append(suites, "  <testsuite name=\"${_esc(name)}\" tests=\"${len(mine)}\" failures=\"${_count_went(mine, 0)}\" skipped=\"${_count_went(mine, -1)}\" time=\"${_secs(sum(map(mine, c => c.ms)))}\">\n${join(rows, "\n")}\n  </testsuite>")
+	}
+	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"${_esc(title)}\" tests=\"${len(all)}\" failures=\"${_count_went(all, 0)}\">\n${join(suites, "\n")}\n</testsuites>\n"
+}
+
+fn _in_seen_order(xs []str) []str {
+	seen := make(map[str]bool)
+	for x in xs { seen[x] = true }
+	return keys(seen)
+}
+
+fn _verdict(all []Case) str {
+	if _count_went(all, 0) == 0 { return "Passou" }
+	return "Falhou"
+}
+
+fn _markdown(all []Case, title str) str {
+	skipped := ""
+	if _count_went(all, -1) > 0 { skipped = " · ${_count_went(all, -1)} não rodaram" }
+	rows := map(all, c => "| ${_mark(c)} | ${replace(c.suite, "|", "\\|")} | ${replace(c.name, "|", "\\|")} | ${replace(_secs(c.ms), ".", ",")} s | ${_md_cell(c.why)} |")
+	return "# ${title}\n\n**${_verdict(all)}** · ${_count_went(all, 1)} passaram · ${_count_went(all, 0)} falharam${skipped}\n\n| | Teste | Passo | Tempo | Erro |\n|---|---|---|---|---|\n${join(rows, "\n")}\n"
+}
+
+fn _html_row(c Case) str {
+	class := "skip"
+	if c.went == 1 { class = "ok" } else if c.went == 0 { class = "bad" }
+	why := ""
+	if c.why != "" { why = "<div class=\"err\">${_esc(c.why)}</div>" }
+	return "<tr class=\"${class}\"><td class=\"st\">${_mark(c)}</td><td class=\"mu\">${_esc(c.suite)}</td><td><b>${_esc(c.name)}</b>${why}</td><td class=\"mu\">${replace(_secs(c.ms), ".", ",")} s</td></tr>"
+}
+
+fn _html(all []Case, title str) str {
+	color := "bad"
+	if _verdict(all) == "Passou" { color = "ok" }
+	page := embed("scripts/relatorio.html")
+	for pair in [["{{cor}}", color], ["{{quando}}", day_text(win.now_ms(), "%d/%m/%Y %H:%M")], ["{{resultado}}", _verdict(all)], ["{{passaram}}", str(_count_went(all, 1))], ["{{falharam}}", str(_count_went(all, 0))], ["{{total}}", str(len(all))], ["{{titulo}}", _esc(title)], ["{{linhas}}", join(map(all, c => _html_row(c)), "")]] { page = replace(page, pair[0], pair[1]) }
+	return page
+}
+
+fn _report(j Job) !Val {
+	all := cases_of(get(j.p, "results"))
+	if len(all) == 0 { fail base.oops(400, "não chegou nenhum resultado de teste") }
+	title := text_of(j.p, "title")
+	if clean(title) == "" { title = "Relatório de testes" }
+	kind := txt(get(j.p, "format"))
+	ext := "html"
+	text := ""
+	if kind == "junit" {
+		ext = "xml"
+		text = _junit(all, title)
+	} else if kind == "markdown" {
+		ext = "md"
+		text = _markdown(all, title)
+	} else { text = _html(all, title) }
+	path := "${env("TEMP") or home_dir()}\\relatorio-testes-${day_text(win.now_ms(), "%Y%m%d-%H%M%S")}.${ext}"
+	if clean(text_of(j.p, "path")) != "" { path = path_of(j.p, "path")? }
+	win.make_dirs(base.parent(path))?
+	win.save(path, text)?
+	bad := _count_went(all, 0)
+	return out(Obj({"path": Txt(path), "ok": Yes(bad == 0), "passed": Int(_count_went(all, 1)), "failed": Int(bad), "skipped": Int(_count_went(all, -1)), "total": Int(len(all))}))
+}
+
+test "QA" {
+	assert _with_digits([1, 1, 1, 4, 4, 4, 7, 7, 7]) == [1, 1, 1, 4, 4, 4, 7, 7, 7, 3, 5]
+	assert _with_digits([1, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0, 1])[12..] == [8, 1]
+	for i in 0..200 {
+		p := _person(["cpf", "cnpj", "telefone", "nascimento", "cep", "uuid", "senha", "email", "texto"])
+		assert len(txt(get(p, "cpf"))) == 14 && len(txt(get(p, "cnpj"))) == 18 && len(txt(get(p, "uuid"))) == 36 && len(txt(get(p, "cep"))) == 9 && len(txt(get(p, "senha"))) == 12 && base.is_ascii(txt(get(p, "email")))
+	}
+	r := Reply{status: 200, headers: {"x-a": "1"}}
+	c := api_check(_j("{\"what\":\"field\",\"path\":\"a.0\",\"op\":\"eq\",\"value\":\"2\"}"), r, "", _j("{\"a\":[1]}"), 5)
+	assert !flag(c, "ok") && txt(get(c, "error")) == "devia ser igual a \"2\", mas veio \"1\"" && flag(api_check(_j("{\"what\":\"header\",\"path\":\"X-A\",\"op\":\"not_empty\"}"), r, "", Nil, 5), "ok")
+	all := cases_of(_j("[{\"name\":\"A\",\"steps\":[{\"n\":1,\"name\":\"Clicar\",\"on\":\"#x\",\"ok\":true,\"ms\":1500},{\"n\":2,\"name\":\"Ler\",\"skipped\":true}]},{\"ok\":false,\"error\":\"a<b\"}]"))
+	assert len(all) == 3 && all[0].name == "1. Clicar #x" && contains(_junit(all, "T"), "<failure message=\"a&lt;b\"/>") && contains(_markdown(all, "T"), "**Falhou** · 1 passaram · 1 falharam · 1 não rodaram") && contains(_html(all, "T"), "a&lt;b") && !contains(_html(all, "T"), "{{")
+	assert _at_part([1, 2, 3, 4], 0.5) == 2 && _at_part([7], 0.95) == 7
+}

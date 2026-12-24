@@ -8,7 +8,12 @@ extern "kernel32.dll" "UpdateResourceW" fn _res_put(h int, kind int, name int, l
 extern "kernel32.dll" "EndUpdateResourceW" fn _res_end(h int, drop int) i32
 
 // asInvoker: nunca pede administrador, nem o Windows adivinha que é um instalador pelo nome. Sem limite de 260 letras.
-const _MANIFEST = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo><compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"><application><supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/></application></compatibility><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware><dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness><longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware></windowsSettings></application><dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/></dependentAssembly></dependency></assembly>"
+// UTF-8: a biblioteca da linguagem conta com isso para argumentos e caminhos com acento.
+const _MANIFEST = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo><compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"><application><supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/></application></compatibility><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage><dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware><dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness><longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware></windowsSettings></application><dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/></dependentAssembly></dependency>{FILES}</assembly>"
+
+// DLLs que o programa pede ao nascer e que o Windows procuraria primeiro ao lado dele: só valem as da pasta do Windows.
+// Um site consegue deixar uma dwmapi.dll em Downloads, à espera do instalador.
+const _SYSTEM_ONLY = ["bcrypt.dll", "bcryptprimitives.dll", "crypt32.dll", "cryptbase.dll", "cryptsp.dll", "dwmapi.dll", "icu.dll", "icuin.dll", "icuuc.dll", "msasn1.dll", "profapi.dll", "propsys.dll", "secur32.dll", "sspicli.dll", "uxtheme.dll", "version.dll", "winhttp.dll", "textshaping.dll", "windows.storage.dll", "wldp.dll", "userenv.dll", "apphelp.dll", "iphlpapi.dll", "mswsock.dll", "dnsapi.dll"]
 
 struct About { name str  description str  company str  copyright str  version str  file str }
 
@@ -95,7 +100,8 @@ fn stamp_program(path str, icon str, a About, windowed bool) ! {
 		_put16(group, i + 1)
 	}
 	v := version_info(a)
-	m := bytes(_MANIFEST)
+	files := join(map(_SYSTEM_ONLY, f => "<file name=\"${f}\" loadFrom=\"%SystemRoot%\\system32\\${f}\"/>"), "")
+	m := bytes(replace(_MANIFEST, "{FILES}", files))
 	ok = ok && _res_put(h, 14, 1, 0, group, len(group)) != 0 && _res_put(h, 16, 1, 0x416, v, len(v)) != 0 && _res_put(h, 24, 1, 0, m, len(m)) != 0
 	if _res_end(h, 0) == 0 || !ok { fail "${path}: o Windows não gravou os recursos (${win.why(win.error_code())})" }
 }

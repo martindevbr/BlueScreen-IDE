@@ -1,0 +1,157 @@
+// Rotas da atualização. O download demora, e um erro numa thread solta encerraria a IDE: a thread só faz um pedido ao
+// próprio núcleo, e é dentro dele, onde um erro vira resposta, que o trabalho acontece.
+
+import "std/http"
+import "std/json"
+import "../atualizar"
+import "../base"
+import "../hub"
+import "../janela"
+import "../win"
+
+struct _Job { running bool  step int  steps []str  progress float  line str  error ?str  done bool  restart bool  release bool  started int  lines []str }
+
+const _STEPS = ["Baixar a versão nova", "Conferir a assinatura e extrair", "Deixar tudo pronto", "Reiniciar"]
+
+// A pasta do programa instalado; "" quando se roda do código-fonte.
+fn _installed_dir() str {
+	dir := base.parent(base.absolute(exe_path(), "C:\\"))
+	if len(atualizar.installed(dir)) == 0 { return "" }
+	return dir
+}
+
+fn _job(app App) _Job {
+	j := json_decode[_Job](hub.get(app.hub, "atualizacao") or "") or return _Job{}
+	return j
+}
+
+fn _save_job(app App, j _Job) { hub.put(app.hub, "atualizacao", json_encode(j), _LONG) }
+
+fn _log_line(j _Job, text str) {
+	j.line = text
+	append(j.lines, text)
+}
+
+fn _check(app App, fresh bool) str {
+	if !fresh {
+		if t := hub.get(app.hub, "atualizacao-ultima") { return t }
+	}
+	dir := _installed_dir()
+	if dir == "" { return "{\"available\":false,\"reason\":\"Rodando do código-fonte: atualize pelo repositório.\"}" }
+	s := atualizar.source_of(dir) catch e { return base.object(["available", "false", "reason", base.quote(e)]) }
+	t := ""
+	o := atualizar.check_source(s, app.version) catch e { return base.object(["available", "false", "reason", base.quote("Não deu para consultar as versões publicadas: ${e}")]) }
+	// a que já falhou neste PC só volta a aparecer quando a pessoa procura
+	if !fresh && atualizar.refused(dir) == o.version { o.newer = false }
+	t = atualizar.offer_json(o, app.version, dir)
+	hub.put(app.hub, "atualizacao-ultima", t, 600000)
+	return t
+}
+
+fn update(r Req) !?Response {
+	n := r.name
+	app := r.app
+	if n == "update/check" {
+		if hub.get(app.hub, "em-prova") != none {
+			hub.drop(app.hub, "em-prova")
+			if atualizar.confirm(_installed_dir()) { base.note(app.home, "atualização: a versão ${app.version} abriu bem e fica") }
+		}
+		return ok(_check(app, flag(r, "fresh")))
+	}
+	if n == "update/status" {
+		j := _job(app)
+		seconds := 0
+		if j.started > 0 { seconds = (time_ms() - j.started) / 1000 }
+		return ok(base.object(["running", "${j.running}", "step", "${j.step}", "steps", json_encode(j.steps), "progress", "${j.progress}", "line", base.quote(j.line), "error", json_encode(j.error), "done", "${j.done}", "restart", "${j.restart}", "release", "${j.release}", "elapsed", "${seconds}", "tail", json_encode(j.lines[max(0, len(j.lines) - 80)..])]))
+	}
+	if n == "update/apply" || n == "update/restart" || n == "update/run" {
+		if !is_post(r) { fail base.oops(405, "use POST") }
+		if n == "update/apply" { return _apply(app)? }
+		if n == "update/restart" { return _restart(app)? }
+		if !same_secret(r.http.headers[H_TOKEN] or "", app.token) { fail base.oops(403, "só pelo próprio BlueScreen") }
+		_run(app)
+		return ok("{\"ok\":true}")
+	}
+	return none
+}
+
+fn _apply(app App) !Response {
+	dir := _installed_dir()
+	if dir == "" { fail base.oops(409, "Rodando do código-fonte: atualize pelo repositório.") }
+	t := hub.claim(app.hub, "atualizacao", 5000)
+	if _job(app).running {
+		hub.free(app.hub, "atualizacao", t)
+		fail base.oops(409, "A atualização já está rodando.")
+	}
+	_save_job(app, _Job{running: true, steps: _STEPS, restart: true, release: true, started: time_ms()})
+	hub.free(app.hub, "atualizacao", t)
+	spawn(_work, app.port, app.token)
+	return ok("{\"started\":true}")
+}
+
+fn _work(port int, token str) {
+	http_timeout(3600000)
+	http_fetch("POST", "http://127.0.0.1:${port}/api/update/run", {H_TOKEN: token}, "") catch e { }
+}
+
+fn _run(app App) {
+	j := _job(app)
+	if !j.running || j.done || j.step > 0 { return }
+	_steps(app, j) catch e {
+		j.error = e
+		_log_line(j, e)
+		base.note(app.home, "atualização: ${e}")
+	}
+	j.running = false
+	_save_job(app, j)
+}
+
+struct _Pace { said int }
+
+fn _steps(app App, j _Job) ! {
+	dir := _installed_dir()
+	s := atualizar.source_of(dir)?
+	o := atualizar.check_source(s, app.version)?
+	if !o.newer { fail "Nada para atualizar." }
+	l := atualizar.lock(dir)?
+	_locked_steps(app, j, dir, s, o) catch e {
+		atualizar.unlock(l)
+		fail e
+	}
+	atualizar.unlock(l)
+}
+
+fn _locked_steps(app App, j _Job, dir str, s atualizar.Source, o atualizar.Offer) ! {
+	_log_line(j, "baixar ${o.url}")
+	_save_job(app, j)
+	pace := _Pace{}
+	data := atualizar.download(s, o, n => {
+		if time_ms() - pace.said < 200 { return }
+		pace.said = time_ms()
+		j.progress = 0.02 + 0.7 * min(1.0, float(n) / float(max(1, o.size)))
+		j.line = "${fmt(float(n) / 1048576.0, 1)} de ${fmt(float(o.size) / 1048576.0, 1)} MB"
+		_save_job(app, j)
+	})?
+	j.step = 1
+	j.progress = 0.75
+	_log_line(j, "assinatura do autor conferida (${len(data)} bytes)")
+	_save_job(app, j)
+	atualizar.prepare(dir, data, o.version)?
+	j.step = 2
+	j.progress = 0.95
+	win.save("${atualizar.work_dir(dir)}\\de.txt", app.version)?
+	_log_line(j, "versão ${o.version} pronta; entra ao reiniciar")
+	j.step = 3
+	j.progress = 1.0
+	j.done = true
+}
+
+// A página já salvou o que estava aberto. A cópia que troca os arquivos espera este programa sair.
+fn _restart(app App) !Response {
+	if !_job(app).done { fail base.oops(409, "Não há versão pronta para instalar.") }
+	if hub.get(app.hub, "estudio-sujo") != none { fail base.oops(409, "O Estúdio tem alterações não salvas: salve ou feche antes de reiniciar.") }
+	atualizar.hand_over(_installed_dir(), app.home, args())?
+	base.note(app.home, "Reiniciando na versão nova.")
+	if _tell(app, janela.ASK_LEAVE) { spawn(_leave, 5000) } else { spawn(_leave, 300) }
+	return ok("{\"ok\":true}")
+}

@@ -1,0 +1,1 @@
+el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); let x = b.left + b.width / 2, y = b.top + b.height / 2; for (let w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top; } return { x, y };

@@ -7,7 +7,7 @@ import "../term"
 import "../win"
 
 // O que ainda não foi feito, pelo começo do nome da rota, e a etapa em que entra (docs/LYCHEE.md).
-const LATER = ["automator/:Automator:5", "agents/:Agentes de IA:5", "agenda/:Agenda:5", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7", "update/:Atualização:8"]
+const LATER = ["network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"]
 
 fn handle(req Request, app App) !Response {
 	why := gate(app, req)
@@ -37,6 +37,7 @@ fn _route(r Req) !Response {
 	if x := build(r)? { return x }
 	if x := sdks(r)? { return x }
 	if x := language(r)? { return x }
+	if x := flows(r)? { return x }
 	if x := extensions(r)? { return x }
 	for l in LATER {
 		f := split(l, ":")

@@ -122,7 +122,7 @@ test "restringir não pergunta, e um cofre estragado não é apagado" {
 	manage(v, json_parse("{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[],\"label\":\" Meu \"}")?)?
 	manage(v, json_parse("{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"p1\",\"use\":false}")?)?
 	e := entry_of(load(_file(v))?, "github") or Entry{}
-	assert len(e.hosts) == 0 && e.programs == ["gh"] && e.label == "Meu" && len(e.grants) == 0
+	assert len(e.hosts) == 0 && e.programs == ["gh"] && e.label == "Meu" && len(e.grants) == 0 && e.updated > 1700000000000
 	for bad in ["{\"action\":\"edit\",\"name\":\"../x\"}", "{\"action\":\"edit\",\"name\":\"nada\"}", "{\"action\":\"x\",\"name\":\"github\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"../p\"}", "{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"*.com\"]}", "[]"] { assert error_of(manage(v, json_parse(bad)?)) != none }
 	// uma caixa já aberta: a segunda é recusada na hora
 	_open_box(v)?

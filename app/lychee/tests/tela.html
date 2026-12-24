@@ -1,0 +1,15 @@
+<!doctype html><html lang="pt-BR"><title>Painel de prova</title><body style="margin:8px;font:14px sans-serif">
+<h1>Painel</h1><img src="/nada.png">
+<form onsubmit="event.preventDefault();document.getElementById('r').textContent='Olá, '+n.value+' ('+e.value+(c.checked?', novidades':'')+')'">
+<label for="n">Nome</label><input id="n"><label for="s">Senha</label><input id="s" type="password">
+<select id="e"><option value="rs">Rio Grande</option><option value="sp">São Paulo</option></select>
+<label><input type="checkbox" id="c"> Novidades</label><input type="file" id="f" onchange="document.getElementById('fr').textContent=this.files[0].name+' '+this.files[0].size">
+<button>Entrar</button></form><p id="r"></p><p id="fr"></p>
+<dl><dt>Tempo de resposta:</dt><dd id="tr">—</dd></dl>
+<table><tr><th>Serviço</th><th>Estado</th></tr><tr><td>API</td><td>ok</td></tr><tr><td>Banco</td><td>lento</td></tr></table>
+<ul><li class="i">um</li><li class="i">dois</li></ul><a href="/tela2" target="_blank">Outra aba</a> <a href="/tela2">Mesma aba</a>
+<div id="k" tabindex="0" onkeydown="this.textContent='tecla '+event.key">tecla?</div><div id="h" onmouseover="this.textContent='passou'">passe</div>
+<iframe id="q" style="width:300px;height:60px"></iframe><div id="some">sumindo</div>
+<script>const n=document.getElementById('n'),e=document.getElementById('e'),c=document.getElementById('c');
+document.getElementById('q').src='http://localhost:'+location.port+'/quadro';
+setTimeout(()=>{document.getElementById('tr').textContent='123 ms'},700);setTimeout(()=>document.getElementById('some').remove(),900);fetch('/500');setTimeout(()=>{throw new Error('erro de prova')},100)</script>

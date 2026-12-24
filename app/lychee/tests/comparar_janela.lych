@@ -1,0 +1,66 @@
+// O cofre, a janela, a atualização e a captura nos dois núcleos. O cofre de cada um recebe os mesmos segredos de mentira.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../cofre"
+import "../win"
+import "comparar_base.lych"
+
+fn _seal(v str) str {
+	o := cofre.out_new(len(v) + 1)
+	for c in v {
+		o.b[o.n] = c
+		o.n += 1
+	}
+	return cofre.seal_out(o) or ""
+}
+
+// Escreve o cofre de mentira onde o próprio núcleo diz que o dele fica, e só se for numa pasta de testes.
+fn seed_vault(url str, text str) ! {
+	r := http_get("${url}/api/vault")?
+	file := base.text_at(json_parse(r.body)?, "file")
+	if !contains(lower(file), "\\target\\") { fail "o cofre de ${url} não está numa pasta de testes: ${file}" }
+	win.save(file, text)?
+}
+
+fn made_up_vault() str {
+	grant := cofre.Grant{use_: true}
+	both := cofre.Grant{use_: true, reveal: true, alias: "apelido"}
+	one := cofre.Entry{name: "github", value: _seal("ghp_mentira_123456"), label: "GitHub ção", note: "nota", hosts: ["*.exemplo.com", "api.github.com"], programs: ["gh", "git"], grants: {"automator": grant, "sheets": both}, hint: "ghp_", length: 18, created: 1700000000000, updated: 1700000000001}
+	two := cofre.Entry{name: "banco", value: _seal("{\"password\":\"mentira\",\"user\":\"ana\"}"), fields: cofre.preset("basic"), hosts: ["db.exemplo.com"], length: 7, last_used: 1700000000005, last_by: "sheets"}
+	three := cofre.Entry{name: "openrouter", value: _seal("x"), hosts: ["openrouter.ai"]}
+	return cofre.store_text(cofre.Store{entries: [two, one, three]})
+}
+
+fn window_cases() []Case {
+	moving := ["audit", "file", "updated", "path", "requests"]
+	v := "/api/vault"
+	c := [without(get(v), moving), get("/api/vault/status"), get("/api/vault/status?plugin=../x"), get("/api/vault/status?plugin=nada"), get("/api/vault/status?plugin=automator"), get("/api/vault/status?plugin=sheets")]
+	for q in ["", "?plugin=automator", "?plugin=automator&key=github", "?plugin=sheets&key=../x", "?plugin=sheets&key=banco/user"] { append(c, get("/api/vault/reveal${q}")) }
+	fake := get("/api/vault/reveal?plugin=sheets&key=github")
+	fake.headers["x-bluescreen-plugin-token"] = "inventado"
+	append(c, fake)
+	inside := get(v)
+	inside.headers["x-bluescreen-plugin-token"] = "inventado"
+	append(c, inside)
+	for b in ["{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"api.github.com\"],\"label\":\"  Novo \"}", "{\"action\":\"edit\",\"name\":\"banco\",\"hosts\":\"\",\"programs\":[]}", "{\"action\":\"edit\",\"name\":\"nada\"}", "{\"action\":\"edit\",\"name\":\"a b\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"automator\",\"use\":false}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"sheets\",\"as\":\"outro.nome\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"sheets\",\"reveal\":false}", "{\"action\":\"grant\",\"name\":\"github\"}", "{\"action\":\"grantMany\",\"name\":\"github\",\"grants\":[]}", "{\"action\":\"grantMany\",\"name\":\"github\",\"grants\":[{\"plugin\":\"sheets\",\"as\":\"github\"}]}", "{\"action\":\"delete\",\"name\":\"openrouter\"}", "{\"action\":\"delete\",\"name\":\"openrouter\"}", "{\"action\":\"inventada\",\"name\":\"github\"}", "{}"] { append(c, without(post(v, b), moving)) }
+	append(c, get("/api/vault/status?plugin=sheets"))
+	append(c, without(post(v, "{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"api.github.com\"],\"programs\":[\"gh\"],\"note\":3}"), moving))
+	append(c, get("/api/update/apply"))
+	append(c, get("/api/update/restart"))
+	append(c, without(get("/api/update/status"), []))
+	append(c, get("/api/activate"))
+	append(c, post("/api/activate", ""))
+	append(c, post("/api/quit", ""))
+	append(c, post("/api/studio", "{\"app\":\"agenda\"}"))
+	append(c, post("/api/studio", "{\"close\":true}"))
+	append(c, get("/api/studio?dirty=1"))
+	append(c, post("/api/ide/open", "{\"path\":\"C:/nada/nada\"}"))
+	append(c, post("/api/ide/open", "{\"path\":\"{P}\",\"pick\":true}"))
+	append(c, get("/api/ide/open"))
+	append(c, get("/api/ide/open"))
+	append(c, without(get("/api/capture/sources?thumbs=0"), ["windows"]))
+	append(c, on(get("/api/capture/ws?src=m0"), "a recusa é JSON, como as outras"))
+	return c
+}

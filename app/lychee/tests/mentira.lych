@@ -1,0 +1,227 @@
+// Servidores de mentira para os nós de rede: HTTP, MCP, SMTP, IMAP, FTP e MQTT, só nesta máquina e com respostas
+// conhecidas. O que cada um recebeu fica em arquivos na pasta de trabalho e volta por HTTP em /recebido.
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/net"
+import "std/url"
+import "../win"
+
+struct Fake { http str  smtp int  imap int  ftp int  mqtt int  dir str }
+
+fn _reply(status int, kind str, body str) Response { return Response{status: status, type: kind, body: body} }
+
+fn _fake(req Request, dir str) !Response {
+	p := req.path
+	if p == "/json" { return _reply(200, "application/json", "{\"ok\":true,\"itens\":[{\"nome\":\"Ana\",\"v\":1.5}],\"grande\":9007199254740993}") }
+	if p == "/texto" { return _reply(200, "text/plain; charset=utf-8", "olá") }
+	if p == "/latin" { return _reply(200, "text/plain; charset=iso-8859-1", "a\xE7\xE3o") }
+	if p == "/404" { return _reply(404, "text/plain", "nada aqui") }
+	if p == "/500" { return _reply(500, "text/plain", "quebrou") }
+	if p == "/lento" {
+		sleep(3000)
+		return _reply(200, "text/plain", "enfim")
+	}
+	if p == "/eco" {
+		h := {"metodo": req.method, "corpo": req.body, "consulta": req.query, "auth": req.headers["authorization"] or "", "chave": req.headers["x-api-key"] or "", "tipo": req.headers["content-type"] or "", "outro": req.headers["x-outro"] or ""}
+		return _reply(200, "application/json", json_encode(h))
+	}
+	if p == "/vai" { return Response{status: 302, type: "text/plain", body: "", headers: {"location": "/texto"}} }
+	if p == "/protegida" { return Response{status: 200, type: "text/html", body: "<p>oi</p>", headers: {"content-security-policy": "default-src 'self'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "server": "mentira"}} }
+	if p == "/pagina" { return _reply(200, "text/html", "<title>T</title><a href=\"/texto\">a</a><a class=x href='/404'>b</a><a href=\"json#y\">c</a><a href=\"/500\">d</a><a href=\"mailto:a@b\">e</a>") }
+	if p == "/recebido" { return _reply(200, "text/plain; charset=utf-8", win.read_all_of("${dir}\\${query_get(req.query, "de") or "x"}.txt") or "(nada)") }
+	if p == "/tela" { return _reply(200, "text/html; charset=utf-8", embed("tela.html")) }
+	if p == "/tela2" { return _reply(200, "text/html; charset=utf-8", "<title>Segunda</title><h1>Chegou</h1>") }
+	if p == "/quadro" { return _reply(200, "text/html; charset=utf-8", "<p id=\"dq\">dentro do quadro</p>") }
+	if p == "/mcp" { return _mcp(req) }
+	return _reply(404, "text/plain", "?")
+}
+
+fn _mcp(req Request) Response {
+	if req.method == "DELETE" { return _reply(200, "text/plain", "") }
+	if contains(req.body, "\"initialize\"") {
+		r := _reply(200, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"serverInfo\":{\"name\":\"m\",\"version\":\"1\"}}}")
+		r.headers = {"Mcp-Session-Id": "sessao-1"}
+		return r
+	}
+	if (req.headers["mcp-session-id"] or "") != "sessao-1" { return _reply(400, "text/plain", "sem sessão") }
+	if contains(req.body, "notifications/initialized") { return _reply(202, "text/plain", "") }
+	if contains(req.body, "\"quebra\"") { return _reply(200, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-1,\"message\":\"não sei\"}}") }
+	return _reply(200, "text/event-stream", "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP funciona\"}]}}\n\n")
+}
+
+fn _serve(dir str) { http_serve(0, _fake, dir) catch e { eprintln(e) } }
+
+fn _keep(dir str, name str, text str) { win.save("${dir}\\${name}.txt", text) catch e { eprintln(e) } }
+
+fn _say(c NetConn, s str) ! { net_write(c, s + "\r\n")? }
+
+fn _listen(l NetListener, kind str, dir str) {
+	while true {
+		c := net_accept(l) or return
+		spawn(_talk, c, kind, dir)
+	}
+}
+
+fn _talk(c NetConn, kind str, dir str) {
+	if kind == "smtp" { _smtp(c, dir) catch e { } } else if kind == "imap" { _imap(c, dir) catch e { } } else if kind == "ftp" { _ftp(c, dir) catch e { } } else { _mqtt(c, dir) catch e { } }
+	net_close(c)
+}
+
+// A carta sem o que muda a cada envio: data, identificador e a marca das partes.
+fn _smtp(c NetConn, dir str) ! {
+	_say(c, "220 mentira")?
+	log := make([]str, 0)
+	while true {
+		l := net_read_line(c)?
+		up := upper(l)
+		if starts_with(up, "EHLO") { net_write(c, "250-mentira\r\n250 AUTH PLAIN\r\n")? } else if starts_with(up, "AUTH") {
+			append(log, l)
+			_say(c, "235 ok")?
+		} else if starts_with(up, "DATA") {
+			_say(c, "354 manda")?
+			bound := ""
+			while true {
+				t := net_read_line(c)?
+				if t == "." { break }
+				if starts_with(t, "Date:") || starts_with(t, "Message-ID:") { continue }
+				if contains(t, "boundary=") { bound = split(t, "\"")[1] }
+				if bound != "" { t = replace(t, bound, "MARCA") }
+				append(log, t)
+			}
+			_keep(dir, "smtp", join(log, "\n"))
+			_say(c, "250 ok")?
+		} else if starts_with(up, "QUIT") {
+			_say(c, "221 tchau")?
+			return
+		} else {
+			append(log, split(l, " SIZE=")[0])
+			_say(c, "250 ok")?
+		}
+	}
+}
+
+const _LETTER = "From: =?UTF-8?B?Sm/Do28=?= <joao@exemplo.com>\r\nTo: voce@exemplo.com\r\nSubject: =?iso-8859-1?Q?Reuni=E3o?=\r\nDate: Thu, 12 Nov 2026 09:30:00 -0300\r\nContent-Type: multipart/mixed; boundary=\"xx\"\r\n\r\n--xx\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nOl=E1, segue a nota=\r\n fiscal.\r\n--xx\r\nContent-Type: application/pdf; name=\"nota.pdf\"\r\nContent-Disposition: attachment; filename=\"nota.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0x\r\nLjQ=\r\n--xx--\r\n"
+
+fn _imap(c NetConn, dir str) ! {
+	_say(c, "* OK mentira")?
+	log := make([]str, 0)
+	while true {
+		l := net_read_line(c)?
+		tag := split(l, " ")[0]
+		rest := upper(l[min(len(l), len(tag) + 1)..])
+		if starts_with(rest, "CAPABILITY") { _say(c, "* CAPABILITY IMAP4rev1")? } else if starts_with(rest, "LOGIN") && contains(l, "errada") {
+			_say(c, "${tag} NO login recusado")?
+			continue
+		} else if starts_with(rest, "SELECT") { net_write(c, "* 3 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n")? } else if starts_with(rest, "UID SEARCH") {
+			append(log, rest)
+			_say(c, "* SEARCH 4 9 7")?
+		} else if starts_with(rest, "UID FETCH") {
+			append(log, rest)
+			net_write(c, "* 1 FETCH (UID 9 BODY[] {${len(_LETTER)}}\r\n${_LETTER})\r\n")?
+		} else if starts_with(rest, "UID STORE") {
+			append(log, rest)
+			_keep(dir, "imap", join(log, "\n"))
+		} else if starts_with(rest, "LOGOUT") {
+			_say(c, "* BYE")?
+			_say(c, "${tag} OK")?
+			return
+		}
+		_say(c, "${tag} OK feito")?
+	}
+}
+
+// Um FTP com a pasta `ftp` de trabalho dentro.
+fn _ftp(c NetConn, dir str) ! {
+	root := "${dir}\\ftp"
+	at := ""
+	data := net_listen(0)?
+	_say(c, "220 mentira")?
+	while true {
+		l := net_read_line(c)?
+		word := upper(split(l, " ")[0])
+		name := l[min(len(l), len(word) + 1)..]
+		file := "${root}${at}\\${replace(name, "/", "\\")}"
+		if word == "USER" { _say(c, "331 senha")? } else if word == "PASS" { _say(c, "230 ok")? } else if word == "PWD" { _say(c, "257 \"/\"")? } else if word == "EPSV" { _say(c, "229 ok (|||${net_port(data)}|)")? } else if word == "TYPE" { _say(c, "200 ok")? } else if word == "CWD" {
+			if name != "/" && !win.folder(file) { _say(c, "550 não há")? } else {
+				if name == "/" { at = "" } else { at = "${at}\\${replace(name, "/", "\\")}" }
+				_say(c, "250 ok")?
+			}
+		} else if word == "MKD" {
+			win.make_dirs(file)?
+			_say(c, "257 ok")?
+		} else if word == "SIZE" { _say(c, "550 não digo")? } else if word == "NLST" || word == "RETR" {
+			if word == "RETR" && !win.regular(file) { _say(c, "550 não há")? } else {
+				d := net_accept(data)?
+				_say(c, "150 vai")?
+				if word == "RETR" { net_write(d, win.read_all_of(file)?)? } else {
+					names := map(win.list("${root}${at}"), e => e.name)
+					sort_strs(names)
+					net_write(d, join(names, "\r\n") + "\r\n")?
+				}
+				net_close(d)
+				_say(c, "226 ok")?
+			}
+		} else if word == "STOR" {
+			d := net_accept(data)?
+			_say(c, "150 vem")?
+			b := make([]byte, 0)
+			while true {
+				s := net_read_some(d)?
+				if s == "" { break }
+				push(b, s)
+			}
+			net_close(d)
+			win.save(file, str(b))?
+			_say(c, "226 ok")?
+		} else if word == "DELE" {
+			if win.erase(file) { _say(c, "250 ok")? } else { _say(c, "550 não há")? }
+		} else if word == "QUIT" {
+			_say(c, "221 tchau")?
+			return
+		} else { _say(c, "502 não sei")? }
+	}
+}
+
+fn _mqtt_length(c NetConn) !int {
+	n := 0
+	shift := 0
+	while true {
+		b := int(net_read(c, 1)?[0])
+		n += (b & 127) << shift
+		shift += 7
+		if b < 128 { return n }
+	}
+	return n
+}
+
+fn _mqtt(c NetConn, dir str) ! {
+	while true {
+		kind := int(net_read(c, 1)?[0]) >> 4
+		body := net_read(c, _mqtt_length(c)?)?
+		if kind == 1 { net_write(c, "\x20\x02\x00\x00")? } else if kind == 3 {
+			n := get_u16(body, 0)
+			_keep(dir, "mqtt", "${body[2..2 + n]} = ${body[2 + n..]}")
+		} else if kind == 14 { return }
+	}
+}
+
+fn fake_servers(dir str) !Fake {
+	win.make_dirs(dir + "\\ftp\\sub")?
+	win.save(dir + "\\ftp\\um.txt", "conteúdo do um")?
+	win.save(dir + "\\ftp\\sub\\dois.txt", "2")?
+	spawn(_serve, dir)
+	f := Fake{http: "http://127.0.0.1:${http_port()?}", dir: dir}
+	ports := make([]int, 0)
+	for kind in ["smtp", "imap", "ftp", "mqtt"] {
+		l := net_listen(0)?
+		append(ports, net_port(l))
+		spawn(_listen, l, kind, dir)
+	}
+	f.smtp = ports[0]
+	f.imap = ports[1]
+	f.ftp = ports[2]
+	f.mqtt = ports[3]
+	return f
+}

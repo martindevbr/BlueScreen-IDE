@@ -37,7 +37,7 @@ fn _in_class(k Class, c int, fold bool) bool {
 	w := k.words
 	if !hit && w != 0 {
 		digit := c >= '0' && c <= '9'
-		hit = (w & 1 != 0 && digit) || (w & 2 != 0 && _word(c)) || (w & 4 != 0 && _space(c)) || (w & 8 != 0 && !digit) || (w & 16 != 0 && !_word(c)) || (w & 32 != 0 && !_space(c))
+		hit = (w & 1 != 0 && digit) || (w & 2 != 0 && _word(c)) || (w & 4 != 0 && _space(c)) || (w & 8 != 0 && !digit) || (w & 16 != 0 && !_word(c)) || (w & 32 != 0 && !_space(c)) || (w & 64 != 0 && !digit && c != '_' && _word(c))
 	}
 	return hit != k.negated
 }
@@ -67,7 +67,7 @@ fn search(p Prog, s str, from int) ?Span {
 		}
 		end := _match(r, 0, at)
 		if end >= 0 { return Span{start: at, end: end} }
-		if r.steps > STEPS || p.op[0] == OP_START { return none }
+		if r.steps > STEPS || (p.op[0] == OP_START && p.a[0] == 0) { return none }
 		if at >= len(s) { return none }
 		at += max(1, base.rune_len(s, at))
 	}
@@ -95,7 +95,7 @@ fn _match(r _Run, from_pc int, from_at int) int {
 					n = max(1, base.rune_len(s, at))
 					c = base.rune_at(s, at, n)
 				}
-				if op == OP_CHAR { ok = c == p.a[pc] || (p.fold && base.lower_rune(c) == p.a[pc]) } else if op == OP_CLASS { ok = _in_class(p.classes[p.a[pc]], c, p.fold) } else { ok = c != 10 }
+				if op == OP_CHAR { ok = c == p.a[pc] || (p.fold && base.lower_rune(c) == p.a[pc]) } else if op == OP_CLASS { ok = _in_class(p.classes[p.a[pc]], c, p.fold) } else { ok = c != 10 || p.a[pc] == 1 }
 				at += n
 				pc += 1
 			}
@@ -118,10 +118,10 @@ fn _match(r _Run, from_pc int, from_at int) int {
 			ok = r.marks[p.a[pc]] != at
 			pc += 1
 		} else if op == OP_START {
-			ok = at == 0
+			ok = at == 0 || (p.a[pc] == 1 && s[at - 1] == '\n')
 			pc += 1
 		} else if op == OP_END {
-			ok = at == len(s)
+			ok = at == len(s) || (p.a[pc] == 1 && s[at] == '\n')
 			pc += 1
 		} else if op == OP_WORD || op == OP_NOT_WORD {
 			ok = (_word_before(s, at) != _word_after(s, at)) == (op == OP_WORD)
@@ -217,6 +217,8 @@ test "expressões" {
 	assert _show("\\bação\\b", "reação, ação.") == "ação"
 	assert _show("i:AÇÃO", "fez a ação") == "ação"
 	assert _show("(?i)foo", "FOO") == "FOO"
+	assert _show("(?mi)^b.*\$", "a\nBc\nd") == "Bc" && _show("(?s)a.c", "a\nc") == "a\nc" && _show("a.c", "a\nc") == "-" && _show("^b", "a\nb") == "-"
+	assert _show("\\p{L}+", "12 é_") == "é" && _show("b\\z", "b\nb") == "b"
 	assert _show("foo(?=bar)", "foo foobar") == "foo"
 	assert _show("foo(?!bar)\\w+", "foobar foobaz") == "foobaz"
 	assert _show("(?<=\\\$)\\d+", "a1 \$42") == "42"
@@ -241,4 +243,34 @@ test "trecho obrigatório" {
 
 test "expressões erradas" {
 	for bad in ["(", "a)", "[a", "*a", "a**", "\\", "(?z)", "\\2", "a{3,1}", "[z-a]", "\\q"] { assert starts_with(_show(bad, "x"), "erro: ") }
+}
+
+// Como `search`, com os grupos: pares início e fim, o da ocorrência inteira primeiro, -1 num grupo que não entrou. O
+// limite de passos vale por posição, e passar dele é erro: num texto grande, desistir calado seria um resultado errado.
+fn captures(p Prog, s str, from int) !?[]int {
+	r := _Run{p: p, s: s, caps: make([]int, 2 * p.groups + 2, -1), marks: make([]int, p.marks, -1)}
+	at := from
+	while at <= len(s) {
+		r.steps = 0
+		for i in 0..len(r.caps) { r.caps[i] = -1 }
+		for i in 0..len(r.marks) { r.marks[i] = -1 }
+		end := _match(r, 0, at)
+		if end >= 0 {
+			out := r.caps[..]
+			out[0] = at
+			out[1] = end
+			return out
+		}
+		if r.steps > STEPS { fail "a expressão regular é pesada demais para este texto" }
+		if at >= len(s) || (p.op[0] == OP_START && p.a[0] == 0) { return none }
+		at += max(1, base.rune_len(s, at))
+	}
+	return none
+}
+
+test "grupos" {
+	p := compile("(\\w+)=(\\d+)?", false)?
+	assert captures(p, "x: ação=12 b=", 0)? == [3, 12, 3, 9, 10, 12]
+	assert captures(p, "ação=12 b=", 11)? == none
+	assert captures(p, "b=", 0)? == [0, 2, 0, 1, -1, -1]
 }
