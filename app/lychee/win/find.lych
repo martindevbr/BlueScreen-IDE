@@ -1,0 +1,42 @@
+// Onde está um programa: o caminho dado, ou o PATH da IDE e as pastas onde os gerenciadores de pacotes põem os deles
+// (npm -g, go install, dotnet tool, cargo, scoop). Os SDKs que a IDE baixa entram no PATH dela mesma. "" se não há.
+
+fn which(name str) str {
+	n := replace(name, "/", "\\")
+	exts := filter(split(lower(env("PATHEXT") or ".com;.exe;.bat;.cmd"), ";"), e => e != "")
+	if contains(n, ":") || starts_with(n, "\\\\") { return _program_at(n, exts) }
+	if n == "" || contains(n, "\\") { return "" }
+	home := env("USERPROFILE") or ""
+	dirs := split(env("PATH") or "", ";")
+	scoop := env("SCOOP") or "${home}\\scoop"
+	for d in ["${env("APPDATA") or ""}\\npm", "${home}\\go\\bin", "${home}\\.dotnet\\tools", "${home}\\.cargo\\bin", "${scoop}\\shims"] { append(dirs, d) }
+	for d in dirs {
+		dir := trim(replace(d, "\"", ""))
+		// só pastas inteiras: "." no PATH faria um arquivo do projeto passar por programa
+		if len(dir) < 3 || (dir[1] != ':' && !starts_with(dir, "\\\\")) { continue }
+		while ends_with(dir, "\\") { dir = dir[..len(dir) - 1] }
+		p := _program_at("${dir}\\${n}", exts)
+		if p != "" { return p }
+	}
+	return ""
+}
+
+fn _program_at(p str, exts []str) str {
+	low := lower(p)
+	if any(exts, e => ends_with(low, e)) {
+		if regular(p) { return p }
+		return ""
+	}
+	for e in exts {
+		if regular(p + e) { return p + e }
+	}
+	// uma extensão que não é das comuns, dita por inteiro
+	if contains(p[find_last(p, "\\") + 1..], ".") && regular(p) { return p }
+	return ""
+}
+
+test "procura programas" {
+	assert ends_with(lower(which("cmd")), "\\system32\\cmd.exe") && ends_with(lower(which("cmd.exe")), "\\system32\\cmd.exe")
+	assert which("C:/Windows/System32/cmd.exe") != "" && which("C:\\Windows\\System32\\cmd") != ""
+	assert which("nao-existe-isto") == "" && which("") == "" && which("..\\cmd") == ""
+}

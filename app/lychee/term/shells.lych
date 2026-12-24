@@ -20,27 +20,6 @@ fn _first(paths []str) str {
 	return ""
 }
 
-// Onde está um programa: o PATH e as pastas onde os gerenciadores de pacotes põem os deles.
-fn which(name str) str {
-	if base.is_absolute(name) {
-		if win.regular(name) { return name }
-		return ""
-	}
-	exts := split(lower(env("PATHEXT") or ".com;.exe;.bat;.cmd"), ";")
-	home := env("USERPROFILE") or ""
-	dirs := split(env("PATH") or "", ";")
-	for d in [_in("APPDATA", "npm"), "${home}\\go\\bin", "${home}\\.dotnet\\tools", "${home}\\.cargo\\bin", "${home}\\scoop\\shims"] { append(dirs, d) }
-	for d in dirs {
-		dir := trim(replace(d, "\"", ""))
-		if !base.is_absolute(dir) { continue }
-		if base.extension(name) != "" && win.regular(base.join(dir, name)) { return base.join(dir, name) }
-		for e in exts {
-			if e != "" && win.regular(base.join(dir, name + e)) { return base.join(dir, name + e) }
-		}
-	}
-	return ""
-}
-
 fn _add(out []Shell, id str, name str, program str, args []str, kind str, vars map[str]str) {
 	if program != "" { append(out, Shell{id: id, name: name, program: program, args: args, kind: kind, vars: vars}) }
 }
@@ -48,7 +27,7 @@ fn _add(out []Shell, id str, name str, program str, args []str, kind str, vars m
 fn _detect() []Shell {
 	out := make([]Shell, 0)
 	none_ := make(map[str]str)
-	pwsh := which("pwsh")
+	pwsh := win.which("pwsh")
 	if pwsh == "" { pwsh = _first([_in("ProgramFiles", "PowerShell\\7\\pwsh.exe")]) }
 	_add(out, "pwsh", "PowerShell 7", pwsh, ["-NoLogo"], "ps", none_)
 	ps := _first([_in("SystemRoot", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")])
@@ -56,7 +35,7 @@ fn _detect() []Shell {
 	cmd := _first([env("ComSpec") or "", _in("SystemRoot", "System32\\cmd.exe")])
 	_add(out, "cmd", "Prompt de Comando", cmd, [], "cmd", none_)
 	beside := ""
-	git := which("git")
+	git := win.which("git")
 	if git != "" { beside = base.parent(base.parent(git)) + "\\bin\\bash.exe" }
 	bash := _first([_in("ProgramFiles", "Git\\bin\\bash.exe"), _in("ProgramFiles(x86)", "Git\\bin\\bash.exe"), _in("LOCALAPPDATA", "Programs\\Git\\bin\\bash.exe"), beside])
 	// login, mas na pasta do projeto
@@ -64,7 +43,7 @@ fn _detect() []Shell {
 	_add(out, "wsl", "WSL", _first([_in("SystemRoot", "System32\\wsl.exe")]), ["--cd", "{cwd}"], "wsl", none_)
 	_add(out, "msys2", "MSYS2 (UCRT64)", _first(["C:\\msys64\\usr\\bin\\bash.exe"]), ["--login", "-i"], "bash", {"CHERE_INVOKING": "1", "MSYSTEM": "UCRT64"})
 	_add(out, "cygwin", "Cygwin", _first(["C:\\cygwin64\\bin\\bash.exe", "C:\\cygwin\\bin\\bash.exe"]), ["--login", "-i"], "bash", {"CHERE_INVOKING": "1"})
-	_add(out, "nu", "Nushell", which("nu"), [], "nu", none_)
+	_add(out, "nu", "Nushell", win.which("nu"), [], "nu", none_)
 	_visual_studio(out, cmd, ps)
 	_windows_terminal(out)
 	return out
@@ -93,7 +72,7 @@ fn _windows_terminal(out []Shell) {
 			if base.flag_at(p, "hidden") || name == "" || line == "" { continue }
 			parts := split_line(_expand(line))
 			if len(parts) == 0 { continue }
-			program := which(parts[0])
+			program := win.which(parts[0])
 			if program == "" { continue }
 			args := parts[1..]
 			if any(out, s => (lower(base.file_name(s.program)) == lower(base.file_name(program)) && (len(args) == 0 || s.args == args))) { continue }
