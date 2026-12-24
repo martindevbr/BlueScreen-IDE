@@ -7,6 +7,12 @@ fn add[T](list []T, more []T) {
 	for x in more { append(list, x) }
 }
 
+// O primeiro, ou "" quando não há.
+fn first(xs []str) str {
+	for x in xs { return x }
+	return ""
+}
+
 // As duas numa lista nova.
 fn joined[T](a []T, b []T) []T {
 	out := a[..]
