@@ -31,19 +31,13 @@ const _DAY = 86400000
 fn _file(v Vault) str { return "${v.home}\\vault.json" }
 
 fn _change(v Vault, f fn(Store) !) ! {
-	t := hub.claim(v.hub, "cofre", 20000)
-	_change_now(v, f) catch e {
-		hub.free(v.hub, "cofre", t)
-		fail e
-	}
-	hub.free(v.hub, "cofre", t)
-}
-
-fn _change_now(v Vault, f fn(Store) !) ! {
-	s := load(v.home, _file(v)) catch e { fail base.oops(500, e) }
-	f(s)?
-	sort_by(s.entries, e => e.name)
-	base.keep_only(_file(v), store_text(s))?
+	hub.alone(v.hub, "cofre", 20000, () => {
+		s := load(v.home, _file(v)) catch e { fail base.oops(500, e) }
+		f(s)?
+		sort_by(s.entries, e => e.name)
+		base.keep_only(_file(v), store_text(s))?
+		return true
+	})?
 }
 
 fn _read(v Vault) !Store { return load(v.home, _file(v)) catch e { fail base.oops(500, e) } }

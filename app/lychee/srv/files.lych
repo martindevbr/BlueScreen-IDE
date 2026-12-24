@@ -11,31 +11,20 @@ import "../work"
 // acima disto a página abre o visualizador de arquivos grandes
 const MAX_FILE = 2097152
 
-fn files(r Req) !?Response {
-	n := r.name
-	if n == "file" {
-		if r.http.method == "PUT" { return _save(r)? }
-		return _open(r)?
-	}
-	if n == "file/stat" { return _stat(r)? }
-	if n == "file/new" { return _new(r)? }
-	if n == "file/move" { return _move(r)? }
-	if n == "file/delete" { return _delete(r)? }
-	if n == "file/pkg" { return _package(r)? }
-	if n == "raw" { return raw(r)? }
-	if n == "preview" { return ok("{\"key\":\"${preview_key(r.app, project(r)?)}\"}") }
-	return none
+fn _file(r Req) !Response {
+	if r.http.method == "PUT" { return _save(r)? }
+	return ok(_open(r)?)
 }
 
-fn _open(r Req) !Response {
+fn _open(r Req) !str {
 	p := in_project(r, "file")?
 	e := win.stat(p.path) or fail base.oops(404, "O sistema não pode encontrar o arquivo especificado. (os error 2)")
 	if e.dir { fail base.oops(400, "${p.rel} é uma pasta") }
-	if e.size > MAX_FILE { return ok("{\"content\":\"\",\"tooBig\":true,\"size\":${e.size},\"mtime\":${e.mtime}}") }
+	if e.size > MAX_FILE { return "{\"content\":\"\",\"tooBig\":true,\"size\":${e.size},\"mtime\":${e.mtime}}" }
 	data := win.read_all_of(p.path)?
-	if base.looks_binary(data) { return ok("{\"content\":\"\",\"binary\":true,\"size\":${e.size},\"mtime\":${e.mtime},\"encoding\":\"utf-8\",\"bom\":false}") }
+	if base.looks_binary(data) { return "{\"content\":\"\",\"binary\":true,\"size\":${e.size},\"mtime\":${e.mtime},\"encoding\":\"utf-8\",\"bom\":false}" }
 	d := base.decode_text(data)
-	return ok("{\"content\":${json_quote(d.text)},\"binary\":false,\"size\":${e.size},\"mtime\":${e.mtime},\"encoding\":\"${d.encoding}\",\"bom\":${d.bom}}")
+	return "{\"content\":${json_quote(d.text)},\"binary\":false,\"size\":${e.size},\"mtime\":${e.mtime},\"encoding\":\"${d.encoding}\",\"bom\":${d.bom}}"
 }
 
 // ?encoding= e ?bom= dizem como o arquivo estava, para gravar do mesmo jeito. ?expectMtime= e ?expectSize= dizem como o
@@ -50,14 +39,7 @@ fn _save(r Req) !Response {
 		data = base.encode_text(data, encoding, flag(r, "bom")) catch c { fail base.oops(422, "o arquivo é Windows-1252 e \"${c}\" não existe nessa codificação: troque o caractere ou converta o arquivo para UTF-8") }
 	}
 	// uma gravação por vez no mesmo arquivo: a conferência e a troca não se misturam com as de outro pedido
-	key := "gravar:${base.fold_case(p.path)}"
-	turn := hub.claim(r.app.hub, key, 60000)
-	out := _save_and_drop(r, p, data) catch e {
-		hub.free(r.app.hub, key, turn)
-		fail e
-	}
-	hub.free(r.app.hub, key, turn)
-	return out
+	return hub.alone(r.app.hub, "gravar:${base.fold_case(p.path)}", 60000, () => _save_and_drop(r, p, data)?)?
 }
 
 // Com ?win= a janela diz que pode haver um rascunho dela. Antes de gravar ele passa a ser este mesmo texto: se a queda
@@ -86,21 +68,21 @@ fn _save_checked(r Req, p Place, data str) !Response {
 	return ok("{\"saved\":true,\"mtime\":${e.mtime},\"size\":${e.size}}")
 }
 
+struct _Seen { mtime float  size int }
+
 // { files: [caminhos] }: data e tamanho de cada um, `null` para o que não existe mais.
-fn _stat(r Req) !Response {
+fn _stat(r Req) !str {
 	root := project(r)?
-	pairs := make([]str, 0)
+	out := make(map[str]?_Seen)
 	names := base.texts_at(body_json(r)?, "files")
 	for f in names[..min(500, len(names))] {
 		p := place(root, f) or continue
-		v := "null"
+		out[f] = none
 		if e := win.stat(p.path) {
-			if !e.dir { v = "{\"mtime\":${e.mtime},\"size\":${e.size}}" }
+			if !e.dir { out[f] = _Seen{mtime: e.mtime, size: e.size} }
 		}
-		append(pairs, f)
-		append(pairs, v)
 	}
-	return ok("{\"files\":${base.object(pairs)}}")
+	return "{\"files\":${base.json(out)}}"
 }
 
 fn _clean(rel str) str {
@@ -111,8 +93,7 @@ fn _clean(rel str) str {
 }
 
 // { path, dir, content }: cria o arquivo (ou a pasta) e as pastas do caminho; nunca grava por cima.
-fn _new(r Req) !Response {
-	need_post(r)?
+fn _new(r Req) !str {
 	b := body_json(r)?
 	rel := _clean(base.text_at(b, "path"))
 	base.check_new(rel)?
@@ -120,7 +101,7 @@ fn _new(r Req) !Response {
 	if win.exists(p.path) { fail base.oops(409, "Já existe ${rel}") }
 	if base.flag_at(b, "dir") {
 		win.make_dirs(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
-		return ok("{\"path\":${base.quote(rel)}}")
+		return "{\"path\":${base.quote(rel)}}"
 	}
 	win.make_dirs(base.parent(p.path)) catch e { fail "Não deu para criar a pasta: ${e}" }
 	h := win.create_new(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
@@ -129,11 +110,10 @@ fn _new(r Req) !Response {
 		fail "Não deu para gravar ${rel}: ${e}"
 	}
 	win.close_handle(h)
-	return ok("{\"path\":${base.quote(rel)}}")
+	return "{\"path\":${base.quote(rel)}}"
 }
 
-fn _move(r Req) !Response {
-	need_post(r)?
+fn _move(r Req) !str {
 	root := project(r)?
 	b := body_json(r)?
 	from := base.text_at(b, "from")
@@ -143,16 +123,15 @@ fn _move(r Req) !Response {
 	dst := place(root, to)?
 	if base.same(src.path, root) { fail base.oops(400, "fora do projeto") }
 	if !win.exists(src.path) { fail base.oops(404, "${from} não existe") }
-	if src.path == dst.path { return ok("{\"path\":${base.quote(to)}}") }
+	if src.path == dst.path { return "{\"path\":${base.quote(to)}}" }
 	// só a caixa das letras (main.java para Main.java): o destino "já existe" porque é o próprio arquivo
 	if win.exists(dst.path) && !base.same(src.path, dst.path) { fail base.oops(409, "Já existe ${to}") }
 	win.make_dirs(base.parent(dst.path))?
 	win.move(src.path, dst.path) catch e { fail "Não deu para mover: ${e}" }
-	return ok("{\"path\":${base.quote(to)}}")
+	return "{\"path\":${base.quote(to)}}"
 }
 
-fn _delete(r Req) !Response {
-	need_post(r)?
+fn _delete(r Req) !str {
 	root := project(r)?
 	list := make([]str, 0)
 	for rel in base.texts_at(body_json(r)?, "paths") {
@@ -163,18 +142,18 @@ fn _delete(r Req) !Response {
 	}
 	if len(list) == 0 { fail base.oops(400, "nada para excluir") }
 	win.to_trash(list) catch e { fail "Não deu para excluir: ${e}" }
-	return ok("{\"deleted\":${len(list)}}")
+	return "{\"deleted\":${len(list)}}"
 }
 
 // O pacote Java de uma pasta, para o arquivo novo já nascer com ele.
-fn _package(r Req) !Response {
+fn _package(r Req) !str {
 	p := in_project(r, "dir")?
 	rel := _clean(p.rel)
-	root := work.root_of(work.model_of(r.app.hub, p.project, false), rel) or return ok("{\"root\":null}")
+	root := work.root_of(work.model_of(r.app.hub, p.project, false), rel) or return "{\"root\":null}"
 	pkg := "null"
 	if root.kind == "src" || root.kind == "test" {
 		pkg = "\"\""
 		if rel != root.path { pkg = base.quote(replace(rel[len(root.path) + 1..], "/", ".")) }
 	}
-	return ok("{\"root\":${base.quote(root.path)},\"kind\":\"${root.kind}\",\"pkg\":${pkg}}")
+	return "{\"root\":${base.quote(root.path)},\"kind\":\"${root.kind}\",\"pkg\":${pkg}}"
 }

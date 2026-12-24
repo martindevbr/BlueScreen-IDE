@@ -48,8 +48,8 @@ fn window_cases() []Case {
 	for b in ["{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"api.github.com\"],\"label\":\"  Novo \"}", "{\"action\":\"edit\",\"name\":\"banco\",\"hosts\":\"\",\"programs\":[]}", "{\"action\":\"edit\",\"name\":\"nada\"}", "{\"action\":\"edit\",\"name\":\"a b\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"automator\",\"use\":false}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"sheets\",\"as\":\"outro.nome\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"sheets\",\"reveal\":false}", "{\"action\":\"grant\",\"name\":\"github\"}", "{\"action\":\"grantMany\",\"name\":\"github\",\"grants\":[]}", "{\"action\":\"grantMany\",\"name\":\"github\",\"grants\":[{\"plugin\":\"sheets\",\"as\":\"github\"}]}", "{\"action\":\"delete\",\"name\":\"openrouter\"}", "{\"action\":\"delete\",\"name\":\"openrouter\"}", "{\"action\":\"inventada\",\"name\":\"github\"}", "{}"] { append(c, without(post(v, b), moving)) }
 	append(c, get("/api/vault/status?plugin=sheets"))
 	append(c, without(post(v, "{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"api.github.com\"],\"programs\":[\"gh\"],\"note\":3}"), moving))
-	append(c, get("/api/update/apply"))
-	append(c, get("/api/update/restart"))
+	append(c, on(get("/api/update/apply"), "a recusa tem o texto das outras rotas"))
+	append(c, on(get("/api/update/restart"), "a recusa tem o texto das outras rotas"))
 	append(c, without(get("/api/update/status"), []))
 	append(c, get("/api/activate"))
 	append(c, post("/api/activate", ""))

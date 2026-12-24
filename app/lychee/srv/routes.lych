@@ -1,0 +1,200 @@
+// Todas as rotas do núcleo: o nome (com o método, quando só um serve), o que a rede local pode e o que cada uma faz.
+// Sem nada na segunda coluna, a rota é só do PC. As do Automator e as dos plugins têm a lista delas.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../big"
+import "../captura"
+import "../cofre"
+import "../kits"
+import "../lang"
+import "../plugins"
+import "../rede"
+import "../tasks"
+import "../term"
+import "../vcs"
+import "../work"
+
+struct Route { name str  only str  lan str  do fn(Req) !Response }
+
+// Vale pela rede só para um plugin que diz `"lan": true`.
+const OF_PLUGIN = "plugin"
+
+fn _full(name str, lan str, do fn(Req) !Response) Route {
+	cut := find(name, " ")
+	return Route{name: name[cut + 1..], only: name[..max(0, cut)], lan: lan, do: do}
+}
+
+fn _json(name str, lan str, do fn(Req) !str) Route { return _full(name, lan, r => ok(do(r)?)) }
+
+fn _table() []Route {
+	return [
+		_json("session", "GET", r => _session(r)),
+		_json("config", "GET", r => _config(r)),
+		_json("settings", "GET", _settings),
+		_json("plugins", "GET", _switch),
+		_json("POST notices", "", _notices),
+		_json("page/state", "", _page_state),
+		_json("POST draft/config", "", _draft_rules),
+		_json("POST draft/take", "", _of_window(_take_drafts)),
+		_json("POST draft/put", "", _of_window(_put_draft)),
+		_json("POST draft/base", "", _of_window(_put_base)),
+		_json("POST draft/drop", "", _of_window(_drop_draft)),
+		_json("reveal", "", _reveal),
+		_json("logs/heavy", "", _heavy),
+		_json("POST logs/trim", "", _trim),
+		_json("trust", "", _question),
+		_json("POST entrada", "", _entry),
+		_json("studio", "", _studio),
+		_json("ide/open", "", _open_request),
+		_json("POST ide/window", "", _other_window),
+		_json("quit", "", _quit),
+		_json("activate", "", _activate),
+		// é o que a versão em Rust manda a quem ocupa a porta dela, sem perguntar se há algo sem salvar
+		_json("shutdown", "", _no_shutdown),
+		_json("update/check", "", r => _offer(r)),
+		_json("update/status", "GET", r => _progress(r.app)),
+		_json("POST update/apply", "", r => _apply(r.app)?),
+		_json("POST update/restart", "", r => _restart(r.app)?),
+		_json("POST update/run", "", _run),
+
+		_json("projects", "GET", _projects),
+		_json("POST project/new", "", _new_project),
+		_json("project/pick", "", _pick),
+		_json("project/info", "GET", _about),
+		_json("tree", "GET", _tree),
+		_full("index", "GET", _index),
+		_json("search", "GET", r => work.search(r.app.hub, project(r)?, _query(r), _tmp(r.app))?),
+		_json("overview", "GET", _overview),
+		_json("watch", "GET", _watch),
+		_json("lint", "GET POST", _lint),
+		_full("file", "GET PUT", _file),
+		_json("file/stat", "POST", _stat),
+		_json("POST file/new", "POST", _new),
+		_json("POST file/move", "", _move),
+		_json("POST file/delete", "", _delete),
+		_json("file/pkg", "GET", _package),
+		_full("raw", "GET", raw),
+		_json("preview", "GET", r => "{\"key\":\"${preview_key(r.app, project(r)?)}\"}"),
+		_json("big/info", "GET", _big((r, p) => big.info(r.app.hub, r.app.home, p)?)),
+		_json("big/lines", "GET", _big((r, p) => big.lines_json(r.app.hub, r.app.home, p, number(r, "from", 0), number(r, "count", 500), flag(r, "full"))?)),
+		_json("big/search", "GET", _big((r, p) => big.search(r.app.hub, r.app.home, p, _query(r))?)),
+		_json("big/edit", "POST", _big((r, p) => big.edit(r.app.hub, r.app.home, p, number(r, "from", 0), number(r, "to", 0), base.lossy(body_of(r)?), flag(r, "del"), arg(r, "group"))?)),
+		_json("big/history", "POST", _big((r, p) => big.history(r.app.hub, r.app.home, p, arg(r, "a"))?)),
+		_json("big/save", "POST", _big((r, p) => big.save(r.app.hub, r.app.home, p)?)),
+
+		_json("summary", "GET", _git("{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null,\"untrusted\":true}", (r, d) => vcs.summary(r.app.hub, d))),
+		_json("changes", "GET", _git("{\"vcs\":null,\"files\":[]}", (r, d) => vcs.changes(r.app.hub, d, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base")))),
+		_json("log", "GET", _git("[]", (r, d) => vcs.log(r.app.hub, d, number(r, "n", 30), arg(r, "file")))),
+		_json("timeline", "GET", _git("[]", (r, d) => vcs.timeline(r.app.hub, d, number(r, "since", 0), number(r, "until", 0), number(r, "n", 400)))),
+		_json("repos", "GET", _git("{\"repos\":[]}", (r, d) => "{\"repos\":${vcs.repos(r.app.hub, d, number(r, "depth", 3))}}")),
+		_json("diff", "GET", _diff),
+		_json("blame", "GET POST", _blame),
+		_json("vcs/branches", "GET", _branches),
+		_json("POST vcs/commit", "", _change((h, d, b) => vcs.commit(h, d, _picks(b), base.text_at(b, "message"), base.flag_at(b, "amend"), base.flag_at(b, "all"))?)),
+		_json("POST vcs/checkout", "", _change((h, d, b) => vcs.checkout(h, d, base.text_at(b, "name"), base.flag_at(b, "create"))?)),
+		_json("POST vcs/remote", "", _change((h, d, b) => vcs.remote(h, d)?)),
+		_json("POST vcs/sync", "", _change((h, d, b) => vcs.sync(h, d, base.text_at(b, "action"))?)),
+
+		_json("build/info", "GET", r => _build_info(r, project(r)?, flag(r, "fresh"))),
+		_json("POST build/run", "", _build_run),
+		_json("build/read", "", r => tasks.run_read(r.app.runs, number(r, "id", 0), max(0, number(r, "from", 0))) or fail base.oops(404, "execução não encontrada")),
+		_json("build/runs", "", _runs_of),
+		_json("POST build/stop", "", r => "{\"ok\":${tasks.run_stop(r.app.runs, number(r, "id", 0))}}"),
+		_json("POST build/input", "", r => {
+			b := body_json(r)?
+			return "{\"ok\":${tasks.run_input(r.app.runs, parse_int(base.text_at(b, "id")) or 0, base.text_at(b, "text"))}}"
+		}),
+		_json("build/exists", "", _exist),
+		_json("deps/check", "", r => json_encode(kits.needs_shown(r.app.home, project(r)?))),
+		_json("POST deps/ignore", "", r => "{\"ignored\":${json_encode(kits.ignore_need(r.app.home, project(r)?, body_json(r)?)?)}}"),
+		_json("sdk/list", "", r => kits.list_json(r.app.home)),
+		_json("sdk/versions", "", _versions),
+		_json("sdk/install", "", _install),
+		_json("sdk/which", "", _which),
+		_json("sdk/jdks", "", r => json_encode(kits.jdks(kits.chosen(r.app.home, "jdk")))),
+		_json("sdk/mavens", "", r => json_encode(kits.mavens(kits.chosen(r.app.home, "maven"), kits.root_of_kind(r.app.home, "maven")))),
+		_json("sdk/forget", "", r => {
+			// algo foi instalado por fora: relê o PATH do Windows
+			kits.apply_path(r.app.hub, r.app.home, true)
+			return _again(r)
+		}),
+		_json("POST sdk/remove", "", r => {
+			kits.remove_sdk(r.app.hub, r.app.home, arg(r, "kind"), arg(r, "path"))?
+			return _again(r)
+		}),
+		_json("POST sdk/default", "", r => {
+			kits.set_default(r.app.hub, r.app.home, arg(r, "kind"), arg(r, "path"))?
+			return _again(r)
+		}),
+		_json("POST sdk/path", "", r => {
+			kits.set_path(r.app.hub, r.app.home, arg(r, "name"), arg(r, "path"))?
+			return _again(r)
+		}),
+		_json("rpc/tools", "", r => lang.tools_json(r.app.hub, r.app.home, flag(r, "fresh"))),
+		_json("rpc/install", "", r => {
+			if !is_post(r) { return lang.install_status(r.app.hub, arg(r, "tool")) }
+			return lang.install_tool(r.app.hub, r.app.home, arg(r, "tool"))?
+		}),
+		_full("rpc/ws", "", _speak),
+		_full("terminal/ws", "", _terminal),
+		_json("terminal/shells", "", r => "{\"shells\":${term.shells_json(r.app.hub, flag(r, "fresh"))}}"),
+		_json("terminal/running", "", r => _running(arg(r, "pids"))),
+
+		_json("vault", "", _vault),
+		_json("vault/status", "", r => cofre.status_json(vault_of(r.app), caller(r)?.plugin)?),
+		_json("vault/reveal", "", _reveal_secret),
+		_json("plugins/servers", "", _servers),
+		_json("plugins/remote", "", r => plugins.market_json(site(r.app), flag(r, "fresh"))),
+		_json("plugins/about", "", r => plugins.about_json(site(r.app), arg(r, "id"))?),
+		_json("POST plugins/install", "", _put_in),
+		_json("POST plugins/uninstall", "", _take_out),
+		_json("plugin/data", "plugin GET POST", _data),
+		_json("plugin/secrets", "", _secrets),
+		_json("plugin/settings", "plugin GET", _options),
+		_json("plugin/info", "plugin GET", _info),
+		_full("plugin/files", "plugin GET", _files),
+		_json("plugin/proc", "", _proc),
+		_json("POST plugin/exec", "", r => plugins.exec_json(_who(r)?, _order(r)?)?),
+		_json("POST plugin/fetch", "", r => plugins.fetch_json(_who(r)?, _order(r)?, r.app.version)?),
+		_json("capture/sources", "", r => captura.sources_json(arg(r, "thumbs") != "0")),
+		_full("capture/ws", "", _capture),
+
+		_json("network", "", _network),
+		_json("network/sessions", "", _sessions),
+		_json("network/discover", "", r => rede.found_json(r.app.hub, _instance(r.app), _lan_host(), _beacon())),
+		_json("network/probe", "", r => _probe(r.app, arg(r, "addr"))?),
+		_full("mirror/ws", "", r => _mirror(r)),
+	]
+}
+
+fn route_of(name str) ?Route {
+	for x in _table() {
+		if x.name == name { return x }
+	}
+	return none
+}
+
+// O que um aparelho da rede pode com esta rota: "" (nada), OF_PLUGIN ou o método.
+fn lan_right(method str, name str) str {
+	x := route_of(name) or return ""
+	words := split(x.lan, " ")
+	if !contains(words, method) { return "" }
+	return words[0]
+}
+
+test "o que a rede pode" {
+	open := filter(_table(), x => x.lan != "" && !starts_with(x.lan, OF_PLUGIN))
+	names := map(open, x => "${x.name}:${replace(x.lan, " ", "+")}")
+	sort_by(names, x => x)
+	assert join(names, " ") == "big/edit:POST big/history:POST big/info:GET big/lines:GET big/save:POST big/search:GET blame:GET+POST build/info:GET changes:GET config:GET diff:GET file/new:POST file/pkg:GET file/stat:POST file:GET+PUT index:GET lint:GET+POST log:GET overview:GET plugins:GET preview:GET project/info:GET projects:GET raw:GET repos:GET search:GET session:GET settings:GET summary:GET timeline:GET tree:GET update/status:GET vcs/branches:GET watch:GET"
+	for n in ["terminal/shells", "plugin/exec", "plugin/secrets", "vault", "vault/status", "build/run", "vcs/commit", "file/delete", "file/move", "network", "project/new", "automator/run", "automator/flows", "build/read", "logs/heavy", "", "fil", "POST file/new"] { assert lan_right("GET", n) == "" && lan_right("POST", n) == "" && lan_right("DELETE", n) == "" }
+	assert lan_right("POST", "settings") == "" && lan_right("POST", "plugins") == "" && lan_right("", "file") == "" && lan_right("plugin", "plugin/data") == OF_PLUGIN
+	assert lan_right("GET", "plugin/data") == OF_PLUGIN && lan_right("POST", "plugin/files") == ""
+}
+
+test "cada rota uma vez" {
+	names := map(_table(), x => x.name)
+	for n in names { assert len(filter(names, x => x == n)) == 1 }
+}

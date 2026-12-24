@@ -1474,8 +1474,6 @@ body.sd-at-home .sd-home { pointer-events: none; padding-left: 10px; } body.sd-a
 .up-kind b { display: block; font-size: 13px; color: var(--fg); margin-bottom: 2px; }
 .up-kind .i { width: 18px; height: 18px; flex: none; margin-top: 1px; }
 .up-kind.quick { background: color-mix(in srgb, var(--add) 10%, transparent); border: 1px solid color-mix(in srgb, var(--add) 28%, transparent); } .up-kind.quick .i { color: var(--add); }
-.up-kind.build { background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent); } .up-kind.build .i { color: var(--warn); animation: spin 6s linear infinite; }
-.up-warn { margin: 10px 18px 0; font-size: 12px; color: var(--warn); }
 .up-log-h { margin: 18px 22px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .up-log { list-style: none; margin: 0; padding: 0 12px 4px; overflow-y: auto; min-height: 60px; }
 .up-log li { display: flex; gap: 10px; padding: 7px 10px; border-radius: 8px; animation: up-row .4s var(--ease) both; animation-delay: calc(.15s + var(--i) * 35ms); }

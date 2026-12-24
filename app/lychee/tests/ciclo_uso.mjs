@@ -41,7 +41,7 @@ const api = async (name, body, more) => {
   return { status: x.status, text: async () => x.text, json: async () => JSON.parse(x.text || '{}') };
 };
 const running = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object Path -like '${T}*').Id -join ' '`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
-const { spawn } = await import('node:child_process'); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();
+const { spawn } = await import('node:child_process'); process.on('exit', () => { for (const id of running()) try { execFileSync('taskkill', ['/PID', id, '/T', '/F'], { stdio: 'ignore' }); } catch { } }); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();
 try {
   check('sem aceitar a licença não instala', setup('--pasta', dir).status === 2 && !fs.existsSync(dir));
   fs.mkdirSync(T + '\\cheia'); fs.writeFileSync(T + '\\cheia\\meu.txt', 'x'); check('não instala por cima de outra coisa', setup('--aceito-a-licenca', '--pasta', T + '\\cheia').status === 1 && fs.readdirSync(T + '\\cheia').length === 1);

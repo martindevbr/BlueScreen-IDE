@@ -1,4 +1,4 @@
-/* BlueScreen: Cofre (plugins/vault.rs). Tokens que você guarda uma vez e libera para os plugins que quiser.
+/* BlueScreen: Cofre (app/lychee/cofre). Tokens que você guarda uma vez e libera para os plugins que quiser.
    O valor nunca passa por esta tela: é digitado numa janela nativa do Windows aberta pelo núcleo, com os campos que o
    plugin pediu (token, usuário e senha...; "fields" no plugin.json), e fica cifrado (DPAPI).
    Gravar, liberar um plugin e acrescentar sites ou programas pedem um "Sim" numa caixa nativa do Windows, que o
@@ -39,7 +39,7 @@ function bindBanner(root) { root.querySelectorAll('[data-vault-open]').forEach(b
 const chips = (list, empty) => list && list.length ? list.map(h => `<span class="vt-chip">${esc(h)}</span>`).join('') : `<span class="vt-none">${esc(empty)}</span>`;
 // campos que o plugin pede (token, usuário e senha...): os rótulos para mostrar e a união de vários pedidos
 const TOKEN = [{ key: 'value', label: 'Token', secret: true }];
-// tipos prontos (token, usuário e senha, AWS, chave PEM...): vêm do núcleo (vault.rs, KINDS)
+// tipos prontos (token, usuário e senha, AWS, chave PEM...): vêm do núcleo (app/lychee/cofre, KINDS)
 const kinds = () => (V.data && V.data.kinds) || [{ id: 'token', label: 'Um token (ou chave de API)', fields: TOKEN }];
 const kindChips = (id) => ((kinds().find(k => k.id === id) || kinds()[0]).fields || []).map(x => `<span class="vt-chip">${esc(x.label || x.key)}${x.optional ? ' (opcional)' : ''}</span>`).join('');
 const fieldsTxt = (f) => (f && f.length ? f : TOKEN).map(x => typeof x === 'string' ? x : x.label || x.key).join(' + ');
@@ -138,7 +138,7 @@ function render() {
     ${d.entries.length ? d.entries.map(entryCard).join('') : V.adding ? '' : `<div class="vt-zero">${KEY}<b>Nada guardado ainda</b><span>${reqs.length ? 'Use Guardar num dos pedidos acima, ou crie uma por conta própria.' : 'Quando um plugin precisar de um token, o pedido aparece aqui.'}</span></div>`}
     ${d.audit.length ? `<details class="vt-log"><summary>Registro de uso <span class="vt-n">${d.audit.length}</span></summary>${d.audit.slice(0, 60).map(a => `<div class="${a.ok ? '' : 'bad'}"><span>${esc(bs.ago(a.at))}</span><b>${esc(pname(a.plugin))}</b> <code>${esc(a.name)}</code> ${esc(a.target || '')}${a.ok ? '' : ` · <em>${esc(a.why)}</em>`}</div>`).join('')}</details>` : ''}
     </div>
-    <div class="actions"><span class="vt-file" title="${esc(d.file || '')}">~/.bluescreen/vault.json</span><span class="spacer"></span><button class="chip" data-close>Fechar</button></div>`;
+    <div class="actions"><span class="vt-file" title="${esc(d.file || '')}">~/.bluescreen-lychee/vault.json</span><span class="spacer"></span><button class="chip" data-close>Fechar</button></div>`;
 }
 const PLUS = '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
 

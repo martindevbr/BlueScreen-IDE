@@ -3,7 +3,6 @@
 import "std/http"
 import "std/json"
 import "../base"
-import "../big"
 import "../lint"
 import "../plugins"
 import "../vcs"
@@ -12,47 +11,46 @@ import "../watch"
 import "../win"
 import "../work"
 
-fn workspace(r Req) !?Response {
-	n := r.name
+fn _projects(r Req) !str {
+	root := base.absolute(arg_or(r, "root", r.app.root), r.app.root)
+	if !win.folder(root) { fail base.oops(400, "Pasta não existe: ${root}") }
+	return "{\"root\":${base.quote(root)},\"projects\":${work.projects(r.app.hub, root)}}"
+}
+
+fn _tree(r Req) !str {
+	p := in_project(r, "dir")?
+	rel := base.relative(p.project, p.path)
+	if rel == "." { rel = "" }
+	return work.tree(r.app.hub, p.project, rel, arg(r, "compact") != "0", flag(r, "fresh"))?
+}
+
+fn _overview(r Req) !str {
+	dir := project(r)?
+	return work.overview(r.app.hub, dir, base.list_of(map(tasks.detect(dir, "").systems, tasks.system_json)), _tmp(r.app))?
+}
+
+fn _watch(r Req) !str {
+	p := project(r)?
+	if !win.folder(p) { fail base.oops(404, "pasta não existe") }
+	return watch.poll(r.app.watcher, p, number(r, "since", -1))
+}
+
+fn _lint(r Req) !str {
 	h := r.app.hub
-	if n == "projects" {
-		root := base.absolute(arg_or(r, "root", r.app.root), r.app.root)
-		if !win.folder(root) { fail base.oops(400, "Pasta não existe: ${root}") }
-		return ok("{\"root\":${base.quote(root)},\"projects\":${work.projects(h, root)}}")
+	p := in_project(r, "file")?
+	x := _lint_asker(r.app, p)
+	// uma ferramenta pode rodar o que está no projeto (a configuração do ESLint): pela rede, só as regras de texto
+	only_text := r.far || !trusted(r, p.project)
+	if is_post(r) || only_text {
+		text := body_of(r)?
+		if !is_post(r) { text = base.decode_text(win.read_all_of(p.path) catch e { return lint.result_json(lint.Result{note: e}) }).text }
+		if only_text { x = lint.no_plugin() }
+		out := lint.lint_live(p.rel, text, x)
+		if out.quiet && !is_post(r) { out = lint.Result{note: "As ferramentas desta linguagem não rodam aqui: ${_why_text(r)}"} }
+		return lint.result_json(out)
 	}
-	if starts_with(n, "project/") { return _project(r)? }
-	if n == "tree" {
-		p := in_project(r, "dir")?
-		rel := base.relative(p.project, p.path)
-		if rel == "." { rel = "" }
-		return ok(work.tree(h, p.project, rel, arg(r, "compact") != "0", flag(r, "fresh"))?)
-	}
-	if n == "index" { return _index(r)? }
-	if n == "search" { return ok(work.search(h, project(r)?, _query(r), _tmp(r.app))?) }
-	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)), _tmp(r.app))?) }
-	if n == "watch" {
-		p := project(r)?
-		if !win.folder(p) { fail base.oops(404, "pasta não existe") }
-		return ok(watch.poll(r.app.watcher, p, number(r, "since", -1)))
-	}
-	if starts_with(n, "big/") { return _big(r)? }
-	if n == "lint" {
-		p := in_project(r, "file")?
-		x := _lint_asker(r.app, p)
-		// uma ferramenta pode rodar o que está no projeto (a configuração do ESLint): pela rede, só as regras de texto
-		only_text := r.far || !trusted(r, p.project)
-		if is_post(r) || only_text {
-			text := body_of(r)?
-			if !is_post(r) { text = base.decode_text(win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }).text }
-			if only_text { x = lint.no_plugin() }
-			out := lint.lint_live(p.rel, text, x)
-			if out.quiet && !is_post(r) { out = lint.Result{note: "As ferramentas desta linguagem não rodam aqui: ${_why_text(r)}"} }
-			return ok(lint.result_json(out))
-		}
-		data := win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }
-		return ok(lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x)))
-	}
-	return none
+	data := win.read_all_of(p.path) catch e { return lint.result_json(lint.Result{note: e}) }
+	return lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x))
 }
 
 fn _why_text(r Req) str {
@@ -94,15 +92,14 @@ fn _lint_answer(a Json, plugin str) lint.Result {
 
 fn _query(r Req) work.Query { return work.Query{text: arg(r, "q"), case: flag(r, "case"), regex: flag(r, "regex")} }
 
-fn _project(r Req) !Response {
-	if r.name == "project/new" { return _new_project(r)? }
-	if r.name == "project/pick" {
-		start := arg(r, "start")
-		if !win.folder(start) { start = r.app.root }
-		p := win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))? or return ok("{\"path\":null}")
-		return ok("{\"path\":${base.quote(p)}}")
-	}
-	if r.name != "project/info" { fail base.oops(404, "rota desconhecida") }
+fn _pick(r Req) !str {
+	start := arg(r, "start")
+	if !win.folder(start) { start = r.app.root }
+	p := win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))? or return "{\"path\":null}"
+	return "{\"path\":${base.quote(p)}}"
+}
+
+fn _about(r Req) !str {
 	if arg(r, "path") == "" { fail base.oops(400, "path obrigatório") }
 	dir := base.absolute(arg(r, "path"), r.app.root)
 	name := base.file_name(dir)
@@ -110,7 +107,7 @@ fn _project(r Req) !Response {
 	there := win.folder(dir)
 	kind := "null"
 	if there { kind = work.or_null(work.vcs_of(r.app.hub, dir)) }
-	return ok("{\"path\":${base.quote(dir)},\"name\":${base.quote(name)},\"exists\":${there},\"vcs\":${kind}}")
+	return "{\"path\":${base.quote(dir)},\"name\":${base.quote(name)},\"exists\":${there},\"vcs\":${kind}}"
 }
 
 fn _tmp(app App) str { return app.home + "\\tmp" }
@@ -123,8 +120,7 @@ fn _index(r Req) !Response {
 	return out
 }
 
-fn _new_project(r Req) !Response {
-	need_post(r)?
+fn _new_project(r Req) !str {
 	b := body_json(r)?
 	parent := base.absolute(trim(base.text_at(b, "parent")), r.app.root)
 	name := trim(base.text_at(b, "name"))
@@ -139,19 +135,8 @@ fn _new_project(r Req) !Response {
 	warn := "null"
 	if base.flag_at(b, "git") && vcs.git(dir, ["init"]).code != 0 { warn = "\"Projeto criado, mas o git init falhou (o Git está instalado?)\"" }
 	trust_new(r, dir)
-	return ok("{\"path\":${base.quote(dir)},\"warning\":${warn}}")
+	return "{\"path\":${base.quote(dir)},\"warning\":${warn}}"
 }
 
-fn _big(r Req) !Response {
-	h := r.app.hub
-	home := r.app.home
-	p := in_project(r, "file")?.path
-	n := r.name[4..]
-	if n == "info" { return ok(big.info(h, home, p)?) }
-	if n == "lines" { return ok(big.lines_json(h, home, p, number(r, "from", 0), number(r, "count", 500), flag(r, "full"))?) }
-	if n == "search" { return ok(big.search(h, home, p, _query(r))?) }
-	if n == "edit" { return ok(big.edit(h, home, p, number(r, "from", 0), number(r, "to", 0), base.lossy(body_of(r)?), flag(r, "del"), arg(r, "group"))?) }
-	if n == "history" { return ok(big.history(h, home, p, arg(r, "a"))?) }
-	if n == "save" { return ok(big.save(h, home, p)?) }
-	fail base.oops(404, "rota desconhecida")
-}
+// O arquivo grande de que o pedido fala.
+fn _big(do fn(Req, str) !str) fn(Req) !str { return fn(r Req) !str { return do(r, in_project(r, "file")?.path)? } }

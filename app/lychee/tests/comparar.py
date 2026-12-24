@@ -7,6 +7,7 @@ da IDE que a pessoa está usando. Por isso ele só é aberto por aqui (ou pelo r
 teste. Portas aceitas: 4800 a 4899. --deixar mantém os dois abertos até um Enter, para olhar no navegador.
 """
 import argparse, json, os, shutil, socket, subprocess, sys, time
+import juntos  # nada do que se abre aqui sobra, nem quando o teste é morto no meio
 
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.dirname(os.path.dirname(here))
@@ -39,7 +40,7 @@ def start(exe, port, home, lab, env):
     shutil.rmtree(home, ignore_errors=True)
     os.makedirs(home)
     prepare(home)
-    env = dict(env, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(port), BLUESCREEN_LAN_PORT=str(port + 1), BLUESCREEN_HOME=home,
+    env = dict(env, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(port), BLUESCREEN_LAN_PORT=str(port + 1), BLUESCREEN_HOME=home, BLUESCREEN_SEM_LIXEIRA=lab,
                BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"))
     log = open(home + ".log", "wb")
     p = subprocess.Popen([exe, lab, "--no-open", "--web"], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)

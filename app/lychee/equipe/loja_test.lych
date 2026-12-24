@@ -1,0 +1,86 @@
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../plugins"
+import "../win"
+
+fn _store() !Store {
+	dir := base.absolute("${env("TEMP") or "."}\\bs-loja-${win.unique()}", win.current_dir())
+	win.make_dirs(dir)?
+	return Store{dir: dir, name: "Equipe <b>", hub: hub.hub_start()}
+}
+
+fn _drop(st Store, folder str, manifest str) ! {
+	win.make_dirs("${st.dir}\\${folder}\\sub")?
+	win.save("${st.dir}\\${folder}\\plugin.json", manifest)?
+	win.save("${st.dir}\\${folder}\\ui.js", "// ${folder}")?
+	win.save("${st.dir}\\${folder}\\sub\\a.bin", "\x00\xff")?
+	win.save("${st.dir}\\${folder}\\.segredo", "x")?
+}
+
+fn _ask(st Store, path str, query str) !Json { return json_parse(handle(Request{method: "GET", path: path, query: query}, st)?.body)? }
+
+test "versões e nomes" {
+	for v in ["1", "1.0.0", "2.0-beta+3"] { assert valid_version(v) }
+	for v in ["", "v1", "1.", "1/2", "1\\2", "..", "1 2", repeat("1", 41)] { assert !valid_version(v) }
+}
+
+test "pasta solta vira versão, a repetida e a inválida são recusadas" {
+	st := _store()?
+	_drop(st, "sheets", "\xef\xbb\xbf{\"id\":\"sheets\",\"version\":\"1.9.0\",\"name\":\"<Planilhas>\"}")?
+	file_drops(st)
+	_drop(st, "outra", "{\"id\":\"sheets\",\"version\":\"1.10.0\",\"requires\":[\"x\"]}")?
+	_drop(st, "repetida", "{\"id\":\"sheets\",\"version\":\"1.9.0\"}")?
+	_drop(st, "fora", "{\"id\":\"..\",\"version\":\"1\"}")?
+	_drop(st, "subir", "{\"id\":\"a\",\"version\":\"1/../..\"}")?
+	list := base.items_at(_ask(st, "/api/index", "")?, "plugins")
+	assert len(list) == 1
+	assert base.texts_at(list[0], "versions") == ["1.10.0", "1.9.0"]
+	assert base.text_at(list[0], "name") == "sheets" && base.texts_at(list[0], "requires") == ["x"]
+	assert len(win.list(st.dir + "\\_recusados")) == 3
+	assert len(win.list(st.dir)) == 2
+	j := _ask(st, "/api/plugins/sheets", "version=1.9.0")?
+	assert base.text_at(json_get(j, "manifest") or JNull, "name") == "<Planilhas>"
+	names := map(base.items_at(j, "files"), f => base.text_at(f, "path"))
+	sort_strs(names)
+	assert names == ["plugin.json", "sub/a.bin", "ui.js"]
+	last := _ask(st, "/api/plugins/sheets", "")?
+	assert base.text_at(last, "version") == "1.10.0" && base.text_at(last, "sha256") == base.text_at(list[0], "sha256")
+	win.delete_all(st.dir)
+}
+
+test "o que não existe, o que não pode e a página" {
+	st := _store()?
+	assert contains(handle(Request{method: "GET", path: "/"}, st)?.body, "Nenhum plugin")
+	_drop(st, "p", "{\"version\":\"1.0\",\"name\":\"<script>\"}")?
+	page := handle(Request{method: "GET", path: "/", headers: {"host": "\"><i>"}}, st)?.body
+	assert contains(page, "&lt;script&gt;") && !contains(page, "<script>") && !contains(page, "<i>") && contains(page, "Equipe &lt;b&gt;")
+	for x in ["400 ..%2f..", "400 p%5c1.0", "400 _recusados", "404 q"] {
+		assert str(handle(Request{method: "GET", path: "/api/plugins/" + x[4..]}, st)?.status) == x[..3]
+	}
+	assert handle(Request{method: "GET", path: "/api/plugins/p", query: "version=..%5C1.0"}, st)?.status == 404
+	assert handle(Request{method: "POST", path: "/api/index"}, st)?.status == 405
+	win.delete_all(st.dir)
+}
+
+test "a IDE instala dali e recebe a versão nova" {
+	st := _store()?
+	_drop(st, "p", "{\"id\":\"p\",\"version\":\"1.0\"}")?
+	spawn(_serve, st)
+	url := "http://127.0.0.1:${http_port()?}"
+	home := st.dir + "\\_casa"
+	win.make_dirs(home)?
+	s := plugins.Site{version: "3.0.0", home: home, dir: home + "\\app", hub: hub.hub_start()}
+	plugins.save_servers(s, json_parse("{\"servers\":[{\"url\":\"${url}\"}]}")?)?
+	file_drops(st)
+	plugins.install(s, url, "p", "")?
+	assert win.read_all_of(home + "\\plugins\\p\\sub\\a.bin")? == "\x00\xff"
+	_drop(st, "p2", "{\"id\":\"p\",\"version\":\"1.1\"}")?
+	file_drops(st)
+	assert base.text_at(json_parse(plugins.install(s, url, "p", "")?)?, "version") == "1.1"
+	assert base.text_at(json_parse(plugins.install(s, url, "p", "1.0")?)?, "version") == "1.0"
+	win.delete_all(st.dir)
+}
+
+fn _serve(st Store) { http_serve(0, handle, st) catch e { eprintln(e) } }

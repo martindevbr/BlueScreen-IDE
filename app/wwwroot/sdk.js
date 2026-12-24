@@ -1,5 +1,5 @@
 /* BlueScreen: SDKs e runtimes baixados pela própria IDE, como o "Download JDK" do IntelliJ, para todas as linguagens
-   que o núcleo sabe baixar (sdk.rs): JDK de vários fornecedores, Maven, Gradle, Node.js, Python, Go, .NET, Rust, Zig e
+   que o núcleo sabe baixar (app/lychee/kits): JDK de vários fornecedores, Maven, Gradle, Node.js, Python, Go, .NET, Rust, Zig e
    Kotlin. Você escolhe a versão (e o fornecedor, no Java), a IDE baixa o pacote oficial, confere a soma e extrai, sem
    instalador e sem administrador. O SDK padrão de cada tipo entra no PATH do terminal, do build e dos servidores de
    linguagem.

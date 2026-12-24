@@ -4,7 +4,6 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
-import "../atualizar"
 import "../base"
 import "../entry"
 import "../captura"
@@ -49,48 +48,37 @@ fn notify(app App, title str, text str) {
 	_tell(app, janela.ASK_NOTIFY)
 }
 
-fn native(r Req) !?Response {
-	n := r.name
-	if starts_with(n, "update/") { return update(r)? }
-	// a primeira pergunta da página: a versão em prova está de pé
-	if n == "session" && hub.get(r.app.hub, "em-prova") != none { atualizar.mark_alive(_installed_dir()) }
-	if n == "vault" || starts_with(n, "vault/") { return vault(r)? }
-	if n == "capture/sources" { return ok(captura.sources_json(arg(r, "thumbs") != "0")) }
-	if n == "capture/ws" {
-		if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
-		return ws_accept(r.http, captura.session, captura.Wanted{source: arg(r, "src"), fps: min(60, max(1, number(r, "fps", 15))), most: min(3840, max(160, number(r, "max", 1920)))})
-	}
-	if n == "entrada" {
-		// um endereço de uso único, para outra janela deste mesmo programa ou para um teste
-		if !is_post(r) || !has_token(r.app, r.http) { fail base.oops(403, "só para o próprio BlueScreen") }
-		return ok("{\"entrar\":\"${entry.ticket(r.app.hub)}\"}")
-	}
-	if n == "studio" { return _studio(r)? }
-	if n == "ide/open" { return _open_request(r)? }
-	if n == "ide/window" { return _other_window(r)? }
-	if n == "quit" { return _quit(r)? }
-	// é o que a versão em Rust manda a quem ocupa a porta dela, sem perguntar se há algo sem salvar
-	if n == "shutdown" { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
-	if n == "activate" {
-		if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
-		_to_front(r.app)?
-		return ok("{\"ok\":true}")
-	}
-	return none
+fn _capture(r Req) !Response {
+	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
+	return ws_accept(r.http, captura.session, captura.Wanted{source: arg(r, "src"), fps: min(60, max(1, number(r, "fps", 15))), most: min(3840, max(160, number(r, "max", 1920)))})
+}
+
+// Um endereço de uso único, para outra janela deste mesmo programa ou para um teste.
+fn _entry(r Req) !str {
+	if !is_post(r) || !has_token(r.app, r.http) { fail base.oops(403, "só para o próprio BlueScreen") }
+	return "{\"entrar\":\"${entry.ticket(r.app.hub)}\"}"
+}
+
+fn _activate(r Req) !str {
+	if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
+	_to_front(r.app)?
+	return DONE
 }
 
 // O cabeçalho que uma página de outro site não consegue mandar sem perguntar antes (e o porteiro diz não).
 fn _from_program(r Req) bool { return is_post(r) && (r.http.headers["x-bluescreen"] or "") == "takeover" }
 
 // Com janela, quem decide é a página: ela pergunta antes se houver algo sem salvar.
-fn _quit(r Req) !Response {
+fn _quit(r Req) !str {
 	if !_from_program(r) { fail base.oops(403, "use o comando --quit do BlueScreen") }
 	if !_tell(r.app, janela.ASK_QUIT) {
 		base.note(r.app.home, "Encerrando a pedido.")
 		spawn(_leave, 150)
 	}
-	return ok("{\"ok\":true}")
+	return "{\"ok\":true}"
 }
+
+fn _no_shutdown(r Req) !str { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
 
 // Dá tempo de a resposta sair.
 fn _leave(ms int) {
@@ -102,7 +90,7 @@ fn _plugin_word(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c)
 
 // O Estúdio numa janela só dele. POST abre ou chama a que já está aberta; GET é ela perguntando o que há para fazer e
 // contando, em ?dirty=1, se tem trabalho não salvo.
-fn _studio(r Req) !Response {
+fn _studio(r Req) !str {
 	h := r.app.hub
 	if !is_post(r) {
 		d := arg(r, "dirty")
@@ -111,50 +99,45 @@ fn _studio(r Req) !Response {
 		shut := hub.get(h, "estudio-fecha") != none
 		if go != "" { hub.drop(h, "estudio-app") }
 		if shut { hub.drop(h, "estudio-fecha") }
-		return ok("{\"focus\":${hub.count(h, "estudio-foco")},\"app\":${base.quote(go)},\"close\":${shut}}")
+		return "{\"focus\":${hub.count(h, "estudio-foco")},\"app\":${base.quote(go)},\"close\":${shut}}"
 	}
 	b := json_parse(body_of(r)?) or JNull
 	if base.flag_at(b, "close") {
 		if janela.studio_open(h) { hub.put(h, "estudio-fecha", "1", _LONG) }
-		return ok("{\"ok\":true}")
+		return "{\"ok\":true}"
 	}
 	go := base.text_at(b, "app")
 	if !_plugin_word(go) { go = "" }
 	if window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
-	t := hub.claim(h, "estudio", 10000)
-	if janela.studio_open(h) {
-		if go != "" { hub.put(h, "estudio-app", go, _LONG) }
-		hub.bump(h, "estudio-foco")
-		hub.free(h, "estudio", t)
-		return ok("{\"ok\":true,\"already\":true}")
-	}
-	args := ["--studio"]
-	if go != "" { append(args, go) }
-	hub.drop(h, "estudio-sujo")
-	hub.drop(h, "estudio-fecha")
-	p := _again(r.app, args) catch e {
-		hub.free(h, "estudio", t)
-		fail "não deu para abrir o Estúdio: ${e}"
-	}
-	hub.put(h, "estudio", json_encode(p), _LONG)
-	hub.free(h, "estudio", t)
-	return ok("{\"ok\":true}")
+	return hub.alone(h, "estudio-vez", 10000, () => {
+		if janela.studio_open(h) {
+			if go != "" { hub.put(h, "estudio-app", go, _LONG) }
+			hub.bump(h, "estudio-foco")
+			return "{\"ok\":true,\"already\":true}"
+		}
+		args := ["--studio"]
+		if go != "" { append(args, go) }
+		hub.drop(h, "estudio-sujo")
+		hub.drop(h, "estudio-fecha")
+		p := _start_self(r.app, args) catch e { fail "não deu para abrir o Estúdio: ${e}" }
+		hub.put(h, "estudio", json_encode(p), _LONG)
+		return DONE
+	})?
 }
 
 // Outra janela deste mesmo BlueScreen.
-fn _again(app App, args []str) !Proc {
+fn _start_self(app App, args []str) !Proc {
 	cmd := [exe_path()]
 	for a in args { append(cmd, a) }
 	return proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${app.port}", "BLUESCREEN_HOME": app.home}})?
 }
 
 // Mais uma janela da IDE, já com este projeto.
-fn _other_window(r Req) !Response {
-	need_post(r)?
+fn _other_window(r Req) !str {
 	path := _folder_asked(body_json(r)?)?
 	if path == "" || window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela") }
-	_again(r.app, [path, "--outra"])?
-	return ok("{\"ok\":true}")
+	_start_self(r.app, [path, "--outra"])?
+	return "{\"ok\":true}"
 }
 
 fn _folder_asked(b Json) !str {
@@ -166,11 +149,11 @@ fn _folder_asked(b Json) !str {
 
 // O Estúdio, ou um segundo início com uma pasta (`other`), pede para a página da IDE abrir um projeto; o pedido some ao
 // ser lido, e a janela da IDE vem para a frente.
-fn _open_request(r Req) !Response {
+fn _open_request(r Req) !str {
 	if !is_post(r) {
-		v := hub.get(r.app.hub, "abrir") or return ok("{}")
+		v := hub.get(r.app.hub, "abrir") or return "{}"
 		hub.drop(r.app.hub, "abrir")
-		return ok(v)
+		return v
 	}
 	b := body_json(r)?
 	path := _folder_asked(b)?
@@ -178,5 +161,5 @@ fn _open_request(r Req) !Response {
 	if base.flag_at(b, "other") { other = ",\"other\":true" }
 	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}${other}}", 600000)
 	if other != "" { _to_front(r.app)? } else { _tell(r.app, janela.ASK_FRONT) }
-	return ok("{\"ok\":true}")
+	return "{\"ok\":true}"
 }

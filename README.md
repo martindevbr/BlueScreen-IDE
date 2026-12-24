@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/hero.svg" alt="BlueScreen: leve como um editor, completa como uma IDE. 25 MB instalada, abre em 0,4 s, núcleo em Rust." width="100%"></p>
+<p align="center"><img src="assets/hero.svg" alt="BlueScreen: leve como um editor, completa como uma IDE. 21 MB instalada, abre em 0,4 s, núcleo em Lychee." width="100%"></p>
 
 <p align="center">
   <a href="https://github.com/martindevbr/BlueScreen-IDE/releases/latest"><img src="https://img.shields.io/github/v/release/martindevbr/BlueScreen-IDE?style=for-the-badge&label=vers%C3%A3o&color=2A6BFF&labelColor=0B1638" alt="Última versão"></a>
   <a href="https://github.com/martindevbr/BlueScreen-IDE/releases"><img src="https://img.shields.io/github/downloads/martindevbr/BlueScreen-IDE/total?style=for-the-badge&label=downloads&color=2A6BFF&labelColor=0B1638" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-2A6BFF?style=for-the-badge&labelColor=0B1638" alt="Windows 10 e 11">
-  <img src="https://img.shields.io/badge/n%C3%BAcleo-Rust-2A6BFF?style=for-the-badge&labelColor=0B1638" alt="Núcleo em Rust">
+  <img src="https://img.shields.io/badge/n%C3%BAcleo-Lychee-2A6BFF?style=for-the-badge&labelColor=0B1638" alt="Núcleo em Lychee">
 </p>
 
 <p align="center">
@@ -20,8 +20,8 @@
 <h3 align="center">Você dá dois cliques. Antes de soltar o mouse, ela já abriu.</h3>
 
 <p align="center">
-O BlueScreen é uma IDE para Windows que cabe em <b>25 MB</b> e abre em <b>0,4 s</b>.<br>
-O núcleo é em Rust, o editor é o Monaco, e a análise e a depuração de cada linguagem vêm das<br>
+O BlueScreen é uma IDE para Windows que cabe em <b>21 MB</b> e abre em <b>0,4 s</b>.<br>
+O núcleo é em Lychee, o editor é o Monaco, e a análise e a depuração de cada linguagem vêm das<br>
 ferramentas oficiais (rust-analyzer, pyright, gopls, clangd, debugpy...), pelos mesmos protocolos do VS Code (LSP e DAP).
 </p>
 
@@ -74,7 +74,7 @@ Instala sem recarregar a janela. E, se o que você quer não existe, o [IAMaker]
 
 | | |
 |---|---|
-| ⚡ **Leve de verdade** | 25 MB instalada, abre em 0,4 s. Para PC fraco, o **Modo leve** tira animações e desfoques. |
+| ⚡ **Leve de verdade** | 21 MB instalada, abre em 0,4 s. Para PC fraco, o **Modo leve** tira animações e desfoques. |
 | 🧠 **Inteligente sem instalar nada** | Autocompletar em 14 linguagens e lint em 16, embutidos. Com o servidor da linguagem instalado, vale o dele. |
 | ▶️ **Executar e depurar** | ▶ na margem de cada `main`, depurador com breakpoints condicionais, build para mais de 60 ferramentas. |
 | 🌿 **Git e SVN** | Commit, branches, pull e push, diff lado a lado editável, histórico e linha do tempo de vários repositórios. |
@@ -91,9 +91,9 @@ Windows 10 ou 11, 64 bits, com o [WebView2](https://developer.microsoft.com/micr
 
 - **Setup:** baixe o `BlueScreen-Setup-X.Y.Z.exe` em [Releases](https://github.com/martindevbr/BlueScreen-IDE/releases/latest). Instala só para o seu usuário, sem administrador.
 - **Zip:** baixe o `BlueScreen-X.Y.Z-windows-x64.zip`, extraia e rode `BlueScreen.exe`.
-- **Do repositório:** dois cliques em `Instalar BlueScreen.cmd`. Ele baixa a última versão e confere o SHA-256; marque **Compilar a partir deste código** para instalar o que está na pasta.
+- **Do repositório:** dois cliques em `Instalar BlueScreen.cmd`. Ele baixa a última versão, confere o SHA-256 e abre o instalador. Com `"Instalar BlueScreen.cmd" compilar`, o instalador é feito com o código da pasta.
 
-A IDE instalada se atualiza sozinha ao abrir.
+Para atualizar, rode o Setup novo por cima. A atualização pela própria IDE depende de o pacote ser assinado por quem publica ([como](docs/LYCHEE-JANELA.md)).
 
 ```
 BlueScreen.exe C:\meus\projetos    # outra pasta de projetos
@@ -157,7 +157,7 @@ Na primeira vez que você abre um arquivo de uma linguagem, a IDE procura o serv
 
 Também funcionam com os servidores de PHP, Ruby, Lua, Kotlin, Dart e Zig (Intelephense, Ruby LSP, LuaLS, Kotlin LS, Dart, ZLS).
 
-Outra ferramenta ou outro caminho: liste em `~/.bluescreen/tools.json`.
+Outra ferramenta ou outro caminho: liste em `~/.bluescreen-lychee/tools.json`.
 
 ```json
 [{ "id": "meu-ls", "kind": "lsp", "name": "Meu servidor", "langs": ["python"], "command": "C:\\ferramentas\\meu-ls.exe", "args": ["--stdio"] }]
@@ -176,7 +176,7 @@ Outra ferramenta ou outro caminho: liste em `~/.bluescreen/tools.json`.
 - **Runtimes e executar o main:** ao abrir um arquivo, a IDE confere se o runtime da linguagem está instalado (JDK, Node.js, Python, Go, .NET, Rust, compilador C/C++, Ruby, PHP e mais 20) e se atende à versão que o projeto pede (`pom.xml`, `build.gradle`, `.nvmrc`, `go.mod`, `global.json`...). Se faltar, oferece baixar pela IDE, escolher outra versão, apontar uma pasta já instalada ou instalar com winget. Cada `main` (`public static void main`, `fun main`, `if __name__ == "__main__"`, `func main`, `fn main`, `static void Main`...) ganha um ▶ na margem, como no IntelliJ; scripts que rodam inteiros (Python, JavaScript, Shell, PowerShell, `.bat`, PHP, Lua, Perl, R, Ruby) e cada script do `package.json` também. Ele executa pelo Maven, Gradle, Cargo, dotnet ou direto, com entrada para o programa no console (plugin [`runtimes`](app/plugins/runtimes/README.md)).
 - **Dependências:** se o `package.json`, o `requirements.txt`, o `.csproj` ou outro manifesto ainda não foi instalado, um aviso oferece o comando certo.
 - **Autocompletar sem servidor de linguagem:** em Java, Kotlin, C#, Go, Rust, Python, PHP, Ruby, C, C++, SQL, Shell, PowerShell e Lua, a IDE entende o arquivo aberto (classes, métodos, variáveis visíveis no ponto e o tipo de cada uma) e sugere os membros certos depois do `.` (`System.out.` → `println`, `lista.get(0).` → métodos de `String`), com ranking parecido com o do IntelliJ (prefixo, "camel humps" `gN` → `getName`, proximidade e o que você escolheu antes). Tem live templates (`sout`, `psvm`, `fori`, `iter`, `main`, `iferr`...), postfix (`expr.sout`, `.var`, `.if`, `.for`, `.not`, `.null`), ajuda de parâmetros e import automático (Java, Python, Go). Com um servidor de linguagem instalado (jdtls, pyright, gopls...), valem as sugestões dele; o embutido entra quando ele não existe ou não responde. Em JS/TS, o editor já sabe os membros, e o embutido acrescenta templates e postfix.
-- **Lint sem instalar nada:** 16 linguagens por árvore sintática (plugin [`unilint`](app/plugins/unilint/README.md)) e linters de formato (JSON, YAML, XML, CSS, SQL, Dockerfile...).
+- **Lint:** 80 formatos sem instalar nada (JSON, YAML, XML, CSS, SQL, Dockerfile...). Nas linguagens de programação valem o servidor de linguagem e as ferramentas instaladas (ESLint, Ruff...).
 - **BDD e testes automatizados:** `.feature` do Cucumber, Behave e SpecFlow com cores e lint ao vivo (estrutura que o parser do Cucumber cobra, tabelas, docstrings, tags, colunas dos Exemplos, cenários repetidos ou vazios; palavras-chave em inglês, português e espanhol pelo `# language:`). Nos testes, teste focado esquecido (`it.only`, `fit`, `fdescribe`, RSpec `fit`) vira aviso com correção.
 - **Terminal:** PowerShell, cmd, Git Bash, WSL e os prompts do Visual Studio; `arquivo:linha` na saída abre o arquivo.
 - **Arquivos gigantes:** logs e CSVs de vários GB abrem na hora, com busca no arquivo inteiro.
@@ -189,7 +189,7 @@ Outra ferramenta ou outro caminho: liste em `~/.bluescreen/tools.json`.
 - **Renomear arquivos e pastas:** botão direito › **Renomear…**, `F2` ou `Shift+F6` na árvore (ou no menu da aba). As abas abertas acompanham, e em Java/Kotlin a classe de mesmo nome é renomeada junto.
 - **Planilhas:** `.csv` e `.xlsx` abrem numa tabela editável, com fórmulas e formatação (plugin [`sheets`](app/plugins/sheets/README.md)). No Windows, o BlueScreen aparece no **Abrir com** desses arquivos e abre só o documento, numa janela leve, sem mexer na IDE aberta (`BlueScreen.exe --doc arquivo.xlsx`). Para ser o programa padrão, marque "Sempre usar este aplicativo".
 - **Mudanças feitas fora da IDE** (git pull, formatador, outro editor) entram na aba aberta; se você também mexeu, é feito merge de três vias.
-- **Rede local:** em **Configurações › Rede local** (a engrenagem do topo), ligue o acesso: abre `http://<ip-do-pc>:4748` com PIN, para usar pelo celular. Um ponto na engrenagem e o endereço no rodapé avisam que a rede está ligada. Build, terminal, depurador e plugins só funcionam no próprio PC. Abra sempre pelo IP (um nome como `meupc.local` é recusado), e pela rede só os projetos dentro da pasta do BlueScreen aparecem. PIN errado demais trava o login por um tempo e, sem `BLUESCREEN_PIN`, troca o PIN; a sessão vale 24 h. O QR code dessa tela instala o BlueScreen no celular: no iPhone, como app da Tela de Início (Safari); no Android, o APK servido pelo próprio PC ([guia](docs/CELULAR.md)).
+- **Rede local:** em **Configurações › Rede local** (a engrenagem do topo), ligue o acesso: abre `https://<ip-do-pc>:4791` com PIN, para usar pelo celular. Um ponto na engrenagem e o endereço no rodapé avisam que a rede está ligada. Build, terminal, depurador e plugins só funcionam no próprio PC. Abra sempre pelo IP (um nome como `meupc.local` é recusado), e pela rede só os projetos dentro da pasta do BlueScreen aparecem. PIN errado demais trava o login por um tempo e, sem `BLUESCREEN_PIN`, troca o PIN; a sessão vale 24 h. O QR code dessa tela instala o BlueScreen no celular: no iPhone, como app da Tela de Início (Safari); no Android, o APK servido pelo próprio PC ([guia](docs/CELULAR.md)).
 - **Modo leve:** em **Configurações › Geral › Desempenho**, para PC ou placa de vídeo fracos: sem animações, desfoques e sombras grandes (na IDE e nos plugins) e um editor mais simples. Desligado por padrão.
 - **Aviso de log pesado:** quando um log da IDE, de um plugin ou do projeto passa de 1 MB, um aviso na barra de baixo oferece abrir, esvaziar deixando só o final ou parar de avisar.
 - **Terminal executando algo:** fechar a aba (ou sair da IDE) pergunta antes de encerrar o que está rodando.
@@ -200,7 +200,7 @@ Outra ferramenta ou outro caminho: liste em `~/.bluescreen/tools.json`.
 <summary><b>🧩 Plugins, cofre e loja</b></summary>
 <br>
 
-Um plugin é uma pasta em `app/plugins/<id>` ou `~/.bluescreen/plugins/<id>` com `plugin.json`, `ui.js` e, se precisar, um servidor próprio (um script Node.js, Python ou PowerShell, ou um programa em qualquer linguagem). Liga e desliga em `Alt+7`. Cada plugin tem uma pasta de dados própria, configurações declaradas no `plugin.json` e acesso a rodar programas e fazer HTTP pelo núcleo. Guia: [docs/PLUGINS.md](docs/PLUGINS.md).
+Um plugin é uma pasta em `app/plugins/<id>` ou `~/.bluescreen-lychee/plugins/<id>` com `plugin.json`, `ui.js` e, se precisar, um servidor próprio (um script Node.js, Python ou PowerShell, ou um programa em qualquer linguagem). Liga e desliga em `Alt+7`. Cada plugin tem uma pasta de dados própria, configurações declaradas no `plugin.json` e acesso a rodar programas e fazer HTTP pelo núcleo. Guia: [docs/PLUGINS.md](docs/PLUGINS.md).
 
 **Cofre de credenciais** (chave na barra da esquerda, `Alt+8`): tokens (GitHub, OpenAI, Jira...) que você guarda uma vez e libera para os plugins que quiser. Ficam cifrados neste PC, e os plugins usam sem ver o valor, só nos sites e programas que você liberar. Cada liberação pede confirmação numa caixa do Windows. Detalhes: [docs/PLUGINS.md#cofre](docs/PLUGINS.md#cofre).
 
@@ -212,27 +212,27 @@ A **Loja de plugins** abre junto com o painel Plugins (`Alt+7`): é o catálogo 
 <summary><b>🛠️ Compilar a partir do código</b></summary>
 <br>
 
-Rust stable (MSVC) e Visual Studio Build Tools com C++. Na pasta `app`:
+Não precisa instalar nada: o script baixa o compilador do [Lychee](https://github.com/martindevbr/lychee) na versão certa, confere a soma e o guarda em `app/target`. Na raiz:
 
 ```
-cargo run -- C:\meus\projetos                      # desenvolvimento
-powershell -File build.ps1                         # versão final em app\dist\BlueScreen
-powershell -File build.ps1 -Plugin <id>            # só um plugin
-powershell -File build.ps1 -Packages bluescreen    # só o núcleo
-powershell -File build.ps1 -PluginServer           # só o servidor de plugins, em app\dist\PluginServer
+start.bat C:\meus\projetos                         # compila e abre
+powershell -File app\lychee\montar.ps1             # só compila: app\target\lychee\bluescreen.exe
+powershell -File app\lychee\montar.ps1 -Testes     # os testes
+powershell -File app\lychee\montar.ps1 -Pacote     # pasta, zip e instalador em app\target\lychee\pacote
+powershell -File app\lychee\montar.ps1 -Servidor   # o servidor de plugins para equipes
 ```
 
-A interface (`app/wwwroot`) não tem build: edite o `.js` ou `.css` e recarregue a página. Mudanças em `app/src` pedem `cargo build`.
+A interface (`app/wwwroot`) não tem build: edite o `.js` ou `.css` e recarregue a página.
 
 | Pasta | Conteúdo |
 |---|---|
-| `app/src` | núcleo (rotas, árvore, busca, terminal, LSP/DAP, lint, build, plugins) |
-| `app/sdk` | base comum do núcleo e dos plugins |
+| `app/lychee` | núcleo, janela, instalador e servidor de plugins ([como é feito](docs/LYCHEE.md)) |
 | `app/wwwroot` | interface |
 | `app/plugins` | plugins que vêm junto |
-| `app/plugin-server` | servidor de plugins para equipes |
+| `app/sdk` | apoio para servidores de plugin em Node.js e Python |
+| `mobile` | app do Android e a conferência do app do iPhone |
 
-Cada push na `main` que mexe no app gera um Release `vX.Y.Z`. `X.Y` vem do `app/Cargo.toml`. Para um push não gerar versão, ponha `[skip release]` na mensagem do commit.
+Cada push na `main` que mexe no app gera um Release `vX.Y.Z`. `X.Y` vem do `VERSION` em `app/lychee/main.lych`. Para um push não gerar versão, ponha `[skip release]` na mensagem do commit.
 
 </details>
 
@@ -240,7 +240,7 @@ Cada push na `main` que mexe no app gera um Release `vX.Y.Z`. `X.Y` vem do `app/
 <summary><b>⚙️ Onde ficam as configurações</b></summary>
 <br>
 
-Em `~/.bluescreen/`: `tools.json` (ferramentas próprias), `plugins.json` (plugins ligados e servidores), `plugins/` (seus plugins), `plugin-data/` (dados de cada plugin), `vault.json` (o cofre, cifrado), `sdk/` (bibliotecas de apoio dos servidores em script) e `bluescreen.log`.
+Em `~/.bluescreen-lychee/`: `tools.json` (ferramentas próprias), `plugins.json` (plugins ligados e servidores), `plugins/` (seus plugins), `plugin-data/` (dados de cada plugin), `vault.json` (o cofre, cifrado), `sdk/` (bibliotecas de apoio dos servidores em script) e `bluescreen.log`.
 
 </details>
 

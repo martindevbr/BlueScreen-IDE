@@ -4,7 +4,7 @@ Plano e estado da troca do BlueScreen inteiro (núcleo, página, plugins, janela
 
 ## Regras da troca
 
-1. **Primeiro o núcleo, atrás das mesmas rotas.** Os dois núcleos rodam lado a lado com a mesma página e são comparados pedido a pedido. É o que prova que nada se perdeu. O núcleo em Rust fica no ramo como referência até a última rota.
+1. **Primeiro o núcleo, atrás das mesmas rotas.** Os dois núcleos rodam lado a lado com a mesma página e são comparados pedido a pedido. É o que prova que nada se perdeu. O código em Rust saiu deste ramo em 24/12/2026: lê-se com `git show main:<caminho>`, e as comparações usam o programa já compilado.
 2. **O que é ruim não é levado.** Onde uma rota ou um formato é fraco, nasce o melhor, e o antigo fica só enquanto a página atual precisar dele.
 3. **Os dados do usuário são lidos, nunca mudados.** Configurações, sessões, cofre e automações da versão atual são importados por leitura para a pasta da versão nova. Os arquivos antigos ficam como estavam, então dá para voltar à versão em Rust a qualquer momento.
 4. **O que falta avisa.** Rota ainda não feita responde 501 com uma mensagem que a página mostra.
@@ -36,7 +36,7 @@ O que fica em JavaScript, com o motivo:
 
 ### Os plugins (etapas 4 e 10)
 
-O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. Depois o servidor do `unilint` passa a Lychee, como prova de que o contrato basta. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
+O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. O `unilint` saiu: era um servidor em Rust. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
 
 ## Inventário
 
@@ -71,8 +71,8 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, TLS, UDP | um servidor por programa: a segunda porta é outro processo (`rede/gate.lych`); UDP em `win/udp.lych` | pronto; só foi testado em 127.0.0.1, sem celular nem segundo PC |
 | Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
 | Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
-| Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
-| Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
+| Servidor de plugins da equipe | programa à parte | 219 | HTTP | ok | pronto: [equipe/](../app/lychee/equipe/README.md) |
+| Unilint | programa à parte | 2.100 | 16 gramáticas Tree-sitter (C) | não | removido: nessas linguagens o lint depende de um servidor de linguagem ou de ferramenta instalada |
 
 ### O que não vale portar
 
@@ -85,7 +85,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 ## Como o núcleo novo é feito
 
-`app/lychee/`, um pacote por responsabilidade. Compilar e testar: `app/lychee/montar.ps1 -Testes`.
+`app/lychee/`, um pacote por responsabilidade. Compilar: `app/lychee/montar.ps1`; testar: `-Testes`. O compilador é baixado na versão e com a soma que estão em `compilador.ps1`.
 
 | Pacote | O que é |
 |---|---|
@@ -101,6 +101,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `lint/` | conferência de arquivos: `table.lych` diz o formato de cada extensão, um arquivo por família de regras |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
+| `equipe/` | o servidor de plugins da equipe, um programa à parte |
 | `entry/`, `trust/` | quem pode falar com o núcleo; em que pastas a pessoa confia |
 | `srv/` | porteiro e rotas |
 | `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |
@@ -118,7 +119,7 @@ Três regras, cada uma num lugar só:
 - **Quem fala com o núcleo (`entry/`, `srv/gate.lych`).** A cada início nasce um segredo, e todo pedido à API e todo WebSocket precisa dele. A página o recebe ao abrir por um endereço que vale uma vez, guarda-o para a origem dela e o manda num cabeçalho, ou no subprotocolo de um WebSocket (`wwwroot/door.js`); imagens e scripts levam no endereço uma chave que só lê arquivos; os servidores de plugin e os testes, num cabeçalho; um segundo BlueScreen, por um cano com nome, onde o Windows diz que programa está do outro lado. Além do segredo, o endereço e a origem do pedido são conferidos como antes. Só o endpoint do Automator dispensa o segredo, porque existe para outros programas chamarem. Nenhum site põe a IDE numa moldura.
 - **O que roda num projeto (`trust/`, `srv/trust.lych`).** Uma pasta nova abre só para edição, e a IDE pergunta se a pessoa confia nela. Até o sim, nada da pasta roda: nem Git, nem servidores de linguagem, ferramentas ou tarefas. A resposta vale para o repositório inteiro e fica na pasta da IDE (`pastas.json`). O que nasce na IDE já é de confiança.
 - **Git só com configuração conhecida (`vcs/tame.lych`).** As consultas que a IDE faz sozinha seguem a configuração da pessoa, não a do projeto. A do projeto inteira vale no que a pessoa manda fazer: commit, trocar de branch, enviar.
-- **A rede local (`rede/`, `srv/network.lych`).** Desligada a cada início (`--lan` liga). Quem atende a rede é outro processo, com certificado próprio, e o núcleo continua só em `127.0.0.1`. O PIN vale para um aparelho e troca depois de usado; cinco erros fecham a entrada por um tempo. A sessão fica presa ao endereço de quem entrou, dura 24 h e o PC a encerra na hora, com o espelho. O que um aparelho alcança é uma lista do que pode, em `rede/allow.lych`: ler, buscar e gravar dentro da pasta do BlueScreen. Terminal, build, commit, excluir, cofre, Automator e configurações ficam no PC; dos plugins, só os que dizem `"lan": true`. O certificado é feito pelo próprio PC, então o navegador avisa na primeira vez: a impressão mostrada nas Configurações é o que se compara. Sem criptografia só escolhendo, e aí quem está na mesma rede lê tudo o que passa.
+- **A rede local (`rede/`, `srv/network.lych`).** Desligada a cada início (`--lan` liga). Quem atende a rede é outro processo, com certificado próprio, e o núcleo continua só em `127.0.0.1`. O PIN vale para um aparelho e troca depois de usado; cinco erros fecham a entrada por um tempo. A sessão fica presa ao endereço de quem entrou, dura 24 h e o PC a encerra na hora, com o espelho. O que um aparelho alcança está na tabela de rotas (`srv/routes.lych`): sem nada escrito na coluna da rede, a rota é só do PC. Os caminhos são conferidos em `rede/allow.lych`. Ele pode ler, buscar e gravar dentro da pasta do BlueScreen. Terminal, build, commit, excluir, cofre, Automator e configurações ficam no PC; dos plugins, só os que dizem `"lan": true`. O certificado é feito pelo próprio PC, então o navegador avisa na primeira vez: a impressão mostrada nas Configurações é o que se compara. Sem criptografia só escolhendo, e aí quem está na mesma rede lê tudo o que passa.
 
 O que isso não segura: um programa que já roda como a mesma pessoa pode ler a memória da IDE, e um [plugin](PLUGINS.md#o-que-um-plugin-pode) pode tudo o que ela pode. O segredo não é um cookie porque os de `127.0.0.1` vão para todas as portas: assim, outro servidor local aberto no mesmo navegador não recebe nada.
 
@@ -127,11 +128,12 @@ O que isso não segura: um programa que já roda como a mesma pessoa pode ler a 
 - **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
 - **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
 - **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
+- **A rede local:** `node app/lychee/tests/rede.mjs <porta>` sobe o próprio núcleo e faz de aparelho hostil; `uso_rede.mjs` é a página num aparelho.
 - **A página de verdade:** `node app/lychee/tests/uso.mjs`, `uso_git_build.mjs`, `uso_plugins.mjs`, `uso_confianca.mjs` e `uso_entrada.mjs`, com o Edge escondido e sem conta (`--inprivate`: um perfil novo entra sozinho na conta do Windows).
 - **Memória e tempos com 10.000 arquivos:** `python app/lychee/tests/medir.py --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 
-Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
+Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`juntos.py` nos de Python), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
 
 **Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só pelo `comparar.py` ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
@@ -161,7 +163,7 @@ O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e i
 
 A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
 
-Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 576 iguais, 40 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
+Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 575 iguais, 41 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
 
 ## Riscos
 

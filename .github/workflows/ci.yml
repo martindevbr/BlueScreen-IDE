@@ -20,17 +20,27 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows (testes)
+    name: Windows (testes ${{ matrix.parte }}/3)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      # o compilador vem do Release do Lychee, na versão e com a soma que estão em app/lychee/compilador.ps1
+      - run: ./app/lychee/montar.ps1 -Testes -Parte ${{ matrix.parte }}/3
+        shell: pwsh
+
+  pacote:
+    name: Windows (compilação e pacote)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
-      - name: Testes
-        working-directory: app
-        run: cargo test --workspace
+      - run: |
+          ./app/lychee/montar.ps1 -Pacote
+          ./app/lychee/montar.ps1 -Servidor
+        shell: pwsh
 
   android:
     name: Android (testes, lint e APK)

@@ -6,6 +6,7 @@ const LAB = process.env.LAB.replaceAll('/', '\\'), [, , EXE, PORT = '4897'] = pr
 if (+PORT < 4860 || +PORT > 4899) { console.error('porta de testes: 4860 a 4899'); process.exit(2); }
 fs.rmSync(HOME, { recursive: true, force: true }); fs.mkdirSync(HOME, { recursive: true });
 const p = spawn(EXE, [LAB, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: HOME, BLUESCREEN_AUTOMATION_FILE: HOME + '\\automation.json', BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_CHAVE: KEY } });
+process.on('exit', () => { try { execFileSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } });
 let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
 const sleep = ms => new Promise(r => setTimeout(r, ms)); let bad = 0; const check = (w, ok, x = '') => { if (!ok) bad++; console.log(`${ok ? 'ok    ' : 'FALHOU'} ${w}${x ? '  (' + x + ')' : ''}`); };
 const until = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch { } await sleep(50); } return false; };

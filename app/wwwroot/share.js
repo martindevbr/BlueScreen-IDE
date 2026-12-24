@@ -1,7 +1,7 @@
 'use strict';
 // ===== Espaço de trabalho compartilhado (Rede local) =====
-// Conectar: lista os BlueScreen que anunciam na rede (share.rs) e abre o do outro PC nesta mesma janela, sem
-//   navegador: a página local confere o endereço (/api/network/probe) e pede à janela (desktop.rs) para trocar
+// Conectar: lista os BlueScreen que anunciam na rede (app/lychee/rede) e abre o do outro PC nesta mesma janela, sem
+//   navegador: a página local confere o endereço (/api/network/probe) e pede à janela (app/lychee/janela) para trocar
 //   de página. Na página do outro PC, "Desconectar" (ou "Voltar ao meu BlueScreen") volta para a deste PC.
 // Espelhar: cada janela com o espelho ligado entra em /api/mirror/ws e repete o que as outras fazem:
 //   projeto aberto, abas (abrir, trocar, fechar), painel lateral, edição, salvar, cursor/seleção e rolagem.

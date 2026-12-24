@@ -33,10 +33,15 @@ fn config(s Site) Json {
 
 fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
 
-// Muda plugins.json. Um arquivo estragado não é tocado: gravar por cima perderia o resto do que a pessoa escolheu.
+// O objeto guardado num arquivo, para mudar e gravar de novo. Um arquivo estragado não é "vazio": gravar por cima perderia
+// o que a pessoa ou o plugin guardou.
+fn object_in(s Site, file str, status int) !map[str]Json {
+	return base.kept_map(s.home, file) catch e { fail base.oops(status, base.oops_of(e).text) }
+}
+
 fn save_config(s Site, key str, value Json) ! {
 	file := "${s.home}\\plugins.json"
-	c := base.kept_map(s.home, file) catch e { fail base.oops(409, base.oops_of(e).text) }
+	c := object_in(s, file, 409)?
 	c[key] = value
 	base.keep(file, json_text(JObj(c)))?
 }
@@ -96,11 +101,11 @@ fn in_order(list []Plugin) []Plugin {
 	return out
 }
 
-// Gancho do núcleo -> rota do plugin.
+// Gancho do núcleo -> rota do plugin, em ordem alfabética.
 fn hooks_of(p Plugin) map[str]str {
 	out := make(map[str]str)
+	h := json_get(p.json, "hooks") or JNull
 	for k in base.names_at(p.json, "hooks") {
-		h := json_get(p.json, "hooks") or continue
 		r := base.text_at(h, k)
 		if starts_with(r, "/") { r = r[1..] }
 		if starts_with(r, "api/") { r = r[4..] }
@@ -131,45 +136,24 @@ fn icon_uri(name str, data str) str {
 	return ""
 }
 
-fn _icon(p Plugin) str {
+fn _icon(p Plugin) ?str {
 	name := icon_name(p.json, f => win.regular("${p.dir}\\${f}"))
-	u := icon_uri(name, win.read_all_of("${p.dir}\\${replace(name, "/", "\\")}") or "")
-	if name == "" || u == "" { return "null" }
-	return base.quote(u)
-}
-
-fn _part(j Json, key str, other str) str {
-	v := json_get(j, key) or return other
-	return json_text(v)
+	return base.opt(icon_uri(name, win.read_all_of("${p.dir}\\${replace(name, "/", "\\")}") or ""))
 }
 
 // As listas de configurações e de segredos pedidos: só o que tem `key`.
 fn keyed(j Json, key str) []Json { return filter(base.items_at(j, key), x => base.text_at(x, "key") != "") }
 
-fn _text_or(j Json, key str, other str) str {
-	v := base.text_at(j, key)
-	if v == "" { return base.quote(other) }
-	return base.quote(v)
-}
-
 fn has_ui(p Plugin) bool { return win.regular(p.dir + "\\ui.js") || win.regular(p.dir + "\\style.css") }
+
+struct _Status { id str  name str  version str  description str  author str  kind str  path str  enabled bool  error ?str  ui bool  server bool  order float  requires []str  routes []str  hooks map[str]str  origin Json  user bool  icon ?str  settings []Json  data_dir str  vaultKeys []Json }
 
 // Como o plugin está, para a página.
 fn status_json(s Site, p Plugin, on bool, why str, routes []str) str {
-	failed := "null"
-	if on && why != "" { failed = base.quote(why) }
-	server := has_server(s, p)
-	kind := "\"ui\""
-	if server { kind = "\"process\"" }
-	hooks := make([]str, 0)
-	h := hooks_of(p)
-	names := keys(h)
-	sort_strs(names)
-	for k in names {
-		append(hooks, k)
-		append(hooks, base.quote(h[k]))
-	}
-	return base.object(["id", base.quote(p.id), "name", _text_or(p.json, "name", p.id), "version", _text_or(p.json, "version", "0.0.0"), "description", _text_or(p.json, "description", ""), "author", _text_or(p.json, "author", ""), "kind", kind, "path", base.quote(p.dir), "enabled", "${on}", "error", failed, "ui", "${on && why == "" && has_ui(p)}", "server", "${server}", "order", "${p.order}", "requires", json_encode(base.texts_at(p.json, "requires")), "routes", json_encode(routes), "hooks", base.object(hooks), "origin", json_text(read_json(p.dir + "\\.origin.json")), "user", "${p.user}", "icon", _icon(p), "settings", base.list_of(map(keyed(p.json, "settings"), json_text)), "data_dir", base.quote(data_dir(s, p.id)), "vaultKeys", base.list_of(map(keyed(p.json, "vault"), json_text))])
+	x := _Status{id: p.id, name: base.text_or(p.json, "name", p.id), version: base.text_or(p.json, "version", "0.0.0"), description: base.text_at(p.json, "description"), author: base.text_at(p.json, "author"), kind: "ui", path: p.dir, enabled: on, ui: on && why == "" && has_ui(p), server: has_server(s, p), order: p.order, requires: base.texts_at(p.json, "requires"), routes: routes, hooks: hooks_of(p), origin: read_json(p.dir + "\\.origin.json"), user: p.user, icon: _icon(p), settings: keyed(p.json, "settings"), data_dir: data_dir(s, p.id), vaultKeys: keyed(p.json, "vault")}
+	if x.server { x.kind = "process" }
+	if on { x.error = base.opt(why) }
+	return base.json(x)
 }
 
 // ui.js e style.css de um plugin num script só; none quando não há o que rodar.

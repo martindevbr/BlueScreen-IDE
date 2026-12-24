@@ -78,7 +78,7 @@ function render(before) {
   show();
   el.querySelectorAll('.dp-go').forEach(b => b.onclick = () => install([D.items.find(it => sig(it) === b.dataset.k)]));
   el.querySelector('.dp-all')?.addEventListener('click', () => install(runnable));
-  // ignorar a pasta: guardado no núcleo (~/.bluescreen/deps-ignore.json), some daqui e das outras janelas
+  // ignorar a pasta: guardado no núcleo (~/.bluescreen-lychee/deps-ignore.json), some daqui e das outras janelas
   el.querySelectorAll('.dp-ign').forEach(b => b.onclick = async () => {
     try { await api('deps/ignore', { project: D.project }, { method: 'POST', body: JSON.stringify({ dir: b.dataset.dir, ignore: true }) }); }
     catch (e) { toast('Dependências: ' + e.message); return; }

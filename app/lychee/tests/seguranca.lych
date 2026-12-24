@@ -28,7 +28,9 @@ fn _look(port int, key str, t Try) !Seen {
 		if l == "" { break }
 		h += "${l}\n"
 	}
-	text := net_read_line(c) or ""
+	// o corpo não acaba em linha: net_read_line o daria como cortado
+	text := ""
+	if t.has != "" { text = net_read_some(c) or "" }
 	net_close(c)
 	return Seen{status: parse_int(split(line, " ")[1])?, headers: h, body: text}
 }
