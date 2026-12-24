@@ -1,0 +1,51 @@
+// O que a biblioteca da linguagem ainda não tem para listas, expressões e threads.
+
+import "std/regex"
+
+// Põe `more` no fim de `list`.
+fn add[T](list []T, more []T) {
+	for x in more { append(list, x) }
+}
+
+// Uma expressão escrita no programa: se estiver errada, o erro é do programa.
+fn re(pattern str) Regex {
+	return regex_compile(pattern) catch e {
+		eprintln("${e}: ${pattern}")
+		exit(2)
+	}
+}
+
+// O texto como trecho de uma expressão, sem sinal que valha outra coisa.
+fn literal(s str) str { return regex_replace(re("[^\\w\\u{80}-\\u{10ffff}]"), s, "\\$0") }
+
+// O primeiro grupo de cada ocorrência.
+fn all_of(pattern str, text str) []str { return map(regex_find_all(re(pattern), text), m => m.groups[0]) }
+
+struct _Part[T] { at int  list []T }
+
+// `f` de cada um, até `most` ao mesmo tempo; as respostas na ordem dos pedidos. Uma função que usa variáveis de fora não
+// passa para outra thread: o que ela precisa vai em `with`.
+fn together[W, A, B](with W, xs []A, most int, f fn(W, A) B) []B {
+	jobs := make(chan _Part[A])
+	done := make(chan _Part[B])
+	work := fn(with W, jobs chan _Part[A], done chan _Part[B], f fn(W, A) B) {
+		for j in jobs { send(done, _Part[B]{at: j.at, list: map(j.list, x => f(with, x))}) }
+	}
+	for i in 0..min(most, len(xs)) { spawn(work, with, jobs, done, f) }
+	// vários de cada vez: passar um por um custaria mais que o trabalho pequeno
+	step := len(xs) / (8 * most) + 1
+	parts := (len(xs) + step - 1) / step
+	for i in 0..parts { send(jobs, _Part[A]{at: i, list: xs[i * step..min(len(xs), (i + 1) * step)]}) }
+	close(jobs)
+	got := make([]_Part[B], 0)
+	while len(got) < parts { append(got, recv(done) or break) }
+	sort_by(got, x => x.at)
+	out := make([]B, 0)
+	for p in got { add(out, p.list) }
+	return out
+}
+
+test "listas" {
+	assert together(10, [3, 1, 2], 2, (k, x) => "v${x * k}") == ["v30", "v10", "v20"]
+	assert all_of("<b>(.*?)</b>", "<b>1</b> <b></b>") == ["1", ""] && literal("a.b$é") == "a\\.b\\$é"
+}

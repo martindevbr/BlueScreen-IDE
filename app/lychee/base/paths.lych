@@ -2,23 +2,25 @@
 
 fn slashes(p str) str { return replace(p, "\\", "/") }
 
+fn _slash(c byte) bool { return c == '\\' || c == '/' }
+
 fn _drive(p str) bool { return len(p) >= 2 && p[1] == ':' && is_letter(p[0]) }
 
 fn is_absolute(p str) bool {
-	return (_drive(p) && len(p) > 2 && (p[2] == '\\' || p[2] == '/')) || starts_with(p, "\\\\") || starts_with(p, "//")
+	return (_drive(p) && len(p) > 2 && _slash(p[2])) || starts_with(p, "\\\\") || starts_with(p, "//")
 }
 
 // Caminho de compartilhamento de rede ou de dispositivo: só de abrir, o Windows manda as credenciais para o outro lado.
 fn is_unc(p str) bool {
 	t := trim_start(p)
-	return len(t) >= 2 && (t[0] == '\\' || t[0] == '/') && (t[1] == '\\' || t[1] == '/')
+	return len(t) >= 2 && _slash(t[0]) && _slash(t[1])
 }
 
 fn join(dir str, rest str) str {
 	if rest == "" { return dir }
 	if is_absolute(rest) || _drive(rest) { return rest }
-	if rest[0] == '\\' || rest[0] == '/' { return dir[..min(2, len(dir))] + rest }
-	if ends_with(dir, "\\") || ends_with(dir, "/") { return dir + rest }
+	if _slash(rest[0]) { return dir[..min(2, len(dir))] + rest }
+	if dir != "" && _slash(dir[len(dir) - 1]) { return dir + rest }
 	return dir + "\\" + rest
 }
 
@@ -26,43 +28,24 @@ fn join(dir str, rest str) str {
 fn absolute(p str, here str) str {
 	full := replace(join(here, p), "/", "\\")
 	head := ""
-	rest := full
-	if starts_with(full, "\\\\") {
-		head = "\\\\"
-		rest = full[2..]
-	} else if _drive(full) {
-		head = full[..2] + "\\"
-		rest = full[2..]
-	}
-	keep := make([]str, 0)
-	for part in split(rest, "\\") {
-		if part == "" || part == "." { continue }
-		if part == ".." {
-			if len(keep) > 0 { pop(keep) }
-			continue
-		}
+	if starts_with(full, "\\\\") { head = "\\\\" } else if _drive(full) { head = full[..2] }
+	keep := ""
+	for part in split(full[len(head)..], "\\") {
 		// o Windows ignora pontos e espaços no fim: "a. " e "a" são o mesmo arquivo
-		clean := part
-		while len(clean) > 0 && (clean[len(clean) - 1] == '.' || clean[len(clean) - 1] == ' ') { clean = clean[..len(clean) - 1] }
-		append(keep, clean)
+		if part == ".." { keep = keep[..max(0, find_last(keep, "\\"))] } else if part != "" && part != "." { keep += "\\" + without_end(part, ". ") }
 	}
-	return head + core_join(keep)
+	if _drive(head) { return head + "\\" + keep[min(1, len(keep))..] }
+	return head + keep[min(1, len(keep))..]
 }
 
-fn core_join(parts []str) str {
-	b := make([]byte, 0)
-	for i, p in parts {
-		if i > 0 { append(b, '\\') }
-		push(b, p)
-	}
-	return str(b)
+// O texto sem as letras de `set` que estiverem no fim.
+fn without_end(s str, set str) str {
+	n := len(s)
+	while n > 0 && contains(set, chr(s[n - 1])) { n -= 1 }
+	return s[..n]
 }
 
-fn _bare(p str) str {
-	out := p
-	while len(out) > 0 && (out[len(out) - 1] == '\\' || out[len(out) - 1] == '/') { out = out[..len(out) - 1] }
-	return fold_case(out)
-}
+fn _bare(p str) str { return fold_case(without_end(p, "\\/")) }
 
 // `target` é a pasta `root` ou está dentro dela? Os dois já absolutos.
 fn within(root str, target str) bool {
@@ -77,20 +60,17 @@ fn same(a str, b str) bool { return _bare(a) == _bare(b) }
 fn relative(root str, full str) str {
 	if same(root, full) { return "." }
 	if !within(root, full) { return slashes(full) }
-	n := len(_bare(root))
-	return slashes(full[n + 1..])
+	return slashes(full[len(_bare(root)) + 1..])
 }
 
-fn file_name(p str) str {
-	cut := max(find_last(p, "\\"), find_last(p, "/"))
-	return p[cut + 1..]
-}
+fn _last_slash(p str) int { return max(find_last(p, "\\"), find_last(p, "/")) }
+
+fn file_name(p str) str { return p[_last_slash(p) + 1..] }
 
 fn parent(p str) str {
-	cut := max(find_last(p, "\\"), find_last(p, "/"))
-	if cut < 0 { return "" }
+	cut := _last_slash(p)
 	if cut == 2 && _drive(p) { return p[..3] }
-	return p[..cut]
+	return p[..max(0, cut)]
 }
 
 fn extension(p str) str {
@@ -104,22 +84,16 @@ fn extension(p str) str {
 fn check_new(rel str) ! {
 	if rel == "" { fail oops(400, "Dê um nome") }
 	for s in split(rel, "/") {
-		bad := s == "" || s == "." || s == ".." || ends_with(s, ".") || ends_with(s, " ") || _device(s)
-		for c in s {
-			if c < 32 || c == 127 || contains("\\:*?\"<>|", chr(c)) { bad = true }
+		if s != without_end(s, ". ") || s == "" || _device(s) || any(bytes(s), c => (c < 32 || c == 127 || contains("\\:*?\"<>|", chr(c)))) {
+			fail oops(400, "Nome inválido: \"${s}\" (não use \\ : * ? \" < > |)")
 		}
-		if bad { fail oops(400, "Nome inválido: \"${s}\" (não use \\ : * ? \" < > |)") }
 	}
 }
 
 // Nomes que o Windows reserva para aparelhos, com qualquer extensão: gravar em "aux.txt" não cria arquivo nenhum.
 fn _device(name str) bool {
-	n := name
-	dot := find(n, ".")
-	if dot >= 0 { n = n[..dot] }
-	n = lower(trim(n))
-	if contains(["con", "prn", "aux", "nul"], n) { return true }
-	return len(n) == 4 && (starts_with(n, "com") || starts_with(n, "lpt")) && n[3] >= '1' && n[3] <= '9'
+	n := lower(trim(split(name, ".")[0]))
+	return contains(["con", "prn", "aux", "nul"], n) || (len(n) == 4 && contains(["com", "lpt"], n[..3]) && n[3] >= '1' && n[3] <= '9')
 }
 
 test "caminhos dentro do projeto" {

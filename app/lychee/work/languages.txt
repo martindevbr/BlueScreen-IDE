@@ -1,0 +1,54 @@
+Java: java
+Kotlin: kt kts
+Scala: scala sc
+Groovy: groovy gradle
+Clojure: clj cljs edn
+JavaScript: js mjs cjs jsx
+TypeScript: ts tsx mts cts
+Vue: vue
+Svelte: svelte
+HTML: html htm xhtml
+JSP: jsp jspf tag
+CSS: css
+Sass: scss sass
+Less: less
+Python: py pyw
+Ruby: rb
+PHP: php
+Perl: pl pm
+Lua: lua
+R: r
+Julia: jl
+Go: go
+Rust: rs
+C: c h
+C++: cpp cc cxx hpp hh
+C#: cs
+F#: fs fsx
+Visual Basic: vb
+Swift: swift
+Objective-C: m mm
+Dart: dart
+Zig: zig
+Nim: nim
+Crystal: cr
+D: d
+Elixir: ex exs
+Erlang: erl hrl
+Haskell: hs
+OCaml: ml mli
+Elm: elm
+Lychee: lych
+SQL: sql pks pkb ddl
+Shell: sh bash
+PowerShell: ps1 psm1
+Batch: bat cmd
+XML: xml xsd wsdl xsl xslt
+JSON: json
+YAML: yml yaml
+TOML: toml
+Properties: properties
+Docs: md markdown adoc rst
+Terraform: tf
+Protobuf: proto
+GraphQL: graphql gql
