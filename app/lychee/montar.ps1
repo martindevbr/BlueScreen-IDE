@@ -67,6 +67,8 @@ $tools = Join-Path $PSScriptRoot 'ferramentas'
 Feito 'não deu para pôr o ícone e a versão'
 Copy-Item $loader, (Join-Path $PSScriptRoot 'nativo\WebView2Loader.LICENSE.txt'), (Join-Path $PSScriptRoot 'nativo\WebView2Loader.NOTICE.txt') $dist
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\wwwroot') (Join-Path $dist 'wwwroot')
+& $Lychee run (Join-Path $tools 'juntar.lych') (Join-Path $dist 'wwwroot')
+Feito 'não deu para juntar os arquivos da página'
 if ($Apk) {
   # a página /instalar entrega o app do Android pela rede local
   Copy-Item -LiteralPath $Apk (Join-Path (New-Item -ItemType Directory -Force (Join-Path $dist 'wwwroot\mobile')) 'BlueScreen.apk')

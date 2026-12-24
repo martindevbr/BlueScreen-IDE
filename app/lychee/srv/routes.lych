@@ -69,6 +69,7 @@ fn _table() []Route {
 		_json("overview", "GET", _overview),
 		_json("watch", "GET", _watch),
 		_json("lint", "GET POST", _lint),
+		_json("lint/project", "GET", _lint_project),
 		_full("file", "GET PUT", _file),
 		_json("file/stat", "POST", _stat),
 		_json("POST file/new", "POST", _new),
@@ -188,7 +189,7 @@ test "o que a rede pode" {
 	open := filter(_table(), x => x.lan != "" && !starts_with(x.lan, OF_PLUGIN))
 	names := map(open, x => "${x.name}:${replace(x.lan, " ", "+")}")
 	sort_by(names, x => x)
-	assert join(names, " ") == "big/edit:POST big/history:POST big/info:GET big/lines:GET big/save:POST big/search:GET blame:GET+POST build/info:GET changes:GET config:GET diff:GET file/new:POST file/pkg:GET file/stat:POST file:GET+PUT index:GET lint:GET+POST log:GET overview:GET plugins:GET preview:GET project/info:GET projects:GET raw:GET repos:GET search:GET session:GET settings:GET summary:GET timeline:GET tree:GET update/status:GET vcs/branches:GET watch:GET"
+	assert join(names, " ") == "big/edit:POST big/history:POST big/info:GET big/lines:GET big/save:POST big/search:GET blame:GET+POST build/info:GET changes:GET config:GET diff:GET file/new:POST file/pkg:GET file/stat:POST file:GET+PUT index:GET lint/project:GET lint:GET+POST log:GET overview:GET plugins:GET preview:GET project/info:GET projects:GET raw:GET repos:GET search:GET session:GET settings:GET summary:GET timeline:GET tree:GET update/status:GET vcs/branches:GET watch:GET"
 	for n in ["terminal/shells", "plugin/exec", "plugin/secrets", "vault", "vault/status", "build/run", "vcs/commit", "file/delete", "file/move", "network", "project/new", "automator/run", "automator/flows", "build/read", "logs/heavy", "", "fil", "POST file/new"] { assert lan_right("GET", n) == "" && lan_right("POST", n) == "" && lan_right("DELETE", n) == "" }
 	assert lan_right("POST", "settings") == "" && lan_right("POST", "plugins") == "" && lan_right("", "file") == "" && lan_right("plugin", "plugin/data") == OF_PLUGIN
 	assert lan_right("GET", "plugin/data") == OF_PLUGIN && lan_right("POST", "plugin/files") == ""

@@ -84,6 +84,12 @@ fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
 	return s
 }
 
+// Os textos do projeto que não vêm de fora nem são gerados.
+fn own_paths(h hub.Hub, project str, tmp str) ![]str {
+	index_of(h, project, false, tmp)?
+	return filter(lines(hub.get(h, _paths_key(project)) or ""), f => !_third_party(f))
+}
+
 // Só a lista, para quem a pede sem o resto.
 fn index_list(x Summary) !str {
 	t := win.read_all_of(x.list)?

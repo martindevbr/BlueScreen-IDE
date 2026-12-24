@@ -106,7 +106,7 @@ function rcOrphan(d) {
 
 // ----- recados do núcleo e a cópia do que a página lembra -----
 async function rcNotices() {
-  if (netAway) return; // os recados são de quem está no PC
+  if (netAway || S.remote) return; // os recados são de quem está no PC
   let r; try { r = await api('notices', {}, { method: 'POST', quiet: true }); } catch { return; }
   if (!r.notices.length) return;
   dialog('noticeDlg', `<div class="dlg-hd"><div><h3>${r.notices.length > 1 ? 'Arquivos da IDE recuperados' : 'Um arquivo da IDE foi recuperado'}</h3><p>O que mudou depois da cópia pode precisar ser refeito.</p></div></div>${r.notices.map(n => `<p class="del-msg">${esc(n)}</p>`).join('')}<div class="actions"><span class="spacer"></span><button class="chip primary" data-close>Entendi</button></div>`);

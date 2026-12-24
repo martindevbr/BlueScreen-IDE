@@ -45,12 +45,40 @@ fn _lint(r Req) !str {
 		text := body_of(r)?
 		if !is_post(r) { text = base.decode_text(win.read_all_of(p.path) catch e { return lint.result_json(lint.Result{note: e}) }).text }
 		if only_text { x = lint.no_plugin() }
-		out := lint.lint_live(p.rel, text, x)
+		out := lint.lint_live(p.rel, text, x, is_post(r))
 		if out.quiet && !is_post(r) { out = lint.Result{note: "As ferramentas desta linguagem não rodam aqui: ${_why_text(r)}"} }
 		return lint.result_json(out)
 	}
 	data := win.read_all_of(p.path) catch e { return lint.result_json(lint.Result{note: e}) }
 	return lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x))
+}
+
+struct _Checked { lines int  problems []_Found }
+
+struct _Found { file str  line int  col int  sev str  msg str  rule str }
+
+struct _Whole { files int  lines int  ms int  problems []_Found }
+
+// As linguagens com conferência embutida no projeto inteiro, sem rodar ferramenta nenhuma.
+fn _lint_project(r Req) !str {
+	dir := project(r)?
+	t := time_ms()
+	files := filter(work.own_paths(r.app.hub, dir, _tmp(r.app))?, f => lint.has_code(f))
+	out := _Whole{files: len(files)}
+	for c in base.together(dir, files, min(cpus(), 4), _check_one) {
+		out.lines += c.lines
+		base.add(out.problems, c.problems)
+	}
+	out.ms = time_ms() - t
+	return base.json(out)
+}
+
+fn _check_one(dir str, rel str) _Checked {
+	data := win.read_all_of("${dir}\\${replace(rel, "/", "\\")}") or return _Checked{}
+	if base.looks_binary(data) { return _Checked{} }
+	text := base.decode_text(data).text
+	r := lint.code(rel, text) or return _Checked{}
+	return _Checked{lines: len(split(text, "\n")), problems: map(r.problems, p => _Found{file: rel, line: p.line, col: p.col, sev: p.sev, msg: p.msg, rule: p.rule})}
 }
 
 fn _why_text(r Req) str {

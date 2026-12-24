@@ -219,7 +219,7 @@ fn from_lan(req Request, app App) !Response {
 	if sid == "" { return refuse(401, "login necessário") }
 	if starts_with(path, "/plugins/") {
 		if !plugins.serves_lan(site(app), replace(path[9..], ".js", "")) { return refuse(403, "este plugin não atende pela rede") }
-		return _bundle(app, path)
+		return _bundle(app, path, false)
 	}
 	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
 	if r.name == "mirror/ticket" { return _ticket(r, sid) }

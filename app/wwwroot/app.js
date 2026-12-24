@@ -126,9 +126,10 @@ require(['vs/editor/editor.main'], () => {
 function registerJsp() {
   const L = monaco.languages;
   L.register({ id: 'jsp', extensions: ['.jsp', '.jspf', '.tag'], aliases: ['JSP'] });
-  const html = new Promise((ok, no) => require(['vs/basic-languages/html/html'], ok, no));
-  html.then(m => L.setLanguageConfiguration('jsp', m.conf)).catch(() => {});
-  L.setMonarchTokensProvider('jsp', html.then(({ language: h }) => {
+  // a gramática de HTML só vem com o primeiro JSP aberto
+  const html = () => new Promise((ok, no) => require(['vs/basic-languages/html/html'], ok, no));
+  L.onLanguage('jsp', () => html().then(m => L.setLanguageConfiguration('jsp', m.conf)).catch(() => {}));
+  L.registerTokensProviderFactory('jsp', { create: () => html().then(({ language: h }) => {
     const code = { token: 'tag', next: '@jspCode', nextEmbedded: 'java' };
     // o texto solto do HTML ([^<]+) engoliria ${ e %>: para antes deles
     const root = h.tokenizer.root.map(r => String(r[0]) === '/[^<]+/' ? [/[^<$#%]+/] : r);
@@ -147,7 +148,7 @@ function registerJsp() {
       jspCode: [[/%>/, { token: '@rematch', next: '@pop', nextEmbedded: '@pop' }]],
       el: [[/\}/, 'keyword', '@pop'], [/"[^"]*"|'[^']*'/, 'string'], [/\b(?:empty|not|and|or|eq|ne|lt|gt|le|ge|div|mod|instanceof|true|false|null)\b/, 'keyword'], [/\d+(?:\.\d+)?/, 'number'], [/[A-Za-z_]\w*/, 'identifier'], [/[^}]/, 'delimiter']],
     } };
-  }));
+  }) });
 }
 // Gherkin (.feature do Cucumber, Behave, SpecFlow): palavras-chave em inglês, português e espanhol, as mesmas do
 // lint (app/lychee/lint); tags, <colunas> dos Exemplos, tabelas e docstrings
@@ -266,16 +267,16 @@ async function start() {
   if (STUDIO) return studioMode();
   renderStrip();
   splash('Lendo os projetos…');
-  // a abertura não espera o resumo Git de cada projeto: ele chega depois e atualiza a lista
-  await loadProjects(false);
+  // a abertura não espera o Git, nem o de cada projeto da lista nem o do que se abre: ele chega depois e atualiza a tela
   const asked = new URLSearchParams(location.search).get('projeto'); // janela aberta já com uma pasta
   const lastProj = asked || store.get('project', null);
+  await loadProjects(false, lastProj);
   if (lastProj) splash('Abrindo ' + lastProj.split(/[\\/]/).pop() + '…');
   if (S.project) { /* usuário já escolheu enquanto carregava */ }
-  else if (asked) await openProject(asked);
-  else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj);
-  else if (lastProj && S.outside.has(lastProj)) await openProject(lastProj);
-  else if (S.projects.length === 1) await selectProject(S.projects[0].path);
+  else if (asked) await openProject(asked, false);
+  else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj, false);
+  else if (lastProj && S.outside.has(lastProj)) await openProject(lastProj, false);
+  else if (S.projects.length === 1) await selectProject(S.projects[0].path, false);
   renderTool(); renderDashboard();
   welcomeMode(!S.project);
   BS.hooks.run('app:started');
@@ -387,7 +388,8 @@ $('#loginBtn').onclick = async () => {
 $('#loginPin').addEventListener('keydown', e => e.key === 'Enter' && $('#loginBtn').click());
 
 // ===== Projetos =====
-async function loadProjects(waitSummaries = true) {
+// opening: o projeto que vai abrir em seguida pede o próprio resumo
+async function loadProjects(waitSummaries = true, opening = null) {
   try { const r = await api('projects', { root: S.root }); S.root = r.root; S.projects = r.projects; store.set('root', S.root); }
   catch (e) { toast(e.message); S.projects = []; }
   // projetos abertos antes de outras pastas (Abrir… / Novo projeto) continuam nos recentes
@@ -395,7 +397,7 @@ async function loadProjects(waitSummaries = true) {
   S.outside = new Map(store.get('recents', []).filter(p => info[p] && !S.projects.some(x => x.path === p)).map(p => [p, { path: p, name: info[p].name, vcs: info[p].vcs || null, outside: true }]));
   renderTool();
   // resumo em paralelo (limite 4)
-  const queue = [...S.projects, ...S.outside.values()].filter(p => p.vcs);
+  const queue = [...S.projects, ...S.outside.values()].filter(p => p.vcs && p.path !== opening);
   renderHome();
   const worker = async () => { while (queue.length) { const p = queue.shift(); try { p.summary = await api('summary', { project: p.path }); } catch { p.summary = null; } if (S.tool === 'project') renderProjectRows(); renderHome(); } };
   const all = Promise.all([worker(), worker(), worker(), worker()]);
@@ -403,7 +405,7 @@ async function loadProjects(waitSummaries = true) {
 }
 // Abrir um projeto: mostra a árvore e o resumo. Nada de diff ou commit aberto sozinho;
 // isso só acontece quando o usuário pede (Alterações, Histórico ou menu de contexto).
-async function selectProject(p) {
+async function selectProject(p, waitVcs = true) {
   if (S.project && S.project.path === p) { if (S.showProjects) { S.showProjects = false; renderTool(); } return; }
   welcomeMode(false); store.set('bare', false);
   S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: p.split(/[\\/]/).pop(), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
@@ -420,7 +422,7 @@ async function selectProject(p) {
   btnState(); renderTool(); renderDashboard();
   SE.index = null; SE.indexFor = null; seIndex(); // índice da busca primeiro: é leve e o Shift Shift depende dele
   BS.hooks.run('project:select', S.project); // plugins (e o Build) zeram o estado e carregam em paralelo com o Git/SVN
-  await refreshProject();
+  const vcs = refreshProject(); if (waitVcs) await vcs;
 }
 
 // ===== Abrir, criar e fechar projetos (como o File › New / Open / Close Project do IntelliJ) =====
@@ -442,12 +444,12 @@ function recentProjects() { return store.get('recents', []).map(p => S.projects.
 const parentName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).slice(-2, -1)[0] || '';
 const parentDir = (p) => p.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
 // abre qualquer pasta como projeto (confere se ela existe)
-async function openProject(path) {
+async function openProject(path, waitVcs = true) {
   if (!path) return;
   let info; try { info = await api('project/info', { path }); } catch (e) { return toast(e.message); }
   if (!info.exists) { forgetProject(path); if (store.get('project', null) === path) store.set('project', null); return toast('A pasta não existe mais: ' + path); }
   if (!S.projects.some(x => x.path === info.path) && !S.outside.has(info.path)) S.outside.set(info.path, { path: info.path, name: info.name, vcs: info.vcs, outside: true });
-  await selectProject(info.path);
+  await selectProject(info.path, waitVcs);
 }
 async function openProjectDialog() {
   closeMenu();
@@ -619,6 +621,7 @@ function projectMenu(e, p) {
       { label: 'Lint das alterações', icon: I.lint, action: () => go(() => lintAll()) },
     ] : []),
     '-',
+    { label: 'Lint do projeto inteiro', icon: I.lint, action: () => go(() => lintProject()) },
     { label: 'Mostrar no Explorer', icon: I.explorer, action: () => reveal(p.path) },
     { label: 'Copiar caminho', icon: I.copy, action: () => copyText(p.path) },
     { label: 'Atualizar', icon: I.refresh, k: 'F5', action: () => refreshAll() },
@@ -1773,6 +1776,19 @@ async function lintAll() {
   lintStatus(all.length, `${all.length} problema${all.length === 1 ? '' : 's'} em ${new Set(all.map(p => p.file)).size} arquivo(s)`);
   if (!all.length) toast('Lint ok nas alterações');
 }
+// as linguagens com conferência embutida no núcleo (app/lychee/lint/code.lych), em todos os arquivos
+async function lintProject() {
+  if (!S.project) { toast('Abra um projeto'); return; }
+  $('#stLint').hidden = false; $('#stLint').className = 's'; $('#stLint').textContent = 'lint do projeto…';
+  try {
+    const r = await api('lint/project', { project: S.project.path });
+    const said = `${r.files} arquivo${r.files === 1 ? '' : 's'}, ${r.lines.toLocaleString('pt-BR')} linhas em ${r.ms} ms`;
+    $('#problems').hidden = false; $('#probSub').textContent = `projeto inteiro · ${said}`;
+    renderProblemList(r.problems, true);
+    lintStatus(r.problems.length, `${r.problems.length} problema${r.problems.length === 1 ? '' : 's'} no projeto`);
+    toast(`Lint: ${said}`, 'ok');
+  } catch (e) { lintStatus(0); toast('Lint falhou: ' + e.message); }
+}
 // quiet: quem chamou (o salvar) mostra o resultado no próprio aviso; devolve a resposta do lint
 // rodapé: só aparece quando há problema (clicar abre a lista); "markdown: ok" e parecidos não dizem nada a ninguém
 function lintStatus(n, text) {
@@ -1787,6 +1803,7 @@ async function runLint(tab = S.active, quiet) {
     if (!S.tabs.includes(tab)) return; // a aba fechou (ou o arquivo foi movido) enquanto o lint rodava
     if (r.client === 'ts' && (tab.lang === 'typescript' || tab.lang === 'javascript')) { const d = await tsDiagnostics(tab); r.problems = r.problems.concat(d); if (d.length || !r.problems.length) r.tool = (r.tool || '') + (r.tool && r.tool.includes('typescript') ? '' : ' + typescript'); }
     tab.problems = r.problems; tab.lintTool = r.tool || r.note;
+    tab.toolProblems = r.problems.slice(0, r.extra || 0); // o que só a ferramenta sabe dizer: o lint ao vivo não apaga
     lintMarkers(tab); renderProblems(tab);
     if (r.problems.length) { if (quiet !== 'auto') $('#problems').hidden = false; } else if (!quiet) toast(r.tool ? 'Lint ok' : r.note);
     return r;
@@ -1794,8 +1811,8 @@ async function runLint(tab = S.active, quiet) {
 }
 // lint ao vivo: as regras de texto do núcleo (HTML, JSP, XML, JSON, TOML, YAML, Dockerfile, Makefile, LaTeX, shaders,
 // centenas de formatos: app/lychee/lint) sobre o texto do editor, ao abrir e enquanto digita, sem esperar o salvar.
-// O núcleo responde live: false para o que precisa do arquivo em disco ou de ferramenta (Java, Python...): esses tipos
-// ficam anotados e seguem só no salvar.
+// O núcleo responde live: false para o que precisa do arquivo em disco ou de ferramenta (JavaScript, Perl...): esses
+// tipos ficam anotados e seguem só no salvar.
 const NO_LIVE = new Set();
 const liveKey = (p) => { const n = p.split('/').pop().toLowerCase(); return n.includes('.') ? n.slice(n.lastIndexOf('.')) : n; };
 function liveLintSoon(tab, ms = 600) {
@@ -1810,7 +1827,7 @@ async function liveLint(tab) {
   if (r && r.live === false) { NO_LIVE.add(liveKey(tab.path)); return; }
   // resposta velha (você continuou digitando) ou aba fechada: descarta
   if (!r || r.error || !r.problems || tab.model.isDisposed() || tab.model.getValue() !== body) return;
-  tab.problems = r.problems; tab.lintTool = r.tool || r.note;
+  tab.problems = r.problems.concat(tab.toolProblems || []); tab.lintTool = r.tool || r.note;
   if (tab !== S.active) return; // ao ativar a aba, lintMarkers aplica o que ficou guardado
   lintMarkers(tab);
 }
@@ -2017,7 +2034,7 @@ function seActions() {
     A('Trocar projeto', 'Alt+P', () => quickProject(), I.open), A('Lista de projetos', '', () => { S.showProjects = true; openTool('project'); }, I.open),
     A('Abrir projeto…', '', () => openProjectDialog(), I.open), ...(S.remote ? [] : [A('Novo projeto…', '', () => newProjectDialog(), I.newp)]), A('Fechar projeto', '', () => closeProject(), I.x),
     A('Selecionar arquivo aberto na árvore', 'Alt+F1', () => treeLocate(), TI.locate), A('Recolher árvore', '', () => { if (!S.project) return; S.treeOpen = new Set(['']); saveTreeOpen(); openTool('project'); }, TI.collapse),
-    A('Salvar', 'Ctrl+S', () => save(), I.edit), A('Salvar todos', 'Ctrl+Shift+S', () => saveAll(), I.edit), A('Salvamento automático (liga/desliga)', '', () => setAutoSave(!S.autoSave), I.edit), A('Lint do arquivo', 'Ctrl+Alt+L', () => runLint(), I.lint), A('Lint das alterações', '', () => lintAll(), I.lint),
+    A('Salvar', 'Ctrl+S', () => save(), I.edit), A('Salvar todos', 'Ctrl+Shift+S', () => saveAll(), I.edit), A('Salvamento automático (liga/desliga)', '', () => setAutoSave(!S.autoSave), I.edit), A('Lint do arquivo', 'Ctrl+Alt+L', () => runLint(), I.lint), A('Lint das alterações', '', () => lintAll(), I.lint), A('Lint do projeto inteiro', '', () => lintProject(), I.lint),
     A('Ver diff / editor do arquivo atual', '', () => $('#btnView').click(), I.diff), A('Diff lado a lado / em linha', '', () => $('#btnInline').click(), I.diff), A('Quebra de linha', '', () => $('#btnWrap').click(), I.edit),
     A('Apresentar (tela cheia)', 'F11', () => present(true), I.present), A('Tema claro / escuro', '', () => BS.appearance && BS.appearance.toggle(), I.edit), A('Modo leve (menos efeitos, para PC fraco): ligar / desligar', '', () => setLite(!isLite()), I.edit),
     A('Atualizar projeto', 'F5', () => refreshAll(), I.refresh), A('Mostrar projeto no Explorer', '', () => S.project && reveal(S.project.path), I.explorer),
@@ -2424,9 +2441,11 @@ const BS = window.BS = {
       let r = pre ? { plugins: pre } : null;
       try { r = await api('plugins'); } catch (e) { if (!r) { toast('Plugins: ' + e.message); r = { plugins: [] }; } }
       BS.plugins.list = (r.plugins || []).map(n => entryOf(n)); BS.plugins.dirs = r.dirs || []; BS.plugins.config = r.config || '';
-      for (const p of BS.plugins.list.filter(x => x.enabled && !x.error && x.ui)) {
-        await new Promise((ok) => { const s = document.createElement('script'); s.src = door.url('/plugins/' + encodeURIComponent(p.id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now()); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
-      }
+      // todos juntos, e rodam na ordem. Com a marca do núcleo no endereço, o navegador guarda o que já leu e compilou
+      await Promise.all(BS.plugins.list.filter(x => x.enabled && !x.error && x.ui).map((p) => {
+        const at = '/plugins/' + encodeURIComponent(p.id) + '.js', mark = (r.marks || {})[p.id];
+        return new Promise((ok) => { const s = document.createElement('script'); s.async = false; s.src = mark ? at + '?m=' + mark : door.url(at + '?t=' + Date.now()); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
+      }));
       for (const p of BS.plugins.list) {
         const fn = BS.plugins.defs.get(p.id); if (!fn || !p.enabled || p.error) continue;
         Object.assign(p, pluginApi(p.id));

@@ -32,6 +32,16 @@ fn program_secret() str {
 	return new_secret()
 }
 
+// Um segredo que atravessa os inícios. Sem poder guardar, vale só para este.
+fn lasting_secret(home str) str {
+	file := home + "\\pagina.chave"
+	had := trim(win.read_all_of(file) or "")
+	if len(had) == 64 { return had }
+	s := new_secret()
+	win.save(file, s) catch e { }
+	return s
+}
+
 fn same_secret(a str, b str) bool {
 	if len(a) != len(b) || a == "" { return false }
 	d := 0
@@ -108,6 +118,10 @@ test "entrada" {
 	assert with_ticket("http://a/", "x") == "http://a/?entrar=x" && with_ticket("http://a/?doc=b", "x") == "http://a/?doc=b&entrar=x"
 	assert files_key("a") != files_key("b") && len(files_key("a")) == 64
 	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
+	d := "${env("TEMP") or "."}\\bs-entrada-${win.unique()}"
+	win.make_dirs(d) catch e { assert false }
+	assert lasting_secret(d) == lasting_secret(d) && len(lasting_secret(d)) == 64
+	win.delete_all(d)
 	home := "C:\\x-${win.unique()}"
 	port := 20000 + proc_id() % 28000
 	assert twin(port, home) == none && open_door(port, home, "segredo") && !open_door(port, home, "outro")

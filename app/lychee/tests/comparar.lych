@@ -105,6 +105,17 @@ fn _shipped(j Json) Json {
 	}
 }
 
+// O que só o programa novo responde: as marcas dos scripts de plugins e quantos problemas são da ferramenta.
+fn _newer(j Json) Json {
+	match j {
+		JObj(m) {
+			for k in ["marks", "extra"] { delete(m, k) }
+			return JObj(m)
+		}
+		else { return j }
+	}
+}
+
 fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
 	out := make([]str, 0)
 	ra := ask(a, c) catch e { Response{status: 0, body: e} }
@@ -116,7 +127,7 @@ fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
 		y := neutral(b, rb.body)
 		if starts_with(ra.type, "application/json") {
 			jx := _shipped(json_parse(x) catch e { JStr("não é JSON: ${e}") })
-			jy := json_parse(y) catch e { JStr("não é JSON: ${e}") }
+			jy := _newer(json_parse(y) catch e { JStr("não é JSON: ${e}") })
 			differences(jx, jy, "", c.skip, out)
 		} else if x != y { append(out, "corpo de ${len(x)} contra ${len(y)} bytes") }
 		for k in ["content-security-policy", "content-range", "x-file-size", "accept-ranges", "x-content-type-options"] {
