@@ -103,12 +103,14 @@ fn pty_read(output int) str {
 	return str(b[..get32(got, 0)])
 }
 
-fn pty_write(p Pty, text str) bool {
+fn pty_write(p Pty, text str) bool { return write_pipe(p.input, text) }
+
+fn write_pipe(pipe int, text str) bool {
 	at := 0
 	got := make([]byte, 4, 0)
 	while at < len(text) {
 		part := bytes(text[at..min(len(text), at + 16384)])
-		if _write(p.input, part, len(part), got, 0) == 0 { return false }
+		if _write(pipe, part, len(part), got, 0) == 0 { return false }
 		at += get32(got, 0)
 	}
 	return true

@@ -1,0 +1,133 @@
+// A saída de um programa em linhas, como os do Windows escrevem de verdade: `\r` sozinho também quebra (barra de
+// progresso), linha sem fim vem em pedaços, e o que não é UTF-8 é lido pela página de código do console ou do sistema.
+
+extern "kernel32.dll" "GetLocaleInfoW" fn _locale(id int, what int, buf ptr, n int) i32
+
+const MAX_LINE = 65536
+
+struct Lines { rest str  skip bool }
+
+// As linhas inteiras que `part` completou; o resto espera a próxima leva.
+fn lines_of(s Lines, part str) []str {
+	out := make([]str, 0)
+	text := part
+	if s.skip && text != "" {
+		// o \n de um \r\n que caiu na emenda
+		if text[0] == '\n' { text = text[1..] }
+		s.skip = false
+	}
+	if s.rest != "" { text = s.rest + text }
+	at := 0
+	i := len(s.rest)
+	while i < len(text) {
+		c := text[i]
+		if c == '\n' || c == '\r' {
+			append(out, console_text(text[at..i]))
+			i += 1
+			if c == '\r' {
+				if i < len(text) && text[i] == '\n' { i += 1 } else if i == len(text) { s.skip = true }
+			}
+			at = i
+			continue
+		}
+		i += 1
+		if i - at >= MAX_LINE {
+			// não corta uma letra no meio
+			cut := i
+			while cut > at + 1 && cut < len(text) && int(text[cut]) & 0xC0 == 0x80 { cut -= 1 }
+			if cut == len(text) { cut = _whole_letters(text, at, cut) }
+			append(out, console_text(text[at..cut]))
+			at = cut
+		}
+	}
+	s.rest = text[at..]
+	return out
+}
+
+// O que ficou sem quebra no fim da saída.
+fn lines_end(s Lines) []str {
+	if s.rest == "" { return [] }
+	t := console_text(s.rest)
+	s.rest = ""
+	return [t]
+}
+
+// Até onde vão as letras inteiras: a do fim pode ter chegado pela metade.
+fn _whole_letters(s str, from int, to int) int {
+	i := to - 1
+	low := max(from, to - 3)
+	while i >= low && int(s[i]) & 0xC0 == 0x80 { i -= 1 }
+	if i < low { return to }
+	c := int(s[i])
+	need := 1
+	if c >= 0xF0 { need = 4 } else if c >= 0xE0 { need = 3 } else if c >= 0xC0 { need = 2 }
+	if i + need > to && i > from { return i }
+	return to
+}
+
+// Para mostrar na hora, sem esperar a quebra: o começo de `s` até a última letra inteira.
+fn whole_letters(s str) str { return s[.._whole_letters(s, 0, len(s))] }
+
+fn _utf8(s str) bool {
+	if s == "" { return true }
+	return _to_wide(UTF8, 8, s, len(s), make([]byte, 2 * len(s), 0), len(s)) > 0
+}
+
+fn _code_page(what int) int {
+	b := make([]byte, 32, 0)
+	n := _locale(0x0800, what, b, 16)
+	return parse_int(narrow(b, max(0, n - 1))) or 1252
+}
+
+fn _from_page(s str, page int) str {
+	b := make([]byte, 2 * len(s), 0)
+	return narrow(b, _to_wide(page, 0, s, len(s), b, len(s)))
+}
+
+// Bytes de um programa como texto. Entre a página do console (850) e a do sistema (1252) fica a que dá mais letras: a
+// errada vira desenho de caixa e símbolos.
+fn console_text(s str) str {
+	if _utf8(s) { return s }
+	oem := _from_page(s, _code_page(0x0B))
+	ansi := _from_page(s, _code_page(0x1004))
+	if _letters(ansi) > _letters(oem) { return ansi }
+	return oem
+}
+
+// Quanto o texto parece português ou parente: letras comuns com acento valem mais que as raras (þ, ð, Ø).
+fn _letters(s str) int {
+	n := 0
+	for i in 0..len(s) - 1 {
+		d := int(s[i + 1])
+		if s[i] != 0xC3 || d < 0x80 { continue }
+		// U+00C0 a U+00DF são as maiúsculas de U+00E0 a U+00FF
+		low := d | 0x20
+		if low == 0xB7 { continue }
+		if contains([0xA5, 0xA6, 0xB0, 0xB8, 0xBD, 0xBE, 0xBF], low) { n += 1 } else if d >= 0xA0 { n += 3 } else { n += 2 }
+	}
+	return n
+}
+
+fn _split_all(parts []str) []str {
+	s := Lines{}
+	out := make([]str, 0)
+	for p in parts {
+		for l in lines_of(s, p) { append(out, l) }
+	}
+	for l in lines_end(s) { append(out, l) }
+	return out
+}
+
+test "linhas" {
+	assert _split_all(["a\nb\r\nc"]) == ["a", "b", "c"]
+	assert _split_all(["10%\r20%\r30%\ndone\n"]) == ["10%", "20%", "30%", "done"]
+	assert _split_all(["\n\n"]) == ["", ""] && _split_all([""]) == []
+	assert _split_all(["a\r", "\nb", "c\r", "d"]) == ["a", "bc", "d"]
+	assert _split_all(["a\xC3", "\xA7\n"]) == ["aç"]
+	assert map(_split_all([repeat("x", 2 * MAX_LINE + 10)]), l => len(l)) == [MAX_LINE, MAX_LINE, 10]
+	l := _split_all([repeat("x", MAX_LINE - 1) + "ç!"])
+	assert len(l[0]) == MAX_LINE - 1 && l[1] == "ç!"
+	assert _split_all(["a\xE7\xE3o\nok ç\n"]) == ["ação", "ok ç"]
+	assert console_text("a\x87\xC6o") == "ação" && console_text("A\x80\xC7O") == "AÇÃO" && console_text("n\xE3o \xE9") == "não é"
+	assert whole_letters("aç\xE2\x82") == "aç" && whole_letters("aç") == "aç"
+}

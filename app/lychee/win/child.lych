@@ -1,0 +1,322 @@
+// Programas com canos: começar, escrever na entrada, ler a saída enquanto ele roda (os erros à parte ou juntos), esperar
+// e encerrar com tudo o que ele abriu. É a base do build, dos servidores de linguagem, dos plugins e das automações.
+//
+//	c := win.child_start("git", ["log"], win.ChildOptions{dir: projeto})?
+//	out := make(chan str, 64)
+//	spawn(win.child_pump, c.output, out)        // cada saída tem a sua thread; ela fecha o cano e o canal no fim
+//	for part in out { ... }
+//	code := win.child_wait(c, -1)
+//	win.child_free(c, false)                    // sempre, no fim: encerra o que sobrou e devolve os recursos
+//
+// Um Child é só números: pode ir de uma thread para outra. Uma thread lê cada saída; qualquer uma escreve ou encerra.
+
+extern "kernel32.dll" "SetHandleInformation" fn _set_inherit(h int, mask int, flags int) i32
+extern "kernel32.dll" "CreateFileW" fn _open_null(path ptr, access int, share int, sec int, how int, flags int, model int) int
+extern "kernel32.dll" "CreateJobObjectW" fn _job_new(sec int, name int) int
+extern "kernel32.dll" "SetInformationJobObject" fn _job_set(job int, class int, info ptr, n int) i32
+extern "kernel32.dll" "QueryInformationJobObject" fn _job_ask(job int, class int, info ptr, n int, got int) i32
+extern "kernel32.dll" "AssignProcessToJobObject" fn _job_add(job int, process int) i32
+extern "kernel32.dll" "TerminateJobObject" fn _job_end(job int, code int) i32
+extern "kernel32.dll" "ResumeThread" fn _resume(h int) i32
+extern "kernel32.dll" "PeekNamedPipe" fn _peek_pipe(h int, buf int, n int, got int, there ptr, left int) i32
+extern "kernel32.dll" "CancelIoEx" fn _cancel_read(h int, ov int) i32
+
+const _HANDLES_ATTRIBUTE = 0x20002
+
+// `vars` acrescenta ou troca variáveis do ambiente da IDE ("" tira). `joined`: os erros vêm junto da saída.
+// `no_input`: a entrada nasce fechada, como a de um programa que não espera nada.
+struct ChildOptions { dir str  vars map[str]str  joined bool  no_input bool }
+
+// 0 no lugar de um cano que não existe (entrada fechada, erros junto).
+struct Child { process int  pid int  job int  input int  output int  errors int }
+
+struct _Pipe { near int  far int }
+
+// `far` é a ponta do programa: só ela pode ser herdada.
+fn _pipe(writes bool) !_Pipe {
+	r := make([]byte, 8, 0)
+	w := make([]byte, 8, 0)
+	if _create_pipe(r, w, 0, 65536) == 0 { fail why(error_code()) }
+	p := _Pipe{near: get64(r, 0), far: get64(w, 0)}
+	if !writes { p = _Pipe{near: get64(w, 0), far: get64(r, 0)} }
+	_set_inherit(p.far, 1, 1)
+	return p
+}
+
+// `program` é um caminho ou um nome procurado no PATH; `args` chegam a ele exatamente como estão, sem shell.
+fn child_start(program str, args []str, o ChildOptions) !Child {
+	path := which(program)
+	if path == "" { fail "${program} não encontrado: instale ou adicione ao PATH" }
+	line := command_line(path, args)
+	low := lower(path)
+	if ends_with(low, ".cmd") || ends_with(low, ".bat") {
+		line = _batch_line(path, args)?
+		path = "${env("SystemRoot") or "C:\\Windows"}\\System32\\cmd.exe"
+	}
+	open := make([]int, 0)
+	c := _start(path, line, o, open) catch e {
+		for h in open { close_handle(h) }
+		fail e
+	}
+	return c
+}
+
+// `open` recebe tudo que foi aberto: numa falha quem chamou fecha.
+fn _start(path str, line str, o ChildOptions, open []int) !Child {
+	c := Child{}
+	far := make([]int, 0)
+	if o.no_input {
+		nothing := _open_null(wide("NUL"), 0x80000000, 3, 0, 3, 0, 0)
+		_set_inherit(nothing, 1, 1)
+		append(far, nothing)
+	} else {
+		p := _pipe(false)?
+		c.input = p.near
+		append(far, p.far)
+	}
+	out := _pipe(true)?
+	c.output = out.near
+	append(far, out.far)
+	if !o.joined {
+		p := _pipe(true)?
+		c.errors = p.near
+		append(far, p.far)
+	}
+	for h in [c.input, c.output, c.errors] { append(open, h) }
+	for h in far { append(open, h) }
+	_create(c, path, line, o, far)?
+	for h in far { close_handle(h) }
+	return c
+}
+
+fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
+	size := make([]byte, 8, 0)
+	_attr_init(0, 1, 0, size)
+	list := reserve(get64(size, 0))
+	// só estes canos passam para o programa: os de outro que comece no mesmo instante ficariam presos abertos nele
+	handles := reserve(8 * len(far))
+	for i, h in far { poke64(handles + 8 * i, h) }
+	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, _HANDLES_ATTRIBUTE, handles, 8 * len(far), 0, 0) == 0 {
+		code := error_code()
+		release(list)
+		release(handles)
+		fail why(code)
+	}
+	start := make([]byte, 112, 0)
+	put32(start, 0, 112)
+	put32(start, 60, 0x100)
+	put64(start, 80, far[0])
+	put64(start, 88, far[1])
+	put64(start, 96, far[len(far) - 1])
+	put64(start, 104, list)
+	info := make([]byte, 24, 0)
+	dir := o.dir
+	if dir == "" { dir = current_dir() }
+	// parado até entrar no grupo que o encerra, sem janela de console, ambiente em UTF-16, início estendido
+	ok := _create_process(wide(path), wide(line), 0, 0, 1, 0x08080404, env_block(_vars(o.vars)), wide(replace(dir, "/", "\\")), start, info)
+	code := error_code()
+	_attr_end(list)
+	release(list)
+	release(handles)
+	if ok == 0 { fail why(code) }
+	c.process = get64(info, 0)
+	c.pid = get32(info, 16)
+	c.job = _job()
+	_job_add(c.job, c.process)
+	_resume(get64(info, 8))
+	close_handle(get64(info, 8))
+}
+
+// O grupo do programa: quando a última porta para ele se fecha, também por uma queda da IDE, o Windows encerra todos.
+fn _job() int {
+	job := _job_new(0, 0)
+	limits := make([]byte, 144, 0)
+	put32(limits, 16, 0x2000)
+	_job_set(job, 9, limits, 144)
+	return job
+}
+
+fn _vars(more map[str]str) map[str]str {
+	vars := env_all()
+	// o que é só da IDE
+	env_drop(vars, "LYCHEE_HOST")
+	for k, v in more {
+		if v == "" { env_drop(vars, k) } else { env_put(vars, k, v) }
+	}
+	return vars
+}
+
+// Um .cmd ou .bat passa pelo cmd.exe, que lê a linha de novo: aspas viram duas e % não pode nomear uma variável.
+fn _batch_line(path str, args []str) !str {
+	b := make([]byte, 0)
+	push(b, "cmd.exe /e:ON /v:OFF /d /c \"\"${path}\"")
+	for a in args {
+		back := 0
+		push(b, " \"")
+		for c in a {
+			if c == 0 || c == 10 || c == 13 { fail "argumento com quebra de linha não chega a um arquivo .cmd" }
+			if c == '"' {
+				for i in 0..back { append(b, '\\') }
+				append(b, '"')
+			}
+			if c == '%' { push(b, "%%cd:~,") }
+			if c == '\\' { back += 1 } else { back = 0 }
+			append(b, c)
+		}
+		for i in 0..back { append(b, '\\') }
+		append(b, '"')
+	}
+	append(b, '"')
+	return str(b)
+}
+
+// Escreve tudo; `false` quando o programa já não lê. Espera se o cano está cheio.
+fn child_write(c Child, text str) bool { return c.input != 0 && write_pipe(c.input, text) }
+
+// Fecha a entrada: o programa vê o fim. Chamar uma vez só; `child_free` cuida das que ficaram abertas.
+fn child_close_input(c Child) {
+	close_handle(c.input)
+	c.input = 0
+}
+
+// A próxima leva de uma saída (c.output ou c.errors): espera ter alguma coisa; "" no fim.
+fn child_read(pipe int) str { return pty_read(pipe) }
+
+// Quantos bytes já esperam numa saída, sem esperar por eles; -1 quando ela acabou.
+fn child_there(pipe int) int {
+	n := make([]byte, 8, 0)
+	if _peek_pipe(pipe, 0, 0, 0, n, 0) == 0 { return -1 }
+	return get32(n, 0)
+}
+
+// Lê uma saída até o fim e a põe num canal, numa thread própria. Fecha o cano e o canal.
+fn child_pump(pipe int, out chan str) {
+	while true {
+		s := pty_read(pipe)
+		if s == "" { break }
+		send(out, s)
+	}
+	close_handle(pipe)
+	close(out)
+}
+
+// Solta quem está lendo uma saída que não acaba: um neto que continua vivo segura o cano do programa que já saiu.
+fn child_cut(pipe int) { _cancel_read(pipe, 0) }
+
+// O código de saída; `none` se ele ainda roda depois de `ms` (-1 espera sem prazo).
+fn child_wait(c Child, ms int) ?int {
+	limit := ms
+	if ms < 0 { limit = 0xffffffff }
+	if _wait(c.process, limit) != 0 { return none }
+	code := make([]byte, 4, 0)
+	if _exit_code(c.process, code) == 0 { return -1 }
+	v := get32(code, 0)
+	if v > 0x7fffffff { return v - 0x100000000 }
+	return v
+}
+
+// Encerra o programa e tudo o que ele abriu, também os netos que já não têm pai.
+fn child_stop(c Child) { _job_end(c.job, 1) }
+
+// Quantos processos do grupo ainda vivem.
+fn child_alive(c Child) int {
+	info := make([]byte, 48, 0)
+	if _job_ask(c.job, 1, info, 48, 0) == 0 { return 0 }
+	return get32(info, 40)
+}
+
+// Devolve os recursos (as saídas quem fecha é quem as lê). O que sobrou do grupo é encerrado; com `keep` continua até
+// a IDE fechar, como o daemon do Gradle, que deixa o próximo build rápido.
+fn child_free(c Child, keep bool) {
+	child_close_input(c)
+	if !keep || child_alive(c) == 0 { close_handle(c.job) }
+	close_handle(c.process)
+}
+
+fn _all(c Child) []str {
+	out := make(chan str)
+	err := make(chan str)
+	spawn(child_pump, c.output, out)
+	if c.errors != 0 { spawn(child_pump, c.errors, err) } else { close(err) }
+	a := make([]byte, 0)
+	for s in out { push(a, s) }
+	b := make([]byte, 0)
+	for s in err { push(b, s) }
+	return [str(a), str(b)]
+}
+
+test "entrada, saída e erros" {
+	c := child_start("findstr", ["/n", "."], ChildOptions{})?
+	assert child_write(c, "um ação\r\n")
+	// a saída chega com o programa ainda rodando? o findstr só escreve no fim; o que importa é que não trava
+	assert child_wait(c, 50) == none
+	child_write(c, "dois\r\n")
+	child_close_input(c)
+	got := _all(c)
+	assert contains(got[0], "1:um a") && contains(got[0], "2:dois") && got[1] == ""
+	assert child_wait(c, 5000) == 0
+	child_free(c, false)
+	c = child_start("cmd", ["/c", "echo saida& echo erro 1>&2& exit 7"], ChildOptions{no_input: true})?
+	got = _all(c)
+	assert trim(got[0]) == "saida" && trim(got[1]) == "erro" && child_wait(c, 5000) == 7
+	child_free(c, false)
+	c = child_start("cmd", ["/c", "echo a& echo b 1>&2"], ChildOptions{joined: true, no_input: true})?
+	assert contains(_all(c)[0], "b")
+	child_free(c, false)
+	assert error_of(child_start("nao-existe-isto", [], ChildOptions{})) != none
+}
+
+test "resposta enquanto roda, pasta e ambiente" {
+	set_env("BS_TIRAR", "x")
+	c := child_start("powershell", ["-NoProfile", "-Command", "[Console]::Out.WriteLine((Get-Location).Path + '|' + \$env:BS_NOVA + '|' + \$env:BS_TIRAR); while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l) }"], ChildOptions{dir: "C:/Windows", vars: {"BS_NOVA": "sim", "BS_TIRAR": ""}})?
+	assert trim(child_read(c.output)) == "C:\\Windows|sim|"
+	assert child_there(c.output) == 0
+	for w in ["um", "dois"] {
+		child_write(c, w + "\n")
+		assert trim(child_read(c.output)) == "eco ${w}"
+	}
+	child_close_input(c)
+	assert child_wait(c, 10000) == 0
+	assert child_read(c.output) == "" && child_there(c.output) == -1
+	close_handle(c.output)
+	close_handle(c.errors)
+	child_free(c, false)
+}
+
+test "encerra os netos" {
+	c := child_start("cmd", ["/c", "start /b ping -n 60 127.0.0.1 & ping -n 60 127.0.0.1"], ChildOptions{no_input: true, joined: true})?
+	child_read(c.output)
+	sleep(300)
+	assert len(running_below(processes(), c.pid)) == 1 && child_alive(c) >= 3
+	child_stop(c)
+	assert child_wait(c, 5000) == 1
+	sleep(100)
+	assert child_alive(c) == 0
+	child_free(c, false)
+	// sem `keep`, liberar também encerra o que o programa deixou para trás
+	c = child_start("cmd", ["/c", "start /b ping -n 60 127.0.0.1"], ChildOptions{no_input: true, joined: true})?
+	child_read(c.output)
+	assert child_wait(c, 5000) == 0 && child_alive(c) >= 1
+	spawn(_cut_later, c.output)
+	while child_read(c.output) != "" { }
+	close_handle(c.output)
+	child_free(c, true)
+	assert child_alive(c) >= 1
+	child_free(c, false)
+}
+
+fn _cut_later(pipe int) {
+	sleep(300)
+	child_cut(pipe)
+}
+
+test "argumentos num .cmd" {
+	d := "${env("TEMP") or "."}\\bs child ${unique()}"
+	make_dirs(d)?
+	save(d + "\\eco teste.cmd", "@echo off\r\necho [%1][%2][%3]\r\n")?
+	c := child_start(d + "\\eco teste.cmd", ["a b", "100% %PATH%", "x&echo|y^z"], ChildOptions{no_input: true, joined: true})?
+	assert trim(_all(c)[0]) == "[\"a b\"][\"100% %PATH%\"][\"x&echo|y^z\"]"
+	child_free(c, false)
+	assert error_of(child_start(d + "\\eco teste.cmd", ["a\nb"], ChildOptions{})) != none
+	erase(d + "\\eco teste.cmd")
+}

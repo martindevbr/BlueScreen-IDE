@@ -32,7 +32,7 @@ fn _all(c _Case) ![]str {
 fn _hits(c _Case, q str, case bool, re bool) !_SearchJson { return json_decode[_SearchJson](search(c.h, c.home, c.f, work.Query{text: q, case: case, regex: re})?)? }
 
 fn _new(name str, text str) !_Case {
-	d := "${env("TEMP") or "."}\\bs-big-${time_ms()}-${random(1000000)}"
+	d := "${env("TEMP") or "."}\\bs-big-${win.unique()}"
 	win.make_dirs(d)?
 	c := _Case{h: hub.hub_start(), home: d + "\\home", f: "${d}\\${name}.log"}
 	win.save(c.f, text)?

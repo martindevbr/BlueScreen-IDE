@@ -4,7 +4,6 @@ extern "shell32.dll" "ShellExecuteW" fn _execute(owner int, verb ptr, what ptr, 
 extern "shell32.dll" "SHFileOperationW" fn _file_operation(op ptr) i32
 extern "shell32.dll" "SHCreateItemFromParsingName" fn _shell_item(path ptr, bind int, iid ptr, out ptr) i32
 extern "kernel32.dll" "SetCurrentDirectoryW" fn _set_dir(path ptr) i32
-extern "kernel32.dll" "lstrlenW" fn _length(p int) i32
 
 fn enter(dir str) bool { return _set_dir(wide(dir)) != 0 }
 
