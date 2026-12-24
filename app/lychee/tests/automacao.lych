@@ -118,8 +118,11 @@ fn queue_and_crash(a App, t Tally) {
 	check(t, "a IDE continua", api(a, "session", "").status == 200, "")
 	check(t, "a fila anda", status(settled(a, quick, 12000)) == "completed", automator.val_text(last_run(a, quick)))
 	for id in busy { api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${id}\"}") }
-	sleep(300)
-	check(t, "todos pararam", !contains(api(a, "automator/runs", "").body, "\"running\""), "")
+	began := time_ms()
+	while time_ms() - began < 10000 && contains(api(a, "automator/runs", "").body, "\"running\"") { sleep(50) }
+	took := time_ms() - began
+	check(t, "todos pararam", took < 10000, "")
+	println("  parar os três levou ${took} ms")
 }
 
 fn triggers(a App, t Tally) {
@@ -195,6 +198,26 @@ fn hostile(a App, t Tally) {
 	check(t, "o que chega não vira expressão", contains(v, "falhou") == false && contains(v, "\"failed\""), v)
 }
 
+// Parar um fluxo com o navegador aberto fecha a janela dele, e só ela.
+fn browser_stops(a App, t Tally) {
+	flow := save(a, "Com navegador", "${node("t", "trigger.manual", "{}")},${node("b", "browser.run", "{\"url\":\"about:blank\",\"show\":\"no\",\"profile\":\"clean\",\"steps\":[{\"do\":\"sleep\",\"on\":\"\",\"value\":\"40\"}]}")}", ["t:out>b"], false)
+	before := map(filter(win.processes(), p => lower(p.name) == "msedge.exe"), p => p.id)
+	api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	until := time_ms() + 20000
+	opened := make([]win.Process, 0)
+	while time_ms() < until && len(opened) < 3 {
+		sleep(300)
+		opened = filter(win.processes(), p => (lower(p.name) == "msedge.exe" && !contains(before, p.id)))
+	}
+	sleep(1500)
+	check(t, "abriu o navegador", len(opened) >= 3, "${len(opened)}")
+	api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${flow}\"}")
+	sleep(4000)
+	left := filter(win.processes(), p => any(opened, o => o.id == p.id))
+	check(t, "parar fecha o navegador", len(left) == 0, "${len(left)}")
+	check(t, "o perfil de uma vez é apagado", len(filter(win.list(env("TEMP") or "."), e => starts_with(e.name, "bluescreen-navegador-"))) == 0, "sobrou")
+}
+
 // Uma credencial de verdade, usada num nó: entra no nó e não aparece em lugar nenhum.
 fn secrets(a App, t Tally) {
 	d := automator.test_desk(a.dir + "\\casa", a.dir + "\\casa\\automation.json")
@@ -233,6 +256,7 @@ fn main() ! {
 	hostile(a, t)
 	endpoint(a, t)
 	secrets(a, t)
+	browser_stops(a, t)
 	triggers(a, t)
 	queue_and_crash(a, t)
 	// a IDE cai com um fluxo no meio
@@ -241,7 +265,9 @@ fn main() ! {
 	proc_stop(p, 0)
 	check(t, "os processos dos fluxos saem junto", proc_wait(p, 5000) != none, "")
 	p = start_app(a)?
-	sleep(500)
+	began := time_ms()
+	while time_ms() - began < 10000 && status(last_run(a, slow)) != "interrupted" { sleep(50) }
+	println("  o interrompido apareceu em ${time_ms() - began} ms")
 	check(t, "a execução fica como interrompida", status(last_run(a, slow)) == "interrupted", automator.val_text(last_run(a, slow)))
 	proc_stop(p, 0)
 	println("${t.good} certos, ${t.bad} errados")

@@ -1,0 +1,51 @@
+// Um pacote UDP para todos da rede local (Wake-on-LAN). A biblioteca não liga a opção de difusão.
+
+import "std/net"
+
+extern "ws2_32.dll" "WSAStartup" fn _net_start(version int, data ptr) i32
+extern "ws2_32.dll" "socket" fn _socket(family int, kind int, protocol int) int
+extern "ws2_32.dll" "setsockopt" fn _socket_option(s int, level int, name int, value ptr, n int) i32
+extern "ws2_32.dll" "sendto" fn _send_to(s int, data ptr, n int, flags int, to ptr, size int) i32
+extern "ws2_32.dll" "closesocket" fn _close_socket(s int) i32
+extern "ws2_32.dll" "WSAGetLastError" fn _net_error() i32
+
+fn _ipv4(s str) ?[]byte {
+	p := split(s, ".")
+	if len(p) != 4 { return none }
+	b := make([]byte, 0)
+	for x in p {
+		if !is_digits(x) || len(x) > 3 { return none }
+		n := parse_int(x) or return none
+		if n > 255 { return none }
+		append(b, byte(n))
+	}
+	return b
+}
+
+fn is_ipv4(s str) bool { return _ipv4(s) != none }
+
+fn udp_shout(host str, port int, data []byte) ! {
+	ip := _ipv4(host) or fail "endereço IPv4 inválido"
+	_net_start(0x202, make([]byte, 512, 0))
+	s := _socket(2, 2, 17)
+	if s == -1 { fail why(_net_error()) }
+	on := make([]byte, 4, 0)
+	on[0] = byte(1)
+	_socket_option(s, 0xffff, 0x20, on, 4)
+	to := make([]byte, 16, 0)
+	to[0] = byte(2)
+	to[2] = byte(port >> 8)
+	to[3] = byte(port & 255)
+	for i, b in ip { to[4 + i] = b }
+	n := _send_to(s, data, len(data), 0, to, 16)
+	code := _net_error()
+	_close_socket(s)
+	if n != len(data) { fail why(code) }
+}
+
+test "difusão, só nesta máquina" {
+	u := udp_open(0)?
+	udp_shout("127.0.0.1", udp_port(u), bytes("oi"))?
+	assert udp_recv(u, 2000)?.data == "oi" && !is_ipv4("1.2.3.256") && !is_ipv4("a")
+	udp_close(u)
+}

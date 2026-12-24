@@ -41,21 +41,22 @@ fn history(d Desk) ![]RunRow { return _rows_of(history_text(d))? }
 // As primeiras `limit` do histórico (de um fluxo, ou de todos), sem as que ainda estão na memória. Como a mais nova vem
 // primeiro, quase sempre basta o começo do arquivo.
 fn stored_runs(d Desk, flow str, limit int, going map[str]bool) ![]RunRow {
-	ticket := hub.claim(d.hub, "automator-historico", 20000)
-	size := 0
-	if e := win.stat(history_file(d)) { size = e.size }
-	text := ""
-	if size > _HEAD_BYTES && limit <= 5 {
-		h := win.open_read(history_file(d)) or 0
-		if h != 0 {
-			text = win.read_at(h, 0, _HEAD_BYTES)
-			win.close_handle(h)
-		}
-	} else { text = _read_history(d) }
-	hub.free(d.hub, "automator-historico", ticket)
-	x := _first_rows(text, flow, limit, going) or []
-	if len(x) == limit && limit > 0 { return x }
+	// sem esperar quem grava: a troca do arquivo é de uma vez só. Se mesmo assim ele aparecer pela metade, espera a vez
+	if limit > 0 && limit <= 5 {
+		got := _first_rows(_history_head(d), flow, limit, going) or []
+		if len(got) == limit { return got }
+	}
+	if all := _maybe_rows(win.read_all_of(history_file(d)) or "", flow, limit, going) { return all }
 	return _first_rows(history_text(d), flow, limit, going)?
+}
+
+fn _maybe_rows(text str, flow str, limit int, going map[str]bool) ?[]RunRow { return _first_rows(text, flow, limit, going) or return none }
+
+fn _history_head(d Desk) str {
+	h := win.open_read(history_file(d)) or return ""
+	t := win.read_at(h, 0, _HEAD_BYTES)
+	win.close_handle(h)
+	return t
 }
 
 const _HEAD_BYTES = 65536

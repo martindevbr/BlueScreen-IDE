@@ -1,0 +1,361 @@
+// Conexões: SSH (o OpenSSH do Windows), FTP e MQTT (o curl do Windows), banco de dados, Telegram, ping e Wake-on-LAN. O
+// e-mail está em mail.lych. Senha nenhuma vai em argumento de programa: o ssh pergunta a este mesmo executável, o curl
+// lê a configuração pela entrada padrão e o PowerShell recebe por variável de ambiente.
+
+import "std/fs"
+import "std/url"
+import "../base"
+import "../win"
+
+fn link_nodes(t map[str]fn(Job) !Val) {
+	t["ssh.run"] = _ssh_run
+	t["ssh.copy"] = _ssh_copy
+	t["mail.send"] = _mail_send
+	t["mail.read"] = _mail_read
+	t["ftp.files"] = _ftp
+	t["db.query"] = _database
+	t["mqtt.publish"] = _mqtt
+	t["notify.telegram"] = _telegram
+	t["net.ping"] = _ping
+	t["net.wol"] = _wake_pc
+}
+
+// Um programa que vem com o Windows, pelo caminho completo: o PATH pode ter outro de mesmo nome na frente.
+fn system_tool(name str) str {
+	p := "${env("SystemRoot") or "C:\\Windows"}\\System32\\${name}"
+	if win.regular(p) { return p }
+	return base.file_name(name)
+}
+
+fn need_text(p Val, key str, what str) !str {
+	t := clean(text_of(p, key))
+	if t == "" { fail base.oops(400, "informe ${what}") }
+	return t
+}
+
+// Nome de servidor: sem espaço, sem começar por hífen (viraria opção do programa) e sem caracteres de comando.
+fn server_of(p Val) !str {
+	h := need_text(p, "host", "o servidor")?
+	if h[0] == '-' || !all(bytes(h), c => (is_letter(c) || is_digit(c) || c >= 128 || contains(".-_:[]", chr(c)))) { fail base.oops(400, "servidor inválido: ${h}") }
+	return h
+}
+
+fn port_of(p Val, other int) !int {
+	v := get(p, "port")
+	if v == Nil || (is_txt(v) && clean(txt(v)) == "") { return other }
+	x := number_of(v) or 0.0
+	if x < 1.0 || x > 65535.0 || x != float(int(x)) { fail base.oops(400, "a porta vai de 1 a 65535") }
+	return int(x)
+}
+
+fn secs_of(p Val, other int) int { return int(_between(number_of(get(p, "timeout_s")) or float(other), 5.0, 3600.0)) }
+
+// Uma lista de verdade, ou texto separado por linha, vírgula ou ponto e vírgula.
+fn split_items(v Val) []str {
+	list := make([]str, 0)
+	for x in list_of(v) {
+		for s in split(replace(replace(shown(x), ",", "\n"), ";", "\n"), "\n") {
+			if clean(s) != "" { append(list, clean(s)) }
+		}
+	}
+	return list
+}
+
+fn _tool(program str, args []str, vars map[str]str, input str, secs int) !Ran {
+	r := execute(program, args, Exec{vars: vars, input: input, ms: secs * 1000})?
+	if r.late { fail base.oops(408, "passou do tempo limite de ${secs} s") }
+	return r
+}
+
+// ---------- SSH e SFTP ----------
+
+struct _Ssh { args []str  vars map[str]str  target str }
+
+fn _ssh(p Val, port_flag str) !_Ssh {
+	host := server_of(p)?
+	user := clean(text_of(p, "user"))
+	if starts_with(user, "-") || any(bytes(user), c => (is_space(c) || contains("@:/\\\"'`\$;&|<>", chr(c)))) { fail base.oops(400, "usuário inválido") }
+	pass := text_of(p, "password")
+	key := bare_path(text_of(p, "key"))
+	x := _Ssh{target: host, args: [port_flag, str(port_of(p, 22)?)], vars: make(map[str]str)}
+	if user != "" { x.target = "${user}@${host}" }
+	for o in ["StrictHostKeyChecking=accept-new", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4"] { _add_all(x.args, ["-o", o]) }
+	if key != "" {
+		key = full(key)
+		if !win.regular(key) { fail base.oops(400, "não achei o arquivo da chave: ${key}") }
+		_add_all(x.args, ["-i", key, "-o", "IdentitiesOnly=yes"])
+	}
+	if pass == "" {
+		_add_all(x.args, ["-o", "BatchMode=yes"])
+		return x
+	}
+	x.vars = {"SSH_ASKPASS": exe_path(), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": "bluescreen:0", "BLUESCREEN_ASKPASS": pass}
+	_add_all(x.args, ["-o", "NumberOfPasswordPrompts=1"])
+	if key == "" { _add_all(x.args, ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"]) }
+	return x
+}
+
+fn _no_warnings(err str) str { return join(filter(lines(err), l => !starts_with(l, "Warning: Permanently added")), "\n") }
+
+// O erro do ssh em português, quando dá para reconhecer; senão, o que ele disse.
+fn ssh_error(err str, code int) str {
+	low := lower(err)
+	if contains(low, "permission denied") { return "o servidor recusou o login: confira o usuário e a senha (ou a chave)" }
+	if contains(low, "host key verification failed") || contains(low, "remote host identification has changed") { return "a identidade do servidor mudou desde a última conexão. Se a troca foi feita por você (servidor reinstalado), tire a linha dele do arquivo known_hosts da sua pasta .ssh." }
+	if contains(low, "could not resolve hostname") { return "não achei esse servidor: confira o nome" }
+	if contains(low, "connection refused") { return "o servidor recusou a conexão: confira a porta e se o SSH está ligado nele" }
+	if contains(low, "timed out") { return "o servidor não respondeu: confira o endereço, a porta e o firewall" }
+	rows := lines(clean(err))
+	if contains(low, "no such file or directory") { return "arquivo ou pasta não existe: ${rows[len(rows) - 1]}" }
+	if clean(err) == "" { return "saiu com código ${code}" }
+	return _cut(_no_warnings(clean(err)), 1500)
+}
+
+fn _ssh_run(j Job) !Val {
+	x := _ssh(j.p, "-p")?
+	command := need_text(j.p, "command", "o comando")?
+	_add_all(x.args, ["-T", x.target, replace(command, "\r\n", "\n")])
+	r := _tool(system_tool("OpenSSH\\ssh.exe"), x.args, x.vars, "", secs_of(j.p, 60))?
+	// 255 é o código do próprio ssh (não conectou, login recusado); o resto é o código do comando no servidor
+	if r.code == 255 { fail base.oops(422, ssh_error(r.err, r.code)) }
+	text := trim_end(r.out)
+	err := _no_warnings(clean(r.err))
+	if r.code != 0 && txt(get(j.p, "on_fail")) != "continue" {
+		more := clean(err)
+		if more == "" { more = clean(text) }
+		if more != "" { more = ": ${_cut(more, 1500)}" }
+		fail base.oops(422, "o comando saiu com código ${r.code}${more}")
+	}
+	return out(Obj({"out": Txt(text), "err": Txt(err), "code": Int(r.code), "ok": Yes(r.code == 0)}))
+}
+
+fn _ssh_copy(j Job) !Val {
+	x := _ssh(j.p, "-P")?
+	local := full(bare_path(need_text(j.p, "local", "o caminho aqui no PC")?))
+	remote := need_text(j.p, "remote", "o caminho no servidor")?
+	there := "${x.target}:${remote}"
+	way_ := "upload"
+	if txt(get(j.p, "direction")) == "download" {
+		way_ = "download"
+		win.make_dirs(base.parent(local))?
+		_add_all(x.args, ["-r", there, local])
+	} else {
+		if !win.exists(local) { fail base.oops(400, "não achei ${local}") }
+		if win.folder(local) { append(x.args, "-r") }
+		_add_all(x.args, [local, there])
+	}
+	r := _tool(system_tool("OpenSSH\\scp.exe"), x.args, x.vars, "", secs_of(j.p, 300))?
+	if r.code != 0 { fail base.oops(422, ssh_error(r.err, r.code)) }
+	return out(Obj({"local": Txt(local), "remote": Txt(remote), "direction": Txt(way_)}))
+}
+
+// ---------- curl (SMTP, IMAP, FTP, MQTT) ----------
+
+// Um valor entre aspas para a configuração do curl. Quebra de linha viraria outra opção: é recusada.
+fn curl_text(s str) !str {
+	if contains(s, "\n") || contains(s, "\r") || contains(s, "\0") { fail base.oops(400, "um dos campos tem quebra de linha onde não pode") }
+	return "\"${replace(replace(s, "\\", "\\\\"), "\"", "\\\"")}\""
+}
+
+fn curl_login(p Val) !str {
+	user := clean(text_of(p, "user"))
+	if user == "" { return "" }
+	if contains(user, ":") { fail base.oops(400, "o usuário não pode ter dois-pontos") }
+	return "user = ${curl_text("${user}:${text_of(p, "password")}")?}\n"
+}
+
+fn _curl_reason(code int) str {
+	if code == 6 { return "não achei esse servidor: confira o nome" }
+	if code == 7 { return "o servidor recusou a conexão: confira o endereço e a porta" }
+	if code == 28 { return "o servidor não respondeu a tempo" }
+	if code == 35 || code == 4 { return "a conexão segura (TLS) não fechou: confira a opção de segurança e a porta" }
+	if code == 60 || code == 51 { return "o certificado do servidor não passou na conferência" }
+	if code == 67 { return "o servidor recusou o login: confira o usuário e a senha" }
+	if code == 9 || code == 78 || code == 19 { return "arquivo ou pasta não existe no servidor, ou sem permissão" }
+	if code == 25 || code == 63 { return "o servidor recusou o envio do arquivo" }
+	if code == 55 || code == 56 { return "a conexão caiu no meio" }
+	return ""
+}
+
+// Endereço, usuário e senha vão pela entrada padrão: não aparecem na lista de processos.
+fn curl(config str, secs int, what str) !str {
+	r := _tool(system_tool("curl.exe"), ["-q", "-K", "-"], make(map[str]str), "silent\nshow-error\nconnect-timeout = 20\nmax-time = ${secs}\n${config}", secs + 10)?
+	if r.code == 0 { return r.raw }
+	told := clean(r.err)
+	if starts_with(told, "curl: ") { told = told[6..] }
+	why := _curl_reason(r.code)
+	if why == "" { fail base.oops(422, "${what}: ${told}") }
+	fail base.oops(422, "${what}: ${why} (${told})")
+}
+
+fn _url_path(path str) str { return join(map(split(path, "/"), s => url_encode(s)), "/") }
+
+fn _ftp(j Job) !Val {
+	p := j.p
+	host := server_of(p)?
+	proto := txt(get(p, "protocol"))
+	usual := 21
+	scheme := "ftp"
+	if proto == "ftps_implicit" {
+		usual = 990
+		scheme = "ftps"
+	}
+	root := "${scheme}://${host}:${port_of(p, usual)?}/"
+	cfg := ""
+	if proto == "ftps" { cfg = "ssl-reqd\n" }
+	if proto != "ftp" && proto != "" && txt(get(p, "verify")) == "no" { cfg += "insecure\n" }
+	cfg += curl_login(p)?
+	secs := secs_of(p, 120)
+	op := txt(get(p, "op"))
+	remote := replace(clean(text_of(p, "remote")), "\\", "/")
+	rel := remote
+	while starts_with(rel, "/") { rel = rel[1..] }
+	folder := rel == "" || ends_with(rel, "/")
+	local := bare_path(text_of(p, "local"))
+	if op == "" || op == "list" {
+		if !folder { rel += "/" }
+		got := curl("${cfg}url = ${curl_text(root + _url_path(rel))?}\nlist-only\n", secs, "não deu para listar a pasta")?
+		return out(strs(filter(map(lines(win.console_text(got)), l => clean(l)), l => (l != "" && l != "." && l != ".."))))
+	}
+	if op == "download" {
+		if folder { fail base.oops(400, "diga qual arquivo do servidor baixar") }
+		if local == "" { fail base.oops(400, "diga onde gravar o arquivo aqui no PC") }
+		to := full(local)
+		if win.folder(to) || ends_with(local, "\\") || ends_with(local, "/") { to = base.join(to, base.file_name(rel)) }
+		curl("${cfg}url = ${curl_text(root + _url_path(rel))?}\noutput = ${curl_text(to)?}\ncreate-dirs\n", secs, "não deu para baixar")?
+		return out(Obj({"op": Txt(op), "remote": Txt(remote), "local": Txt(to)}))
+	}
+	if op == "upload" {
+		if local == "" || !win.regular(full(local)) { fail base.oops(400, "não achei o arquivo ${local}") }
+		if folder { rel += base.file_name(full(local)) }
+		curl("${cfg}url = ${curl_text(root + _url_path(rel))?}\nupload-file = ${curl_text(full(local))?}\nftp-create-dirs\n", secs, "não deu para enviar")?
+		return out(Obj({"op": Txt(op), "remote": Txt("/" + rel), "local": Txt(full(local))}))
+	}
+	if op == "delete" {
+		if folder { fail base.oops(400, "diga qual arquivo do servidor apagar") }
+		curl("${cfg}url = ${curl_text(root)?}\nlist-only\nquote = ${curl_text("DELE ${rel}")?}\n", secs, "não deu para apagar")?
+		return out(Obj({"op": Txt(op), "remote": Txt(remote), "deleted": Yes(true)}))
+	}
+	fail base.oops(400, "ação desconhecida: ${op}")
+}
+
+fn _mqtt(j Job) !Val {
+	host := server_of(j.p)?
+	scheme := "mqtt"
+	usual := 1883
+	if txt(get(j.p, "security")) == "ssl" {
+		scheme = "mqtts"
+		usual = 8883
+	}
+	n := port_of(j.p, usual)?
+	topic := need_text(j.p, "topic", "o tópico")?
+	if contains(topic, "#") || contains(topic, "+") { fail base.oops(400, "o tópico para publicar não leva # nem +") }
+	message := text_of(j.p, "message")
+	login := curl_login(j.p)?
+	file := "${j.w.tmp}\\mqtt-${win.unique()}.txt"
+	win.save(file, message)?
+	config := "url = ${curl_text("${scheme}://${host}:${n}/${_url_path(topic)}")?}\ndata-binary = ${curl_text("@" + file)?}\n${login}"
+	curl(config, secs_of(j.p, 20), "não deu para publicar") catch e {
+		win.erase(file)
+		fail e
+	}
+	win.erase(file)
+	return out(Obj({"topic": Txt(topic), "message": Txt(message)}))
+}
+
+// ---------- banco de dados ----------
+
+// Número que parece número vai como número; o resto, como texto.
+fn _sql_value(v Val) Val {
+	if !is_txt(v) { return v }
+	t := clean(txt(v))
+	if n := _whole_text(t) { return Int(n) }
+	if t == "" || !any(bytes(t), c => is_digit(c)) || !all(bytes(t), c => (is_digit(c) || contains("+-.eE", chr(c)))) { return v }
+	return Num(parse_float(t) or return v)
+}
+
+fn _database(j Job) !Val {
+	sql := need_text(j.p, "sql", "o SQL")?
+	kind := txt(get(j.p, "kind"))
+	if kind == "" { kind = "sqlserver" }
+	secs := secs_of(j.p, 60)
+	values := map(list_of(get(j.p, "values")), v => _sql_value(v))
+	vars := {"BS_KIND": kind, "BS_SQL": sql, "BS_TIMEOUT": str(secs), "BS_MAX": str(int(_between(number_of(get(j.p, "max_rows")) or 1000.0, 1.0, 100000.0)))}
+	if len(values) > 0 { vars["BS_VALUES"] = val_text(Arr(values)) }
+	if kind == "sqlserver" {
+		vars["BS_SERVER"] = need_text(j.p, "server", "o servidor do banco")?
+		vars["BS_DB"] = clean(text_of(j.p, "database"))
+		vars["BS_USER"] = clean(text_of(j.p, "user"))
+		vars["BS_PASS"] = clean(text_of(j.p, "password"))
+		vars["BS_TRUST"] = "0"
+		if txt(get(j.p, "trust")) == "yes" { vars["BS_TRUST"] = "1" }
+	} else { vars["BS_CONN"] = replace(replace(need_text(j.p, "connection", "o texto de conexão ODBC")?, "\r", ""), "\n", "") }
+	r := powershell_or(j.w, embed("scripts/banco.ps1"), (secs + 30) * 1000, vars, "o banco recusou: ")?
+	return out(val_parse(clean(r)) or fail base.oops(422, "o banco respondeu algo que não entendi"))
+}
+
+// ---------- rede ----------
+
+fn _telegram(j Job) !Val {
+	token := need_text(j.p, "token", "o token do bot")?
+	if !all(bytes(token), c => (is_letter(c) || is_digit(c) || c == ':' || c == '_' || c == '-')) { fail base.oops(400, "o token do bot tem um formato estranho: confira a credencial") }
+	chat := need_text(j.p, "chat", "a conversa (o número do chat, ou @canal)")?
+	text := _cut(text_of(j.p, "text"), 4096)
+	if clean(text) == "" { fail base.oops(400, "a mensagem está vazia") }
+	site := env("BLUESCREEN_TELEGRAM_API") or "https://api.telegram.org"
+	r := send_json("${site}/bot${token}/sendMessage", make(map[str]str), Obj({"chat_id": Txt(chat), "text": Txt(text)}), 20000) catch e { fail base.oops(502, hide_text("não deu para falar com o Telegram: ${base.oops_of(e).text}", [token])) }
+	v := val_parse(body_text(r)) or Nil
+	if !is_good(r) || !flag(v, "ok") {
+		why := txt(get(v, "description"))
+		hint := ""
+		if r.status == 401 || r.status == 404 { hint = " (token do bot inválido)" } else if contains(why, "chat not found") { hint = " (conversa não encontrada: mande um oi para o bot antes e confira o número)" }
+		fail base.oops(422, "o Telegram recusou (${r.status}): ${why}${hint}")
+	}
+	return out(j.input)
+}
+
+fn _ping(j Job) !Val {
+	host := server_of(j.p)?
+	n := int(_between(number_of(get(j.p, "count")) or 2.0, 1.0, 10.0))
+	r := _tool(system_tool("ping.exe"), ["-n", str(n), "-w", "2000", host], make(map[str]str), "", 60)?
+	times := make([]int, 0)
+	p := regex("[=<]\\s*(\\d+)\\s*ms\\s+TTL=")?
+	for c in every_match(p, r.out)? { append(times, parse_int(_part(r.out, c, 1)) or continue) }
+	ms := Nil
+	if len(times) > 0 { ms = Int(sum(times) / len(times)) }
+	return way(len(times) > 0, Obj({"host": Txt(host), "alive": Yes(len(times) > 0), "ms": ms, "sent": Int(n), "received": Int(len(times))}))
+}
+
+fn _mac_of(s str) ?[]byte {
+	hex := str(filter(bytes(lower(s)), c => (is_digit(c) || (c >= 'a' && c <= 'f'))))
+	if len(hex) != 12 || !all(bytes(lower(s)), c => (is_digit(c) || (c >= 'a' && c <= 'f') || contains(":-. ", chr(c)))) { return none }
+	b := make([]byte, 0)
+	for i in 0..6 { append(b, byte(parse_hex(hex[2 * i..2 * i + 2]) or 0)) }
+	return b
+}
+
+fn _wake_pc(j Job) !Val {
+	mac := _mac_of(need_text(j.p, "mac", "o endereço MAC")?) or fail base.oops(400, "endereço MAC inválido: são 12 dígitos, como AA:BB:CC:DD:EE:FF")
+	packet := make([]byte, 6, byte(255))
+	for i in 0..16 {
+		for b in mac { append(packet, b) }
+	}
+	to := clean(text_of(j.p, "broadcast"))
+	if to == "" { to = "255.255.255.255" }
+	n := port_of(j.p, 9)?
+	if !win.is_ipv4(to) { fail base.oops(400, "endereço inválido em Enviar para: ${to}") }
+	for i in 0..3 { win.udp_shout(to, n, packet) catch e { fail base.oops(500, "não deu para enviar o sinal: ${e}") } }
+	h := "0123456789ABCDEF"
+	return out(Obj({"mac": Txt(join(map(mac, b => "${chr(h[int(b) >> 4])}${chr(h[int(b) & 15])}"), ":")), "sent_to": Txt("${to}:${n}")}))
+}
+
+test "conexões" {
+	assert curl_text("a\"b\\c")? == "\"a\\\"b\\\\c\"" && error_of(curl_text("senha\nurl = \"http://outro\"")) != none
+	for bad in ["-oProxyCommand=x", "a b", "a;b", "a\nb"] { assert error_of(server_of(Obj({"host": Txt(bad)}))) != none }
+	assert error_of(_ssh(_j("{\"host\":\"x\",\"user\":\"-l\"}"), "-p")) != none && error_of(port_of(_j("{\"port\":70000}"), 1)) != none && port_of(_j("{\"port\":\"22\"}"), 1)? == 22
+	x := _ssh(_j("{\"host\":\"x\",\"user\":\"ana\",\"password\":\"s3nha\"}"), "-p")?
+	assert x.target == "ana@x" && !any(x.args, a => contains(a, "s3nha")) && x.vars["BLUESCREEN_ASKPASS"] == "s3nha"
+	assert _sql_value(Txt("5")) == Int(5) && _sql_value(Txt("1.5")) == Num(1.5) && _sql_value(Txt("1a")) == Txt("1a") && _sql_value(Txt("e")) == Txt("e")
+	assert str(_mac_of("aa-bb-cc-dd-ee-ff") or []) == "\xAA\xBB\xCC\xDD\xEE\xFF" && _mac_of("AA:BB") == none
+	assert contains(ssh_error("ana@x: Permission denied (publickey).", 255), "recusou o login")
+}

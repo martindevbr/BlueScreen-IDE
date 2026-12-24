@@ -1,0 +1,137 @@
+// Rodar um programa e esperar o que ele escreveu, com prazo. Sem janela de console, com os argumentos separados: não há
+// shell no meio.
+
+import "std/fs"
+import "std/proc"
+import "../base"
+import "../win"
+
+// `raw` são os bytes da saída, como vieram.
+struct Ran { code int  out str  raw str  err str  late bool }
+
+struct Exec { dir str  vars map[str]str  input str  ms int }
+
+fn _feed(c win.Child, text str) {
+	win.child_write(c, text)
+	win.child_close_input(c)
+}
+
+fn _drain(pipe int, into chan str) {
+	b := make([]byte, 0)
+	while true {
+		s := win.child_read(pipe)
+		if s == "" { break }
+		push(b, s)
+	}
+	win.close_handle(pipe)
+	send(into, str(b))
+}
+
+fn execute(program str, args []str, x Exec) !Ran {
+	if win.which(program) == "" { fail base.oops(404, "${program} não encontrado. Instale ou adicione ao PATH.") }
+	dir := bare_path(x.dir)
+	if dir == "" { dir = home_dir() } else { dir = full(dir) }
+	if !win.folder(dir) { fail base.oops(400, "pasta não existe: ${dir}") }
+	c := win.child_start(program, args, win.ChildOptions{dir: dir, vars: x.vars, no_input: x.input == ""}) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
+	out := make(chan str)
+	err := make(chan str)
+	spawn(_drain, c.output, out)
+	spawn(_drain, c.errors, err)
+	// noutra thread: um programa que não lê a entrada seguraria tudo
+	if x.input != "" { spawn(_feed, c, x.input) }
+	until := time_ms() + x.ms
+	code := win.child_wait(c, x.ms)
+	r := Ran{code: code or -1, late: code == none}
+	if r.late { win.child_stop(c) }
+	left := max(3000, until - time_ms())
+	if r.late { left = 3000 }
+	r.raw = _last(c, out, left)
+	r.out = win.console_text(r.raw)
+	r.err = win.console_text(_last(c, err, 3000))
+	win.close_handle(c.job)
+	win.close_handle(c.process)
+	return r
+}
+
+// A saída inteira. Um neto que ficou vivo segura o cano: passado o prazo, ele é encerrado.
+fn _last(c win.Child, from chan str, ms int) str {
+	return recv(from, ms) catch e {
+		win.child_stop(c)
+		return recv(from, 2000) or ""
+	}
+}
+
+fn _blame(r Ran) str {
+	if r.late { return "passou do tempo limite" }
+	if clean(r.err) == "" { return "saiu com código ${r.code}" }
+	return _cut(clean(r.err), 2000)
+}
+
+// Um programa que continua depois deste acabar.
+fn start_apart(cmd []str) ! { proc_start(cmd, RunOptions{detached: true}) catch e { fail base.oops(500, "não deu para abrir ${base.file_name(cmd[0])}: ${e}") } }
+
+fn erase_tree(dir str) bool { return error_of(delete_tree(dir)) == none }
+
+// O erro de um script sem o endereço do arquivo temporário e as setas: a mensagem e a linha.
+fn script_error(err str) str {
+	rows := lines(clean(err))
+	said_ := make([]str, 0)
+	for i, l in rows {
+		rest := join(rows[i..min(len(rows), i + 4)], "")
+		if (starts_with(l, "No ") || starts_with(l, "At ") || starts_with(l, "Em ")) && contains(rest, ".ps1:") {
+			n := rest[find(rest, ".ps1:") + 5..]
+			end := 0
+			while end < len(n) && is_digit(n[end]) { end += 1 }
+			if len(said_) == 0 { return err }
+			return "${clean(join(said_, "\n"))} (linha ${n[..end]} do script)"
+		}
+		append(said_, l)
+	}
+	return err
+}
+
+// O que o programa escreveu, ou o motivo da falha.
+fn said(r Ran) !str {
+	if r.code != 0 || r.late { fail base.oops(422, "o programa falhou: ${_blame(r)}") }
+	return trim_end(r.out)
+}
+
+fn millis(v Val, other int) int { return min(3600000, max(100, whole(v) or other)) }
+
+// Um script do PowerShell, num arquivo com BOM: acentos certos e blocos de várias linhas.
+fn powershell(w Worker, script str, dir str, ms int, vars map[str]str) !str {
+	file := "${w.tmp}\\${win.unique()}.ps1"
+	win.save(file, "\xEF\xBB\xBF" + script)?
+	r := execute("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], Exec{dir: dir, vars: vars, ms: ms}) catch e {
+		win.erase(file)
+		fail e
+	}
+	win.erase(file)
+	r.err = script_error(r.err)
+	return said(r)?
+}
+
+// O mesmo, com o começo do erro trocado por um que diz o que não deu.
+fn powershell_or(w Worker, script str, ms int, vars map[str]str, what str) !str {
+	return powershell(w, script, "", ms, vars) catch e {
+		o := base.oops_of(e)
+		fail base.oops(o.status, replace(o.text, "o programa falhou: ", what))
+	}
+}
+
+test "programas" {
+	r := execute("cmd", ["/c", "echo oi& echo não 1>&2& exit 3"], Exec{ms: 10000})?
+	assert r.code == 3 && trim(r.out) == "oi" && !r.late && contains(error_of(said(r)) or "", "n")
+	r = execute("findstr", ["x"], Exec{ms: 10000, input: repeat("linha x\n", 50000)})?
+	assert len(lines(r.out)) == 50000
+	began := time_ms()
+	r = execute("ping", ["-n", "30", "127.0.0.1"], Exec{ms: 500})?
+	assert r.late && time_ms() - began < 4000 && contains(r.out, "127.0.0.1") && contains(error_of(said(r)) or "", "tempo limite")
+	// um neto continua com o cano
+	r = execute("cmd", ["/c", "start /b ping -n 30 127.0.0.1& echo fim"], Exec{ms: 1000})?
+	assert r.code == 0 && contains(r.out, "fim")
+	assert contains(error_of(execute("nao-existe", [], Exec{ms: 100})) or "", "não encontrado") && contains(error_of(execute("cmd", [], Exec{ms: 100, dir: "C:\\nada mesmo"})) or "", "pasta não existe")
+	assert script_error("não deu\r\nNo \r\nC:\\t\\1.ps1:12 \r\ncaractere:1\r\n+ throw") == "não deu (linha 12 do script)" && script_error("só isto") == "só isto"
+	powershell_out := powershell(_test_worker(), "\$env:BS_X + ' é'; if (1) {\n 'ção' }", "", 60000, {"BS_X": "ação"})?
+	assert replace(powershell_out, "\r", "") == "ação é\nção"
+}

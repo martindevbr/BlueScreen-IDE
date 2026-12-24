@@ -55,6 +55,7 @@ fn run_flow(w Worker, f Flow, id str, via str, payload Val, stack []str) Ending 
 			e.error = Txt("Sair do laço e Próximo item só funcionam dentro de um laço")
 		}
 	}
+	finish_browser(w, id)
 	e.result = r.shown or r.last
 	return e
 }
@@ -281,7 +282,7 @@ fn _work(r Run, n Node, input Val, first bool) !Val {
 
 fn _run_kind(r Run, n Node, p Val, input Val) !Val {
 	f := r.w.nodes[n.kind] or fail base.oops(501, "${node_title(r.w.specs, n)}: este nó ainda não existe no núcleo em Lychee")
-	return f(Job{node: n, p: p, input: input, w: r.w})?
+	return f(Job{node: n, p: p, input: input, w: r.w, run: r.id})?
 }
 
 // Roda o nó com as credenciais no lugar das referências e tira os valores do que ele devolve, saída e erro.
