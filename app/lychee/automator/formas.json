@@ -1,0 +1,11 @@
+{
+"fluxo": {"id": "", "name": "", "description": "", "active": false, "locked": false, "folder": "", "nodes": [], "edges": [], "ui": null, "updated_at": null, "next_run": null},
+"nó": {"id": "!", "type": "!", "title": null, "params": null, "position": [0.0, 0.0], "disabled": false, "locked": false, "size": "?"},
+"conexão": {"id": "", "from": "!", "from_port": "!", "to": "!", "to_port": "!"},
+"compromisso": {"id": "", "title": "", "notes": "", "at": 0, "repeat_minutes": 0, "done": false, "notified": false, "flow_id": null, "alert_minutes": 0, "end": 0, "all_day": false, "location": "", "link": "", "calendar": ""},
+"agente": {"id": "", "name": "", "kind": "", "program": "", "model": "", "effort": "", "args": []},
+"espera": {"flow_id": "", "scheduled": false, "at": 0, "via": "", "payload": null},
+"credencial": {"value": "", "user": "", "label": "", "length": 0, "origin": "", "created": 0, "updated": 0, "last_used": null, "last_by": null},
+"arquivo": {"clis": [], "flows": [], "folders": [], "folder_colors": {}, "keep_runs": 0, "events": [], "runs": [], "pending": []},
+"nó de plugin": {"type": "!", "name": "!", "category": "", "desc": "", "inputs": ["in"], "outputs": ["out"], "params": {}, "fields": [], "run": {}, "expects": "", "returns": "", "takes": "any", "gives": "any", "record": null, "port_labels": null, "sample": "?"}
+}

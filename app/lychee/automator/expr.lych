@@ -1,6 +1,5 @@
 // As expressões dos campos ({{input.x}}, {{nodes.ID.out}}, {{vars.nome}}) e as comparações, com os números como se
 // escrevem aqui.
-
 import "../base"
 
 // Os espaços que aparecem em textos copiados de páginas (o de "R$ 10,50" costuma ser o que não quebra linha).
@@ -10,99 +9,102 @@ fn clean(s str) str {
 	t := trim(s)
 	while t != "" && (t[0] >= 128 || t[len(t) - 1] >= 128) {
 		before := len(t)
-		for b in _BLANKS {
-			if starts_with(t, b) { t = t[len(b)..] }
-			if ends_with(t, b) { t = t[..len(t) - len(b)] }
-		}
+		for b in _BLANKS { t = strip(t, b) }
 		t = trim(t)
 		if len(t) == before { break }
 	}
 	return t
 }
 
+// Sem `mark` nas pontas, quantas vezes houver.
+fn strip(s str, mark str) str { return strip_end(strip_start(s, mark), mark) }
+
+fn strip_start(s str, mark str) str {
+	while starts_with(s, mark) { s = s[len(mark)..] }
+	return s
+}
+
+fn strip_end(s str, mark str) str {
+	while ends_with(s, mark) { s = s[..len(s) - len(mark)] }
+	return s
+}
+
+// O que vem antes e depois do primeiro `mark`; sem ele, tudo antes.
+struct Halves { left str  right str  found bool }
+
+fn cut_at(s str, mark str) Halves {
+	at := find(s, mark)
+	if at < 0 { return Halves{left: s} }
+	return Halves{left: s[..at], right: s[at + len(mark)..], found: true}
+}
+
 // `a.b.0.c` dentro de um valor: campos de objeto e posições de lista. Texto que é JSON é lido como JSON.
 fn dig(v Val, path str) ?Val {
-	cur := v
 	for k in split(path, ".") {
 		if k == "" { continue }
-		match cur {
-			Txt(s) { cur = val_parse(s) or return none }
-			else { }
-		}
-		match cur {
-			Obj(m) { cur = m[k] or return none }
-			Arr(xs) {
-				if !is_digits(k) { return none }
-				i := parse_int(k) or return none
-				if i >= len(xs) { return none }
-				cur = xs[i]
-			}
-			else { return none }
-		}
+		if is_txt(v) { v = val_parse(txt(v)) or return none }
+		if is_arr(v) {
+			i := index_of(items(v), k) or return none
+			v = items(v)[i]
+		} else { v = fields(v)[k] or return none }
 	}
-	return cur
+	return v
 }
 
-fn _part_of_path(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c == '.' || c == '-' || c >= 128 }
+fn index_of(xs []Val, k str) !int {
+	why := wrong("a lista não tem a posição ${k}")
+	if !is_digits(k) { fail why }
+	i := parse_int(k) or fail why
+	if i >= len(xs) { fail why }
+	return i
+}
 
-struct Mark { start int  end int  key str }
+struct Mark { start int  text str  key str }
 
-// A próxima expressão a partir de `from`. {{cred:..}}, {{vault:..}} e o que não é expressão ficam como estão.
-fn next_mark(s str, from int) ?Mark {
-	at := find_from(s, "{{", from)
+// Os trechos {{...}} cujo miolo serve para `good`.
+fn marks(s str, good fn(str) bool) []Mark {
+	out := make([]Mark, 0)
+	at := find(s, "{{")
 	while at >= 0 {
-		i := at + 2
-		while i < len(s) && is_space(s[i]) { i += 1 }
-		start := i
-		while i < len(s) && _part_of_path(s[i]) { i += 1 }
-		key := s[start..i]
-		while i < len(s) && is_space(s[i]) { i += 1 }
-		if i + 1 < len(s) && s[i] == '}' && s[i + 1] == '}' {
-			if key == "input" || (starts_with(key, "input.") && len(key) > 6) || (starts_with(key, "nodes.") && len(key) > 6) || (starts_with(key, "vars.") && len(key) > 5) { return Mark{start: at, end: i + 2, key: key} }
-		}
+		end := find_from(s, "}}", at)
+		if end < 0 { break }
+		key := trim(s[at + 2..end])
+		if good(key) { append(out, Mark{start: at, text: s[at..end + 2], key: key}) }
 		at = find_from(s, "{{", at + 1)
 	}
-	return none
+	return out
 }
+
+// {{cred:..}}, {{vault:..}} e o que não é expressão ficam como estão.
+fn _is_expression(key str) bool { return (key == "input" || any(["input.", "nodes.", "vars."], p => (starts_with(key, p) && len(key) > len(p)))) && all(bytes(key), c => (is_letter(c) || is_digit(c) || c >= 128 || contains("_.-", chr(c)))) }
+
+fn expressions(s str) []Mark { return marks(s, k => _is_expression(k)) }
 
 // O que já foi entregue: `out` guarda a saída de cada nó (porta: valor) e `vars` as variáveis.
 struct Seen { input Val  out map[str]Val  vars Val }
 
 fn _resolve(key str, x Seen) !Val {
-	if key == "input" { return x.input }
-	if starts_with(key, "input.") {
-		return dig(x.input, key[6..]) or fail base.oops(400, "a entrada não tem o campo pedido em {{${key}}}")
-	}
-	if starts_with(key, "nodes.") {
-		path := key[6..]
-		node := path
-		rest := "out"
-		dot := find(path, ".")
-		if dot >= 0 {
-			node = path[..dot]
-			rest = path[dot + 1..]
-		}
-		got := x.out[node] or fail base.oops(400, "{{${key}}}: esse nó ainda não rodou neste caminho")
-		return dig(got, rest) or fail base.oops(400, "{{${key}}}: saída ou campo não existe")
-	}
+	h := cut_at(key, ".")
+	if h.left == "input" { return dig(x.input, h.right) or fail wrong("a entrada não tem o campo pedido em {{${key}}}") }
 	// variável que ainda não foi definida vale vazio (um contador começa do nada)
-	return dig(x.vars, key[5..]) or Txt("")
+	if h.left == "vars" { return dig(x.vars, h.right) or Txt("") }
+	node := cut_at(h.right, ".")
+	got := x.out[node.left] or fail wrong("{{${key}}}: esse nó ainda não rodou neste caminho")
+	return dig(got, pick(node.found, node.right, "out")) or fail wrong("{{${key}}}: saída ou campo não existe")
 }
 
 // O parâmetro com as expressões resolvidas. Uma expressão sozinha mantém o tipo; no meio de um texto, vira texto.
 fn fill(v Val, x Seen) !Val {
 	match v {
 		Txt(s) {
-			m := next_mark(s, 0) or return v
-			t := clean(s)
-			if m.end - m.start == len(t) && s[m.start..m.end] == t { return _resolve(m.key, x)? }
+			found := expressions(s)
+			if len(found) == 1 && found[0].text == clean(s) { return _resolve(found[0].key, x)? }
 			b := make([]byte, 0)
 			at := 0
-			while true {
+			for m in found {
 				push(b, s[at..m.start])
 				push(b, shown(_resolve(m.key, x)?))
-				at = m.end
-				m = next_mark(s, at) or break
+				at = m.start + len(m.text)
 			}
 			push(b, s[at..])
 			return Txt(str(b))
@@ -121,116 +123,68 @@ fn fill(v Val, x Seen) !Val {
 	}
 }
 
+// Nada, vazio, ou só espaços.
+fn _empty(v Val) bool { return blank(v) || v == Arr([]) || v == nothing() }
+
 // "Sim" ou "não", para quem lê.
-fn truthy(v Val) bool {
-	match v {
-		Nil { return false }
-		Yes(b) { return b }
-		Int(n) { return n != 0 }
-		Num(x) { return x != 0.0 }
-		Txt(s) { return !contains(["", "false", "0", "não", "nao", "no", "falso", "f", "n", "off", "null", "nenhum", "desligado"], base.fold_case(clean(s))) }
-		Arr(xs) { return len(xs) > 0 }
-		Obj(m) { return len(m) > 0 }
-	}
-}
+fn truthy(v Val) bool { return !_empty(v) && v != Int(0) && v != Num(0.0) && !contains(["false", "0", "não", "nao", "no", "falso", "f", "n", "off", "null", "nenhum", "desligado"], folded(clean(shown(v)))) }
 
 fn _thousands(t str) bool {
-	s := t
-	if starts_with(s, "-") { s = s[1..] }
-	p := split(s, ".")
-	if len(p) < 2 || !is_digits(p[0]) || len(p[0]) > 3 || p[0][0] == '0' { return false }
-	for x in p[1..] {
-		if len(x) != 3 || !is_digits(x) { return false }
-	}
-	return true
+	p := split(pick(starts_with(t, "-"), t[min(1, len(t))..], t), ".")
+	return len(p) > 1 && is_digits(p[0]) && len(p[0]) <= 3 && p[0][0] != '0' && all(p[1..], x => (len(x) == 3 && is_digits(x)))
 }
 
 // "1.234,56", "R\$ 10,50", "12%". Sem vírgula, o ponto é o decimal ("1.5"), a não ser que tenha cara de milhar ("1.500").
 fn br_num(s str) ?float {
-	t := clean(s)
-	while starts_with(t, "R\$") { t = t[2..] }
-	while ends_with(t, "%") { t = t[..len(t) - 1] }
-	t = clean(t)
+	t := clean(strip_end(strip_start(clean(s), "R\$"), "%"))
 	if !any(bytes(t), c => is_digit(c)) { return none }
-	if contains(t, ",") { t = replace(replace(t, ".", ""), ",", ".") } else if _thousands(t) { t = replace(t, ".", "") }
+	if contains(t, ",") || _thousands(t) { t = replace(replace(t, ".", ""), ",", ".") }
 	return parse_float(t) or return none
 }
 
 fn number_of(v Val) ?float {
-	match v {
-		Txt(s) { return br_num(s) }
-		else { return real(v) }
-	}
+	if is_txt(v) { return br_num(txt(v)) }
+	return real(v)
 }
 
 // Lista de um parâmetro: lista de verdade, texto em JSON, um texto de várias linhas, ou um valor só.
 fn list_of(v Val) []Val {
-	match v {
-		Arr(xs) { return xs }
-		Nil { return [] }
-		Txt(s) {
-			t := clean(s)
-			if t == "" { return [] }
-			if t[0] == '[' {
-				match val_parse(s) or Nil {
-					Arr(xs) { return xs }
-					else { }
-				}
-			}
-			if contains(t, "\n") { return map(filter(map(lines(s), l => clean(l)), l => l != ""), l => Txt(l)) }
-			return [v]
-		}
-		else { return [v] }
+	if is_arr(v) { return items(v) }
+	if blank(v) { return [] }
+	t := clean(txt(v))
+	if starts_with(t, "[") {
+		x := val_parse(t) or Nil
+		if is_arr(x) { return items(x) }
 	}
+	if contains(t, "\n") { return map(text_lines(v), l => Txt(l)) }
+	return [v]
 }
 
-// Código com zero na frente ("0123") não é comparado como número.
-fn _code(s str) bool {
-	t := clean(s)
-	return len(t) > 1 && t[0] == '0' && is_digit(t[1])
+// Texto e número se comparam pelo valor ("5" é igual a 5); código com zero na frente ("0123") não é número.
+fn _same(a Val, b Val) bool {
+	x := folded(clean(shown(a)))
+	y := folded(clean(shown(b)))
+	if a == b || x == y { return true }
+	if any([x, y], t => (len(t) > 1 && t[0] == '0' && is_digit(t[1]))) { return false }
+	return (br_num(x) or return false) == (br_num(y) or return false)
 }
 
-fn _same(a Val, b Val, sa str, sb str) bool {
-	if a == b || base.fold_case(clean(sa)) == base.fold_case(clean(sb)) { return true }
-	if _code(sa) || _code(sb) { return false }
-	x := br_num(sa) or return false
-	y := br_num(sb) or return false
-	return x == y
-}
-
-fn _empty(a Val, sa str) bool {
-	match a {
-		Nil { return true }
-		Arr(xs) { return len(xs) == 0 }
-		Obj(m) { return len(m) == 0 }
-		else { return clean(sa) == "" }
-	}
-}
-
-// A comparação do nó Condição. Texto e número se comparam pelo valor ("5" é igual a 5); "contém" ignora maiúsculas.
-fn condition(p Val) !bool {
-	a := get(p, "value")
-	b := get(p, "equals")
-	sa := shown(a)
-	sb := shown(b)
-	op := "eq"
-	if is_txt(get(p, "op")) { op = txt(get(p, "op")) }
-	if op == "eq" { return _same(a, b, sa, sb) }
-	if op == "ne" { return !_same(a, b, sa, sb) }
-	if op == "contains" { return contains(base.fold_case(sa), base.fold_case(sb)) }
-	if op == "not_contains" { return !contains(base.fold_case(sa), base.fold_case(sb)) }
-	if op == "gt" || op == "lt" {
-		why := base.oops(400, "a condição compara números, mas recebeu \"${sa}\" e \"${sb}\"")
-		x := br_num(sa) or fail why
-		y := br_num(sb) or fail why
-		if op == "gt" { return x > y }
-		return x < y
-	}
-	if op == "empty" { return _empty(a, sa) }
-	if op == "not_empty" { return !_empty(a, sa) }
+// A comparação do nó Condição; "contém" ignora maiúsculas.
+fn compare(a Val, op str, b Val) !bool {
+	negative := {"ne": "eq", "not_contains": "contains", "not_empty": "empty"}[op] or ""
+	if negative != "" { return !compare(a, negative, b)? }
+	if op == "eq" { return _same(a, b) }
+	if op == "contains" { return contains(folded(shown(a)), folded(shown(b))) }
+	if op == "empty" { return _empty(a) }
 	if op == "true" { return truthy(a) }
-	fail base.oops(400, "comparação desconhecida: ${op}")
+	if op != "gt" && op != "lt" { fail wrong("comparação desconhecida: ${op}") }
+	why := wrong("a condição compara números, mas recebeu \"${shown(a)}\" e \"${shown(b)}\"")
+	x := br_num(shown(a)) or fail why
+	y := br_num(shown(b)) or fail why
+	return pick(op == "gt", x > y, x < y)
 }
+
+fn condition(p Val) !bool { return compare(get(p, "value"), pick(is_txt(get(p, "op")), word(p, "op"), "eq"), get(p, "equals"))? }
 
 fn _j(s str) Val { return val_parse(s) or Nil }
 

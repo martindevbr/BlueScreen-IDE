@@ -1,55 +1,54 @@
-// O erro de um nó como "o que aconteceu e o que fazer". O texto original segue junto, depois do marcador, e a tela o
-// mostra em "Ver o detalhe técnico".
-
-import "../base"
+// O erro de um nó como "o que aconteceu e o que fazer" (dicas.json, a primeira que servir). O texto original segue
+// junto, depois do marcador, e a tela o mostra em "Ver o detalhe técnico".
+import "std/json"
+import "../rx"
 
 const DETAIL = "\nDetalhe técnico: "
 
-fn _has_any(s str, list []str) bool { return any(list, x => contains(s, x)) }
+struct _Tip { kind str  any []str  also []str  text str }
 
-// O código HTTP citado no erro: "respondeu 404", "recusou (401", "openrouter 429".
-fn _http_code(low str) int {
-	for w in ["respondeu", "recusou (", "openrouter"] {
-		at := find(low, w)
-		while at >= 0 {
-			i := at + len(w)
-			while i < len(low) && is_space(low[i]) { i += 1 }
-			if i + 3 <= len(low) && is_digits(low[i..i + 3]) && (i + 3 == len(low) || !(is_letter(low[i + 3]) || is_digit(low[i + 3]) || low[i + 3] == '_')) { return parse_int(low[i..i + 3]) or 0 }
-			at = find_from(low, w, at + 1)
-		}
-	}
-	return 0
-}
+fn has_any(s str, list []str) bool { return any(list, x => contains(s, x)) }
 
 fn friendly(kind str, msg str) str {
 	if contains(msg, DETAIL) || clean(msg) == "" { return msg }
-	tip := _tip(kind, base.fold_case(msg))
-	if tip == "" { return msg }
-	return tip + DETAIL + msg
+	low := folded(msg)
+	// o código HTTP citado no erro entra como <404>
+	p := regex("(?:respondeu|recusou \\(|openrouter)\\s*(\\d{3})\\b") or return msg
+	for m in (every_match(p, low) or []) { low += "<${m.groups[1]}>" }
+	for t in (json_decode[[]_Tip](embed("dicas.json")) or []) {
+		if starts_with(kind, t.kind) && has_any(low, t.any) && has_any(low, t.also) { return t.text + DETAIL + msg }
+	}
+	return msg
 }
 
-fn _tip(kind str, low str) str {
-	http := _http_code(low)
-	if starts_with(kind, "mail.") && _has_any(low, ["recusou o login", "535", "534", "username and password not accepted", "application-specific password", "authentication failed"]) { return "O servidor de e-mail recusou a senha. Gmail, Outlook e Yahoo não aceitam a senha normal: crie uma \"senha de app\" na sua conta e use ela no campo Senha." }
-	if starts_with(kind, "ssh.") && _has_any(low, ["recusou o login", "permission denied"]) { return "O servidor recusou o login. Confira o usuário e a senha; se usa chave, confira o arquivo da chave." }
-	if _has_any(low, ["im002", "data source name not found", "nome da fonte de dados não encontrado", "driver especificado", "no default driver"]) { return "O driver do banco não está instalado neste PC. Instale o driver ODBC do seu banco (MySQL ODBC, PostgreSQL ODBC...) e confira o nome dele no texto de conexão." }
-	if _has_any(low, ["ffmpeg", "ffprobe"]) && _has_any(low, ["não encontrado", "not found", "não deu para iniciar", "instale"]) { return "O FFmpeg não está instalado. Abra o Terminal do Windows, rode: winget install Gyan.FFmpeg e depois reabra o BlueScreen." }
-	if _has_any(low, ["dns error", "failed to lookup", "no such host", "não é conhecido", "could not resolve", "cannot resolve host", "os error 11001", "getaddrinfo", "err_name_not_resolved"]) { return "Não achei esse endereço. Confira se ele está escrito certo e se o PC está com internet." }
-	if _has_any(low, ["certificate", "certificado", "unknown issuer", "self signed", "self-signed", "invalid peer"]) { return "O certificado de segurança do site não passou na conferência (vencido, caseiro ou de outro endereço). Confira o endereço; se o servidor é interno, peça a quem cuida dele para renovar o certificado." }
-	if _has_any(low, ["timed out", "tempo esgotado", "não respondeu a tempo", "os error 10060"]) { return "O outro lado demorou demais para responder. Tente de novo; se continuar, aumente o tempo limite do nó ou confira a internet e o endereço." }
-	if _has_any(low, ["connection refused", "recusou a conexão", "recusou ativamente", "cannot connect to", "os error 10061", "err_connection_refused"]) { return "O servidor está fora do ar ou a porta está errada. Confira o endereço e a porta." }
-	if http == 401 || http == 403 { return "O serviço recusou o acesso: a senha, o token ou a chave estão errados, vencidos ou sem permissão. Confira a credencial usada neste nó." }
-	if http == 404 { return "Esse endereço não existe no servidor. Confira o que vem depois do nome do site." }
-	if http == 429 { return "Pedidos demais em pouco tempo: o serviço pediu para esperar. Ponha um nó Esperar entre as chamadas ou rode menos vezes." }
-	if http >= 500 { return "O serviço está com problema do lado dele. Não é erro seu: tente de novo mais tarde." }
-	if _has_any(low, ["error sending request", "error trying to connect", "tls with "]) { return "Não deu para falar com o endereço. Confira a internet e se o endereço está certo." }
-	if _has_any(low, ["os error 32", "being used by another process", "sendo usado por outro processo"]) { return "O arquivo está aberto em outro programa. Feche ele (Excel, Word, um player) e rode de novo." }
-	if _has_any(low, ["os error 5)", "access is denied", "acesso negado"]) { return "O Windows negou o acesso a esse arquivo ou pasta. Escolha uma pasta sua (Documentos, Área de Trabalho) e confira se o arquivo não é somente leitura." }
-	if _has_any(low, ["os error 112", "not enough space", "espaço insuficiente", "espaço em disco insuficiente"]) { return "O disco está cheio. Libere espaço ou grave em outro disco." }
-	if _has_any(low, ["os error 2)", "os error 3)", "no such file", "cannot find the path", "não pode encontrar o caminho", "não pode encontrar o arquivo"]) { return "O arquivo ou a pasta não existe nesse caminho. Confira o nome, o final do nome (.txt, .pdf) e a pasta." }
-	if contains(low, "expressão regular inválida") { return "O padrão de busca tem um símbolo especial mal fechado, como ( [ ou {. Revise o campo, ou troque para uma das buscas prontas." }
-	if _has_any(low, ["não é um json válido", "expected value at line", "eof while parsing"]) { return "O texto que chegou não está no formato de dados esperado (campos e valores). Confira o que o nó anterior entregou." }
-	return ""
+// ---------- expressões regulares ----------
+
+// `groups`: o texto de cada grupo, o inteiro primeiro; "" num que não entrou.
+struct Hit { start int  end int  text str  groups []str }
+
+fn regex(pattern str) !rx.Prog { return rx.compile(pattern, false)? }
+
+fn every_match(p rx.Prog, s str) ![]Hit {
+	out := make([]Hit, 0)
+	at := 0
+	last := -1
+	while at <= len(s) {
+		c := rx.captures(p, s, at)? or break
+		if c[1] == c[0] && c[0] == last {
+			// uma ocorrência vazia colada na anterior não conta
+			at = c[0] + 1
+			while at < len(s) && int(s[at]) & 0xC0 == 0x80 { at += 1 }
+			last = -1
+			if at > len(s) { break }
+			continue
+		}
+		groups := make([]str, 0)
+		for i in 0..len(c) / 2 { append(groups, s[max(0, c[2 * i])..max(0, c[2 * i + 1])]) }
+		append(out, Hit{start: c[0], end: c[1], text: groups[0], groups: groups})
+		at = c[1]
+		last = c[1]
+	}
+	return out
 }
 
 test "erros em português" {

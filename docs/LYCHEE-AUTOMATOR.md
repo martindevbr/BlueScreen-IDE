@@ -9,26 +9,43 @@ Pacote `app/lychee/automator`. A ponte com o servidor é `srv/flows.lych`.
 - **Cada execução é um processo** (o mesmo programa com `--fluxo`). Um fluxo que falha, trava ou cai não leva a IDE junto, e **Parar** o encerra na hora com tudo o que ele abriu. O processo recebe o fluxo e uma senha que só vale para aquela execução, e conta cada passo ao núcleo por HTTP em 127.0.0.1.
 - **O relógio só bate.** A thread da agenda faz um pedido a cada cinco segundos; a conta é feita no pedido, onde um erro não derruba nada.
 - **O que tem de continuar depois do fluxo** (Abrir, Alarme sem espera, a janela do navegador) é aberto pelo núcleo: o que o processo do fluxo abre sai junto com ele.
-- **O histórico tem arquivo próprio**, `automation-historico.json`, ao lado do `automation.json`. O arquivo dos fluxos continua no formato de hoje; o histórico que vier dentro dele passa para o novo na primeira vez.
+- **O histórico tem arquivo próprio**, `automation-historico.txt` (uma execução por linha), ao lado do `automation.json`. O arquivo dos fluxos continua no formato de hoje; o histórico que vier dentro dele passa para o novo na primeira vez.
 
 | Arquivos | O que são |
 |---|---|
 | `val`, `expr`, `when` | o dado que passa entre os nós, as expressões, datas e horários |
-| `flow`, `check`, `catalog`, `catalogo/*.json` | o fluxo, a conferência e o que a página mostra de cada nó |
+| `flow`, `check`, `catalog` | o fluxo e a conferência |
+| `nos.json`, `formas.json`, `dicas.json`, `tabelas.json`, `planilha.json` | o que a página mostra de cada nó; os campos de um fluxo gravado; as mensagens de ajuda; servidores, erros e nomes conhecidos; as partes fixas de um xlsx |
 | `store`, `history`, `events`, `folders`, `creds` | o que fica em disco |
 | `desk`, `start`, `inner`, `tick`, `hook`, `routes` | o lado do núcleo |
 | `engine`, `run`, `loops` | o lado do fluxo |
-| `nodes_*`, `sheets`, `mail`, `browser*`, `site`, `scripts/` | os nós |
+| `nodes_*`, `sheets`, `mail`, `database`, `browser*`, `site`, `scripts/` | os nós |
+| `plugins`, `recorder` | os nós que um plugin traz e a gravação de passos |
+| `generate`, `secrets` | criar e ajustar com IA; senhas tiradas do pedido antes de ele sair do PC |
+| `memory` | o que passa de uma execução para outra: o último valor visto e a falha de um fluxo |
 
-**Um nó novo** são uma linha em `catalogo/<categoria>.json` (nome, campos, portas) e uma função `fn(Job) !Val`, posta na tabela do arquivo da categoria: `t["texto.novo"] = _novo`. Ela recebe os parâmetros já resolvidos em `j.p` e devolve `out(valor)`, ou `way(sim, valor)` para as duas saídas.
+**Um nó novo** são uma linha em `nos.json` (nome, campos, portas) e uma função `fn(Job) !Val`, posta na tabela do arquivo da categoria: `t["texto.novo"] = _novo`. Ela recebe os parâmetros já resolvidos em `j.p` e devolve `out(valor)`, ou `way(sim, valor)` para as duas saídas.
 
 ## Estado
 
-Os 119 nós do núcleo têm código. Conferir com `tests/fluxos.lych` (os mesmos fluxos nos dois núcleos) e `tests/automacao.lych` (parar, fila, quedas, gatilhos, endpoint, segredos, pedidos hostis).
+Os 119 nós do núcleo em Rust, os nós de plugins e dois que só existem aqui: **Quando um fluxo falhar** e **Mudou desde a última vez?**. Também funcionam criar, ajustar e escrever script com IA, testar um agente, o gravador, os seletores de arquivo e o exportar.
 
-Nós que não foram rodados de verdade, porque mexeriam no PC ou em serviços de fora: Alarme, Abrir, Área de transferência, Capturar a tela, mandar para a Lixeira, Mensagem no Telegram e em canais, Dynatrace, OpenRouter, Certificado HTTPS, SSH com um servidor de verdade e Banco de dados com um banco de verdade. Pedir para você digitar e Esperar você continuar, do Navegador, também não.
+| Teste | O que confere |
+|---|---|
+| `tests/fluxos.lych` | os mesmos 119 fluxos nos dois núcleos: 106 iguais e 13 diferentes de propósito |
+| `tests/ia.lych` | o pedido que cada núcleo manda à IA, letra por letra, e o que faz da resposta; o agente é de mentira |
+| `tests/plugins.lych` | nós de plugin nos dois núcleos; o gravador, com o navegador sem janela |
+| `tests/automacao.lych` | parar, fila, quedas, gatilhos, endpoint, segredos, pedidos hostis, memória e avisos de falha |
+| `tests/de_verdade.lych` | PostgreSQL e SSH no WSL, HTTPS com certificado, os passos que esperam uma pessoa |
+| `tests/uso_automator.mjs` | os nós novos e o Ajustar com IA pela página |
 
-Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 4), endpoint pela rede local (etapa 7), os seletores de arquivo e o exportar, criar e ajustar com IA, script com IA, testar um agente, o gravador e os nós de plugins. Uma notificação ou um lembrete da Agenda só vai para o registro até a janela existir.
+O que mexe na tela, no som, na área de transferência ou em contas de fora só se confere com a pessoa: [TESTAR-COM-O-MARTIN.md](TESTAR-COM-O-MARTIN.md).
+
+**Endpoint pela rede local.** Só chega o de um fluxo que diz aceitar a rede, pelo porteiro (`rede/`) e em HTTPS com o certificado do PC; nenhuma outra rota do Automator atende de longe. Ligar por aqui mantém o jeito em que a rede já está.
+
+**Segredos.** `{{cred:nome}}` e `{{vault:nome}}` só valem escritos no próprio nó (`refs.lych`): num dado que chega são texto. Uma chamada com um segredo do Cofre é feita pelo núcleo, que confere o destino, não segue redirecionamento e tira o valor da resposta; o processo do fluxo não o vê. `tests/cofre_automator.lych` e `tests/credencial_uso.mjs` conferem isso e a janela de digitar.
+
+`automation-memoria.json`, ao lado dos fluxos, guarda os valores do nó Mudou desde a última vez?. O valor novo só entra quando a execução termina bem: se o aviso não saiu, a mudança é avisada de novo na próxima.
 
 ## Diferente de propósito
 
@@ -44,12 +61,18 @@ Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 
 | Servidor desligado, ou que não responde | "não deu para falar com o endereço" | diz qual dos dois foi |
 | Links quebrados | na ordem em que responderam | na ordem da página |
 | Detalhe técnico de expressão regular e de JSON errados | em inglês | em português |
-| Token do Dynatrace e do OpenRouter | do Cofre | da credencial do Automator com o mesmo nome, até o Cofre existir |
+| Token do Dynatrace e do OpenRouter | do Cofre | do Cofre ou, se ele não o tem, da credencial do Automator com o mesmo nome |
+| `{{cred:nome}}` que chega nos dados (o corpo de uma chamada, um arquivo) | **é trocado pela senha**: quem chama o endpoint a faz ser usada, e um nó que grava ou repassa o texto a entrega | é só texto; um script, um nó de plugin e o Testar site recusam |
+| **Pasta** num nó que roda programa ou agente | roda em qualquer uma | só numa pasta em que a pessoa disse confiar, ao abri-la na IDE; sem isso o nó para e diz o que fazer. Sem Pasta, nada muda |
+| Tentar como último nó de um laço ou de um fluxo chamado por outro | o resultado é o número de tentativas | o resultado é o que o trecho entregou |
+| Banco de dados | SQL Server e ODBC | também PostgreSQL, direto, sem instalar driver; com o campo `tls` |
+| Evento de um serviço de plugin sem nada ligado | só aparece no fim | aparece na hora |
+| Parar enquanto o navegador ainda abre | o navegador fica | fecha também |
 | Inteiro acima de 9.223.372.036.854.775.807 | exato até o dobro disso | vira decimal |
 
-## Para o Martin decidir
+## Voltar ao núcleo em Rust
 
-- **Tentar como último nó de um laço (ou de um fluxo chamado por outro).** O resultado que fica é o número de tentativas, não o que o trecho entregou. Parece um engano antigo, mas mudar alteraria fluxos de hoje, então ficou igual. O caso está em `tests/fluxos.json`, "laço que termina num Tentar".
+Os fluxos continuam valendo. O histórico feito aqui e a memória do nó Mudou desde a última vez? ficam nos arquivos deles, que o Rust não lê. Um fluxo com um dos dois nós novos, ou com PostgreSQL, não roda lá.
 
 ## Medidas
 
@@ -57,10 +80,10 @@ Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 
 
 | | Rust | Lychee |
 |---|---|---|
-| Fluxo de 2 nós, do pedido até a página ver o fim | 33 ms | 31 ms |
-| Endpoint HTTP, ida e volta | 94 a 135 ms | 26 a 28 ms |
-| Laço de 100.000 voltas com 3 nós | 8 a 30 s | 0,6 a 0,9 s |
-| Memória do núcleo depois dos fluxos pequenos (residente / privada) | 27 a 46 / 11 a 28 MB | **25 a 32 / 41 a 48 MB** |
-| Memória de cada fluxo rodando | dentro do núcleo | 11 MB; 25 MB depois de 100.000 voltas |
+| Fluxo de 2 nós, do pedido até a página ver o fim | 40 ms | 29 ms |
+| Endpoint HTTP, ida e volta | 102 ms | 29 ms |
+| Laço de 100.000 voltas com 3 nós | 9,2 s | 1,5 s |
+| Memória do núcleo depois dos fluxos pequenos (residente / privada) | 46 / 34 MB | 36 / **47 MB** |
+| Memória de cada fluxo rodando | dentro do núcleo | 14 MB; 27 MB depois de 100.000 voltas |
 
-A memória privada continua maior que a do Rust. Do começo ao fim de um fluxo pequeno, sem contar a página, são cerca de 27 ms, e 18 deles são o Windows abrindo o processo; ler o catálogo leva 1. Um processo de reserva os evitaria, ao custo de uns 10 MB o tempo todo: não vale por 20 ms.
+A memória privada continua maior que a do Rust: o núcleo abre com 34 MB, e 27 deles são as 25 threads, a 1,1 MB cada. Do começo ao fim de um fluxo pequeno, sem contar a página, são cerca de 27 ms, e 18 deles são o Windows abrindo o processo; ler o catálogo leva 1. Um processo de reserva os evitaria, ao custo de uns 10 MB o tempo todo: não vale por 20 ms.

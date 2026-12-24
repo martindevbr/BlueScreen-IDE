@@ -1,0 +1,142 @@
+// Criar e ajustar com IA nos dois núcleos, com um agente de mentira: o pedido que cada um monta e o que faz da resposta.
+//   lychee run tests/ia.lych URL_RUST URL_LYCHEE PASTA
+// Nenhum agente de verdade é chamado: o cadastrado é PASTA\<lado>\falso.exe, pelo caminho inteiro.
+
+import "std/fs"
+import "std/http"
+import "../automator"
+import "../base"
+import "../win"
+import "chave.lych"
+
+struct Side { name str  url str  dir str  agent str }
+
+struct Tally { good int  bad int }
+
+fn check(t Tally, what str, ok bool, seen str) {
+	if ok { t.good += 1 } else {
+		t.bad += 1
+		println("FALHOU  ${what}: ${seen[..min(900, len(seen))]}")
+	}
+}
+
+fn post(s Side, route str, body automator.Val) Response { return http_fetch("POST", "${s.url}/api/${route}", {"content-type": "application/json", H_KEY: test_key()}, automator.val_text(body)) catch e { return Response{status: 0, body: e} } }
+
+fn _j(s str) automator.Val { return automator.val_parse(s) or automator.Nil }
+
+fn field(r Response, k str) str { return automator.text_of(_j(r.body), k) }
+
+fn prepare(s Side, answers []str) {
+	for e in win.list(s.dir) {
+		if ends_with(e.name, ".txt") { win.erase("${s.dir}\\${e.name}") }
+	}
+	for i, a in answers { win.save("${s.dir}\\resposta-${i + 1}.txt", a) catch e { println(e) } }
+}
+
+// O pedido sem os nós que são diferentes de propósito: PostgreSQL direto, e os dois que só existem aqui.
+fn asked(s Side, n int) str {
+	text := replace(win.read_all_of("${s.dir}\\pedido-${n}.txt") or return "(nenhum)", s.agent, "AGENTE")
+	for kind in ["db.query", "trigger.failure", "logic.changed"] {
+		at := find(text, "- ${kind} ")
+		if at < 0 { continue }
+		// até o próximo nó ou a próxima categoria
+		end := find_from(text, "\n- ", at)
+		next := find_from(text, "\n\n", at)
+		if next >= 0 && (end < 0 || next < end) { end = next }
+		text = text[..at] + text[end + 1..]
+	}
+	return text
+}
+
+fn first_difference(a str, b str) str {
+	x := lines(a)
+	y := lines(b)
+	for i in 0..min(len(x), len(y)) {
+		if x[i] != y[i] { return "linha ${i + 1}\n  rust:   ${x[i][..min(300, len(x[i]))]}\n  lychee: ${y[i][..min(300, len(y[i]))]}" }
+	}
+	return "${len(x)} e ${len(y)} linhas"
+}
+
+const OK_FLOW = "{\"id\":null,\"name\":\"Avisa\",\"description\":null,\"active\":true,\"notes\":[\"confira {{x}} a senha S3nha!zz\"],\"secrets\":[{\"name\":\"Senha Vista\",\"value\":\"vista#99\"}],\"nodes\":[{\"id\":\"n1\",\"type\":\"trigger.manual\",\"params\":{}},{\"id\":\"n2\",\"type\":\"windows.powershell\",\"title\":\"Roda\",\"params\":{\"script\":\"echo vista#99 {{cred:senha-loja}}\"}},{\"id\":\"n3\",\"type\":\"http.request\",\"params\":{\"url\":\"https://outro.com/x\",\"headers\":{\"A\":\"{{cred:senha-loja}}\"}}}],\"edges\":[{\"from\":\"n1\",\"from_port\":\"out\",\"to\":\"n2\",\"to_port\":\"in\"},{\"from\":\"n2\",\"from_port\":\"out\",\"to\":\"n3\",\"to_port\":\"in\"}]}"
+
+// O mesmo pedido nos dois lados: compara o que cada um mandou à IA e o que respondeu à página.
+fn both(t Tally, sides []Side, what str, route str, body str, answers []str, rounds int) []Response {
+	got := make([]Response, 0)
+	for s in sides {
+		prepare(s, answers)
+		b := _j(body)
+		automator.put(b, "provider", automator.Txt(s.agent))
+		append(got, post(s, route, b))
+	}
+	for n in 1..rounds + 1 { check(t, "${what}: pedido ${n} igual", asked(sides[0], n) == asked(sides[1], n) && len(asked(sides[0], n)) > 100, first_difference(asked(sides[0], n), asked(sides[1], n))) }
+	check(t, "${what}: quantos pedidos", asked(sides[0], rounds + 1) == "(nenhum)" && asked(sides[1], rounds + 1) == "(nenhum)", "")
+	return got
+}
+
+fn same_answer(t Tally, what str, got []Response) { check(t, "${what}: resposta igual", got[0].status == got[1].status && automator.val_text(_j(got[0].body)) == automator.val_text(_j(got[1].body)), first_difference(replace(automator.val_text(_j(got[0].body)), ",\"", ",\n\""), replace(automator.val_text(_j(got[1].body)), ",\"", ",\n\"")) + "\n  rust:   ${got[0].status} ${automator.val_text(_j(got[0].body))}\n  lychee: ${got[1].status} ${automator.val_text(_j(got[1].body))}") }
+
+fn main() ! {
+	a := args()
+	t := Tally{}
+	sides := make([]Side, 0)
+	fake := base.absolute(a[2], win.current_dir())
+	win.make_dirs(fake)?
+	built := run([env("BLUESCREEN_LYCHEE") or "lychee", "build", "app/lychee/tests/agente_falso.lych", "-o", fake + "\\falso.exe"])?
+	if built.code != 0 { fail built.err }
+	for i, name in ["rust", "lychee"] {
+		s := Side{name: name, url: a[i], dir: "${fake}\\${name}"}
+		win.make_dirs(s.dir)?
+		copy_file(fake + "\\falso.exe", s.dir + "\\falso.exe")?
+		for c in automator.items(_j((keyed_get("${s.url}/api/agents/clis") or Response{}).body)) {
+			if automator.text_of(c, "name") == "Falso" { post(s, "agents/clis", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(c, "id"))}}")) }
+		}
+		r := post(s, "agents/clis", _j("{\"cli\":{\"name\":\"Falso\",\"kind\":\"claude\",\"program\":${automator.quoted(s.dir + "\\falso.exe")},\"model\":\"m-1\"}}"))
+		s.agent = field(r, "id")
+		if r.status != 200 { fail "${name}: ${r.body}" }
+		for c in ["senha-loja", "senha-vista", "token-github", "token", "outra"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
+		for f in automator.items(_j((keyed_get("${s.url}/api/automator/flows") or Response{}).body)) { post(s, "automator/flows", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(f, "id"))}}")) }
+		append(sides, s)
+	}
+	r := both(t, sides, "fluxo novo", "automator/generate", "{\"request\":\"avise em https://app.loja.com.br com a senha S3nha!zz\"}", [OK_FLOW], 1)
+	same_answer(t, "fluxo novo", r)
+	check(t, "a senha não foi para a IA", !contains(asked(sides[1], 1), "S3nha!zz") && contains(asked(sides[1], 1), "{{cred:senha-loja}}"), "")
+	check(t, "a resposta vem desligada, sem id e com avisos", contains(r[1].body, "\"active\":false") && contains(r[1].body, "\"id\":\"\"") && contains(r[1].body, "roda um script no seu PC") && contains(r[1].body, "manda uma credencial para outro.com"), r[1].body)
+	r = both(t, sides, "ajuste com erro e dados", "automator/generate", "{\"request\":\"troque o horário\",\"effort\":\"high\",\"flow\":{\"id\":\"f1\",\"name\":\"Meu\",\"description\":\"d\",\"nodes\":[{\"id\":\"n1\",\"type\":\"trigger.manual\"}],\"edges\":[]},\"seen\":{\"n1\":{\"b\":1,\"a\":\"x\"}},\"problem\":\"não deu\"}", ["conversa sem fluxo", "{\"name\":\"\",\"nodes\":[{\"id\":\"n1\",\"type\":\"trigger.manual\"}],\"edges\":[]}"], 3)
+	same_answer(t, "ajuste com erro e dados", r)
+	r = both(t, sides, "script", "automator/script", "{\"type\":\"windows.powershell\",\"field\":\"script\",\"script\":\"Get-Date\",\"request\":\"entre com o token \\\"abc 1\\\"\",\"input\":{\"a\":1},\"error\":\"falhou\"}", ["claro\n```powershell\nWrite-Output {{cred:token}}\n```\nRESUMO: escreve.\nSEGREDOS: [{\"name\":\"outra\",\"value\":\"nada\"}]"], 1)
+	same_answer(t, "script", r)
+	r = both(t, sides, "IA que não ajuda", "automator/generate", "{\"request\":\"x\"}", ["nada", "nada", "nada"], 3)
+	same_answer(t, "IA que não ajuda", r)
+	for c in [["automator/generate", "{\"request\":\" \"}"], ["automator/script", "{\"request\":\"x\",\"type\":\"nada\"}"], ["automator/script", "{\"request\":\"x\",\"type\":\"util.text\",\"field\":\"text\"}"]] { same_answer(t, "pedido errado", map(sides, s => post(s, c[0], _j(c[1])))) }
+	me := sides[1]
+	prepare(me, ["pronto\n"])
+	v := post(me, "agents/clis", _j("{\"action\":\"test\",\"id\":\"${me.agent}\"}"))
+	check(t, "testar o agente", contains(v.body, "\"ok\":true") && contains(v.body, "\"out\":\"pronto\""), v.body)
+	prepare(me, ["falhar"])
+	v = post(me, "agents/clis", _j("{\"action\":\"test\",\"id\":\"${me.agent}\"}"))
+	check(t, "agente que falha", contains(v.body, "\"ok\":false") && contains(v.body, "sem crédito"), v.body)
+	prepare(me, ["esperar"])
+	done := make(chan str)
+	spawn(_slow, me.url, me.agent, done)
+	until := time_ms() + 8000
+	stage := ""
+	while time_ms() < until && !contains(stage, "montando") {
+		sleep(100)
+		stage = (keyed_get("${me.url}/api/automator/generate?job=j1") or Response{}).body
+	}
+	check(t, "a etapa aparece", contains(stage, "\"running\":true") && contains(stage, "montando o fluxo"), stage)
+	began := time_ms()
+	post(me, "automator/generate", _j("{\"action\":\"cancel\",\"job\":\"j1\"}"))
+	end := recv(done, 5000) or "não voltou"
+	check(t, "cancelar encerra o agente", contains(end, "409") && time_ms() - began < 3000 && !any(win.processes(), p => lower(p.name) == "falso.exe"), end)
+	check(t, "depois de cancelar não sobra etapa", contains((keyed_get("${me.url}/api/automator/generate?job=j1") or Response{}).body, "\"running\":false"), "")
+	for s in sides { post(s, "agents/clis", _j("{\"action\":\"delete\",\"id\":\"${s.agent}\"}")) }
+	println("${t.good} certos, ${t.bad} errados")
+	if t.bad > 0 { exit(1) }
+	exit(0)
+}
+
+fn _slow(url str, agent str, done chan str) {
+	r := http_fetch("POST", url + "/api/automator/generate", {"content-type": "application/json", H_KEY: test_key()}, "{\"request\":\"algo\",\"job\":\"j1\",\"provider\":\"${agent}\"}") catch e { Response{body: e} }
+	send(done, "${r.status} ${r.body}")
+}

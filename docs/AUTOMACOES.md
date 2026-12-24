@@ -62,6 +62,22 @@ A lista de fluxos aceita pastas, e a ordem é a que você arrumar.
 
 No menu **⋯** da barra do fluxo, **Salvar sozinho a cada alteração** grava o fluxo cerca de um segundo depois de você parar de mexer. O botão passa a mostrar **Salvando…** e **Salvo**. Se o núcleo recusar (um horário de agenda inválido, por exemplo), um aviso aparece uma vez e a gravação volta a ser tentada quando você mexer de novo. Fluxo trancado não é gravado.
 
+### Saiba quando algo muda ou falha
+
+**Mudou desde a última vez?** (categoria Lógica) compara um valor com o da última execução. Sai por **mudou** ou por **igual**, então um fluxo que confere algo a cada cinco minutos avisa uma vez, e não a cada cinco minutos.
+
+- **Valor:** só o que interessa, como `{{input.status}}`. Uma data ou um contador no meio muda sempre.
+- **Um valor para cada:** dentro de um laço, o que identifica o item, como `{{input.id}}`. Cada item tem a sua memória.
+- **Na primeira vez:** só guardar o valor, ou contar como mudança.
+- Recebe-se `{{input.now}}`, `{{input.before}}` e `{{input.since}}` (desde quando valia o de antes). O valor novo só é guardado se a execução terminar bem: se o aviso falhou, a próxima avisa de novo.
+
+**Quando um fluxo falhar** (categoria Gatilhos) começa quando outro fluxo falha. Um fluxo ligado com este gatilho e um nó de mensagem cuida de todos os outros.
+
+- **Fluxo:** qualquer um, ou um só.
+- **Quais execuções:** as que começam sozinhas, ou também as que você manda executar.
+- **Se continuar falhando:** avisa só na primeira, até o fluxo voltar a funcionar, ou toda vez.
+- Recebe-se `{{input.flow}}`, `{{input.node}}`, `{{input.error}}` e `{{input.times}}` (quantas falhas seguidas). **Executar** entrega um exemplo, para testar o aviso sem quebrar nada. Um fluxo de aviso que falha não chama outro.
+
 ### Dias e horários
 
 Para um fluxo acontecer só nos dias em que você trabalha, das tantas às tantas, há dois caminhos, e eles combinam.

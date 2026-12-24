@@ -1,6 +1,5 @@
 // As pastas da lista de fluxos, em árvore: o nome é o caminho ("Financeiro/Mensal"). Mover um fluxo não mexe no fluxo em
 // si, então vale também para fluxo trancado.
-
 import "../base"
 
 const _BAD_FOLDER = "dê um nome à pasta (até 60 caracteres por nível, até 6 níveis)"
@@ -8,106 +7,93 @@ const _BAD_FOLDER = "dê um nome à pasta (até 60 caracteres por nível, até 6
 // Até 6 níveis de 60 letras; "" quando está vazio ou não serve (fluxo solto).
 fn folder_name(s str) str {
 	parts := map(split(s, "/"), p => clean(p))
-	if len(parts) > 6 { return "" }
-	for p in parts {
-		if p == "" || base.rune_count(p) > 60 || contains(p, "\\") || any(bytes(p), c => (c < 32 || c == 127)) { return "" }
-	}
+	if len(parts) > 6 || any(parts, p => (p == "" || base.rune_count(p) > 60 || any(bytes(p), c => (c < 32 || c == 127 || c == '\\')))) { return "" }
 	return join(parts, "/")
 }
+
+fn folder_of(f Flow) str { return word(f.v, "folder") }
+
+// Um fluxo solto não tem o campo.
+fn put_folder(v Val, name str) { if name == "" { delete(fields(v), "folder") } else { put(v, "folder", Txt(name)) } }
 
 // Na ordem em que a pessoa deixou. Pasta que só aparece num fluxo entra no fim, e a pasta de cima de uma subpasta sempre
 // existe, antes dela.
 fn folder_list(b Book) []str {
 	out := make([]str, 0)
 	all := b.folders[..]
-	for f in b.flows {
-		if f.folder != "" { append(all, f.folder) }
-	}
+	add_all(all, map(b.flows, f => folder_of(f)))
 	for n in all {
-		at := find(n, "/")
-		while at >= 0 {
-			if !contains(out, n[..at]) { append(out, n[..at]) }
-			at = find_from(n, "/", at + 1)
+		parts := split(n, "/")
+		for i in 0..len(parts) {
+			x := join(parts[..i + 1], "/")
+			if x != "" && !contains(out, x) { append(out, x) }
 		}
-		if !contains(out, n) { append(out, n) }
 	}
 	return out
 }
 
 fn _in_folder(top str, x str) bool { return x == top || starts_with(x, top + "/") }
 
-fn _levels(x str) int { return len(split(x, "/")) - 1 }
+fn into_folder(b Book, f Flow, name str) {
+	put_folder(f.v, folder_name(name))
+	if folder_of(f) != "" && !contains(b.folders, folder_of(f)) { append(b.folders, folder_of(f)) }
+}
 
-fn _pretty_path(x str) str { return replace(x, "/", " › ") }
+// Muda o nome de pasta em todo lugar; o que `f` devolve vazio fica sem pasta.
+fn _move_all(b Book, f fn(str) str) {
+	b.folders = filter(map(folder_list(b), f), x => x != "")
+	for x in b.flows { put_folder(x.v, f(folder_of(x))) }
+	colors := nothing()
+	for k, v in fields(get(b.v, "folder_colors")) {
+		if f(k) != "" { put(colors, f(k), v) }
+	}
+	put(b.v, "folder_colors", colors)
+}
 
-fn _need_folder(name str) ! {
-	if name == "" { fail base.oops(400, "pasta não informada") }
+fn _free_name(b Book, name str, from str) ! {
+	if name == "" { fail wrong(_BAD_FOLDER) }
+	if any(folder_list(b), x => (folded(x) == folded(name) && (from == "" || !_in_folder(from, x)))) { fail oops(409, "já existe a pasta \"${replace(name, "/", " › ")}\"") }
 }
 
 fn change_folders(b Book, v Val) ![]str {
-	what := txt(get(v, "action"))
-	name := folder_name(txt(get(v, "name")))
+	what := word(v, "action")
+	name := folder_name(word(v, "name"))
+	all := folder_list(b)
+	if name == "" && contains(["rename", "delete", "color"], what) { fail wrong("pasta não informada") }
 	if what == "create" {
-		if name == "" { fail base.oops(400, _BAD_FOLDER) }
-		if any(folder_list(b), x => base.fold_case(x) == base.fold_case(name)) { fail base.oops(409, "já existe a pasta \"${_pretty_path(name)}\"") }
+		_free_name(b, name, "")?
 		append(b.folders, name)
-	} else if what == "rename" { _rename_folder(b, name, folder_name(txt(get(v, "to"))))? } else if what == "delete" {
-		_need_folder(name)?
+	} else if what == "rename" { _rename_folder(b, name, folder_name(word(v, "to")))? } else if what == "delete" {
 		// a pasta e as subpastas saem; os fluxos de dentro sobem para a pasta de cima
 		up := name[..max(0, find_last(name, "/"))]
-		b.folders = filter(folder_list(b), x => !_in_folder(name, x))
-		for f in b.flows {
-			if _in_folder(name, f.folder) { f.folder = up }
-		}
-		for k in keys(b.colors) {
-			if _in_folder(name, k) { delete(b.colors, k) }
-		}
+		inside := filter(b.flows, f => _in_folder(name, folder_of(f)))
+		_move_all(b, x => pick(_in_folder(name, x), "", x))
+		for f in inside { put_folder(f.v, up) }
 	} else if what == "color" {
-		_need_folder(name)?
-		c := lower(clean(txt(get(v, "color"))))
-		if c == "" { delete(b.colors, name) } else if len(c) == 7 && c[0] == '#' && all(bytes(c[1..]), x => (is_digit(x) || (x >= 'a' && x <= 'f'))) { b.colors[name] = c } else { fail base.oops(400, "cor inválida: use #rrggbb") }
-	} else if what == "sort" {
-		if txt(get(v, "what")) == "folders" {
-			l := folder_list(b)
-			sort_by(l, x => base.fold_case(x))
-			b.folders = l
-		} else { sort_by(b.flows, f => base.fold_case(f.name)) }
-	} else if what == "move" { _move_flow(b, v)? } else if what == "order" {
-		all := folder_list(b)
-		next := make([]str, 0)
-		for n in items(get(v, "names")) {
-			if contains(all, txt(n)) && !contains(next, txt(n)) { append(next, txt(n)) }
-		}
-		for n in all {
-			if !contains(next, n) { append(next, n) }
-		}
-		b.folders = next
-	} else { fail base.oops(400, "ação desconhecida") }
+		c := lower(trimmed(v, "color"))
+		if c != "" && !(len(c) == 7 && c[0] == '#' && all_hex(c[1..])) { fail wrong("cor inválida: use #rrggbb") }
+		if c == "" { delete(fields(get(b.v, "folder_colors")), name) } else { put(get(b.v, "folder_colors"), name, Txt(c)) }
+	} else if what == "sort" && word(v, "what") == "folders" {
+		sort_by(all, x => folded(x))
+		b.folders = all
+	} else if what == "sort" { sort_by(b.flows, f => folded(f.name)) } else if what == "move" { _move_flow(b, v)? } else if what == "order" {
+		b.folders = map(list_at(v, "names"), n => txt(n))
+		b.folders = filter(b.folders, n => contains(all, n))
+		add_all(b.folders, all)
+	} else { fail wrong("ação desconhecida") }
 	return folder_list(b)
 }
 
+fn all_hex(s str) bool { return all(bytes(lower(s)), c => (is_digit(c) || (c >= 'a' && c <= 'f'))) }
+
 // Renomear e mover para dentro de outra pasta são a mesma coisa: o caminho muda, e o que há dentro vai junto.
 fn _rename_folder(b Book, from str, to str) ! {
-	_need_folder(from)?
-	if to == "" { fail base.oops(400, _BAD_FOLDER) }
 	if to == from { return }
-	if _in_folder(from, to) { fail base.oops(400, "uma pasta não cabe dentro dela mesma") }
-	all := folder_list(b)
-	if any(all, x => (base.fold_case(x) == base.fold_case(to) && !_in_folder(from, x))) { fail base.oops(409, "já existe a pasta \"${_pretty_path(to)}\"") }
-	if any(all, x => (_in_folder(from, x) && _levels(x) - _levels(from) + _levels(to) >= 6)) { fail base.oops(400, "as pastas vão até 6 níveis") }
-	b.folders = map(all, x => _swap(from, to, x))
-	for f in b.flows { f.folder = _swap(from, to, f.folder) }
-	for k in keys(b.colors) {
-		if !_in_folder(from, k) { continue }
-		c := b.colors[k]
-		delete(b.colors, k)
-		b.colors[_swap(from, to, k)] = c
-	}
-}
-
-fn _swap(from str, to str, x str) str {
-	if _in_folder(from, x) { return to + x[len(from)..] }
-	return x
+	_free_name(b, to, from)?
+	if _in_folder(from, to) { fail wrong("uma pasta não cabe dentro dela mesma") }
+	_swap := (x str) => pick(_in_folder(from, x), to + x[min(len(from), len(x))..], x)
+	if any(folder_list(b), x => len(split(_swap(x), "/")) > 6) { fail wrong("as pastas vão até 6 níveis") }
+	_move_all(b, _swap)
 }
 
 fn _place_of(list []Flow, id str) int {
@@ -118,33 +104,32 @@ fn _place_of(list []Flow, id str) int {
 }
 
 fn _move_flow(b Book, v Val) ! {
-	at := _place_of(b.flows, txt(get(v, "id")))
-	if at < 0 { fail base.oops(404, "fluxo não encontrado") }
+	at := _place_of(b.flows, word(v, "id"))
+	if at < 0 { fail oops(404, "fluxo não encontrado") }
 	f := b.flows[at]
 	remove(b.flows, at)
-	f.folder = folder_name(txt(get(v, "folder")))
+	into_folder(b, f, word(v, "folder"))
 	// `before` ou `after`: ao lado de quem ele fica; sem nenhum, vai para o fim
-	to := _place_of(b.flows, txt(get(v, "before")))
-	if to < 0 { to = _place_of(b.flows, txt(get(v, "after"))) + 1 }
-	if to <= 0 && _place_of(b.flows, txt(get(v, "before"))) < 0 { to = len(b.flows) }
+	to := _place_of(b.flows, word(v, "before"))
+	if to < 0 { to = _place_of(b.flows, word(v, "after")) + 1 }
+	if to == 0 && _place_of(b.flows, word(v, "before")) < 0 { to = len(b.flows) }
 	rest := b.flows[to..]
 	b.flows = b.flows[..to]
 	append(b.flows, f)
-	for x in rest { append(b.flows, x) }
-	if f.folder != "" && !contains(b.folders, f.folder) { append(b.folders, f.folder) }
+	add_all(b.flows, rest)
 }
 
 fn _do(b Book, s str) str { return join(change_folders(b, _j(s)) or ["ERRO"], "|") }
 
 test "pastas" {
-	b := Book{colors: make(map[str]str)}
-	for n in ["a", "b", "c"] { append(b.flows, Flow{id: n, name: upper(n), ui: Nil}) }
+	b := book_of("{\"flows\":[{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"c\"}]}")?
+	order := () => join(map(b.flows, f => f.id), "")
 	assert _do(b, "{\"action\":\"create\",\"name\":\" X / Y \"}") == "X|X/Y" && _do(b, "{\"action\":\"create\",\"name\":\"x/y\"}") == "ERRO"
-	assert _do(b, "{\"action\":\"move\",\"id\":\"a\",\"folder\":\"X/Y\",\"after\":\"c\"}") == "X|X/Y" && join(map(b.flows, f => f.id), "") == "bca"
+	assert _do(b, "{\"action\":\"move\",\"id\":\"a\",\"folder\":\"X/Y\",\"after\":\"c\"}") == "X|X/Y" && order() == "bca"
 	_do(b, "{\"action\":\"color\",\"name\":\"X/Y\",\"color\":\"#AABBCC\"}")
-	assert _do(b, "{\"action\":\"rename\",\"name\":\"X\",\"to\":\"Z\"}") == "Z|Z/Y" && b.flows[2].folder == "Z/Y" && b.colors["Z/Y"] == "#aabbcc"
-	assert _do(b, "{\"action\":\"rename\",\"name\":\"Z\",\"to\":\"Z/W\"}") == "ERRO" && _do(b, "{\"action\":\"delete\",\"name\":\"Z/Y\"}") == "Z" && b.flows[2].folder == "Z" && len(b.colors) == 0
+	assert _do(b, "{\"action\":\"rename\",\"name\":\"X\",\"to\":\"Z\"}") == "Z|Z/Y" && folder_of(b.flows[2]) == "Z/Y" && val_text(get(b.v, "folder_colors")) == "{\"Z/Y\":\"#aabbcc\"}"
+	assert _do(b, "{\"action\":\"rename\",\"name\":\"Z\",\"to\":\"Z/W\"}") == "ERRO" && _do(b, "{\"action\":\"delete\",\"name\":\"Z/Y\"}") == "Z" && folder_of(b.flows[2]) == "Z" && get(b.v, "folder_colors") == nothing()
 	_do(b, "{\"action\":\"move\",\"id\":\"a\",\"before\":\"b\"}")
-	assert join(map(b.flows, f => f.id), "") == "abc" && b.flows[0].folder == ""
+	assert order() == "abc" && folder_of(b.flows[0]) == ""
 	assert _do(b, "{\"action\":\"color\",\"name\":\"Z\",\"color\":\"red\"}") == "ERRO" && _do(b, "{\"action\":\"x\"}") == "ERRO" && folder_name("a/b/c/d/e/f/g") == ""
 }

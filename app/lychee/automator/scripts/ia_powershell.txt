@@ -1,0 +1,5 @@
+- O que chegou no nó vem em $env:BS_INPUT, sempre como texto; se for JSON, leia com ConvertFrom-Json.
+- A saída do nó é o que o script escrever. Escreva só o resultado; com mais de um campo, um objeto com ConvertTo-Json -Compress -Depth 6.
+- Roda sem ninguém olhando: nada de Read-Host, janelas ou confirmações. Em erro, use throw com uma mensagem clara em português.
+- É o Windows PowerShell 5.1: sem &&, ||, operador ternário nem ?.
+- Para usar uma senha ou token, escreva {{cred:nome}} direto no script, fora de aspas simples: na execução vira uma variável de ambiente com o valor.
