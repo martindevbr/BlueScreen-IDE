@@ -88,5 +88,3 @@ fn projects(h hub.Hub, root str) str {
 	sort_by(found, e => -e.mtime)
 	return base.json(map(found, e => _Project{name: e.name, path: base.join(root, e.name), vcs: base.opt(vcs_of(h, base.join(root, e.name))), mtime: e.mtime}))
 }
-
-fn or_null(s str) str { return base.json(base.opt(s)) }

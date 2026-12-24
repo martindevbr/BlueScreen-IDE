@@ -28,11 +28,7 @@ fn caller(r Req) !Caller {
 
 fn vault_of(app App) cofre.Vault {
 	off := plugins.switched_off(site(app))
-	asks := map(plugins.find_plugins(site(app)), p => {
-		name := base.text_at(p.json, "name")
-		if name == "" { name = p.id }
-		return cofre.Plugin{id: p.id, name: name, enabled: !contains(off, p.id), asks: json_get(p.json, "vault") or JNull}
-	})
+	asks := map(plugins.find_plugins(site(app)), p => cofre.Plugin{id: p.id, name: base.text_or(p.json, "name", p.id), enabled: !contains(off, p.id), asks: json_get(p.json, "vault") or JNull})
 	place := json_parse(win.read_all_of("${app.home}\\window.json") or "{}") or JNull
 	return cofre.Vault{home: app.home, hub: app.hub, plugins: asks, look: cofre.Look{dark: json_get(place, "dark") != JBool(false), quiet: (env("BLUESCREEN_JANELA") or "") == "fora", near: window_of(app, "janela")}}
 }

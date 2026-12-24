@@ -42,11 +42,7 @@ fn parse_query(q str) map[str]str {
 
 fn arg(r Req, key str) str { return r.q[key] or "" }
 
-fn arg_or(r Req, key str, other str) str {
-	v := arg(r, key)
-	if v == "" { return other }
-	return v
-}
+fn arg_or(r Req, key str, other str) str { return base.opt(arg(r, key)) or other }
 
 fn number(r Req, key str, other int) int { return parse_int(arg(r, key)) or other }
 

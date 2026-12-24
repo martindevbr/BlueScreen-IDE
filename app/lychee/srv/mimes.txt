@@ -1,0 +1,33 @@
+# tipo | extensões
+text/html; charset=utf-8 | html htm
+text/javascript; charset=utf-8 | js mjs
+text/css; charset=utf-8 | css
+text/plain; charset=utf-8 | txt md
+application/xml | xml
+application/json | json map
+image/svg+xml | svg
+image/png | png
+image/jpeg | jpg jpeg
+image/gif | gif
+image/webp | webp
+image/x-icon | ico
+image/bmp | bmp
+image/avif | avif
+video/mp4 | mp4 m4v
+video/webm | webm
+video/ogg | ogv
+video/quicktime | mov
+audio/mpeg | mp3
+audio/wav | wav
+audio/ogg | ogg opus oga
+audio/flac | flac
+audio/mp4 | m4a
+audio/aac | aac
+application/pdf | pdf
+font/woff2 | woff2
+font/woff | woff
+font/ttf | ttf
+font/otf | otf
+application/manifest+json | webmanifest
+application/vnd.android.package-archive | apk
+application/wasm | wasm

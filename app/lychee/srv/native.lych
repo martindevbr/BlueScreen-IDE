@@ -3,6 +3,7 @@
 import "std/http"
 import "std/json"
 import "std/proc"
+import "std/regex"
 import "std/ws"
 import "../base"
 import "../entry"
@@ -60,7 +61,7 @@ fn _quit(r Req) !str {
 		base.note(r.app.home, "Encerrando a pedido.")
 		spawn(_leave, 150)
 	}
-	return "{\"ok\":true}"
+	return DONE
 }
 
 fn _no_shutdown(r Req) !str { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
@@ -70,8 +71,6 @@ fn _leave(ms int) {
 	sleep(ms)
 	exit(0)
 }
-
-fn _plugin_word(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
 
 // O Estúdio numa janela só dele. POST abre ou chama a que já está aberta; GET é ela perguntando o que há para fazer e
 // contando, em ?dirty=1, se tem trabalho não salvo.
@@ -89,10 +88,10 @@ fn _studio(r Req) !str {
 	b := json_parse(body_of(r)?) or JNull
 	if base.flag_at(b, "close") {
 		if janela.studio_open(h) { hub.put(h, "estudio-fecha", "1", _LONG) }
-		return "{\"ok\":true}"
+		return DONE
 	}
 	go := base.text_at(b, "app")
-	if !_plugin_word(go) { go = "" }
+	if !regex_match(base.re("^[\\w-]+$"), go) { go = "" }
 	if window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
 	return hub.alone(h, "estudio-vez", 10000, () => {
 		if janela.studio_open(h) {
@@ -110,6 +109,8 @@ fn _studio(r Req) !str {
 	})?
 }
 
+struct _Open { path str  pick bool }
+
 // O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido, e a janela da IDE vem para a frente.
 fn _open_request(r Req) !str {
 	if !is_post(r) {
@@ -121,7 +122,7 @@ fn _open_request(r Req) !str {
 	path := trim(base.text_at(b, "path"))
 	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
 	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
-	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
+	hub.put(r.app.hub, "abrir", base.json(_Open{path: path, pick: base.flag_at(b, "pick")}), 600000)
 	_tell(r.app, janela.ASK_FRONT)
-	return "{\"ok\":true}"
+	return DONE
 }
