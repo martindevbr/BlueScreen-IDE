@@ -1,4 +1,4 @@
-// Rotas dos servidores de linguagem e depuradores: a lista, a instalação e a conversa por WebSocket.
+// A conversa com um servidor de linguagem ou depurador, por WebSocket.
 
 import "std/http"
 import "std/ws"
@@ -6,16 +6,10 @@ import "../base"
 import "../lang"
 import "../win"
 
-fn language(r Req) !?Response {
-	if !starts_with(r.name, "rpc/") { return none }
+fn _speak(r Req) !Response {
 	h := r.app.hub
 	home := r.app.home
-	if r.name == "rpc/tools" { return ok(lang.tools_json(h, home, flag(r, "fresh"))) }
-	if r.name == "rpc/install" {
-		if is_post(r) { return ok(lang.install_tool(h, home, arg(r, "tool"))?) }
-		return ok(lang.install_status(h, arg(r, "tool")))
-	}
-	if r.name != "rpc/ws" { return none }
+	need_trust(r, arg(r, "root"))?
 	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
 	t := lang.tool_of(h, home, arg(r, "tool")) or fail base.oops(404, "ferramenta desconhecida")
 	if !t.installed { fail base.oops(404, "ferramenta não instalada") }

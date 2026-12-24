@@ -3,38 +3,40 @@
 import "std/http"
 import "std/json"
 import "std/proc"
+import "../atualizar"
 import "../base"
+import "../hub"
 import "../plugins"
-import "../term"
 import "../win"
 import "../work"
 
-fn system(r Req) !?Response {
-	n := r.name
+// A primeira pergunta da página: a versão em prova está de pé.
+fn _session(r Req) str {
+	if hub.get(r.app.hub, "em-prova") != none { atualizar.mark_alive(_installed_dir()) }
+	return "{\"remote\":false,\"authed\":true}"
+}
+
+fn _config(r Req) str {
 	app := r.app
-	if n == "session" { return ok("{\"remote\":false,\"authed\":true}") }
-	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", network_json(app, r.far), "plugins", _plugins(r), "desktop", "${window_of(app, "janela") != 0}"])) }
-	if n == "settings" { return _settings(r)? }
-	if n == "plugins" {
-		if is_post(r) {
-			b := body_json(r)?
-			id := base.text_at(b, "id")
-			if id != "" { plugins.switch(site(app), id, base.flag_at(b, "enabled"))? } else { plugins.load(site(app), true, "") }
-			plugins.proc_reap(app.procs, plugins.active_ids(site(app)))
-		}
-		return ok(base.object(["plugins", _plugins(r), "dirs", json_encode(plugins.plugin_dirs(site(app))), "config", base.quote("${app.home}\\plugins.json")]))
+	return base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", network_json(app, r.far), "plugins", _plugins(r), "desktop", "${window_of(app, "janela") != 0}"])
+}
+
+fn _switch(r Req) !str {
+	s := site(r.app)
+	if is_post(r) {
+		b := body_json(r)?
+		id := base.text_at(b, "id")
+		if id != "" { plugins.switch(s, id, base.flag_at(b, "enabled"))? } else { plugins.load(s, true, "") }
+		plugins.proc_reap(r.app.procs, plugins.active_ids(s))
 	}
-	if n == "reveal" {
-		p := base.absolute(arg(r, "path"), app.root)
-		if !win.exists(p) { fail base.oops(400, "Não existe: ${p}") }
-		win.reveal(p)
-		return ok("{\"ok\":true}")
-	}
-	if n == "logs/heavy" { return _heavy(r)? }
-	if n == "logs/trim" { return _trim(r)? }
-	if n == "terminal/shells" { return ok("{\"shells\":${term.shells_json(app.hub, flag(r, "fresh"))}}") }
-	if n == "terminal/running" { return ok(_running(arg(r, "pids"))) }
-	return none
+	return base.object(["plugins", _plugins(r), "dirs", json_encode(plugins.plugin_dirs(s)), "config", base.quote("${r.app.home}\\plugins.json")])
+}
+
+fn _reveal(r Req) !str {
+	p := base.absolute(arg(r, "path"), r.app.root)
+	if !win.exists(p) { fail base.oops(400, "Não existe: ${p}") }
+	win.reveal(p)
+	return DONE
 }
 
 fn _plugins(r Req) str {
@@ -54,15 +56,15 @@ fn _running(pids str) str {
 	return base.object(pairs)
 }
 
-fn _settings(r Req) !Response {
+fn _settings(r Req) !str {
 	file := "${r.app.home}\\settings.json"
 	if is_post(r) {
 		win.save(file, json_text(body_json(r)?))?
-		return ok("{\"saved\":true}")
+		return "{\"saved\":true}"
 	}
-	text := win.read_all_of(file) or return ok("{}")
-	if error_of(json_parse(text)) != none { return ok("{}") }
-	return ok(text)
+	text := win.read_all_of(file) or return "{}"
+	if error_of(json_parse(text)) != none { return "{}" }
+	return text
 }
 
 struct _Log { path str  name str  size int  mtime int  kind str }
@@ -89,7 +91,7 @@ fn _walk_logs(w _Walk, dir str, depth int, kind str) {
 	}
 }
 
-fn _heavy(r Req) !Response {
+fn _heavy(r Req) !str {
 	w := _Walk{least: number(r, "min", 1048576)}
 	_walk_logs(w, r.app.home, 4, "ide")
 	if arg(r, "project") != "" {
@@ -98,12 +100,11 @@ fn _heavy(r Req) !Response {
 		if win.folder(p) && !base.within(r.app.home, p) { _walk_logs(w, p, 4, "project") }
 	}
 	sort_by(w.found, l => -l.size)
-	return ok("{\"files\":${json_encode(w.found)},\"min\":${w.least}}")
+	return "{\"files\":${json_encode(w.found)},\"min\":${w.least}}"
 }
 
 // Deixa só o fim do registro, a partir de uma linha inteira. Só arquivos de log, da IDE ou do projeto aberto.
-fn _trim(r Req) !Response {
-	need_post(r)?
+fn _trim(r Req) !str {
 	b := body_json(r)?
 	path := base.absolute(base.text_at(b, "path"), r.app.root)
 	keep := min(67108864, max(0, int(base.number_at(b, "keep") or 262144.0)))
@@ -112,12 +113,12 @@ fn _trim(r Req) !Response {
 	if !_is_log(base.file_name(path)) { fail base.oops(400, "só arquivos de log") }
 	if !inside { fail base.oops(400, "fora da IDE e do projeto aberto") }
 	e := win.stat(path) or fail base.oops(400, "o arquivo não existe mais")
-	if e.size <= keep { return ok("{\"size\":${e.size}}") }
+	if e.size <= keep { return "{\"size\":${e.size}}" }
 	h := win.open_read(path)?
 	tail := win.read_at(h, e.size - keep, max(1, keep))
 	win.close_handle(h)
 	cut := find(tail, "\n") + 1
 	body := "[... ${(e.size - keep + cut) / 1024} KB anteriores apagados pela IDE em ${base.stamp(unix_time(), "%d/%m/%Y %H:%M")} ...]\n${tail[cut..]}"
 	win.save(path, body) catch why { fail base.oops(400, "não deu para encurtar o arquivo: ${why}") }
-	return ok("{\"size\":${len(body)}}")
+	return "{\"size\":${len(body)}}"
 }

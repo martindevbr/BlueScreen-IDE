@@ -2,15 +2,15 @@ plugins {
     id "com.android.application"
 }
 
-// Versão: a mesma do BlueScreen. A esteira passa -PbsVersion=X.Y.Z (a do Release); sem ela, vale a do app/Cargo.toml.
+// Versão: a mesma do BlueScreen. A esteira passa -PbsVersion=X.Y.Z (a do Release); sem ela, vale a do app/lychee/main.lych.
 // versionCode = X*1000000 + Y*1000 + Z (2.1.36 -> 2001036): cresce a cada versão, e o Android aceita a atualização.
-def cargoVersion = {
-    def f = rootProject.file("../../app/Cargo.toml")
-    def m = f.exists() ? (f.getText("UTF-8") =~ /(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"/) : null
+def codeVersion = {
+    def f = rootProject.file("../../app/lychee/main.lych")
+    def m = f.exists() ? (f.getText("UTF-8") =~ /(?m)^const VERSION = "(\d+\.\d+\.\d+)/) : null
     // m != null, e não só "m": o Groovy testa um Matcher chamando find(), e o find() de baixo pularia a versão
     m != null && m.find() ? m.group(1) : "0.0.1"
 }
-def bsVersion = (project.findProperty("bsVersion") ?: cargoVersion()).toString().replaceFirst(/^v/, "")
+def bsVersion = (project.findProperty("bsVersion") ?: codeVersion()).toString().replaceFirst(/^v/, "")
 def parts = bsVersion.tokenize(".").collect { (it.replaceAll(/\D.*$/, "") ?: "0") as int }
 while (parts.size() < 3) parts << 0
 def bsCode = parts[0] * 1000000 + parts[1] * 1000 + parts[2]

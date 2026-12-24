@@ -1,7 +1,7 @@
 // Olha a página de verdade: abre o Edge escondido e usa a porta de depuração dele.
 //   LAB=<pasta de trabalho> node uso.mjs <porta do núcleo> <largura> <prefixo dos prints>
 // A pasta LAB precisa ter um repositório em amostra/; os prints vão para LAB/prints.
-import { spawn } from 'node:child_process'; import fs from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs';
 export const LAB=(process.env.LAB||'').replaceAll('\\','/'); if(!LAB){console.error('defina LAB');process.exit(2);}
 export const KEY=process.env.BLUESCREEN_CHAVE||'chave-de-teste-chave-de-teste-chave-de-teste';
 // a página entra por um endereço de uso único; sem a rota, abre direto
@@ -10,6 +10,8 @@ export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project
 const [,, port, width='1280', pre='x', mode='full'] = process.argv; const W=+width, H=W<500?800:800;
 const dir=`${LAB}/edge-${port}-${W}-${process.pid}`; const dbg=9300+(process.pid%500);
 const e=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',`--remote-debugging-port=${dbg}`,`--user-data-dir=${dir}`,`--window-size=${W},${H}`,'--no-first-run','--inprivate','--disable-sync','--disable-features=msImplicitSignin','--disable-gpu','about:blank'],{stdio:'ignore'});
+// o navegador fecha com o teste, também quando ele falha; e nenhum teste passa de quatro minutos
+process.on('exit',()=>{try{execFileSync('taskkill',['/PID',''+e.pid,'/T','/F'],{stdio:'ignore'});}catch{} try{fs.rmSync(dir,{recursive:true,force:true});}catch{}}); setTimeout(()=>{console.error('o teste passou de quatro minutos');process.exit(3);},240000).unref();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let t; for(let i=0;i<60;i++){ try{ t=(await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x=>x.type==='page'&&x.url==='about:blank'); if(t)break;}catch{} await sleep(200);}
 const ws=new WebSocket(t.webSocketDebuggerUrl); await new Promise(r=>ws.onopen=r);

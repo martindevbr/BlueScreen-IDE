@@ -1,6 +1,6 @@
 // O gravador de passos do nó Navegador. Roda dentro da página (em toda navegação): uma barra flutuante mostra que
 // está gravando e troca o modo do próximo clique: gravar a ação, ler um campo (devolver o texto dele), ler uma tabela
-// ou conferir o texto que está ali. Cada passo vai para o núcleo pela função bsRec (browser.rs). Os quadros (iframes)
+// ou conferir o texto que está ali. Cada passo vai para o núcleo pela função bsRec (o pacote automator). Os quadros (iframes)
 // da mesma origem gravam junto: a barra fica só na página de fora e o modo é um só para todos.
 function REC() {
   if (window.__bsRec) return;
@@ -68,7 +68,7 @@ function REC() {
     }
     return parts.join(' > ');
   }
-  // "rotulo=Tempo de resposta": o valor que fica ao lado de um texto fixo da tela. É a mesma busca do motor (browser.rs).
+  // "rotulo=Tempo de resposta": o valor que fica ao lado de um texto fixo da tela. É a mesma busca do motor (o pacote automator).
   const near = (want, root) => {
     const n = (t) => String(t || '').trim().replace(/\s+/g, ' ').replace(/:$/, '').toLowerCase(); want = n(want);
     const leaf = (e) => !Array.prototype.some.call(e.children, (c) => (c.innerText || '').trim());

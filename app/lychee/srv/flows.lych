@@ -46,8 +46,7 @@ fn _secret_for(v cofre.Vault, plugin str, name str, program str) !str {
 	return value
 }
 
-fn flows(r Req) !?Response {
-	if !automator.mine(r.name) { return none }
+fn flows(r Req) !Response {
 	app := r.app
 	url := "http://${r.http.headers["host"] or ""}${r.http.path}"
 	if r.http.query != "" { url += "?${r.http.query}" }

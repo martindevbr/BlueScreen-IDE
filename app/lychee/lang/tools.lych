@@ -109,32 +109,20 @@ fn _own_tools(home str, out []Tool) []Tool {
 	return mine
 }
 
-fn _text_or_none(s str) str {
-	if s == "" { return "" }
-	return base.quote(s)
-}
-
 // Os campos vazios ficam de fora, como na versão em Rust.
 fn _tool_json(t Tool) str {
 	least := ""
 	if t.sdk_min > 0 { least = "${t.sdk_min}" }
-	return base.object(["id", base.quote(t.id), "kind", base.quote(t.kind), "name", base.quote(t.name), "langs", json_encode(t.langs), "command", base.quote(t.command), "args", json_encode(t.args), "install", base.quote(t.install), "tcp", "${t.tcp}", "installed", "${t.installed}", "auto", _text_or_none(t.auto_), "needs", _text_or_none(t.needs), "sdk", _text_or_none(t.sdk), "sdk_min", least])
+	return base.object(["id", base.quote(t.id), "kind", base.quote(t.kind), "name", base.quote(t.name), "langs", json_encode(t.langs), "command", base.quote(t.command), "args", json_encode(t.args), "install", base.quote(t.install), "tcp", "${t.tcp}", "installed", "${t.installed}", "auto", _some(t.auto_), "needs", _some(t.needs), "sdk", _some(t.sdk), "sdk_min", least])
+}
+
+fn _some(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
 }
 
 // Procurar roda alguns programas: fica guardado até pedirem de novo, instalarem algo ou mudarem os SDKs.
-fn tools(h hub.Hub, home str, fresh bool) []Tool {
-	if !fresh {
-		if s := hub.get(h, _KEY) {
-			kept := json_decode[[]Tool](s) or []
-			if len(kept) > 0 { return kept }
-		}
-	}
-	turn := hub.claim(h, _KEY, 60000)
-	out := _find_tools(home)
-	hub.put(h, _KEY, json_encode(out), 86400000)
-	hub.free(h, _KEY, turn)
-	return out
-}
+fn tools(h hub.Hub, home str, fresh bool) []Tool { return json_decode[[]Tool](hub.kept(h, _KEY, 86400000, fresh, () => json_encode(_find_tools(home)))) or [] }
 
 fn forget_tools(h hub.Hub) { hub.drop(h, _KEY) }
 

@@ -150,7 +150,7 @@ function registerJsp() {
   }));
 }
 // Gherkin (.feature do Cucumber, Behave, SpecFlow): palavras-chave em inglês, português e espanhol, as mesmas do
-// lint (lint_formats.rs); tags, <colunas> dos Exemplos, tabelas e docstrings
+// lint (app/lychee/lint); tags, <colunas> dos Exemplos, tabelas e docstrings
 function registerGherkin() {
   const L = monaco.languages;
   L.register({ id: 'gherkin', extensions: ['.feature', '.gherkin'], aliases: ['Gherkin', 'Cucumber'] });
@@ -1785,7 +1785,7 @@ async function runLint(tab = S.active, quiet) {
   } catch (e) { toast('Lint falhou: ' + e.message); }
 }
 // lint ao vivo: as regras de texto do núcleo (HTML, JSP, XML, JSON, TOML, YAML, Dockerfile, Makefile, LaTeX, shaders,
-// centenas de formatos: lint_formats.rs) sobre o texto do editor, ao abrir e enquanto digita, sem esperar o salvar.
+// centenas de formatos: app/lychee/lint) sobre o texto do editor, ao abrir e enquanto digita, sem esperar o salvar.
 // O núcleo responde live: false para o que precisa do arquivo em disco ou de ferramenta (Java, Python...): esses tipos
 // ficam anotados e seguem só no salvar.
 const NO_LIVE = new Set();
@@ -2436,7 +2436,7 @@ BS.footer = FOOTER;
 // ----- o que cada plugin recebe em `plugin` (e em BS.plugin(id)): pasta de dados e serviços do núcleo -----
 // Sem servidor próprio, um plugin guarda atributos (data), tokens cifrados (secrets), configurações declaradas no
 // plugin.json (settings), arquivos (files), roda programas (exec/spawn) e faz HTTP de qualquer lugar (fetch).
-// Tudo fica em ~/.bluescreen/plugin-data/<id>, que sobrevive a atualizar e reinstalar o plugin.
+// Tudo fica em ~/.bluescreen-lychee/plugin-data/<id>, que sobrevive a atualizar e reinstalar o plugin.
 function pluginApi(id) {
   const q = (extra) => ({ plugin: id, ...extra });
   const post = (path, body, extra) => api(path, q(extra), { method: 'POST', body: JSON.stringify(body || {}) });
@@ -2668,7 +2668,7 @@ function plugClamp(body) {
 }
 BS.plugIcon = plugIcon;
 const VAULT_ICON = '<svg class="i" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M14 9l2 2"/></svg>';
-// apaga ~/.bluescreen/plugin-data/<id>: atributos, tokens, configurações e arquivos
+// apaga ~/.bluescreen-lychee/plugin-data/<id>: atributos, tokens, configurações e arquivos
 function pluginWipe(p) {
   dialog('plWipe', `<div class="dlg-hd"><span class="dlg-ic del">${I.x}</span><div><h3>Apagar os dados de ${esc(p.name)}?</h3><p>Atributos, tokens, configurações e arquivos que o plugin guardou. O plugin continua instalado.</p></div></div>
     <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip danger" id="plWipeOk">Apagar</button></div>`, (el) => {

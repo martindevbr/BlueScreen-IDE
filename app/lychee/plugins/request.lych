@@ -33,6 +33,11 @@ fn _left(until int) !int {
 	return n
 }
 
+fn _add_header(m Message, name str, value str) {
+	append(m.names, name)
+	append(m.values, value)
+}
+
 fn has_header(m Message, name str) bool { return any(m.names, n => lower(n) == name) }
 
 // Um pedido e a resposta dele, sem seguir redirecionamento.
@@ -144,10 +149,10 @@ fn _chunks(c NetConn, until int) !str {
 }
 
 fn _hex(s str) !int {
-	t := lower(trim(s))
+	t := trim(s)
 	if t == "" || len(t) > 8 { fail "a resposta não é HTTP" }
 	n := 0
-	for c in t {
+	for c in lower(t) {
 		d := find("0123456789abcdef", chr(c))
 		if d < 0 { fail "a resposta não é HTTP" }
 		n = n * 16 + d
@@ -194,8 +199,7 @@ fn request(m Message, careful bool) !Answer {
 		for k in 0..len(now.names) {
 			n := lower(now.names[k])
 			if (away && contains(KEEP_HOME, n)) || (next.body == "" && starts_with(n, "content-")) || n == "host" { continue }
-			append(next.names, now.names[k])
-			append(next.values, now.values[k])
+			_add_header(next, now.names[k], now.values[k])
 		}
 		now = next
 	}

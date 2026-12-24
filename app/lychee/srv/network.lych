@@ -99,45 +99,36 @@ fn _instance(app App) str {
 	return t
 }
 
-fn network(r Req) !?Response {
+fn _network(r Req) !str {
 	app := r.app
-	n := r.name
-	if n == "mirror/ws" { return _mirror(r) }
-	if n != "network" && !starts_with(n, "network/") { return none }
-	if n == "network" {
-		if !is_post(r) {
-			// o porteiro sozinho não volta: quem o levanta é a página, que pergunta a cada poucos segundos
-			now := rede.net_of(app.hub)
-			if now.on && !rede.gate_alive(now.gate) { _enable(app, now.plain)? }
-			return ok(network_json(app, r.far))
-		}
-		b := body_json(r)?
-		if json_get(b, "project") != none {
-			name := base.text_at(b, "project")
-			rede.change(app.hub, x => {
-				x.project = name
-				return 0
-			})
-			return ok(network_json(app, r.far))
-		}
-		if base.flag_at(b, "enable") { _enable(app, base.flag_at(b, "plain"))? } else { _disable(app) }
-		return ok(network_json(app, r.far))
+	if !is_post(r) {
+		// o porteiro sozinho não volta: quem o levanta é a página, que pergunta a cada poucos segundos
+		now := rede.net_of(app.hub)
+		if now.on && !rede.gate_alive(now.gate) { _enable(app, now.plain)? }
+		return network_json(app, r.far)
 	}
-	if n == "network/discover" { return ok(rede.found_json(app.hub, _instance(app), _lan_host(), _beacon())) }
-	if n == "network/sessions" {
-		if is_post(r) {
-			id := base.text_at(body_json(r)?, "revoke")
-			if id == "" { fail base.oops(400, "revoke: id da sessão (ou \"*\")") }
-			sids := rede.revoke(app.hub, id)
-			rede.expel(app.room, sids)
-			gone := len(sids)
-			if gone == 0 { fail base.oops(404, "sessão não encontrada (já saiu?)") }
-			base.note(app.home, "rede: ${gone} aparelho(s) desconectado(s) pelo PC")
-		}
-		return ok(rede.sessions_json(app.hub))
+	b := body_json(r)?
+	if json_get(b, "project") != none {
+		name := base.text_at(b, "project")
+		rede.change(app.hub, x => {
+			x.project = name
+			return 0
+		})
+	} else if base.flag_at(b, "enable") { _enable(app, base.flag_at(b, "plain"))? } else { _disable(app) }
+	return network_json(app, r.far)
+}
+
+fn _sessions(r Req) !str {
+	app := r.app
+	if is_post(r) {
+		id := base.text_at(body_json(r)?, "revoke")
+		if id == "" { fail base.oops(400, "revoke: id da sessão (ou \"*\")") }
+		sids := rede.revoke(app.hub, id)
+		rede.expel(app.room, sids)
+		if len(sids) == 0 { fail base.oops(404, "sessão não encontrada (já saiu?)") }
+		base.note(app.home, "rede: ${len(sids)} aparelho(s) desconectado(s) pelo PC")
 	}
-	if n == "network/probe" { return ok(_probe(app, arg(r, "addr"))?) }
-	return none
+	return rede.sessions_json(app.hub)
 }
 
 // O endereço é de um BlueScreen com a rede ligada? A janela só vai para lá se for.
@@ -239,7 +230,9 @@ fn _lan_route(r Req) !Response {
 		if !plugins.serves_lan(site(r.app), o.plugin) { fail base.oops(403, "o plugin ${o.plugin} não atende pela rede") }
 		return _pass(r, o)?
 	}
-	if rede.allowed_of_plugin(r.http.method, r.name) {
+	right := lan_right(r.http.method, r.name)
+	if right == "" { fail base.oops(403, "só pelo PC: esta parte não atende pela rede") }
+	if right == OF_PLUGIN {
 		who := arg(r, "plugin")
 		if !plugins.serves_lan(site(r.app), who) { fail base.oops(403, "o plugin ${who} não atende pela rede") }
 		return _route(r)?

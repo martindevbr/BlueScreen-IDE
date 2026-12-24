@@ -61,15 +61,22 @@ fn number_in(j Json) ?float {
 
 // Os nomes dos campos do objeto que está em `key`, em ordem alfabética.
 fn names_at(j Json, key str) []str {
-	match json_get(j, key) or JNull {
-		JObj(m) {
-			names := keys(m)
-			sort_strs(names)
-			return names
-		}
-		else { return [] }
+	names := keys(fields_at(j, key))
+	sort_strs(names)
+	return names
+}
+
+// Os campos de um objeto; nenhum quando é outra coisa.
+fn fields(j Json) map[str]Json {
+	match j {
+		JObj(m) { return m }
+		else { return make(map[str]Json) }
 	}
 }
+
+fn fields_at(j Json, key str) map[str]Json { return fields(json_get(j, key) or JNull) }
+
+fn text_or(j Json, key str, other str) str { return opt(text_at(j, key)) or other }
 
 fn items_at(j Json, key str) []Json {
 	match json_get(j, key) or JNull {
@@ -92,5 +99,6 @@ fn _is_text(j Json) bool {
 test "json" {
 	assert object(["a", quote("x\"\xFF"), "b", "", "c", "1"]) == "{\"a\":\"x\\\"�\",\"c\":1}"
 	j := json_parse("{\"a\":\"x\",\"b\":true,\"l\":[\"p\",1]}")?
+	assert len(fields(j)) == 3 && len(fields_at(j, "l")) == 0 && text_or(j, "b", "?") == "?"
 	assert text_at(j, "a") == "x" && text_at(j, "b") == "" && flag_at(j, "b") && texts_at(j, "l") == ["p"]
 }
