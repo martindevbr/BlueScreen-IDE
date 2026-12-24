@@ -179,7 +179,7 @@ fn _begin(d Desk, p Pending, plugins []Plugin) ! {
 				if o.status == 409 { return }
 				run := new_id()
 				text := val_text(Obj({"id": Txt(run), "flow_id": Txt(p.flow), "name": Txt(f.name), "started_at": Int(p.at), "finished_at": Int(win.now_ms()), "status": Txt("failed"), "error": Txt(o.text), "nodes": Arr([])}))
-				edit(d, x => _add_run(x, RunRow{id: run, flow: p.flow, status: "failed", text: text}))?
+				edit_history(d, rows => trim_runs(put_run(rows, RunRow{id: run, flow: p.flow, status: "failed", at: p.at, text: text}), keep_runs(b)))?
 				base.note(d.home, "automator: ${o.text}")
 				edit(d, x => _unqueue(x, p.flow))?
 				return

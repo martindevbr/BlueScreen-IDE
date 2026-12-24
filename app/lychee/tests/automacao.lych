@@ -72,8 +72,10 @@ fn engine(a App, t Tally) {
 	slow := save(a, "Demorado", wait_flow, ["t:out>d"], false)
 	check(t, "começa", api(a, "automator/run", "{\"flow_id\":\"${slow}\"}").status == 200, "")
 	check(t, "não roda duas vezes", api(a, "automator/run", "{\"flow_id\":\"${slow}\"}").status == 409, "")
+	until := time_ms() + 10000
 	check(t, "não exclui rodando", api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${slow}\"}").status == 409, "")
-	sleep(200)
+	// o primeiro processo de um programa recém-compilado passa pela vistoria do antivírus
+	while time_ms() < until && !contains(automator.val_text(last_run(a, slow)), "\"id\":\"d\"") { sleep(50) }
 	began := time_ms()
 	api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${slow}\"}")
 	v := settled(a, slow, 5000)
@@ -147,6 +149,7 @@ fn endpoint(a App, t Tally) {
 	check(t, "token no endereço", r.status == 201, r.body)
 	history := api(a, "automator/runs?flow=${flow}", "").body
 	check(t, "o token não fica no histórico", len(history) > 100 && !contains(history, "segredo-do-teste-1"), history)
+	check(t, "campo token mascarado no histórico", contains(history, "\"token\":\"••••••\"") && !contains(history, "do fluxo"), history)
 	check(t, "nem no registro da IDE", !contains(win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "", "segredo-do-teste"), "")
 	r = call(a, "POST", "e=pedidos", {"x-api-key": "errado"}, "")
 	check(t, "token errado", r.status == 401 && contains(r.body, "token ausente ou inválido"), "${r.status} ${r.body}")
@@ -203,7 +206,7 @@ fn secrets(a App, t Tally) {
 	check(t, "a senha entrou e saiu mascarada", contains(v, "ana:••••••:••••••"), v)
 	check(t, "a senha curta segue para o próximo nó", contains(v, "\"chars\":15"), v)
 	check(t, "nem no erro", contains(v, "falhou com ••••••") && !contains(v, "S3nh@"), v)
-	for f in ["automation.json", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
+	for f in ["automation.json", "automation-historico.json", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
 	page := api(a, "automator/creds", "").body
 	check(t, "a tela não recebe o valor", contains(page, "\"loja\"") && contains(page, "Com senha") && contains(page, "\"lastBy\"") && !contains(page, "S3nh@") && !contains(page, "\"value\""), page)
 	command := save(a, "Senha em argumento", "${node("t", "trigger.manual", "{}")},${node("a", "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo {{cred:loja}}\"]}")}", ["t:out>a"], false)

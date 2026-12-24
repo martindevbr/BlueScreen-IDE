@@ -55,7 +55,7 @@ fn start(d Desk, b Book, f Flow, via str, payload Val, plugins []Plugin) !Val {
 fn run_dir(d Desk, run str) str { return "${d.home}\\tmp\\fluxo-${run}" }
 
 fn _launch(d Desk, run str, key str, flow str, record str) ! {
-	edit(d, b => _add_run(b, RunRow{id: run, flow: flow, status: "running", text: record}))?
+	note_start(d, record)
 	dir := run_dir(d, run)
 	win.make_dirs(dir)?
 	p := proc_start([exe_path(), "--fluxo"], RunOptions{dir: dir, env: {RUN_ENV: "${d.port} ${run} ${key}"}, output: dir + "\\saida.log"}) catch e {
@@ -68,14 +68,6 @@ fn _launch(d Desk, run str, key str, flow str, record str) ! {
 	if l := look(d, run) {
 		if l.halted { proc_stop(p, 0) }
 	}
-}
-
-fn _add_run(b Book, r RunRow) !bool {
-	rest := b.runs
-	b.runs = [r]
-	for x in rest { append(b.runs, x) }
-	trim_runs(b)
-	return true
 }
 
 // Numa thread solta, então só espera e avisa: a conta é do pedido.
@@ -105,32 +97,18 @@ fn finish(d Desk, l Live, status str, error Val) {
 	put(h, "error", error)
 	put(h, "finished_at", Int(win.now_ms()))
 	l.head = val_text(h)
-	_save_run(d, l, status)
-	send(d.keep, Leave(l.run))
-}
-
-fn _save_run(d Desk, l Live, status str) {
-	r := RunRow{id: l.run, flow: l.flow, status: status, text: live_text(l)}
-	edit(d, b => _put_run(b, r)) catch e { base.note(d.home, "automator: não deu para gravar o histórico: ${base.oops_of(e).text}") }
-}
-
-fn _put_run(b Book, r RunRow) !bool {
-	for i, x in b.runs {
-		if x.id == r.id {
-			b.runs[i] = r
-			trim_runs(b)
-			return true
-		}
-	}
-	return _add_run(b, r)?
+	// quem espera já pode seguir; o disco vem depois
+	send(d.keep, Over(l.run, status, live_text(l)))
+	send(d.bell, 1)
 }
 
 // O processo da execução terminou. Se ela não tinha terminado antes, foi parada ou caiu.
 fn gone(d Desk, run str, code int) {
 	dir := run_dir(d, run)
-	if l := look(d, run) {
+	l := look(d, run) or Live{over: "nada"}
+	if l.over == "" {
 		for x in all_live(d) {
-			if x.parent == run { finish(d, x, _ended(l.halted), _why(l, dir, code)) }
+			if x.parent == run && x.over == "" { finish(d, x, _ended(l.halted), _why(l, dir, code)) }
 		}
 		finish(d, l, _ended(l.halted), _why(l, dir, code))
 	}
@@ -175,18 +153,17 @@ fn runs_text(d Desk, flow str, limit int) !str {
 		if f := flow_at(b, p.flow) { name = quoted(f.name) }
 		append(out, "{\"id\":${quoted("queued-" + p.flow)},\"flow_id\":${quoted(p.flow)},\"name\":${name},\"started_at\":${p.at},\"status\":\"queued\",\"nodes\":[]}")
 	}
-	stored := make(map[str]bool)
-	for r in b.runs { stored[r.id] = true }
 	sort_by(live, l => -l.began)
-	for l in live {
-		if !has(stored, l.run) && (flow == "" || l.flow == flow) { append(out, live_text(l)) }
+	going := make(map[str]bool)
+	for l in live { going[l.run] = true }
+	live = filter(live, l => (flow == "" || l.flow == flow))
+	for x in stored_runs(d, flow, limit, going)? {
+		while len(live) > 0 && live[0].began >= x.at {
+			append(out, live_text(live[0]))
+			live = live[1..]
+		}
+		append(out, x.text)
 	}
-	now := make(map[str]Live)
-	for l in live { now[l.run] = l }
-	for r in b.runs {
-		if len(out) >= limit { break }
-		if flow != "" && r.flow != flow { continue }
-		if r.status == "running" && has(now, r.id) { append(out, live_text(now[r.id])) } else { append(out, r.text) }
-	}
+	for l in live { append(out, live_text(l)) }
 	return base.list_of(out[..min(limit, len(out))])
 }

@@ -111,8 +111,10 @@ fn hook(d Desk, a Ask, plugins []Plugin) !Response {
 
 fn _reply_of(d Desk, f Flow, run str) !Response {
 	text := ""
-	for r in load(d)?.runs {
-		if r.id == run { text = r.text }
+	if l := look(d, run) { text = live_text(l) } else {
+		for r in history(d)? {
+			if r.id == run { text = r.text }
+		}
 	}
 	if text == "" { return _no(500, "a execução sumiu do histórico") }
 	r := val_parse(text)?

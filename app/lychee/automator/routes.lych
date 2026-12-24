@@ -32,10 +32,11 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 		return _ok(edit(d, b => _change_events(b, v))?)
 	}
 	if n == "automator/catalog" { return _ok(val_text(Arr(catalog(list(), clis(load(d)?))))) }
-	need(list(), "automator")?
+	plugins := list()
+	need(plugins, "automator")?
 	if n == "automator/flows" {
 		if a.method != "POST" { return _ok(base.list_of(map(load(d)?.flows, f => flow_text(f)))) }
-		return _ok(_save_flow(d, _body(a)?, list())?)
+		return _ok(_save_flow(d, _body(a)?, plugins)?)
 	}
 	if n == "automator/run" {
 		_post(a)?
@@ -47,14 +48,14 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 		}
 		b := load(d)?
 		f := flow_at(b, id) or fail base.oops(404, "fluxo não encontrado")
-		return _ok(val_text(start(d, b, f, "", Nil, list())?))
+		return _ok(val_text(start(d, b, f, "", Nil, plugins)?))
 	}
 	if n == "automator/check" {
 		_post(a)?
 		v := _body(a)?
 		b := load(d)?
 		f := flow_of(get(v, "flow"))?
-		return _ok(val_text(Obj({"issues": Arr(check_flow(f, specs_of(list(), clis(b)), b.flows)), "risks": strs(risk_notes(f, txt(get(v, "request"))))})))
+		return _ok(val_text(Obj({"issues": Arr(check_flow(f, specs_of(plugins, clis(b)), b.flows)), "risks": strs(risk_notes(f, txt(get(v, "request"))))})))
 	}
 	if n == "automator/folders" {
 		if a.method != "POST" { return _ok(json_encode(folder_list(load(d)?))) }
@@ -88,7 +89,7 @@ fn _change_events(b Book, v Val) !str {
 fn _save_flow(d Desk, v Val, plugins []Plugin) !str {
 	if txt(get(v, "action")) == "delete" {
 		id := txt(get(v, "id"))
-		if any(all_live(d), l => l.flow == id) { fail base.oops(409, "pare o fluxo antes de excluir") }
+		if any(all_live(d), l => (l.flow == id && l.over == "")) { fail base.oops(409, "pare o fluxo antes de excluir") }
 		return edit(d, b => _delete_flow(b, id))?
 	}
 	x := v
@@ -142,23 +143,24 @@ fn _settings(d Desk, a Ask) !Response {
 		b := load(d)?
 		colors := make(map[str]Val)
 		for k, v in b.colors { colors[k] = Txt(v) }
-		return _ok("{\"keep_runs\":${keep_runs(b)},\"runs\":${len(b.runs)},\"folder_colors\":${val_text(Obj(colors))}}")
+		return _ok("{\"keep_runs\":${keep_runs(b)},\"runs\":${len(history(d)?)},\"folder_colors\":${val_text(Obj(colors))}}")
 	}
 	v := _body(a)?
-	return _ok(edit(d, b => _change_settings(b, v))?)
-}
-
-fn _change_settings(b Book, v Val) !str {
 	if txt(get(v, "action")) == "clear_runs" {
 		flow := txt(get(v, "flow"))
-		b.runs = filter(b.runs, r => (r.status == "running" || (flow != "" && r.flow != flow)))
+		edit_history(d, rows => filter(rows, r => (r.status == "running" || (flow != "" && r.flow != flow))))?
 	} else {
 		n := whole(get(v, "keep_runs")) or 0
 		if n < 5 || n > 1000 { fail base.oops(400, "a retenção vai de 5 a 1000 execuções") }
-		b.keep_runs = n
-		trim_runs(b)
+		edit(d, b => _set_keep(b, n))?
+		edit_history(d, rows => trim_runs(rows, n))?
 	}
-	return "{\"keep_runs\":${keep_runs(b)},\"runs\":${len(b.runs)}}"
+	return _ok("{\"keep_runs\":${keep_runs(load(d)?)},\"runs\":${len(history(d)?)}}")
+}
+
+fn _set_keep(b Book, n int) !bool {
+	b.keep_runs = n
+	return true
 }
 
 // O som do Windows, para ouvir antes de escolher.
