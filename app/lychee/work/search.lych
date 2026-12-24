@@ -23,9 +23,14 @@ fn search(h hub.Hub, project str, q Query, tmp str) !str {
 	return hub.alone(h, "busca", DEADLINE + 2000, () => {
 		cut := index_of(h, project, false, tmp)?.cut
 		w := _Want{m: m, project: project, until: time_ms() + DEADLINE}
-		return base.json(_search_all(lines(hub.get(h, _paths_key(project)) or ""), w, cut))
+		// à parte, como a varredura: a lista de caminhos sai da memória com a thread
+		out := make(chan str, 1)
+		spawn(_search_apart, h, w, cut, out)
+		return recv(out)?
 	})?
 }
+
+fn _search_apart(h hub.Hub, w _Want, cut bool, out chan str) { send(out, base.json(_search_all(lines(hub.get(h, _paths_key(w.project)) or ""), w, cut))) }
 
 struct _Want { m Matcher  project str  until int }
 
