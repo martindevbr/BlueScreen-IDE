@@ -1,0 +1,113 @@
+// O som que sai do computador (WASAPI, em "loopback" da saída padrão), em pedaços de números de 32 bits com vírgula,
+// dois canais.
+
+import "std/math"
+import "../win"
+
+struct Sound { client int  capture int  rate int  channels int  bits int  real bool }
+
+fn _ask_iid(obj int, slot int, iid str, more []int) int {
+	id := _guid_at(iid)
+	args := [id]
+	for a in more { append(args, a) }
+	r := win.com_out(obj, slot, args)
+	win.release(id)
+	return r
+}
+
+fn sound_open() !Sound {
+	list := win.com_create("bcde0395-e52f-467c-8e3d-c4579291692e", "a95664d2-9614-4f35-a746-de8db63617e6")?
+	device := win.com_out(list, 4, [0, 0])
+	win.com_free(list)
+	if device == 0 { fail "nenhuma saída de som" }
+	client := _ask_iid(device, 3, "1cb9ad4c-dbfa-4c32-b178-c2f568a703b2", [23, 0])
+	win.com_free(device)
+	if client == 0 { fail "a saída de som não respondeu" }
+	format := win.com_out(client, 8, [])
+	if format == 0 {
+		win.com_free(client)
+		fail "a saída de som não disse o formato"
+	}
+	f := win.peek(format, 18)
+	kind := win.get32(f, 0) & 0xffff
+	s := Sound{client: client, channels: max(1, win.get32(f, 0) >> 16), rate: win.get32(f, 4), bits: win.get32(f, 14) & 0xffff}
+	// 0xfffe: o tipo de verdade vem depois, e só o primeiro número muda
+	s.real = kind == 3 || (kind == 0xfffe && read32(format + 24) == 3)
+	code := win.com_call(client, 3, [0, 0x20000, 2000000, 0, format, 0])
+	win.com_mem_free(format)
+	if code == 0 { s.capture = _ask_iid(client, 14, "c8adbd64-e71e-48a0-a4de-185c395cd317", []) }
+	if s.capture == 0 || win.com_call(client, 10, []) != 0 {
+		sound_close(s)
+		fail "o Windows não deixou ouvir a saída de som: ${win.why(code)}"
+	}
+	return s
+}
+
+fn sound_close(s Sound) {
+	win.com_call(s.client, 11, [])
+	win.com_free(s.capture)
+	win.com_free(s.client)
+}
+
+// O que tocou desde a última vez; "" quando nada. Falha quando a saída sumiu (fone desligado).
+fn sound_read(s Sound) !str {
+	out := make([]byte, 0)
+	at := win.reserve(24)
+	while true {
+		if win.com_call(s.capture, 5, [at]) != 0 {
+			win.release(at)
+			fail "a saída de som mudou"
+		}
+		if read32(at) == 0 { break }
+		if win.com_call(s.capture, 3, [at, at + 8, at + 16, 0, 0]) != 0 { break }
+		data := read64(at)
+		frames := read32(at + 8)
+		quiet := read32(at + 16) & 2 != 0
+		if quiet || data == 0 { append_zeros(out, 8 * frames) } else { push(out, str(_stereo(s, win.peek(data, frames * s.channels * s.bits / 8), frames))) }
+		win.com_call(s.capture, 4, [frames])
+	}
+	win.release(at)
+	return str(out)
+}
+
+fn append_zeros(b []byte, n int) { push(b, repeat("\x00", n)) }
+
+fn _stereo(s Sound, b []byte, frames int) []byte {
+	if s.real && s.bits == 32 && s.channels == 2 { return b }
+	out := make([]byte, 8 * frames, 0)
+	size := s.bits / 8
+	for i in 0..frames {
+		for c in 0..2 {
+			from := (i * s.channels + min(c, s.channels - 1)) * size
+			if s.real && size == 4 {
+				for k in 0..4 { out[8 * i + 4 * c + k] = b[from + k] }
+			} else if size >= 2 && size <= 4 {
+				v := 0
+				for k in 0..size { v = v | int(b[from + k]) << (8 * (4 - size + k)) }
+				win.put32(out, 8 * i + 4 * c, float32_bits(float(signed32(v)) / 2147483648.0))
+			}
+		}
+	}
+	return out
+}
+
+// Os 32 bits de um número com vírgula simples, a partir dos 64 do comum. Só para |x| <= 1: o resto vira zero.
+fn float32_bits(x float) int {
+	b := float_bits(x)
+	e := (b >> 52 & 2047) - 1023 + 127
+	if e <= 0 || e >= 255 { return 0 }
+	sign := 0
+	if x < 0.0 { sign = 0x80000000 }
+	return sign | e << 23 | (b >> 29 & 0x7fffff)
+}
+
+test "som" {
+	assert float32_bits(1.0) == 0x3f800000 && float32_bits(-0.5) == 0xbf000000 && float32_bits(0.0) == 0 && float32_bits(0.8) == 0x3f4ccccc
+	s := Sound{channels: 1, bits: 16}
+	assert _stereo(s, [byte(0), byte(0x40), byte(0), byte(0xc0)], 2) == map([0, 0, 0, 0x3f, 0, 0, 0, 0x3f, 0, 0, 0, 0xbf, 0, 0, 0, 0xbf], v => byte(v))
+	s = Sound{channels: 6, bits: 32, real: true}
+	b := make([]byte, 24, 0)
+	b[0] = byte(1)
+	b[4] = byte(2)
+	assert _stereo(s, b, 1) == [byte(1), byte(0), byte(0), byte(0), byte(2), byte(0), byte(0), byte(0)]
+}

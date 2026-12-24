@@ -1,0 +1,243 @@
+// O valor de um segredo: do que se digitou até o texto cifrado, e de volta só para quem pode usá-lo. No caminho de ida
+// ele nunca vira `str`: anda em blocos de tamanho certo, que são apagados.
+
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../nativo"
+
+const _SALT = "bluescreen-vault"
+const LONGEST = 16384
+
+// Quantas letras há num bloco UTF-16, e onde começa e termina sem os espaços das pontas.
+struct Wide { from int  to int  letters int }
+
+fn measure(w []byte) Wide {
+	from := 0
+	to := len(w) / 2
+	while to > from && w[2 * to - 2] == 0 && w[2 * to - 1] == 0 { to -= 1 }
+	while from < to && w[2 * from + 1] == 0 && is_space(w[2 * from]) { from += 1 }
+	while to > from && w[2 * to - 1] == 0 && is_space(w[2 * to - 2]) { to -= 1 }
+	n := 0
+	for i in from..to {
+		if int(w[2 * i + 1]) & 0xfc != 0xdc { n += 1 }
+	}
+	return Wide{from: from, to: to, letters: n}
+}
+
+// Um bloco com o lugar da próxima letra. `b` nunca cresce.
+struct Out { b []byte  n int }
+
+fn out_new(size int) Out { return Out{b: make([]byte, size, 0)} }
+
+fn _byte(o Out, c int) {
+	o.b[o.n] = byte(c)
+	o.n += 1
+}
+
+fn _plain_text(o Out, s str) {
+	for c in s { _byte(o, int(c)) }
+}
+
+// Uma letra em UTF-8, com o que o JSON pede escapado quando `quoted`.
+fn _letter(o Out, c int, quoted bool) {
+	if quoted && (c == '"' || c == '\\') {
+		_byte(o, 92)
+		_byte(o, c)
+	} else if quoted && c < 32 {
+		short := find("\x08\x0c\n\r\t", chr(byte(c)))
+		if c != 0 && short >= 0 {
+			_byte(o, 92)
+			_byte(o, int("bfnrt"[short]))
+		} else {
+			_plain_text(o, "\\u00")
+			_byte(o, int("0123456789abcdef"[c >> 4]))
+			_byte(o, int("0123456789abcdef"[c & 15]))
+		}
+	} else if c < 0x80 { _byte(o, c) } else if c < 0x800 {
+		_byte(o, 0xc0 | c >> 6)
+		_byte(o, 0x80 | c & 63)
+	} else if c < 0x10000 {
+		_byte(o, 0xe0 | c >> 12)
+		_byte(o, 0x80 | c >> 6 & 63)
+		_byte(o, 0x80 | c & 63)
+	} else {
+		_byte(o, 0xf0 | c >> 18)
+		_byte(o, 0x80 | c >> 12 & 63)
+		_byte(o, 0x80 | c >> 6 & 63)
+		_byte(o, 0x80 | c & 63)
+	}
+}
+
+// Escreve em UTF-8 o que está em UTF-16; as linhas terminam só em \n.
+fn put_wide(o Out, w []byte, m Wide, quoted bool) {
+	i := m.from
+	while i < m.to {
+		c := int(w[2 * i]) | int(w[2 * i + 1]) << 8
+		i += 1
+		if c == 13 && i < m.to && w[2 * i] == 10 && w[2 * i + 1] == 0 { continue }
+		if c >= 0xd800 && c < 0xe000 {
+			low := 0
+			if i < m.to { low = int(w[2 * i]) | int(w[2 * i + 1]) << 8 }
+			if c < 0xdc00 && low >= 0xdc00 && low < 0xe000 {
+				c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00)
+				i += 1
+			} else { c = 0xfffd }
+		}
+		_letter(o, c, quoted)
+	}
+}
+
+// Um valor antigo, já em UTF-8, dentro de um texto JSON.
+fn put_old(o Out, b []byte, from int, to int, escaped bool) {
+	for i in from..to {
+		c := int(b[i])
+		if escaped || c >= 0x80 { _byte(o, c) } else { _letter(o, c, true) }
+	}
+}
+
+struct Span { from int  to int }
+
+// {"campo":"valor"} em bytes: onde está cada valor, ainda escapado. none quando não é isso.
+fn spans(b []byte) ?map[str]Span {
+	out := make(map[str]Span)
+	i := _skip(b, 0)
+	if i >= len(b) || b[i] != '{' { return none }
+	i = _skip(b, i + 1)
+	if i < len(b) && b[i] == '}' { return out }
+	while true {
+		k := _quoted(b, i) or return none
+		i = _skip(b, k.to + 1)
+		if i >= len(b) || b[i] != ':' { return none }
+		v := _quoted(b, _skip(b, i + 1)) or return none
+		// os nomes dos campos não são secretos
+		out[str(b[k.from..k.to])] = v
+		i = _skip(b, v.to + 1)
+		if i >= len(b) { return none }
+		if b[i] == '}' { return out }
+		if b[i] != ',' { return none }
+		i = _skip(b, i + 1)
+	}
+	return none
+}
+
+fn _skip(b []byte, at int) int {
+	i := at
+	while i < len(b) && is_space(b[i]) { i += 1 }
+	return i
+}
+
+fn _quoted(b []byte, at int) ?Span {
+	if at >= len(b) || b[at] != '"' { return none }
+	i := at + 1
+	while i < len(b) && b[i] != '"' {
+		if b[i] == '\\' { i += 1 }
+		i += 1
+	}
+	if i >= len(b) { return none }
+	return Span{from: at + 1, to: i}
+}
+
+// Cifra o que foi escrito em `o` e apaga o original.
+fn seal_out(o Out) !str {
+	// a parte escrita vai para um bloco do tamanho dela, que também é apagado
+	part := o.b[..o.n]
+	sealed := nativo.seal_bytes(part, _SALT)
+	nativo.wipe(part)
+	nativo.wipe(o.b)
+	s := sealed or fail base.oops(500, "não deu para cifrar")
+	return base64_encode(s)
+}
+
+// O conteúdo decifrado; quem recebe apaga.
+fn open_value(e Entry) ![]byte {
+	why := base.oops(500, "não deu para decifrar \"${e.name}\" (o cofre foi copiado de outro usuário ou PC?)")
+	raw := base64_decode(e.value) or fail why
+	return nativo.unseal_bytes(raw, _SALT) or fail why
+}
+
+// Um campo como texto, para quem vai usá-lo agora.
+fn _field_text(b []byte, s Span) str {
+	j := json_parse("\"" + str(b[s.from..s.to]) + "\"") or JNull
+	match j {
+		JStr(t) { return t }
+		else { return "" }
+	}
+}
+
+// O valor de um campo (ou o principal). `basic`, quando não há campo com esse nome, é "usuário:senha" em base64.
+fn value_of(e Entry, field str) !str {
+	b := open_value(e)?
+	v := _value(e, b, field) catch why {
+		nativo.wipe(b)
+		fail why
+	}
+	nativo.wipe(b)
+	return v
+}
+
+fn _value(e Entry, b []byte, field str) !str {
+	if len(e.fields) == 0 {
+		if field != "" && field != "value" { fail base.oops(400, "\"${e.name}\" tem um valor só, sem o campo \"${field}\"") }
+		return str(b)
+	}
+	at := spans(b) or fail base.oops(500, "o conteúdo de \"${e.name}\" está estragado")
+	key := field
+	if key == "" { key = main_field(e.fields) }
+	if key == "basic" && !any(e.fields, f => f.key == "basic") {
+		user := ""
+		pass := ""
+		for f in filter(e.fields, x => !x.secret) {
+			if s := at[f.key] { user = _field_text(b, s) }
+			break
+		}
+		for f in filter(e.fields, x => x.secret) {
+			if s := at[f.key] { pass = _field_text(b, s) }
+			break
+		}
+		return base64_encode(bytes("${user}:${pass}"))
+	}
+	if !any(e.fields, f => f.key == key) { fail base.oops(400, "\"${e.name}\" não tem o campo \"${key}\" (tem: ${join(map(e.fields, f => f.key), ", ")})") }
+	if s := at[key] { return _field_text(b, s) }
+	return ""
+}
+
+// Como o valor costuma voltar numa resposta: como é, codificado em endereço, em JSON e em base64. As formas mais longas
+// primeiro: uma que contém outra sai inteira.
+fn forms(v str) []str {
+	enc := make([]byte, 0)
+	for c in v {
+		if is_letter(c) || is_digit(c) || contains("-_.~", chr(c)) { append(enc, c) } else { push(enc, "%${upper(hex_encode([c]))}") }
+	}
+	b64 := base64_encode(bytes(v))
+	bare := b64
+	while ends_with(bare, "=") { bare = bare[..len(bare) - 1] }
+	quoted := json_quote(v)
+	out := make([]str, 0)
+	for f in [v, str(enc), lower(str(enc)), quoted[1..len(quoted) - 1], b64, bare, base64url_encode(bytes(v))] {
+		if len(f) >= 4 && !contains(out, f) { append(out, f) }
+	}
+	sort_by(out, f => -len(f))
+	return out
+}
+
+const HIDDEN = "••••••"
+
+// Tira os valores de um texto que volta para a página.
+fn scrub(text str, values []str) str {
+	out := text
+	for v in values {
+		if len(v) < 4 { continue }
+		for f in forms(v) { out = replace(out, f, HIDDEN) }
+	}
+	return out
+}
+
+// Quantos bytes do fim de um pedaço esperar pelo próximo: um segredo cortado entre dois sai inteiro.
+fn scrub_tail(values []str) int {
+	n := 1
+	for v in values {
+		for f in forms(v) { n = max(n, len(f)) }
+	}
+	return n - 1
+}

@@ -44,9 +44,9 @@ O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets
 
 | | Rotas | WebSockets |
 |---|---|---|
-| Prontas | 33 | 1 |
-| Prontas em parte (o que falta está na tabela) | 11 | 0 |
-| Faltam (respondem 501 com aviso) | 72 | 3 |
+| Prontas | 43 | 2 |
+| Prontas em parte (o que falta está na tabela) | 9 | 0 |
+| Faltam (respondem 501 com aviso) | 64 | 2 |
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
@@ -58,19 +58,19 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Arquivos grandes | `big/*` (6) | 658 | ler trechos, estado comum | ok | pronto |
 | Vigia | `watch` | 248 | `ReadDirectoryChangesW` numa thread | ok | pronto |
 | Terminal | `terminal/shells`, `terminal/running`, WS `terminal/ws` | 261 | ConPTY, WebSocket binário | ok | pronto |
-| Sistema | `session`, `config`, `settings`, `plugins`, `reveal`, `logs/*` (2), `ide/open`, `studio`, `activate`, `quit`, `shutdown` | 215 | pouco | ok | pronto; `studio` e `activate` pedem a janela, `plugins` só os de página |
+| Sistema | `session`, `config`, `settings`, `plugins`, `reveal`, `logs/*` (2), `ide/open`, `studio`, `activate`, `quit`, `shutdown` | 215 | pouco | ok | pronto; `plugins` só os de página |
 | Git e SVN | `summary`, `changes`, `log`, `diff`, `blame`, `repos`, `timeline`, `vcs/*` (5) | 984 + 55 | rodar programas, várias saídas juntas | ok | 5 prontas para Git; faltam SVN e 7 rotas |
 | Lint | `lint` | 1.636 | regex com olhar em volta, Unicode | `rx/` | só a conferência geral |
 | Build e execução | `build/*` (7) | 1.254 + 137 | ler a saída de um programa enquanto ele roda, escrever na entrada, encerrar a árvore | falta na biblioteca; dá para fazer com `extern` como no terminal | falta |
 | LSP e DAP | `rpc/tools`, `rpc/install`, WS `rpc/ws` | 426 + 281 | o mesmo, com entrada e saída por canos | idem | falta |
 | Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, zip, SHA-256, registro do Windows | `http_stream`, `std/zip`, `std/hash`; registro por `extern` | falta |
 | Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP de um lado para o outro | repassar resposta em pedaços: falta | falta |
-| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | `extern`; a janela na etapa 6 | falta |
+| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | ok | pronto; falta quem o use (`plugin/fetch`, etapa 4) e uma segunda revisão antes de guardar segredos de verdade |
 | Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós, a agenda, o histórico e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
-| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | COM provado | falta |
+| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | ok | pronto |
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
-| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | **provado**: `provas/janela.lych` | falta |
-| Atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | falta |
+| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
+| Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
 | Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
 | Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
 
@@ -89,7 +89,8 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 | Pacote | O que é |
 |---|---|
-| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer. Nenhuma outra pasta usa `extern` |
+| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer |
+| `nativo/`, `janela/`, `cofre/`, `captura/`, `atualizar/`, `instalar/`, `ferramentas/` | tudo em volta da janela: [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Só `win/` e `nativo/` usam `extern` |
 | `base/` | caminhos, codificação, JSON, erros com código HTTP, datas, registro |
 | `hub/` | a única memória comum: textos com validade, contadores e filas de espera, numa thread só |
 | `rx/` | expressões regulares para o que a biblioteca não faz |
@@ -159,6 +160,6 @@ As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 5. **Busca que mostra enquanto acha.** Hoje a resposta vem inteira, ou cortada aos 8 segundos. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
 6. **Índice que acompanha o disco.** O vigia atualiza o índice em vez de refazê-lo a cada 60 segundos. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
 7. **Abrir mais rápido.** A página pede dezenas de arquivos soltos ao abrir; juntos e já comprimidos são um pedido. Vê-se: tempo até poder digitar.
-8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Vê-se: nunca se fica sem IDE.
+8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Já feito. Vê-se: nunca se fica sem IDE.
 9. **Menos memória parada.** Vê-se no Gerenciador de Tarefas com a IDE minimizada.
 10. **Erro que diz o que fazer.** Toda falha chega como mensagem em português com o próximo passo; hoje algumas saem como o texto cru do sistema. Vê-se no aviso da tela.

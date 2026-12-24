@@ -1,0 +1,19 @@
+// Mostra as caixas do cofre fora da tela, para olhar e fotografar:  lychee run caixas.lych <confirmar|digitar|longo> <claro|escuro>
+
+import "../cofre"
+import "../nativo"
+
+fn main() {
+	nativo.dpi_aware()
+	look := cofre.Look{dark: args()[1] == "escuro", quiet: true, photo: true}
+	if args()[0] == "confirmar" {
+		println(cofre.confirm_box("Permitir o uso de \"github\"?", "Plugin: Pull Requests (pulls)\n\nEle não vê o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: api.github.com, *.empresa.com.br\n\nProgramas: gh, git", "Permitir", look))
+		return
+	}
+	fields := cofre.preset("database")
+	if args()[0] == "longo" { fields = cofre.preset("certificate") }
+	asks := map(fields, f => cofre.Ask{label: f.label, secret: f.secret, optional: f.optional, kind: f.kind})
+	asks[0].prefill = "db.empresa.com.br"
+	r := cofre.type_box("Guardar \"banco\" no cofre", "Pode ir para: nenhum site ainda\n\nProgramas: psql\n\nO que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen.", asks, look)
+	println(r != none)
+}

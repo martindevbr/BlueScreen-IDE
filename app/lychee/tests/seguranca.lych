@@ -55,6 +55,15 @@ fn main() ! {
 		Try{what: "compartilhamento no arquivo", method: "GET", path: file + "%5c%5cservidor%5cx", want: 403},
 		Try{what: "preview sem chave", method: "GET", path: "/api/preview/abc/a.txt", want: 404},
 		Try{what: "página fora da pasta", method: "GET", path: "/..%5c..%5cCargo.toml", want: 404},
+		Try{what: "captura sem origem", method: "GET", path: "/api/capture/ws?src=m0", headers: ws, want: 403},
+		Try{what: "captura de outro site", method: "GET", path: "/api/capture/ws?src=audio", headers: ["Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Origin: http://evil.com"], want: 403},
+		Try{what: "outro site lê as janelas abertas", method: "GET", path: "/api/capture/sources", headers: evil, want: 403},
+		Try{what: "outro site abre o cofre", method: "POST", path: "/api/vault", headers: evil, body: "{\"action\":\"enter\",\"name\":\"x\"}", want: 403},
+		Try{what: "valor do cofre pela página", method: "GET", path: "/api/vault/reveal?plugin=sheets&key=x", want: 403},
+		Try{what: "outro site atualiza", method: "POST", path: "/api/update/apply", headers: evil, want: 403},
+		Try{what: "rota interna da atualização", method: "POST", path: "/api/update/run", want: 403},
+		Try{what: "tomar a porta de quem tem trabalho aberto", method: "POST", path: "/api/shutdown", headers: ["X-BlueScreen: takeover"], want: 409},
+		Try{what: "abrir projeto num compartilhamento", method: "POST", path: "/api/ide/open", body: "{\"path\":\"//servidor/x\"}", want: 403},
 		Try{what: "opção no lugar da versão", method: "GET", path: "/api/changes?project=${p}&mode=last&rev=--output=x", want: 200}]
 	bad := 0
 	for t in list {

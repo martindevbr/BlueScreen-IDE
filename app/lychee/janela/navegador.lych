@@ -1,0 +1,39 @@
+// Sem o WebView2 a IDE abre no navegador, e o ícone na bandeja é por onde se volta a ela e se sai.
+
+import "../base"
+import "../hub"
+import "../nativo"
+import "../win"
+
+fn _browse(o Options) {
+	if o.quiet { base.note(o.home, "abriria no navegador: ${o.url}") } else { win.open_with_shell(o.url, "") }
+}
+
+// `why`: por que não há janela, dito uma vez no aviso. Volta quando a pessoa sai.
+fn run_browser(o Options, why str) {
+	base.note(o.home, "sem janela (${why}); abrindo no navegador")
+	s := nativo.block_new()
+	h := nativo.window_new(s, "BlueScreenBandeja", o.title, nativo.Rect{x: 0, y: 0, w: 10, h: 10}, 0, 0) catch e {
+		_browse(o)
+		return
+	}
+	hub.put(o.hub, "janela-bandeja", "${h}", 1000000000000)
+	nativo.tray_add(h, "BlueScreen — clique para abrir")
+	nativo.tray_notify(h, "O BlueScreen abriu no navegador", "Para ter a janela própria, instale o Microsoft Edge WebView2 Runtime. Para sair, use este ícone.")
+	_browse(o)
+	while nativo.pump() {
+		while e := nativo.take_event(s) {
+			n := 0
+			if e.kind == nativo.EV_TRAY && e.a == -1 { nativo.tray_add(h, "BlueScreen — clique para abrir") }
+			if e.kind == nativo.EV_TRAY && (e.a == nativo.TRAY_CLICK || e.a == nativo.TRAY_BALLOON) { n = 1 }
+			if e.kind == nativo.EV_TRAY && (e.a == nativo.TRAY_RIGHT || e.a == nativo.TRAY_MENU) { n = nativo.tray_menu(h, ["Abrir BlueScreen", "Sair do BlueScreen"]) }
+			if e.kind == nativo.EV_POSTED && e.a == ASK_FRONT { n = 1 }
+			if e.kind == nativo.EV_POSTED && (e.a == ASK_QUIT || e.a == ASK_LEAVE) { n = 2 }
+			if n == 1 { _browse(o) }
+			if n == 2 {
+				nativo.tray_remove(h)
+				return
+			}
+		}
+	}
+}

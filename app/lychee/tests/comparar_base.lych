@@ -1,0 +1,24 @@
+// O que é um lado e um caso, para comparar.lych e os arquivos de casos.
+
+struct Side { url str  dir str }
+
+// `skip`: campos que mudam a cada vez. `why`: a diferença é de propósito, e este é o motivo.
+struct Case { name str  method str  path str  body str  headers map[str]str  skip []str  why str }
+
+struct Tally { same int  wanted int  bad int }
+
+fn get(path str) Case { return Case{name: path, method: "GET", path: path} }
+
+fn post(path str, body str) Case { return Case{name: "${path} ${body[..min(len(body), 60)]}", method: "POST", path: path, body: body} }
+
+fn put(path str, body str) Case { return Case{name: "PUT ${path}", method: "PUT", path: path, body: body, skip: ["mtime"]} }
+
+fn on(c Case, why str) Case {
+	c.why = why
+	return c
+}
+
+fn without(c Case, skip []str) Case {
+	c.skip = skip
+	return c
+}

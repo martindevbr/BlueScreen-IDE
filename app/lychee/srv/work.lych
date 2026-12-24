@@ -49,7 +49,7 @@ fn _project(r Req) !Response {
 	if r.name == "project/pick" {
 		start := arg(r, "start")
 		if !win.folder(start) { start = r.app.root }
-		p := win.pick_folder(arg_or(r, "title", "Abrir projeto"), start)? or return ok("{\"path\":null}")
+		p := win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))? or return ok("{\"path\":null}")
 		return ok("{\"path\":${base.quote(p)}}")
 	}
 	if r.name != "project/info" { fail base.oops(404, "rota desconhecida") }
