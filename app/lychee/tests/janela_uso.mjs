@@ -92,7 +92,13 @@ async function tray() {
   py(t.p.pid, 'posta', main(t.p.pid).h, 0x10, 0, 0);
   check('fechar esconde na bandeja', await until(() => !main(t.p.pid).v, 3000) >= 0 && t.code === null);
   await api('activate', '', program); check('e volta quando chamada', await until(() => main(t.p.pid).v, 3000) >= 0);
-  await api('shutdown', '', program); check('encerrar tira a janela', await until(() => t.code === 0, 4000) >= 0);
+  check('o "sai da porta" da versão em Rust é recusado', (await api('shutdown', '', program)).status === 409 && t.code === null);
+  // outra pasta de dados na mesma porta: não é a mesma IDE, e nenhuma manda na outra
+  const x = start([], {}, HOME + '-outra'); check('outra pasta: avisa e sai, sem tocar na primeira', await until(() => x.code === 1, 8000) >= 0 && t.code === null && x.out.includes('BLUESCREEN_PORT'), x.out.trim().split('\n').pop());
+  await api('quit', '', program); check('sair pela página', await until(() => t.code === 0, 5000) >= 0);
+  const bare = start(['--no-open']); await until(async () => (await api('config')).status === 200);
+  const guest = start(); const gp = await page(guest, PORT); check('sem janela: o segundo início vira a janela dela', await started(gp) >= 0 && bare.code === null);
+  py(guest.p.pid, 'posta', main(guest.p.pid).h, 0x10, 0, 0); check('fechar essa janela não encerra a IDE', await until(() => guest.code === 0, 4000) >= 0 && bare.code === null); kill(bare); await sleep(300);
 }
 
 async function others() {

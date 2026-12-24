@@ -3,7 +3,9 @@
 import "std/http"
 import "std/json"
 import "std/proc"
+import "std/ws"
 import "../base"
+import "../captura"
 import "../hub"
 import "../janela"
 import "../nativo"
@@ -33,9 +35,16 @@ fn notify(app App, title str, text str) {
 fn native(r Req) !?Response {
 	n := r.name
 	if n == "vault" || starts_with(n, "vault/") { return vault(r)? }
+	if n == "capture/sources" { return ok(captura.sources_json(arg(r, "thumbs") != "0")) }
+	if n == "capture/ws" {
+		if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
+		return ws_accept(r.http, captura.session, captura.Wanted{source: arg(r, "src"), fps: min(60, max(1, number(r, "fps", 15))), most: min(3840, max(160, number(r, "max", 1920)))})
+	}
 	if n == "studio" { return _studio(r)? }
 	if n == "ide/open" { return _open_request(r)? }
-	if n == "quit" || n == "shutdown" { return _quit(r, n == "quit")? }
+	if n == "quit" { return _quit(r)? }
+	// é o que a versão em Rust manda a quem ocupa a porta dela, sem perguntar se há algo sem salvar
+	if n == "shutdown" { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
 	if n == "activate" {
 		if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
 		if !_tell(r.app, janela.ASK_FRONT) { fail base.oops(409, "sem janela") }
@@ -47,21 +56,19 @@ fn native(r Req) !?Response {
 // O cabeçalho que uma página de outro site não consegue mandar sem perguntar antes (e o porteiro diz não).
 fn _from_program(r Req) bool { return is_post(r) && (r.http.headers["x-bluescreen"] or "") == "takeover" }
 
-fn _quit(r Req, ask bool) !Response {
+// Com janela, quem decide é a página: ela pergunta antes se houver algo sem salvar.
+fn _quit(r Req) !Response {
 	if !_from_program(r) { fail base.oops(403, "só pelo próprio BlueScreen") }
-	what := janela.ASK_LEAVE
-	if ask { what = janela.ASK_QUIT }
-	told := _tell(r.app, what)
-	if !ask || !told {
+	if !_tell(r.app, janela.ASK_QUIT) {
 		base.note(r.app.home, "Encerrando a pedido.")
-		spawn(_leave, told)
+		spawn(_leave, 150)
 	}
 	return ok("{\"ok\":true}")
 }
 
-// Dá tempo de a resposta sair e, com janela, de ela guardar o lugar e tirar o ícone da bandeja.
-fn _leave(window bool) {
-	if window { sleep(2500) } else { sleep(150) }
+// Dá tempo de a resposta sair.
+fn _leave(ms int) {
+	sleep(ms)
 	exit(0)
 }
 

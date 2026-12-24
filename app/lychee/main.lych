@@ -67,13 +67,21 @@ fn _serve(port int, app srv.App, out chan str) {
 	close(out)
 }
 
-struct Running { pid int  desktop bool  root str }
+struct Running { pid int  desktop bool  engine str  home str }
 
 fn _running(port int) ?Running {
 	http_timeout(3000)
 	r := http_get("http://127.0.0.1:${port}/api/config") or return none
 	c := json_decode[Running](r.body) or return none
 	return c
+}
+
+// Outra instância deste mesmo programa, com a mesma pasta de dados. A nenhuma outra este programa manda nada: na porta
+// pode estar o BlueScreen em Rust, com trabalho aberto.
+fn _twin(port int, home str) ?Running {
+	c := _running(port) or return none
+	if c.engine == "lychee" && base.same(c.home, home) { return c }
+	return none
 }
 
 // Começa a atender. "" quando deu certo; senão, por que não.
@@ -93,27 +101,6 @@ fn _start(port int, app srv.App) str {
 fn _post(port int, name str) bool {
 	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover"}, "") or return false
 	return r.status == 200
-}
-
-// A porta está ocupada. Por outro BlueScreen com janela: ela vem para a frente, e este programa sai. Sem janela (aberto
-// com --no-open): ele sai para este ficar no lugar. true quando a porta ficou livre.
-fn _take_over_port(port int, window bool, home str) bool {
-	c := _running(port) or return false
-	if c.desktop || !window {
-		if window {
-			// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
-			nativo.let_front(c.pid)
-			_post(port, "activate")
-		}
-		base.note(home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${port}.")
-		exit(0)
-	}
-	_post(port, "shutdown")
-	for i in 0..25 {
-		sleep(200)
-		if _running(port) == none { return true }
-	}
-	return false
 }
 
 fn _app(dir str, root str, home str, port int) srv.App {
@@ -143,11 +130,29 @@ fn _document(x Start, file str) {
 	_fatal(x.home, "Não foi possível abrir o documento: nenhuma porta livre.")
 }
 
+// O BlueScreen já está aberto. Nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
+// programa vira só a janela dele.
+fn _join(x Start, h hub.Hub, c Running, window bool, web bool) {
+	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
+	o := _window(x, h, "ide", "BlueScreen", "")
+	if window && c.desktop {
+		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
+		nativo.let_front(c.pid)
+		_post(x.port, "activate")
+	} else if window {
+		o.guest = true
+		if janela.run(o) != "" { win.open_with_shell(o.url, "") }
+	} else if web { win.open_with_shell(o.url, "") }
+	exit(0)
+}
+
 fn _ide(x Start, window bool, web bool) {
 	started := time_ms()
 	app := _app(x.dir, x.root, x.home, x.port)
 	why := _start(x.port, app)
-	if why != "" && _take_over_port(x.port, window, x.home) { why = _start(x.port, app) }
+	if why != "" {
+		if c := _twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
+	}
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
 	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
 	base.note(x.home, "pasta: ${x.root}")
@@ -169,7 +174,7 @@ fn main() {
 	x := Start{home: _home(here), dir: _app_dir() or "", port: parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, devtools: contains(a, "--devtools")}
 	if x.dir == "" { _fatal(x.home, "Não achei a pasta wwwroot ao lado do programa.") }
 	if contains(a, "--quit") {
-		if !_post(x.port, "quit") { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
+		if _twin(x.port, x.home) == none || !_post(x.port, "quit") { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
 		return
 	}
 	win.make_dirs("${x.home}\\tmp") catch e { _fatal(x.home, "Não deu para criar ${x.home}: ${e}") }

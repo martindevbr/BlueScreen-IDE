@@ -8,8 +8,9 @@ import "../hub"
 import "../nativo"
 import "../win"
 
+// `guest`: a janela de um BlueScreen que já roda sem janela; fechar encerra só ela.
 // `mode`: "ide", "doc" ou "studio". `quiet`: fora da tela e sem foco, para os testes.
-struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  hub hub.Hub }
+struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  hub hub.Hub }
 
 const WELCOME_W = 920
 const WELCOME_H = 620
@@ -66,7 +67,7 @@ fn run(o Options) str {
 	_paint(w)
 	if ide {
 		hub.put(o.hub, "janela", "${w.h}", 1000000000000)
-		if !o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1" { w.tray = nativo.tray_add(w.h, "BlueScreen — clique para abrir") }
+		if !o.guest && (!o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1") { w.tray = nativo.tray_add(w.h, "BlueScreen — clique para abrir") }
 	}
 	if nativo.view_version(o.loader) == "" { w.why = "o Microsoft Edge WebView2 não foi encontrado" } else { w.why = nativo.view_open(w.s, o.loader, o.data, nativo.color_of(w.caption)) }
 	if w.why == "" {

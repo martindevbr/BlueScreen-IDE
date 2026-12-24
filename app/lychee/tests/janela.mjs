@@ -3,7 +3,8 @@
 // Só encerra o que ele mesmo abriu, pelo número do processo.
 import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
 const LAB = (process.env.LAB || '').replaceAll('\\', '/'); if (!LAB) { console.error('defina LAB'); process.exit(2); }
-export const [,, EXE, PORT = '4861'] = process.argv;
+export const [,, EXE, PORT = '4830'] = process.argv;
+if (+PORT < 4830 || +PORT > 4859) { console.error('porta de testes: 4830 a 4859'); process.exit(2); }
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const HOME = `${LAB}/casa-${PORT}`;
 fs.mkdirSync(LAB + '/prints', { recursive: true });
