@@ -2,8 +2,10 @@
 
 import "std/http"
 import "std/ws"
+import "../automator"
 import "../base"
 import "../entry"
+import "../plugins"
 import "../rede"
 import "../term"
 import "../win"
@@ -40,7 +42,6 @@ fn _answer(req Request, app App) !Response {
 	if !starts_with(req.path, "/api/") { return page(app, req) }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}
 	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
-	if r.name == "terminal/ws" { return _terminal(r) }
 	return _route(r) catch e { _refusal(r, e) }
 }
 
@@ -66,18 +67,12 @@ fn _front_door(app App, req Request, far bool) !Response {
 }
 
 fn _route(r Req) !Response {
-	if x := trust_gate(r)? { return x }
-	if x := files(r)? { return x }
-	if x := workspace(r)? { return x }
-	if x := native(r)? { return x }
-	if x := system(r)? { return x }
-	if x := history(r)? { return x }
-	if x := build(r)? { return x }
-	if x := sdks(r)? { return x }
-	if x := language(r)? { return x }
-	if x := flows(r)? { return x }
-	if x := network(r)? { return x }
-	if x := extensions(r)? { return x }
+	if x := route_of(r.name) {
+		if x.only != "" && r.http.method != x.only { fail base.oops(405, x.only) }
+		return x.do(r)?
+	}
+	if automator.mine(r.name) { return flows(r)? }
+	if o := plugins.route_owner(site(r.app), r.name) { return _pass(r, o)? }
 	return refuse(404, "rota desconhecida")
 }
 
@@ -87,7 +82,7 @@ fn _side(r Req, key str, other int) int {
 	return other
 }
 
-fn _terminal(r Req) Response {
+fn _terminal(r Req) !Response {
 	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
 	list := term.shells(r.app.hub, false)
 	if len(list) == 0 { return refuse(404, "nenhum shell encontrado") }

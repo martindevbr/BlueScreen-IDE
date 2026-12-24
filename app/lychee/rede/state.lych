@@ -8,6 +8,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/json"
 import "../base"
+import "../entry"
 import "../hub"
 import "../win"
 
@@ -66,13 +67,6 @@ fn may_try(n Net, ip str, now int) int {
 	return 0
 }
 
-fn _same(a str, b str) bool {
-	if len(a) != len(b) || a == "" { return false }
-	d := 0
-	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
-	return d == 0
-}
-
 struct Entry { wait int  sid str  closed bool }
 
 // Uma tentativa de entrar. `sid` é a sessão nova; vazia, o PIN estava errado (ou `wait` diz quanto esperar).
@@ -84,7 +78,7 @@ fn enter(h hub.Hub, pin str, ip str) Entry {
 		wait_ := may_try(n, ip, now)
 		if !n.on { return Entry{wait: 1} }
 		if wait_ > 0 { return Entry{wait: wait_} }
-		if !_same(pin, right) { return Entry{closed: n.closed > now} }
+		if !entry.same_secret(pin, right) { return Entry{closed: n.closed > now} }
 		sid := hex_encode(random_bytes(24))
 		n.tries = filter(n.tries, t => t.ip != ip)
 		n.total = 0

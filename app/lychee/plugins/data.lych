@@ -11,40 +11,22 @@ import "../hub"
 import "../nativo"
 import "../win"
 
-fn _object_of(path str) map[str]Json {
-	match read_json(path) {
-		JObj(m) { return m }
-		else { return make(map[str]Json) }
-	}
-}
+fn _object_of(path str) map[str]Json { return base.fields(read_json(path)) }
 
 fn _file(s Site, id str, name str) str { return "${data_dir(s, id)}\\${name}" }
 
 // Lê, muda e grava um dos JSON, um por vez. null apaga a chave.
 fn _edit(s Site, path str, clear bool, changes map[str]Json) ! {
-	turn := hub.claim(s.hub, "plugin-data:${lower(path)}", 15000)
-	why := ""
-	_edit_now(path, clear, changes) catch e { why = e }
-	hub.free(s.hub, "plugin-data:${lower(path)}", turn)
-	if why != "" { fail why }
-}
-
-fn _edit_now(path str, clear bool, changes map[str]Json) ! {
-	now := make(map[str]Json)
-	if win.regular(path) {
-		// um arquivo ilegível não é "vazio": gravar por cima apagaria o que o plugin guardou
-		j := parse_loose(win.read_all_of(path)?) catch e { fail base.oops(500, "${path}: ${e}") }
-		match j {
-			JObj(m) { now = m }
-			else { fail base.oops(500, "${path} não é um objeto JSON; conserte ou apague o arquivo") }
+	hub.alone(s.hub, "plugin-data:${lower(path)}", 15000, () => {
+		now := object_in(path, 500)?
+		if clear { now = make(map[str]Json) }
+		for k, v in changes {
+			if v == JNull { delete(now, k) } else { now[k] = v }
 		}
-	}
-	if clear { now = make(map[str]Json) }
-	for k, v in changes {
-		if v == JNull { delete(now, k) } else { now[k] = v }
-	}
-	win.make_dirs(base.parent(path))?
-	win.save(path, json_text(JObj(now)))?
+		win.make_dirs(base.parent(path))?
+		win.save(path, json_text(JObj(now)))?
+		return true
+	})?
 }
 
 fn values_json(s Site, id str, key ?str) str {
@@ -57,12 +39,7 @@ fn values_json(s Site, id str, key ?str) str {
 fn save_values(s Site, id str, b Json) ! {
 	changes := make(map[str]Json)
 	if json_get(b, "key") != none { changes[base.text_at(b, "key")] = json_get(b, "value") or JNull }
-	match json_get(b, "values") or JNull {
-		JObj(m) {
-			for k, v in m { changes[k] = v }
-		}
-		else { }
-	}
+	for k, v in base.fields_at(b, "values") { changes[k] = v }
 	_edit(s, _file(s, id, "store.json"), base.flag_at(b, "clear"), changes)?
 }
 
@@ -115,7 +92,7 @@ fn settings_json(s Site, id str) str {
 		k := base.text_at(f, "key")
 		if _hidden(f) { set[k] = JBool(contains(there, k)) } else { values[k] = saved[k] or json_get(f, "default") or JNull }
 	}
-	return base.object(["schema", base.list_of(map(schema, json_text)), "values", json_text(JObj(values)), "secretSet", json_text(JObj(set))])
+	return json_text(JObj({"schema": JList(schema), "values": JObj(values), "secretSet": JObj(set)}))
 }
 
 // Só o que o plugin.json declara. Num campo secreto, texto vazio deixa como está.
@@ -144,11 +121,13 @@ fn file_at(s Site, id str, rel str) !str {
 	return "${_file(s, id, "files")}\\${replace(r, "/", "\\")}"
 }
 
+struct _Listed { name str  dir bool  size int  modified int }
+
 fn files_json(path str) str {
 	list := win.list(path)
 	sort_by(list, e => e.name)
 	sort_by(list, e => !e.dir)
-	return "{\"entries\":${base.list_of(map(list, e => base.object(["name", base.quote(e.name), "dir", "${e.dir}", "size", "${e.size}", "modified", "${int(e.mtime)}"])))}}"
+	return "{\"entries\":${base.list_of(map(list, e => base.json(_Listed{name: e.name, dir: e.dir, size: e.size, modified: int(e.mtime)})))}}"
 }
 
 fn info_json(s Site, id str) str {

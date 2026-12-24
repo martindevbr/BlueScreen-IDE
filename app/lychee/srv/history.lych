@@ -1,34 +1,47 @@
-// Rotas do Git e do SVN. As que mudam o repositório só respondem a POST, e o que elas recusam volta como 400 com o motivo.
+// Git e SVN, para as rotas. O que o repositório recusa volta como 400 com o motivo.
 
 import "std/http"
 import "std/json"
 import "../base"
+import "../hub"
 import "../vcs"
 
-fn history(r Req) !?Response {
-	n := r.name
-	h := r.app.hub
-	if n == "blame" { return ok(vcs.blame(h, project(r)?, arg(r, "file"), number(r, "line", 1), is_post(r), base.lossy(body_of(r)?))) }
-	if n == "summary" { return ok(vcs.summary(h, project(r)?)) }
-	if n == "changes" { return ok(vcs.changes(h, project(r)?, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
-	if n == "log" { return ok(vcs.log(h, project(r)?, number(r, "n", 30), arg(r, "file"))) }
-	if n == "diff" { return ok(vcs.diff(h, project(r)?, arg(r, "file"), arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
-	if n == "repos" { return ok("{\"repos\":${vcs.repos(h, project(r)?, number(r, "depth", 3))}}") }
-	if n == "timeline" { return ok(vcs.timeline(h, project(r)?, number(r, "since", 0), number(r, "until", 0), number(r, "n", 400))) }
-	if n == "vcs/branches" { return ok(vcs.branches(h, project(r)?) catch e { fail base.oops(400, e) }) }
-	if !contains(["vcs/commit", "vcs/checkout", "vcs/remote", "vcs/sync"], n) { return none }
-	need_post(r)?
-	dir := project(r)?
-	b := body_json(r)?
-	return ok(_change(r, dir, b) catch e { fail base.oops(400, e) })
+// Uma consulta. Numa pasta sem confiança o Git não roda, e a resposta é `quiet`, como numa pasta sem ele.
+fn _git(quiet str, do fn(Req, str) str) fn(Req) !str {
+	return fn(r Req) !str {
+		dir := project(r)?
+		if !trusted(r, dir) { return quiet }
+		return do(r, dir)
+	}
 }
 
-fn _change(r Req, dir str, b Json) !str {
-	h := r.app.hub
-	if r.name == "vcs/checkout" { return vcs.checkout(h, dir, base.text_at(b, "name"), base.flag_at(b, "create"))? }
-	if r.name == "vcs/remote" { return vcs.remote(h, dir)? }
-	if r.name == "vcs/sync" { return vcs.sync(h, dir, base.text_at(b, "action"))? }
-	return vcs.commit(h, dir, _picks(b), base.text_at(b, "message"), base.flag_at(b, "amend"), base.flag_at(b, "all"))?
+// Um pedido que muda o repositório.
+fn _change(do fn(hub.Hub, str, Json) !str) fn(Req) !str {
+	return fn(r Req) !str {
+		dir := project(r)?
+		need_trust(r, dir)?
+		b := body_json(r)?
+		return do(r.app.hub, dir, b) catch e { fail base.oops(400, e) }
+	}
+}
+
+fn _diff(r Req) !str {
+	dir := project(r)?
+	if !trusted(r, dir) { return vcs.only_disk(dir, arg(r, "file")) }
+	return vcs.diff(r.app.hub, dir, arg(r, "file"), arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))
+}
+
+fn _blame(r Req) !str {
+	dir := project(r)?
+	line := number(r, "line", 1)
+	if !trusted(r, dir) { return "{\"commit\":null,\"line\":${max(1, line)}}" }
+	return vcs.blame(r.app.hub, dir, arg(r, "file"), line, is_post(r), base.lossy(body_of(r)?))
+}
+
+fn _branches(r Req) !str {
+	dir := project(r)?
+	if !trusted(r, dir) { return "{\"current\":\"\",\"detached\":\"\",\"local\":[],\"remote\":[],\"remotes\":[]}" }
+	return vcs.branches(r.app.hub, dir) catch e { fail base.oops(400, e) }
 }
 
 // { files: [{ path, code }] }

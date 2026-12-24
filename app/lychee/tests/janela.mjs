@@ -15,9 +15,9 @@ fs.mkdirSync(LAB + '/prints', { recursive: true });
 let dbg = 9400 + process.pid % 400;
 export function open(args = [], env = {}, home = HOME) {
   dbg += 1;
-  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
+  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB.replaceAll('/', '\\'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
   const o = { p, dbg, out: '', code: null, t0: Date.now() };
-  p.stdout.on('data', d => o.out += d); p.stderr.on('data', d => o.out += d); p.on('exit', c => o.code = c);
+  opened.push(o); p.stdout.on('data', d => o.out += d); p.stderr.on('data', d => o.out += d); p.on('exit', c => o.code = c);
   return o;
 }
 export async function page(o, match = '') {
@@ -51,6 +51,8 @@ export async function api(name, body, more = {}) {
 let bad = 0;
 export function check(what, ok, extra = '') { if (!ok) bad++; console.log(`${ok ? 'ok    ' : 'FALHOU'} ${what}${extra !== '' ? '  (' + extra + ')' : ''}`); }
 export const failures = () => bad;
+// o que este teste abriu fecha com ele, também quando ele falha
+const opened = []; process.on('exit', () => opened.forEach(o => kill(o)));
 export const kill = o => { if (o.code === null) try { execFileSync('taskkill', ['/PID', String(o.p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } };
 // apaga a pasta de dados de antes; o navegador da janela anterior pode ainda estar saindo
 export async function fresh(dir) { for (let i = 0; ; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) { if (i > 50) throw e; await sleep(500); } }

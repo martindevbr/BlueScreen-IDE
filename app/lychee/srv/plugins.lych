@@ -16,18 +16,6 @@ fn plugin_bundle(app App, id str) ?str {
 	return plugins.bundle(p)
 }
 
-fn extensions(r Req) !?Response {
-	n := r.name
-	if starts_with(n, "plugins/") {
-		if x := _market(r)? { return x }
-	}
-	if starts_with(n, "plugin/") {
-		if x := _own(r)? { return x }
-	}
-	if o := plugins.route_owner(site(r.app), n) { return _pass(r, o)? }
-	return none
-}
-
 fn _pass(r Req, o plugins.Owner) !Response {
 	for k in ["project", "root", "cwd"] {
 		if held(r, arg(r, k)) { fail base.oops(403, WHY) }
@@ -37,25 +25,24 @@ fn _pass(r Req, o plugins.Owner) !Response {
 	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
 }
 
-fn _market(r Req) !?Response {
+fn _servers(r Req) !str {
 	s := site(r.app)
-	n := r.name[8..]
-	if n == "servers" {
-		if is_post(r) { plugins.save_servers(s, body_json(r)?)? }
-		return ok(plugins.servers_json(s))
-	}
-	if n == "remote" { return ok(plugins.market_json(s, flag(r, "fresh"))) }
-	if n == "about" { return ok(plugins.about_json(s, arg(r, "id"))?) }
-	if n == "install" || n == "uninstall" {
-		need_post(r)?
-		b := body_json(r)?
-		id := base.text_at(b, "id")
-		done := "{\"removed\":true}"
-		if n == "install" { done = plugins.install(s, base.text_at(b, "server"), id, base.text_at(b, "version"))? } else { plugins.uninstall(s, id, base.flag_at(b, "data"))? }
-		plugins.proc_reap(r.app.procs, plugins.active_ids(s))
-		return ok(done)
-	}
-	return none
+	if is_post(r) { plugins.save_servers(s, body_json(r)?)? }
+	return plugins.servers_json(s)
+}
+
+fn _put_in(r Req) !str {
+	b := body_json(r)?
+	done := plugins.install(site(r.app), base.text_at(b, "server"), base.text_at(b, "id"), base.text_at(b, "version"))?
+	plugins.proc_reap(r.app.procs, plugins.active_ids(site(r.app)))
+	return done
+}
+
+fn _take_out(r Req) !str {
+	b := body_json(r)?
+	plugins.uninstall(site(r.app), base.text_at(b, "id"), base.flag_at(b, "data"))?
+	plugins.proc_reap(r.app.procs, plugins.active_ids(site(r.app)))
+	return "{\"removed\":true}"
 }
 
 fn _plugin_id(r Req) !str {
@@ -65,42 +52,39 @@ fn _plugin_id(r Req) !str {
 	return id
 }
 
-const _DONE = "{\"ok\":true}"
-
-fn _own(r Req) !?Response {
-	s := site(r.app)
-	n := r.name[7..]
-	if contains(["exec", "proc", "fetch"], n) { return _service(r, n)? }
-	if !contains(["data", "secrets", "settings", "files", "info"], n) { return none }
+fn _data(r Req) !str {
 	id := _plugin_id(r)?
-	if n == "files" { return _files(r, s, id)? }
-	b := JNull
-	if is_post(r) { b = body_json(r)? }
-	if n == "data" {
-		if is_post(r) {
-			plugins.save_values(s, id, b)?
-			return ok(_DONE)
-		}
-		return ok(plugins.values_json(s, id, _asked(r, "key")))
+	s := site(r.app)
+	if !is_post(r) { return plugins.values_json(s, id, _asked(r, "key")) }
+	plugins.save_values(s, id, body_json(r)?)?
+	return DONE
+}
+
+fn _secrets(r Req) !str {
+	id := _plugin_id(r)?
+	s := site(r.app)
+	if is_post(r) {
+		b := body_json(r)?
+		plugins.save_secret(s, id, base.text_at(b, "key"), none_text(b, "value"))?
+		return DONE
 	}
-	if n == "secrets" {
-		if is_post(r) {
-			value := none_text(b, "value")
-			plugins.save_secret(s, id, base.text_at(b, "key"), value)?
-			return ok(_DONE)
-		}
-		if k := r.q["key"] {
-			v := plugins.secret(s, id, k) or return ok("{\"value\":null}")
-			return ok("{\"value\":${base.quote(v)}}")
-		}
-		return ok("{\"keys\":${json_encode(plugins.secret_names(s, id))}}")
+	if k := r.q["key"] {
+		v := plugins.secret(s, id, k) or return "{\"value\":null}"
+		return "{\"value\":${base.quote(v)}}"
 	}
-	if n == "settings" {
-		if is_post(r) { plugins.save_settings(s, id, b)? }
-		return ok(plugins.settings_json(s, id))
-	}
-	if base.flag_at(b, "wipe") { plugins.wipe_data(s, id)? }
-	return ok(plugins.info_json(s, id))
+	return "{\"keys\":${json_encode(plugins.secret_names(s, id))}}"
+}
+
+fn _options(r Req) !str {
+	id := _plugin_id(r)?
+	if is_post(r) { plugins.save_settings(site(r.app), id, body_json(r)?)? }
+	return plugins.settings_json(site(r.app), id)
+}
+
+fn _info(r Req) !str {
+	id := _plugin_id(r)?
+	if is_post(r) && base.flag_at(body_json(r)?, "wipe") { plugins.wipe_data(site(r.app), id)? }
+	return plugins.info_json(site(r.app), id)
 }
 
 fn _asked(r Req, key str) ?str {
@@ -115,7 +99,9 @@ fn none_text(j Json, key str) ?str {
 	}
 }
 
-fn _files(r Req, s plugins.Site, id str) !Response {
+fn _files(r Req) !Response {
+	s := site(r.app)
+	id := _plugin_id(r)?
 	p := plugins.file_at(s, id, arg(r, "path"))?
 	top := base.same(p, plugins.file_at(s, id, "")?)
 	if !is_post(r) {
@@ -129,7 +115,7 @@ fn _files(r Req, s plugins.Site, id str) !Response {
 	if flag(r, "delete") {
 		if win.folder(p) { win.delete_all(p) } else { win.erase(p) }
 		if win.exists(p) { fail base.oops(500, "não deu para apagar ${arg(r, "path")}") }
-		return ok(_DONE)
+		return ok(DONE)
 	}
 	data := body_of(r)?
 	win.make_dirs(base.parent(p))?
@@ -137,24 +123,28 @@ fn _files(r Req, s plugins.Site, id str) !Response {
 	return ok("{\"ok\":true,\"size\":${len(data)}}")
 }
 
-fn _service(r Req, n str) !Response {
-	c := caller(r)?
-	who := plugins.Caller{site: site(r.app), vault: vault_of(r.app), plugin: c.plugin}
-	ps := r.app.procs
-	if !is_post(r) {
-		if n != "proc" { fail base.oops(405, "POST") }
-		if flag(r, "list") { return ok(plugins.proc_list(ps, c.plugin)?) }
-		if arg(r, "id") == "" { fail base.oops(400, "id obrigatório") }
-		id := parse_int(arg(r, "id")) or fail base.oops(400, "id inválido")
-		return ok(plugins.proc_read(ps, c.plugin, id, number(r, "since", 0), number(r, "wait", 0))?)
-	}
+fn _who(r Req) !plugins.Caller { return plugins.Caller{site: site(r.app), vault: vault_of(r.app), plugin: caller(r)?.plugin} }
+
+// O corpo de um pedido que roda algo, já sem as pastas em que a pessoa não confia.
+fn _order(r Req) !Json {
 	b := body_json(r)?
 	if held(r, base.text_at(b, "cwd")) { fail base.oops(403, WHY) }
-	if n == "exec" { return ok(plugins.exec_json(who, b)?) }
-	if n == "fetch" { return ok(plugins.fetch_json(who, b, r.app.version)?) }
+	return b
+}
+
+fn _proc(r Req) !str {
+	who := _who(r)?
+	ps := r.app.procs
+	if !is_post(r) {
+		if flag(r, "list") { return plugins.proc_list(ps, who.plugin)? }
+		if arg(r, "id") == "" { fail base.oops(400, "id obrigatório") }
+		id := parse_int(arg(r, "id")) or fail base.oops(400, "id inválido")
+		return plugins.proc_read(ps, who.plugin, id, number(r, "since", 0), number(r, "wait", 0))?
+	}
+	b := _order(r)?
 	id := int(base.number_at(b, "id") or 0.0)
 	what := base.text_at(b, "action")
-	if what == "" || what == "start" { return ok(plugins.proc_launch(ps, who, b)?) }
-	if what == "input" { plugins.proc_input(ps, c.plugin, id, base.text_at(b, "text"), base.flag_at(b, "close"))? } else if what == "kill" { plugins.proc_kill(ps, c.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
-	return ok(_DONE)
+	if what == "" || what == "start" { return plugins.proc_launch(ps, who, b)? }
+	if what == "input" { plugins.proc_input(ps, who.plugin, id, base.text_at(b, "text"), base.flag_at(b, "close"))? } else if what == "kill" { plugins.proc_kill(ps, who.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
+	return DONE
 }
