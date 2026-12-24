@@ -16,38 +16,12 @@ fn trusted(r Req, dir str) bool { return trust.trusted(r.app.home, base.absolute
 
 fn held(r Req, dir str) bool { return dir != "" && trust.held(r.app.hub, r.app.home, base.absolute(dir, r.app.root)) }
 
-const _QUIET = ["summary", "changes", "log", "diff", "blame", "repos", "timeline", "vcs/branches"]
-const _RUNS = ["vcs/commit", "vcs/checkout", "vcs/remote", "vcs/sync", "rpc/ws"]
-
-// A resposta no lugar da rota; none deixa o pedido seguir.
-fn trust_gate(r Req) !?Response {
-	n := r.name
-	if n == "trust" { return _question(r)? }
-	if contains(_RUNS, n) {
-		dir := arg(r, "project")
-		if n == "rpc/ws" { dir = arg(r, "root") }
-		if dir != "" && !trusted(r, dir) { fail base.oops(403, WHY) }
-		return none
-	}
-	if n == "build/run" {
-		dir := base.text_at(body_json(r)?, "project")
-		if dir != "" && !trusted(r, dir) { fail base.oops(403, WHY) }
-		return none
-	}
-	if !contains(_QUIET, n) { return none }
-	dir := project(r)?
-	if trusted(r, dir) { return none }
-	if n == "summary" { return ok("{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null,\"untrusted\":true}") }
-	if n == "changes" { return ok("{\"vcs\":null,\"files\":[]}") }
-	if n == "diff" { return ok(vcs.only_disk(dir, arg(r, "file"))) }
-	if n == "blame" { return ok("{\"commit\":null,\"line\":${max(1, number(r, "line", 1))}}") }
-	if n == "repos" { return ok("{\"repos\":[]}") }
-	if n == "vcs/branches" { return ok("{\"current\":\"\",\"detached\":\"\",\"local\":[],\"remote\":[],\"remotes\":[]}") }
-	return ok("[]")
+fn need_trust(r Req, dir str) ! {
+	if dir != "" && !trusted(r, dir) { fail base.oops(403, WHY) }
 }
 
 // GET ?project=: a resposta já dada e, sem ela, o que rodaria. POST { trust: true | false }.
-fn _question(r Req) !Response {
+fn _question(r Req) !str {
 	dir := project(r)?
 	if is_post(r) {
 		b := body_json(r)?
@@ -61,7 +35,7 @@ fn _question(r Req) !Response {
 		if a == trust.ASK { trust.mark_open(r.app.hub, dir) }
 		runs = _would_run(dir)
 	}
-	return ok(base.object(["answer", base.quote(a), "folder", base.quote(trust.folder_of(dir)), "runs", json_encode(runs)]))
+	return base.object(["answer", base.quote(a), "folder", base.quote(trust.folder_of(dir)), "runs", json_encode(runs)])
 }
 
 // O que passa a rodar com um sim, com o que o próprio projeto pede dito pelo nome.

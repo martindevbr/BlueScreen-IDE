@@ -19,8 +19,7 @@ fn _flow_plugins(app App) []automator.Plugin {
 	return out
 }
 
-fn flows(r Req) !?Response {
-	if !automator.mine(r.name) { return none }
+fn flows(r Req) !Response {
 	app := r.app
 	url := "http://${r.http.headers["host"] or ""}${r.http.path}"
 	if r.http.query != "" { url += "?${r.http.query}" }

@@ -23,6 +23,9 @@ fn reply(status int, json str) Response { return Response{status: status, type: 
 
 fn ok(json str) Response { return reply(200, json) }
 
+// A resposta de um pedido que só faz.
+const DONE = "{\"ok\":true}"
+
 fn refuse(status int, text str) Response { return reply(status, "{\"error\":${base.quote(text)}}") }
 
 fn decode_part(s str) str { return base.lossy(url_decode(replace(s, "+", " "))) }
@@ -50,10 +53,6 @@ fn number(r Req, key str, other int) int { return parse_int(arg(r, key)) or othe
 fn flag(r Req, key str) bool { return arg(r, key) == "1" }
 
 fn is_post(r Req) bool { return r.http.method == "POST" }
-
-fn need_post(r Req) ! {
-	if !is_post(r) { fail base.oops(405, "POST") }
-}
 
 // O corpo do pedido. O que não é texto chega num arquivo, para não ocupar memória.
 fn body_of(r Req) !str { return rede.body_of(r.http)? }
