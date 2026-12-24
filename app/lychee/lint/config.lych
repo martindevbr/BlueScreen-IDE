@@ -3,10 +3,25 @@
 import "std/regex"
 import "../base"
 
-const _TOML_KEY = "(?:\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'|[\\w-]+)"
+// Onde acaba uma chave de TOML (nomes soltos ou entre aspas, separados por ponto); -1 se não é uma.
+fn _toml_key(s str, from int) int {
+	i := skip_blank(s, from)
+	end := i
+	if i < len(s) && (s[i] == '"' || s[i] == '\'') {
+		end = text_end(s, i, s[i] == '"') + 1
+		if end > len(s) { return -1 }
+	} else {
+		while end < len(s) && s[end] < 128 && (word_byte(s[end]) || s[end] == '-') { end += 1 }
+	}
+	if end == i { return -1 }
+	next := skip_blank(s, end)
+	if next < len(s) && s[next] == '.' { return _toml_key(s, next + 1) }
+	return end
+}
 
 // Os textos de várias linhas viram um 0 seguido de espaços. Um que não fecha leva o resto do arquivo.
 fn _short_texts(c Check, s str) str {
+	if !contains(s, "\"\"\"") && !contains(s, "'''") { return s }
 	b := bytes(s)
 	for t in tokens("(?s)#[^\n]*|\"\"\"(.*?\"\"\"+)?|'''(.*?'''+)?|\"(?:[^\"\\\\\n]|\\\\[^\n])*\"?|'[^'\n]*'?", s) {
 		if !starts_with(t.text, "\"\"\"") && !starts_with(t.text, "'''") { continue }
@@ -24,10 +39,7 @@ fn _short_texts(c Check, s str) str {
 
 fn toml(s str) []Problem {
 	c := Check{rule: "toml"}
-	pair := base.re("^(${_TOML_KEY}(?:\\s*\\.\\s*${_TOML_KEY})*)\\s*=\\s*(.*)$")
-	header := base.re("^(\\[\\[?)\\s*(${_TOML_KEY}(?:\\s*\\.\\s*${_TOML_KEY})*)\\s*(\\]\\]?)\\s*(?:#.*)?$")
 	value := base.re("^(?:[\"'\\[{]|[+-]?(?:\\d|(?:inf|nan)\\b)|(?:true|false)\\b)")
-	piece := base.re("\"(?:[^\"\\\\]|\\\\.)*(\"?)|'[^']*('?)|#.*|[\\[\\]{}]")
 	tidy := fn(k str) str { return join(map(split(k, "."), p => trim(p)), ".") }
 	tables := make(map[str]bool)
 	keys_ := make(map[str]bool)
@@ -40,13 +52,17 @@ fn toml(s str) []Problem {
 		if depth == 0 {
 			if rest == "" || rest[0] == '#' { continue }
 			if rest[0] == '[' {
-				h := regex_find(header, rest) or Match{groups: ["", "", "?"]}
-				if len(h.groups[0]) != len(h.groups[2]) {
+				mark := "]"
+				if starts_with(rest, "[[") { mark = "]]" }
+				end := _toml_key(rest, len(mark))
+				tail := "?"
+				if end > 0 && has_at(rest, skip_blank(rest, end), mark) { tail = trim(rest[skip_blank(rest, end) + len(mark)..]) }
+				if tail != "" && tail[0] != '#' {
 					bad(c, n, "Cabeçalho de tabela inválido")
 					continue
 				}
-				table = tidy(h.groups[1])
-				if h.groups[0] == "[[" {
+				table = tidy(rest[len(mark)..end])
+				if mark == "]]" {
 					// [[x]] começa um elemento novo: as tabelas [x.y] dele são outras
 					for o in keys(tables) {
 						if starts_with(o, table + ".") { delete(tables, o) }
@@ -58,15 +74,18 @@ fn toml(s str) []Problem {
 				keys_ = make(map[str]bool)
 				continue
 			}
-			p := regex_find(pair, rest) or none_match()
-			if p.text == "" {
+			end := _toml_key(rest, 0)
+			eq := len(rest)
+			if end > 0 { eq = skip_blank(rest, end) }
+			if eq >= len(rest) || rest[eq] != '=' {
 				bad(c, n, "Linha inválida: esperava chave = valor ou [tabela]")
 				continue
 			}
-			k := "${table}.${tidy(p.groups[0])}"
-			if has(keys_, k) { bad(c, n, "Chave \"${p.groups[0]}\" repetida na mesma tabela") }
+			name := rest[..end]
+			k := "${table}.${tidy(name)}"
+			if has(keys_, k) { bad(c, n, "Chave \"${name}\" repetida na mesma tabela") }
 			keys_[k] = true
-			rest = p.groups[1]
+			rest = trim(rest[eq + 1..])
 			if rest == "" || rest[0] == '#' {
 				bad(c, n, "Valor ausente depois de '='")
 				continue
@@ -76,11 +95,17 @@ fn toml(s str) []Problem {
 				continue
 			}
 		}
-		for t in regex_find_all(piece, rest) {
-			x := t.text[0]
-			if (x == '"' || x == '\'') && t.groups[0] + t.groups[1] == "" { put(c.out, n, t.start + 1, ERROR, "String não fechada", "toml") }
+		at := 0
+		while at < len(rest) && rest[at] != '#' {
+			x := rest[at]
 			if x == '[' || x == '{' { depth += 1 }
 			if x == ']' || x == '}' { depth -= 1 }
+			if x == '"' || x == '\'' {
+				end := text_end(rest, at, x == '"')
+				if end >= len(rest) { put(c.out, n, at + 1, ERROR, "String não fechada", "toml") }
+				at = end
+			}
+			at += 1
 		}
 		if depth < 0 {
 			bad(c, n, "']' ou '}' sem abertura")
@@ -91,8 +116,6 @@ fn toml(s str) []Problem {
 	if depth > 0 { bad(c, 1, "Array ou tabela inline não fechada") }
 	return c.out
 }
-
-fn none_match() Match { return Match{groups: []} }
 
 // `strict`: neste tipo de arquivo, uma chave repetida é descuido.
 fn ini(s str, strict bool) []Problem {
@@ -130,38 +153,41 @@ fn ini(s str, strict bool) []Problem {
 
 fn dotenv(s str) []Problem {
 	c := Check{rule: "env"}
-	pair := base.re("^(?:export\\s+)?([A-Za-z_][\\w.-]*)(\\s*)=(\\s*)(.*)$")
+	name_ := base.re("^(?:export\\s+)?[A-Za-z_][\\w.-]*$")
 	seen := make(map[str]int)
-	// a aspa que o valor de uma linha de cima deixou aberta
-	quote := ""
 	all_ := rows(s)
+	// até onde vai o valor entre aspas de uma linha de cima; as aspas que não aparecem mais no arquivo
+	inside := 0
+	alone := ""
 	for i, l in all_ {
 		n := i + 1
-		if quote != "" {
-			if contains(l, quote) { quote = "" }
-			continue
-		}
 		t := trim(l)
-		if t == "" || t[0] == '#' { continue }
-		p := regex_find(pair, t) or none_match()
-		if p.text == "" {
+		if n <= inside || t == "" || t[0] == '#' { continue }
+		eq := max(0, find(t, "="))
+		name := trim_end(t[..eq])
+		if !regex_match(name_, name) {
 			bad(c, n, "Linha inválida: esperava NOME=valor")
 			continue
 		}
-		name := p.groups[0]
-		v := p.groups[3]
-		if p.groups[1] + p.groups[2] != "" { warn(c, n, "Espaço em volta do '=' (o shell e vários carregadores de .env não aceitam)") }
+		v := trim_start(t[eq + 1..])
+		if len(name) + 1 + len(v) < len(t) { warn(c, n, "Espaço em volta do '=' (o shell e vários carregadores de .env não aceitam)") }
+		if starts_with(name, "export") && blank((name + "x")[6]) { name = trim_start(name[6..]) }
 		if at := again(seen, name, n) { warn(c, n, "${name} definido de novo (também na linha ${at})") }
-		if v == "" || !contains("\"'`", v[..1]) || contains(v[1..], v[..1]) { continue }
+		if v == "" || !one_of("\"'`", v[0]) || contains(v[1..], v[..1]) { continue }
 		// aspas abertas: o valor pode seguir pelas próximas linhas
-		if any(all_[n..], x => contains(x, v[..1])) { quote = v[..1] } else { bad(c, n, "Aspas não fechadas no valor") }
+		inside = n + 1
+		while !one_of(alone, v[0]) && inside <= len(all_) && !contains(all_[inside - 1], v[..1]) { inside += 1 }
+		if inside > len(all_) || one_of(alone, v[0]) {
+			inside = 0
+			alone += v[..1]
+			bad(c, n, "Aspas não fechadas no valor")
+		}
 	}
 	return c.out
 }
 
 fn properties(s str) []Problem {
 	c := Check{rule: "properties"}
-	pair := base.re("^((?:\\\\.?|[^\\s=:\\\\])+)\\s*[=:]?\\s*(.*)$")
 	seen := make(map[str]int)
 	more := false
 	for i, l in rows(s) {
@@ -170,14 +196,20 @@ fn properties(s str) []Problem {
 		t := trim(l)
 		more = ends_with(l, "\\") && (was || (t[0] != '#' && t[0] != '!'))
 		if was || t == "" || t[0] == '#' || t[0] == '!' { continue }
-		p := regex_find(pair, t) or none_match()
-		if p.text == "" {
+		e := 0
+		while e < len(t) && !blank(t[e]) && !one_of("=:", t[e]) {
+			if t[e] == '\\' { e += 1 }
+			e += 1
+		}
+		if e == 0 {
 			bad(c, n, "Linha inválida")
 			continue
 		}
-		key := p.groups[0]
+		key := t[..min(e, len(t))]
+		value := skip_blank(t, e)
+		if value < len(t) && one_of("=:", t[value]) { value = skip_blank(t, value + 1) }
 		if at := again(seen, key, n) { warn(c, n, "Chave duplicada \"${key}\" (também na linha ${at})") }
-		if trim_end(l) != l && p.groups[1] != "" && !ends_with(t, "\\") { put(c.out, n, base.rune_count(l), WARNING, "Espaço em branco no fim do valor", "properties") }
+		if trim_end(l) != l && value < len(t) && !ends_with(t, "\\") { put(c.out, n, base.rune_count(l), WARNING, "Espaço em branco no fim do valor", "properties") }
 		if !base.is_ascii(t) { warn(c, n, "Caractere não-ASCII (use \\uXXXX em .properties ISO-8859-1)") }
 	}
 	return c.out
@@ -185,9 +217,16 @@ fn properties(s str) []Problem {
 
 struct _Key { indent int  line int }
 
+// O nome de "nome:" no começo da linha, ou "".
+fn _yaml_key(t str) str {
+	end := word_end(t, 0, ".-/$")
+	k := skip_blank(t, end)
+	if k >= len(t) || t[k] != ':' || (k + 1 < len(t) && !blank(t[k + 1])) { return "" }
+	return t[..end]
+}
+
 fn yaml(s str) []Problem {
 	c := Check{rule: "yaml"}
-	key := base.re("^([${WORD}.$/-]+)\\s*:(?:\\s|$)")
 	// uma aspa só abre texto no começo de um valor: "don't" não abre
 	quoted := base.re("(?:^|[ \t:\\[{,-])(?:(\")(?:[^\"\\\\]|\\\\.)*(\"?)|'[^']*'?)|[ \t]#.*")
 	text := base.re("(?:^|[:-])\\s*[|>][\\d+-]*(?:\\s+#.*)?$")
@@ -208,11 +247,12 @@ fn yaml(s str) []Problem {
 			seen = make(map[str]int)
 		}
 		if t[0] == '#' || t == "---" || t == "..." { continue }
-		if k := regex_find(key, t) {
+		key := _yaml_key(t)
+		if key != "" {
 			while len(open) > 0 && open[len(open) - 1].indent >= indent { pop(open) }
 			parent := 0
 			if len(open) > 0 { parent = open[len(open) - 1].line }
-			if again(seen, "${parent}:${indent}:${k.groups[0]}", n) != none { warn(c, n, "Chave duplicada \"${k.groups[0]}\"") }
+			if again(seen, "${parent}:${indent}:${key}", n) != none { warn(c, n, "Chave duplicada \"${key}\"") }
 			append(open, _Key{indent: indent, line: n})
 		} else if starts_with(t, "- ") || t == "-" {
 			// um item de lista começa um mapa novo: as chaves dele não são as do item anterior
@@ -220,10 +260,10 @@ fn yaml(s str) []Problem {
 			append(open, _Key{indent: indent, line: n})
 			// a primeira chave do item mora na própria linha do traço
 			inner := trim_start(t[1..])
-			if k := regex_find(key, inner) { seen["${n}:${indent + len(t) - len(inner)}:${k.groups[0]}"] = n }
+			if _yaml_key(inner) != "" { seen["${n}:${indent + len(t) - len(inner)}:${_yaml_key(inner)}"] = n }
 		} else if indent == 0 && !contains("-'\"[{>|!&*%@`]}", t[..1]) && !contains(t + " ", ": ") { warn(c, n, "Linha solta sem \"chave:\" nem \"-\"") }
-		if any(regex_find_all(quoted, t), m => m.groups[0] != "" && m.groups[1] == "") && !ends_with(t, "\\") { bad(c, n, "Aspas duplas não fechadas") }
-		if regex_match(text, t) { block = indent }
+		if contains(t, "\"") && any(regex_find_all(quoted, t), m => m.groups[0] != "" && m.groups[1] == "") && !ends_with(t, "\\") { bad(c, n, "Aspas duplas não fechadas") }
+		if (contains(t, "|") || contains(t, ">")) && regex_match(text, t) { block = indent }
 	}
 	return c.out
 }
@@ -231,50 +271,59 @@ fn yaml(s str) []Problem {
 // `sep`: o separador; "" escolhe o que mais aparece no cabeçalho.
 fn csv(text str, sep str) []Problem {
 	c := Check{rule: "csv"}
-	all_ := rows(text)
+	s := replace(text, "\r\n", "\n")
+	head := split(s[..min(len(s), 65536)], "\n")[0]
 	d := sep
+	line := 1
+	i := 0
 	// "sep=;" na primeira linha, do Excel
-	if starts_with(text, "sep=") && len(all_[0]) > 4 {
-		d = all_[0][4..5]
-		all_[0] = ""
+	if starts_with(head, "sep=") && len(head) > 4 {
+		d = head[4..5]
+		i = len(head)
 	}
 	if d == "" {
 		most := [",", ";", "\t", "|"]
-		sort_by(most, x => -len(split(all_[0], x)))
+		sort_by(most, x => -len(split(head, x)))
 		d = most[0]
 	}
-	// cada campo começa num separador; com um a mais na frente da linha, o primeiro também
-	field := base.re("${base.literal(d)}(\"(?:[^\"]|\"\")*(\"?))?")
-	ends := base.re("^(?:[^\"]|\"\")*\"")
 	want := 0
 	wrong := 0
+	// a linha em que o registro começou, e quantos campos ele já tem
+	first := 1
 	fields := 0
-	first := 0
+	// `start`: aqui uma aspa abre um texto, ou segue nele quando é a segunda de duas; `open`: dentro de um
+	start := true
 	open := false
-	for i, l in all_ {
-		rest := l
-		if open {
-			// o texto entre aspas veio da linha de cima
-			m := regex_find(ends, l) or continue
-			rest = l[m.end..]
-			fields -= 1
-		} else {
-			if l == "" || l[0] == '#' { continue }
-			first = i + 1
+	while i <= len(s) {
+		x := byte('\n')
+		if i < len(s) { x = s[i] }
+		i += 1
+		if x == '"' && start {
+			open = !open
+			fields = max(1, fields)
+		} else if x == '\n' {
+			line += 1
+			if open { continue }
+			if want == 0 { want = fields }
+			if fields > 0 && fields != want {
+				wrong += 1
+				if wrong <= 30 { warn(c, first, "${fields} colunas (o cabeçalho tem ${want})") }
+			}
+			first = line
 			fields = 0
-		}
-		found := regex_find_all(field, d + rest)
-		fields += len(found)
-		last := found[len(found) - 1].groups
-		open = last[0] != "" && last[1] == ""
-		if open { continue }
-		if want == 0 { want = fields }
-		if fields != want {
-			wrong += 1
-			if wrong <= 30 { warn(c, first, "${fields} colunas (o cabeçalho tem ${want})") }
+			start = true
+		} else if !open {
+			if x == '#' && fields == 0 {
+				i = find_from(s, "\n", i)
+				if i < 0 { break }
+				continue
+			}
+			start = x == d[0]
+			fields = max(1, fields)
+			if start { fields += 1 }
 		}
 	}
-	if open { bad(c, len(all_), "Aspas não fechadas (o resto do arquivo virou um campo)") } else if wrong > 30 { warn(c, 1, "${wrong} linhas com número de colunas diferente do cabeçalho") }
+	if open { bad(c, line - 1, "Aspas não fechadas (o resto do arquivo virou um campo)") } else if wrong > 30 { warn(c, 1, "${wrong} linhas com número de colunas diferente do cabeçalho") }
 	return c.out
 }
 

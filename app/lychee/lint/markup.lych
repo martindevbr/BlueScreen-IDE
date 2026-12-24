@@ -7,65 +7,104 @@ import "../base"
 const _OPTIONAL_END = " p li td th tr dd dt option optgroup thead tbody tfoot colgroup rp rt rb rtc html head body "
 const _VOID = " area base br col embed hr img input link meta param source track wbr basefont frame isindex keygen "
 
-// O que não é marcação, e o que dizer quando falta o fim.
-const _ASIDE = "<!--.*?-->|<!\\[CDATA\\[.*?\\]\\]>|<\\?.*?\\?>"
+// O que não é marcação: o começo, o fim e o que dizer quando falta o fim. O último só existe em HTML.
+const _ASIDES = ["<!--", "-->", "Comentário não fechado", "<![CDATA[", "]]>", "CDATA não fechado", "<?", "?>", "Instrução <? não fechada", "<%", "%>", "Scriptlet <% não fechado"]
 
 fn markup(s str, html bool) []Problem {
 	c := Check{s: s, rule: "xml"}
-	plain := "[^\"'<>]"
-	raw := ""
-	if html {
-		c = Check{s: s, rule: "html", loose: true, free: _OPTIONAL_END}
-		plain = "[^\"'>]"
-		// o que há em <script> e <style> é texto até o fechamento
-		raw = join(map(["script", "style"], n => "|(?i:<${n}(?:[\\s\"'](?:[^\"'>]|\"[^\"]*\"|'[^']*')*(?:[^\"'>/]|\"[^\"]*\"|'[^']*'))?\\s*>.*?</${n}[^<>]*>)"), "")
-		raw = "|<%.*?%>|<%" + raw
-	}
-	attributes := "(?:${plain}|\"[^\"]*\"|'[^']*')*"
-	loose := base.re("[${WORD}]=[^\\s\"']")
-	texts := base.re("\"[^\"]*\"|'[^']*'")
-	missing := {"<!--": "Comentário não fechado", "<![CDATA[": "CDATA não fechado", "<?": "Instrução <? não fechada", "<%": "Scriptlet <% não fechado"}
-	declared := "<![^\\[\\]>]*(?:\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\][^\\[\\]>]*)*(?:>|$)"
-	for t in tokens("(?s)${_ASIDE}|<!--|<!\\[CDATA\\[|<\\?${raw}|${declared}|<(/?)([A-Za-z_][${WORD}:.-]*)(${attributes})([<>]?)|<", s) {
-		x := t.text
-		at := t.start
-		if why := missing[x] {
-			rule := "xml"
-			if x == "<%" { rule = "jsp" }
-			_with_rule(c, rule, at, why)
-			break
-		}
-		name := t.groups[1]
-		if name == "" {
-			if x == "<" && !html { bad(c, at, "'<' sem nome de tag (use &lt;)") }
-			continue
-		}
-		if html { name = lower(name) }
-		if t.groups[3] == "" {
-			_with_rule(c, "xml", at, "Tag <${name}> não fechada com '>'")
-			break
-		}
-		if t.groups[3] == "<" { bad(c, t.end - 1, "'<' dentro da tag <${name}>") }
-		if t.groups[0] == "/" {
-			closes(c, name, at, "</${name}> sem abertura", "<{}> não fechada (fechou </${name}> antes)")
-			continue
-		}
-		if !html && contains(t.groups[2], "=") && regex_match(loose, regex_replace(texts, t.groups[2], "\"")) { bad(c, at, "Atributo sem aspas em <${name}>") }
-		if ends_with(x, "/>") || (html && contains(_VOID, " ${name} ")) { continue }
-		if html && (name == "script" || name == "style") {
-			bad(c, at, "<${name}> não fechada")
-			break
-		}
-		opens(c, name, at)
+	if html { c = Check{s: s, rule: "html", loose: true, free: _OPTIONAL_END} }
+	at := find_from(s, "<", 0)
+	while at >= 0 && len(c.out) < MOST {
+		at = _tag(c, at, html)
+		if at >= 0 { at = find_from(s, "<", at) }
 	}
 	left_open(c, "<{}> não fechada")
 	if !html {
-		if trim(s) != "" && trim_start(s)[0] != '<' { put(c.out, 1, 1, ERROR, "Conteúdo antes do elemento raiz", "xml") }
-		for t in tokens("(?s)${_ASIDE}|&(?:#[${WORD}.-]+;|[A-Za-z][${WORD}.-]*;)?", s) {
-			if t.text == "&" { bad(c, t.start, "'&' sem entidade (use &amp;)") }
+		if trim(s) != "" && s[skip_blank(s, 0)] != '<' { put(c.out, 1, 1, ERROR, "Conteúdo antes do elemento raiz", "xml") }
+		amp := find_from(s, "&", 0)
+		while amp >= 0 && _entity(s, amp + 1) { amp = find_from(s, "&", amp + 1) }
+		// um "&" solto pode estar num comentário: só então vale a pena separar um do outro
+		if amp >= 0 {
+			for t in tokens("(?s)<!--.*?-->|<!\\[CDATA\\[.*?\\]\\]>|<\\?.*?\\?>|&", s) {
+				if t.text == "&" && !_entity(s, t.end) { bad(c, t.start, "'&' sem entidade (use &amp;)") }
+			}
 		}
 	}
 	return c.out
+}
+
+// Depois de um "&": nome; ou #número;
+fn _entity(s str, i int) bool {
+	from := i
+	if has_at(s, i, "#") { from += 1 } else if i >= len(s) || !is_letter(s[i]) { return false }
+	end := word_end(s, from, ".-")
+	return end > from && has_at(s, end, ";")
+}
+
+// O que começa no "<" em `at`. Devolve de onde seguir; -1 quando não dá mais para entender o arquivo.
+fn _tag(c Check, at int, html bool) int {
+	s := c.s
+	from := at + 1
+	if from < len(s) && one_of("!?%", s[from]) {
+		for k in 0..len(_ASIDES) / 3 {
+			if (k == 3 && !html) || !has_at(s, at, _ASIDES[3 * k]) { continue }
+			end := after(s, at, _ASIDES[3 * k + 1])
+			if end < 0 {
+				rule := "xml"
+				if k == 3 { rule = "jsp" }
+				_with_rule(c, rule, at, _ASIDES[3 * k + 2])
+			}
+			return end
+		}
+		if s[from] == '!' {
+			// <!DOCTYPE a [ ... ]>
+			depth := 0
+			while from < len(s) && (s[from] != '>' || depth > 0) {
+				if s[from] == '[' { depth += 1 }
+				if s[from] == ']' { depth -= 1 }
+				from += 1
+			}
+			return from
+		}
+	}
+	closing := has_at(s, from, "/")
+	if closing { from += 1 }
+	if from >= len(s) || !(is_letter(s[from]) || s[from] == '_') {
+		if !html { bad(c, at, "'<' sem nome de tag (use &lt;)") }
+		return at + 1
+	}
+	k := word_end(s, from, ":.-")
+	name := s[from..k]
+	if html { name = lower(name) }
+	from = k
+	// nome=valor sem aspas
+	loose := false
+	while k >= 0 && k < len(s) && s[k] != '>' && (html || s[k] != '<') {
+		x := s[k]
+		if x == '=' && k > from && word_byte(s[k - 1]) && k + 1 < len(s) && !blank(s[k + 1]) && !one_of("\"'<>", s[k + 1]) { loose = true }
+		k += 1
+		if x == '"' || x == '\'' { k = after(s, k, chr(x)) }
+	}
+	if k < 0 || k >= len(s) {
+		_with_rule(c, "xml", at, "Tag <${name}> não fechada com '>'")
+		return -1
+	}
+	if s[k] == '<' { bad(c, k, "'<' dentro da tag <${name}>") }
+	if closing {
+		closes(c, name, at, "</${name}> sem abertura", "<{}> não fechada (fechou </${name}> antes)")
+		return k + 1
+	}
+	if loose && !html { bad(c, at, "Atributo sem aspas em <${name}>") }
+	if (s[k] == '>' && s[k - 1] == '/') || (html && contains(_VOID, " ${name} ")) { return k + 1 }
+	if html && (name == "script" || name == "style") {
+		// o que há dentro é texto até o fechamento
+		end := find_from(s, "</", k)
+		while end >= 0 && lower(s[end + 2..min(len(s), end + 2 + len(name))]) != name { end = find_from(s, "</", end + 2) }
+		if end < 0 { bad(c, at, "<${name}> não fechada") } else { opens(c, name, at) }
+		return end
+	}
+	opens(c, name, at)
+	return k + 1
 }
 
 fn _with_rule(c Check, rule str, at int, msg str) {

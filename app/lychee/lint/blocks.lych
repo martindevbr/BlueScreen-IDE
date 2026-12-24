@@ -12,12 +12,13 @@ fn template_blocks(text str) []Problem {
 	c := Check{s: _only_logic(text), rule: "template"}
 	tags := tokens("(?s)\\{%-?\\s*([${WORD}]+)(.*?)%\\}", c.s)
 	// um nome abre bloco se o arquivo tem o "end" dele
-	ends := map(tags, t => t.groups[0])
+	ends := make(map[str]bool)
+	for t in tags { ends[t.groups[0]] = true }
 	for t in tags {
 		name := t.groups[0]
 		if starts_with(name, "end") && len(name) > 3 {
 			closes(c, name[3..], t.start, "{% ${name} %} sem {% ${name[3..]} %}", "{% {} %} não fechado (veio ${name} antes)")
-		} else if contains(ends, "end" + name) && !(name == "set" && contains(t.groups[1], "=")) { opens(c, name, t.start) }
+		} else if has(ends, "end" + name) && !(name == "set" && contains(t.groups[1], "=")) { opens(c, name, t.start) }
 	}
 	left_open(c, "{% {} %} sem {% end{} %}")
 	for t in tokens("\\{\\{~?\\s*([#^/])\\s*[>*]?\\s*([${WORD}./-]+)", c.s) {
@@ -30,8 +31,13 @@ fn template_blocks(text str) []Problem {
 
 fn go_template(s str) []Problem {
 	c := Check{s: s, rule: "gotemplate"}
-	for t in tokens("\\{\\{-?\\s*(end|if|range|with|define|block)\\b", s) {
-		if t.groups[0] == "end" { closes_last(c, t.start, "{{end}} sem abertura") } else { opens(c, t.groups[0], t.start) }
+	at := 0
+	for piece in split(s, "{{") {
+		from := skip_blank(piece, int(has_at(piece, 0, "-")))
+		word := piece[from..word_end(piece, from, "")]
+		if at > 0 && word == "end" { closes_last(c, at - 2, "{{end}} sem abertura") }
+		if at > 0 && contains(["if", "range", "with", "define", "block"], word) { opens(c, word, at - 2) }
+		at += len(piece) + 2
 	}
 	left_open(c, "{{{}}} sem {{end}}")
 	return c.out
