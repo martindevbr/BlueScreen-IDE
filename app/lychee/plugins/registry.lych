@@ -162,6 +162,12 @@ fn list_json(s Site) str {
 	return base.list_of(_state(s).list)
 }
 
+// Num aparelho da rede só existem os plugins feitos para isso.
+fn list_for_lan(s Site) str {
+	ensure(s)
+	return base.list_of(filter(_state(s).list, x => serves_lan(s, base.text_at(json_parse(x) or JNull, "id"))))
+}
+
 fn active_ids(s Site) []str {
 	ensure(s)
 	return _state(s).active
@@ -174,6 +180,12 @@ fn route_owner(s Site, route str) ?Owner {
 		if contains(l.run.routes, route) { return Owner{plugin: l.run.id, port: l.run.port} }
 	}
 	return none
+}
+
+// `"lan": true` no plugin.json: as rotas deste plugin podem ser usadas de um aparelho da rede.
+fn serves_lan(s Site, id str) bool {
+	p := plugin_of(s, id) or return false
+	return base.flag_at(p.json, "lan")
 }
 
 // Os plugins inscritos num gancho, na ordem dos plugins.

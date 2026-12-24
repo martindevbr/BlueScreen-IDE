@@ -11,12 +11,20 @@ import "../nativo"
 struct Shell {
 	fetch fn(str, str) !str
 	secret fn(str, str, str) !str
+	lan fn(bool) !str
 	notify fn(str, str)
 	boxed fn(fn() !) !
 	look cofre.Look
 }
 
 fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, bell: d.bell, secret: d.secret, shell: s} }
+
+// Os endereços pelos quais a rede local chama um Endpoint HTTP; { enable: true } liga a rede.
+fn lan_text(d Desk, on bool) !str {
+	ask := _shell(d)?.lan
+	n := val_parse(ask(on)?)?
+	return val_text(Obj({"enabled": get(n, "enabled"), "port": get(n, "port"), "urls": Arr(map(list_at(n, "urls"), u => get(u, "url")))}))
+}
 
 fn _shell(d Desk) !Shell { return d.shell or fail oops(501, "isto pede a IDE aberta") }
 

@@ -37,8 +37,8 @@ fn hook_payload(a Ask, endpoint str) Val {
 	body := pick(raw == "", Nil, val_parse(raw) or Txt(raw))
 	at := cut_at(a.url, "?")
 	now := now_ms()
-	o := Obj({"query": query, "headers": h, "cookies": _pairs(head("cookie"), ";"), "body": body, "form": pick(kind == "application/x-www-form-urlencoded", _pairs(raw, "&"), Nil), "content_length": Int(len(a.body)), "is_json": Yes(is_obj(body) || is_arr(body)), "auth": Obj({"scheme": Txt(auth.left), "user": Txt(pick(lower(auth.left) == "basic", split(login, ":")[0], ""))}), "remote": Yes(false), "timestamp": Int(now)})
-	for k, v in ({"endpoint": endpoint, "method": a.method, "url": a.url, "path": at.left, "query_string": at.right, "raw": raw, "content_type": kind, "token": clean(token), "ip": "127.0.0.1", "host": head("host"), "user_agent": head("user-agent"), "referer": head("referer"), "origin": head("origin"), "language": head("accept-language"), "time": iso_local(now)}) { put(o, k, Txt(v)) }
+	o := Obj({"query": query, "headers": h, "cookies": _pairs(head("cookie"), ";"), "body": body, "form": pick(kind == "application/x-www-form-urlencoded", _pairs(raw, "&"), Nil), "content_length": Int(len(a.body)), "is_json": Yes(is_obj(body) || is_arr(body)), "auth": Obj({"scheme": Txt(auth.left), "user": Txt(pick(lower(auth.left) == "basic", split(login, ":")[0], ""))}), "remote": Yes(a.far), "timestamp": Int(now)})
+	for k, v in ({"endpoint": endpoint, "method": a.method, "url": a.url, "path": at.left, "query_string": at.right, "raw": raw, "content_type": kind, "token": clean(token), "ip": pick(a.far, a.ip, "127.0.0.1"), "host": head("host"), "user_agent": head("user-agent"), "referer": head("referer"), "origin": head("origin"), "language": head("accept-language"), "time": iso_local(now)}) { put(o, k, Txt(v)) }
 	return o
 }
 
@@ -50,6 +50,7 @@ fn hook(d Desk, a Ask, plugins []Plugin) !Response {
 	f := first(filter(b.flows, f => len(mine_(f)) > 0)) or return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado")
 	if !endpoint_name_ok(name) { return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado") }
 	p := mine_(f)[0].params
+	if a.far && word(p, "who") != "lan" { return _no(403, "este endpoint só atende chamadas deste PC") }
 	want := upper(either(word(p, "method"), "any"))
 	if want != "ANY" && want != a.method { return _no(405, "método não aceito por este endpoint") }
 	if len(a.body) > 1048576 { return _no(413, "corpo grande demais (mais de 1 MB)") }

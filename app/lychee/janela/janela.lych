@@ -332,7 +332,7 @@ fn _is_false(j Json, key str) bool { return json_get(j, key) == JBool(false) }
 
 fn _connect(w _Win, url str) {
 	o := nativo.origin_of(url)
-	if !starts_with(o, "http://") { return }
+	if !starts_with(o, "http://") && !starts_with(o, "https://") { return }
 	base.note(w.o.home, "Conectando ao espaço de trabalho ${o}")
 	nativo.view_other(w.s, o)
 	nativo.view_go(w.s, o + "/")

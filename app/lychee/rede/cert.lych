@@ -1,0 +1,94 @@
+// O certificado deste PC para a rede local. Nenhuma autoridade assina o de um endereço como 192.168.0.10, então ele se
+// assina: o celular avisa uma vez, e depois só volta a avisar se quem responde for outro. Por isso ele fica guardado e
+// não muda quando o endereço muda.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/time"
+import "std/x509"
+import "../base"
+import "../win"
+
+struct Cert { cert str  key str  print str }
+
+const _DAY = 86400
+const _LIFE = 397
+
+fn _der(tag int, parts [][]byte) []byte {
+	body := make([]byte, 0)
+	for p in parts { for b in p { append(body, b) } }
+	n := len(body)
+	out := [byte(tag)]
+	if n >= 256 {
+		append(out, 0x82)
+		append(out, byte(n >> 8))
+	} else if n >= 128 { append(out, 0x81) }
+	append(out, byte(n & 255))
+	for b in body { append(out, b) }
+	return out
+}
+
+fn _oid(code str) []byte { return _der(6, [hex_decode(code) or []]) }
+
+fn _name(host str) []byte { return _der(0x30, [_der(0x31, [_der(0x30, [_oid("550403"), _der(12, [bytes("BlueScreen em " + host)])])])]) }
+
+fn _when(t int) []byte { return _der(23, [bytes(date_format(date_from_unix(t), "%y%m%d%H%M%S") + "Z")]) }
+
+// `ips`: os endereços de agora, para quem os confere.
+fn self_signed(host str, ips []str, now int, key EcKey) ![]byte {
+	names := [_der(0x82, [bytes(host)])]
+	for ip in ips { append(names, _der(0x87, [map(win.ip_parts(ip) or [], n => byte(n))])) }
+	more := [_der(0x30, [_oid("551d11"), _der(4, [_der(0x30, names)])]), _der(0x30, [_oid("551d25"), _der(4, [_der(0x30, [_oid("2b06010505070301")])])])]
+	kind := _der(0x30, [_oid("2a8648ce3d040302")])
+	serial := random_bytes(16)
+	serial[0] = byte(int(serial[0]) & 0x7f | 0x40)
+	point := _der(3, [[byte(0)], ecdsa_public("P-256", key.key)?])
+	info := _der(0x30, [_der(0xa0, [_der(2, [[byte(2)]])]), _der(2, [serial]), kind, _name(host), _der(0x30, [_when(now - _DAY), _when(now + _LIFE * _DAY)]), _name(host), _der(0x30, [_der(0x30, [_oid("2a8648ce3d0201"), _oid("2a8648ce3d030107")]), point]), _der(0xa3, [_der(0x30, more)])])
+	return _der(0x30, [info, kind, _der(3, [[byte(0)], ecdsa_sign("P-256", key.key, sha256(info))?])])
+}
+
+fn _pairs(h str) str {
+	out := h[..2]
+	for i in 1..len(h) / 2 { out += ":" + h[2 * i..2 * i + 2] }
+	return out
+}
+
+// A impressão (SHA-256) como o navegador a escreve, para a pessoa comparar.
+fn _print(der []byte) str {
+	h := upper(sha256_hex(str(der)))
+	return _pairs(h)
+}
+
+fn _good(file Cert, now int) ?Cert {
+	der := pem_certificates(win.read_all_of(file.cert) or return none)
+	if len(der) != 1 || !win.exists(file.key) { return none }
+	c := x509_parse(der[0]) or return none
+	if c.not_after < now + 30 * _DAY { return none }
+	return Cert{cert: file.cert, key: file.key, print: _print(der[0])}
+}
+
+// O certificado guardado em `dir`, ou um novo quando não há, venceu ou se estragou.
+fn cert_of(dir str, host str, ips []str) !Cert {
+	file := Cert{cert: dir + "\\certificado.pem", key: dir + "\\chave.pem"}
+	if c := _good(file, unix_time()) { return c }
+	win.make_dirs(dir)?
+	key := EcKey{curve: "P-256", key: random_bytes(32)}
+	der := self_signed(host, ips, unix_time(), key)?
+	win.save(file.key, pem_key(key)?)?
+	win.save(file.cert, pem_encode("CERTIFICATE", der))?
+	return _good(file, unix_time()) or fail "o certificado não ficou bom"
+}
+
+test "certificado" {
+	d := "${env("TEMP") or "."}\\bs-cert-${win.unique()}"
+	a := cert_of(d, "MEU-PC", ["192.168.0.10", "10.0.0.2"])?
+	c := x509_parse(pem_certificates(win.read_all_of(a.cert)?)[0])?
+	assert c.dns == ["meu-pc"] && len(c.ips) == 2 && x509_host_ok(c, "192.168.0.10") && !x509_host_ok(c, "192.168.0.11")
+	assert x509_signed_by(c, c) && c.not_before < unix_time() && c.not_after > unix_time() + 390 * _DAY && len(a.print) == 95
+	// o mesmo na volta, também com outro endereço; estragado, um novo
+	assert cert_of(d, "MEU-PC", ["1.2.3.4"])?.print == a.print
+	win.save(a.cert, "lixo")?
+	assert cert_of(d, "MEU-PC", [])?.print != a.print
+	win.delete_all(d)
+}

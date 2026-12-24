@@ -142,6 +142,26 @@ fn endpoint(a App, t Tally) {
 	check(t, "desligado não atende", call(a, "POST", "e=pedidos&token=segredo-do-teste-1", make(map[str]str), "").status == 404, "")
 }
 
+// Pela rede, com o porteiro só em 127.0.0.1: entra a chamada do endpoint que a aceita e mais nada do Automator.
+fn from_network(a App, t Tally) {
+	near := save(a, "Só daqui", node("t", "trigger.webhook", "{\"name\":\"perto\",\"who\":\"local\"}"), [], true)
+	save(a, "Da rede", "${node("t", "trigger.webhook", "{\"name\":\"longe\",\"who\":\"lan\"}")},${node("a", "http.respond", "{\"status\":200,\"type\":\"text\",\"body\":\"remoto {{input.remote}}\"}")}", ["t:out>a"], true)
+	check(t, "a rede começa desligada", field(api(a, "automator/lan", ""), "enabled") == "false", "")
+	on := api(a, "automator/lan", "{\"enable\":true}")
+	check(t, "ligar a rede pelo Automator", contains(on.body, "\"enabled\":true") && contains(on.body, "https://127.0.0.1:${a.port + 1}") && !contains(on.body, "pin"), on.body)
+	far := fn(path str, more []str) str {
+		line := ["curl.exe", "-q", "-s", "-k", "-m", "20", "-w", " [%{http_code}]", "https://127.0.0.1:${a.port + 1}/api/${path}"]
+		for m in more { append(line, m) }
+		return (run(line) or RunResult{out: "não rodou"}).out
+	}
+	said := far("automator/hook?e=longe", ["-d", "x"])
+	check(t, "endpoint da rede responde", contains(said, "remoto true") && contains(said, "[200]"), said)
+	check(t, "o que é só deste PC não", contains(far("automator/hook?e=perto", ["-d", "x"]), "[403]"), "")
+	for p in ["automator/flows", "automator/creds", "automator/runs", "automator/lan", "automator/inner/tick", "agenda/events"] { check(t, "da rede não: ${p}", contains(far(p, []), "[401]"), far(p, [])) }
+	check(t, "da rede não roda fluxo", contains(far("automator/run", ["-H", "content-type: application/json", "-d", "{\"flow_id\":\"${near}\"}"]), "[401]"), "")
+	api(a, "network", "{\"enable\":false}")
+}
+
 fn hostile(a App, t Tally) {
 	flow := save(a, "Alvo", node("t", "trigger.manual", "{}"), [], false)
 	run := "{\"flow_id\":\"${flow}\"}"
@@ -305,6 +325,7 @@ fn main() ! {
 	p := start_app(a)?
 	engine(a, t)
 	hostile(a, t)
+	from_network(a, t)
 	endpoint(a, t)
 	secrets(a, t)
 	browser_stops(a, t)

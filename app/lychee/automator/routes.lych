@@ -71,7 +71,7 @@ fn _answer(d Desk, a Ask, list fn() []Plugin) !str {
 		if posted { change_cred(d, v)? }
 		return creds_page(d)?
 	}
-	if n == "automator/lan" { return "{\"enabled\":false,\"port\":0,\"urls\":[]}" }
+	if n == "automator/lan" { return lan_text(d, posted && flag(v, "enable"))? }
 	if n == "agents/clis" {
 		if !posted { return json_encode(clis(b)) }
 		return change_clis(d, v)?

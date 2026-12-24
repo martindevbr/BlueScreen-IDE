@@ -1,0 +1,86 @@
+// Recados curtos para a rede (UDP), para um BlueScreen achar os outros. As funções de std/net não mandam para todos.
+
+extern "ws2_32.dll" "WSAStartup" fn _udp_start(version int, data ptr) i32
+extern "ws2_32.dll" "socket" fn _udp_new(family int, kind int, protocol int) int
+extern "ws2_32.dll" "bind" fn _udp_bind(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "setsockopt" fn _udp_set(s int, level int, what int, value ptr, n int) i32
+extern "ws2_32.dll" "sendto" fn _udp_send(s int, data ptr, n int, flags int, addr ptr, size int) i32
+extern "ws2_32.dll" "recvfrom" fn _udp_recv(s int, data ptr, n int, flags int, addr ptr, size ptr) i32
+extern "ws2_32.dll" "closesocket" fn _udp_close(s int) i32
+
+// "192.168.0.10" em quatro números; none se não é um endereço.
+fn ip_parts(ip str) ?[]int {
+	p := split(ip, ".")
+	if len(p) != 4 { return none }
+	out := make([]int, 0)
+	for x in p {
+		if x == "" || len(x) > 3 || !all(bytes(x), c => is_digit(c)) { return none }
+		n := parse_int(x) or 256
+		if n > 255 { return none }
+		append(out, n)
+	}
+	return out
+}
+
+fn _address(ip str, port int) []byte {
+	a := make([]byte, 16, 0)
+	a[0] = 2
+	a[2] = byte(port >> 8 & 255)
+	a[3] = byte(port & 255)
+	for i, n in (ip_parts(ip) or [0, 0, 0, 0]) { a[4 + i] = byte(n) }
+	return a
+}
+
+// Uma tomada para mandar a todos (port 0) ou para ouvir numa porta. 0 quando não deu.
+fn udp_new(ip str, port int) int {
+	_udp_start(0x0202, make([]byte, 512, 0))
+	s := _udp_new(2, 2, 17)
+	if s <= 0 { return 0 }
+	on := make([]byte, 4, 0)
+	on[0] = 1
+	_udp_set(s, 0xffff, 0x20, on, 4)
+	// quem escuta acorda de dois em dois segundos, para poder parar
+	wait_ := make([]byte, 4, 0)
+	put32(wait_, 0, 2000)
+	_udp_set(s, 0xffff, 0x1006, wait_, 4)
+	if port > 0 && _udp_bind(s, _address(ip, port), 16) != 0 {
+		_udp_close(s)
+		return 0
+	}
+	return s
+}
+
+fn udp_say(s int, ip str, port int, text str) { _udp_send(s, text, len(text), 0, _address(ip, port), 16) }
+
+struct Heard { ip str  text str }
+
+// Espera um recado por até dois segundos. Texto vazio: não veio nada que sirva (era grande demais, por exemplo), e a
+// escuta continua valendo.
+fn udp_hear(s int) Heard {
+	b := make([]byte, 2048, 0)
+	from := make([]byte, 16, 0)
+	size := make([]byte, 4, 0)
+	size[0] = 16
+	n := _udp_recv(s, b, len(b), 0, from, size)
+	h := Heard{ip: "${from[4]}.${from[5]}.${from[6]}.${from[7]}"}
+	if n > 0 { h.text = str(b[..n]) }
+	return h
+}
+
+fn udp_end(s int) { _udp_close(s) }
+
+test "recados" {
+	assert ip_parts("192.168.0.10") == [192, 168, 0, 10]
+	for bad in ["", "1.2.3", "1.2.3.256", "a.b.c.d", "1.2.3.4.5", "1..2.3", "01234.1.1.1"] { assert ip_parts(bad) == none }
+	s := udp_new("127.0.0.1", 4828)
+	assert s != 0
+	t := udp_new("", 0)
+	udp_say(t, "127.0.0.1", 4828, "olá")
+	h := udp_hear(s)
+	assert h.ip == "127.0.0.1" && h.text == "olá"
+	udp_say(t, "127.0.0.1", 4828, repeat("x", 5000))
+	udp_say(t, "127.0.0.1", 4828, "depois")
+	assert udp_hear(s).text == "" && udp_hear(s).text == "depois"
+	udp_end(s)
+	udp_end(t)
+}
