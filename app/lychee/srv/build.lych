@@ -8,7 +8,6 @@ import "../plugins"
 import "../tasks"
 import "../trust"
 import "../win"
-import "../work"
 
 fn _exist(r Req) !str {
 	b := body_json(r)?

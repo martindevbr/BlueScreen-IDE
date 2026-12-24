@@ -21,7 +21,6 @@ struct _Entry { line int  context str  id str  told bool }
 fn po(s str) []Problem {
 	c := Check{rule: "po"}
 	seen := make(map[str]int)
-	line := base.re("^(?:([^\\s\"]+)\\s+)?\"((?:[^\"\\\\]|\\\\.)*)\"$")
 	e := _Entry{}
 	finish := fn(e _Entry) {
 		if e.line == 0 { return }
@@ -35,13 +34,15 @@ fn po(s str) []Problem {
 		n := i + 1
 		t := trim(l)
 		if t == "" || t[0] == '#' { continue }
-		m := regex_find(line, t) or Match{groups: []}
-		if len(m.groups) == 0 {
+		// palavra "texto"
+		cut := find(t, "\"")
+		if cut < 0 || text_end(t, cut, true) != len(t) - 1 || contains(trim(t[..cut]), " ") || (cut > 0 && !blank(t[cut - 1])) {
 			bad(c, n, "String mal formada (aspas ou escape)")
 			continue
 		}
-		word := split(m.groups[0], "[")[0]
-		v := m.groups[1]
+		said := trim(t[..cut])
+		word := split(said, "[")[0]
+		v := t[cut + 1..len(t) - 1]
 		if word == "" {
 			if last == "msgid" { e.id += v }
 			if last == "msgctxt" { context += v }
@@ -56,7 +57,7 @@ fn po(s str) []Problem {
 			if e.line == 0 { bad(c, n, "msgstr sem msgid") }
 			e.told = true
 		} else if word != "msgid_plural" {
-			bad(c, n, "Palavra-chave desconhecida: ${m.groups[0]}")
+			bad(c, n, "Palavra-chave desconhecida: ${said}")
 			continue
 		}
 		last = word
@@ -78,7 +79,9 @@ fn diff(s str) []Problem {
 	header := base.re("^\\s*@@\\s+-(\\d+)(?:,(\\d+))?\\s+\\+(\\d+)(?:,(\\d+))?\\s+@@(?:\\s|$)")
 	h := _Hunk{}
 	for i, l in rows(s) {
-		if m := regex_find(header, l) {
+		m := Match{}
+		if starts_with(trim_start(l), "@@") { m = regex_find(header, l) or m }
+		if m.text != "" {
 			_hunk_end(c, h)
 			// sem número, é uma linha só
 			h = _Hunk{line: i + 1, less: parse_int(m.groups[1]) or 1, more: parse_int(m.groups[3]) or 1}
@@ -105,11 +108,14 @@ fn subtitles(s str, vtt bool) []Problem {
 		sep = "."
 		if !starts_with(s, "WEBVTT") { bad(c, 1, "Arquivo WebVTT precisa começar com WEBVTT") }
 	}
-	clock := base.re("^(?:(\\d+):)?(\\d\\d):(\\d\\d)[${sep}](\\d{3})$")
 	// "00:01:02,345" em ms; -1 se não é um tempo
 	time := fn(t str) int {
-		m := regex_find(clock, t) or return -1
-		return fold(m.groups[..3], 0, (n, x) => n * 60 + (parse_int(x) or 0)) * 1000 + (parse_int(m.groups[3]) or 0)
+		cut := max(0, len(t) - 4)
+		p := split(t[..cut], ":")
+		append(p, t[min(len(t), cut + 1)..])
+		n := len(p)
+		if n < 3 || n > 4 || !has_at(t, cut, sep) || !all(p, is_digits) || len(p[n - 2]) != 2 || len(p[n - 3]) != 2 { return -1 }
+		return fold(p[..n - 1], 0, (n, x) => n * 60 + (parse_int(x) or 0)) * 1000 + (parse_int(p[n - 1]) or 0)
 	}
 	prev := -1
 	for i, l in rows(s) {

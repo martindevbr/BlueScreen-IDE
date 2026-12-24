@@ -77,7 +77,7 @@ test "campos e tipos prontos" {
 	t := fields_of(_items(json_parse("[{\"key\":\"pem\",\"type\":\"multiline\"},{\"key\":\"pw\",\"type\":\"password\"},{\"key\":\"x\",\"type\":\"zzz\"}]")?))
 	assert map(t, x => "${x.kind}${x.secret}") == ["multilinetrue", "true", "true"]
 	assert preset("apiKeySecret")[0].label == "Chave (key / id)"
-	for k in KINDS { assert main_field(preset(split(k, "|")[0])) != "" }
+	for k in _kinds() { assert main_field(preset(k.id)) != "" }
 }
 
 test "um rótulo não empurra nem disfarça nada na caixa" {

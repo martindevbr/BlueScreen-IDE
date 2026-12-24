@@ -4,8 +4,6 @@
 import "std/http"
 import "std/json"
 import "../base"
-import "../entry"
-import "../hub"
 import "../plugins"
 import "../win"
 
@@ -55,7 +53,7 @@ fn _plugin_id(r Req) !str {
 fn _data(r Req) !str {
 	id := _plugin_id(r)?
 	s := site(r.app)
-	if !is_post(r) { return plugins.values_json(s, id, _asked(r, "key")) }
+	if !is_post(r) { return plugins.values_json(s, id, r.q["key"]) }
 	plugins.save_values(s, id, body_json(r)?)?
 	return DONE
 }
@@ -68,10 +66,7 @@ fn _secrets(r Req) !str {
 		plugins.save_secret(s, id, base.text_at(b, "key"), none_text(b, "value"))?
 		return DONE
 	}
-	if k := r.q["key"] {
-		v := plugins.secret(s, id, k) or return "{\"value\":null}"
-		return "{\"value\":${base.quote(v)}}"
-	}
+	if k := r.q["key"] { return "{\"value\":${base.json(plugins.secret(s, id, k))}}" }
 	return "{\"keys\":${json_encode(plugins.secret_names(s, id))}}"
 }
 
@@ -85,11 +80,6 @@ fn _info(r Req) !str {
 	id := _plugin_id(r)?
 	if is_post(r) && base.flag_at(body_json(r)?, "wipe") { plugins.wipe_data(site(r.app), id)? }
 	return plugins.info_json(site(r.app), id)
-}
-
-fn _asked(r Req, key str) ?str {
-	if v := r.q[key] { return v }
-	return none
 }
 
 fn none_text(j Json, key str) ?str {

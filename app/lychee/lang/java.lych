@@ -103,7 +103,7 @@ fn _look_java_debug(home str, t Tool, j Jdtls) {
 	t.command = _jar(tools_dir(home) + "\\java-debug", "com.microsoft.java.debug.plugin")
 	ready := j.missing == "" && j.home != ""
 	t.installed = t.command != "" && ready
-	if t.command == "" { t.auto_ = how(t.id) }
+	if t.command == "" { t.auto = how(t.id) }
 	if !ready { t.needs = "precisa do Eclipse JDT LS (jdtls), o servidor de linguagem do Java" }
 }
 

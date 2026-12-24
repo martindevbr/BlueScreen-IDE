@@ -4,6 +4,7 @@
 import "std/encoding"
 import "std/json"
 import "../base"
+import "../cofre"
 import "../hub"
 import "../win"
 
@@ -19,7 +20,7 @@ fn plugin_dirs(s Site) []str { return ["${s.dir}\\plugins", "${s.home}\\plugins"
 
 fn data_dir(s Site, id str) str { return "${s.home}\\plugin-data\\${id}" }
 
-fn valid_id(id str) bool { return id != "" && len(id) <= 64 && (is_letter(id[0]) || is_digit(id[0])) && all(bytes(id), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+fn valid_id(id str) bool { return cofre.valid_plugin(id) }
 
 // Caminho relativo que fica dentro da pasta: sem raiz, sem "..", sem nome que o Windows entende de outro jeito.
 fn safe_rel(p str) bool {

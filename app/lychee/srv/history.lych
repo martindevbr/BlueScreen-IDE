@@ -46,12 +46,5 @@ fn _branches(r Req) !str {
 
 // { files: [{ path, code }] }
 fn _picks(b Json) []vcs.Pick {
-	out := make([]vcs.Pick, 0)
-	for f in base.items_at(b, "files") {
-		path := base.text_at(f, "path")
-		code := base.text_at(f, "code")
-		if code == "" { code = "M" }
-		if path != "" { append(out, vcs.Pick{path: path, code: code}) }
-	}
-	return out
+	return filter(map(base.items_at(b, "files"), f => vcs.Pick{path: base.text_at(f, "path"), code: base.text_or(f, "code", "M")}), p => p.path != "")
 }

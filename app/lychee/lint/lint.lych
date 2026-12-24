@@ -11,14 +11,16 @@ struct Asker { ask fn(?str) ?Result }
 fn _generic(s str) []Problem {
 	c := Check{s: s, rule: "merge"}
 	if contains(s, "\x00") { put(c.out, 1, 1, ERROR, "Arquivo contém bytes nulos (binário?)", "texto") }
-	crlf := len(split(s, "\r\n")) - 1
-	lf := len(split(s, "\n")) - 1 - crlf
+	crlf := 0
+	lf := 0
+	for i in 0..len(s) {
+		if s[i] != '\n' { continue }
+		if i > 0 && s[i - 1] == '\r' { crlf += 1 } else { lf += 1 }
+	}
 	if crlf > 0 && lf > 0 { put(c.out, 1, 1, WARNING, "Quebras de linha misturadas (${crlf} CRLF e ${lf} LF)", "eol") }
 	// "=======" sozinho é título em Markdown e em RST: só os outros dois provam um conflito
-	for t in tokens("(?m)^(?:<<<<<<<|>>>>>>>) ", s) {
-		bad(c, t.start, "Marcador de conflito de merge")
-		break
-	}
+	marks := filter(map(["\n<<<<<<< ", "\n>>>>>>> "], m => find("\n" + s, m)), at => at >= 0)
+	if len(marks) > 0 { bad(c, min(marks[0], marks[len(marks) - 1]), "Marcador de conflito de merge") }
 	return c.out
 }
 

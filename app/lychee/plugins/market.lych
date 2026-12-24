@@ -234,6 +234,8 @@ fn bundle_hash(items []Item) !str {
 	return win.digest_end(d)
 }
 
+struct _Installed { id str  version str  disk int }
+
 fn install(s Site, server str, id str, version str) !str {
 	if !valid_id(id) { fail base.oops(400, "id inválido: ${id}") }
 	items := make([]Item, 0)
@@ -251,7 +253,7 @@ fn install(s Site, server str, id str, version str) !str {
 	_place(s, id, items, origin) catch e { fail base.oops(502, base.oops_of(e).text) }
 	hub.drop(s.hub, _LAST)
 	base.note(s.home, "plugin ${id} ${v} instalado de ${from}")
-	return base.object(["id", base.quote(id), "version", base.quote(v), "disk", "${disk_size("${s.home}\\plugins\\${id}")}"])
+	return base.json(_Installed{id: id, version: v, disk: disk_size("${s.home}\\plugins\\${id}")})
 }
 
 fn _from_store(s Site, id str) ![]Item {

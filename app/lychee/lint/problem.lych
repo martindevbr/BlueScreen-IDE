@@ -28,8 +28,12 @@ struct Check { s str  rule str  out []Problem  open []Open  loose bool  free str
 struct Spot { line int  col int }
 
 fn spot(text str, at int) Spot {
-	before := split(text[..min(at, len(text))], "\n")
-	return Spot{line: len(before), col: base.rune_count(before[len(before) - 1]) + 1}
+	n := min(at, len(text))
+	line := 1
+	for i in 0..n {
+		if text[i] == '\n' { line += 1 }
+	}
+	return Spot{line: line, col: base.rune_count(text[find_last(text[..n], "\n") + 1..n]) + 1}
 }
 
 fn put(out []Problem, line int, col int, sev str, msg str, rule str) {
@@ -51,15 +55,14 @@ fn opens(c Check, name str, at int) { append(c.open, Open{name: name, at: at}) }
 
 // Fecha `name`. Sem par, diz `missing`; os que ficaram abertos por dentro são acusados com `inner`, {} no lugar do nome.
 fn closes(c Check, name str, at int, missing str, inner str) {
-	if !any(c.open, o => o.name == name) {
+	k := len(c.open) - 1
+	while k >= 0 && c.open[k].name != name { k -= 1 }
+	if k < 0 {
 		_unpaired(c, at, missing)
 		return
 	}
-	while true {
-		o := pop(c.open)
-		if o.name == name { return }
-		_unclosed(c, o, inner)
-	}
+	while len(c.open) > k + 1 { _unclosed(c, pop(c.open), inner) }
+	pop(c.open)
 }
 
 fn _unpaired(c Check, at int, msg str) {
@@ -93,7 +96,62 @@ fn rows(text str) []str { return split(replace(text, "\r\n", "\n"), "\n") }
 
 fn tokens(pattern str, s str) []Match { return regex_find_all(base.re(pattern), s) }
 
-fn words(s str) []str { return map(tokens("\\S+", s), m => m.text) }
+fn words(s str) []str { return filter(split(replace(replace(s, "\t", " "), "\r", " "), " "), w => w != "") }
+
+// Para ler letra por letra. Um arquivo grande tem centenas de milhares de pedaços, e uma expressão com grupos custa cerca
+// de 0,3 microssegundo em cada um: o que se confere em cada pedaço, ou em cada linha, usa estas.
+fn one_of(set str, c byte) bool {
+	for x in set {
+		if x == c { return true }
+	}
+	return false
+}
+
+fn has_at(s str, i int, what str) bool {
+	if i + len(what) > len(s) { return false }
+	for k in 0..len(what) {
+		if s[i + k] != what[k] { return false }
+	}
+	return true
+}
+
+// Depois do próximo `end`; -1 se não há mais.
+fn after(s str, i int, end str) int {
+	at := find_from(s, end, i)
+	if at < 0 { return -1 }
+	return at + len(end)
+}
+
+fn blank(c byte) bool { return c == ' ' || (c >= 9 && c <= 13) }
+
+fn skip_blank(s str, i int) int {
+	k := i
+	while k < len(s) && blank(s[k]) { k += 1 }
+	return k
+}
+
+// Letra, dígito ou _; o que não é ASCII conta como letra.
+fn word_byte(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c >= 128 }
+
+// Onde acaba a palavra que começa em `i`; `also` são outros caracteres que valem nela.
+fn word_end(s str, i int, also str) int {
+	k := i
+	while k < len(s) && (word_byte(s[k]) || one_of(also, s[k])) { k += 1 }
+	return k
+}
+
+// Onde para o texto cuja aspa abre em `i`: na aspa que o fecha, no fim da linha ou no fim de `s`.
+fn text_end(s str, i int, escape bool) int {
+	k := i + 1
+	while k < len(s) && s[k] != s[i] && s[k] != '\n' {
+		if escape && s[k] == '\\' {
+			k += 1
+			if has_at(s, k, "\r\n") { k += 1 }
+		}
+		k += 1
+	}
+	return min(k, len(s))
+}
 
 // Vira espaços onde o primeiro grupo da expressão casou, sem mexer nas quebras: as posições do resto continuam certas.
 fn blank_out(s str, pattern str) str {

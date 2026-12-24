@@ -92,6 +92,8 @@ fn _clean(rel str) str {
 	return t
 }
 
+struct _Path { path ?str }
+
 // { path, dir, content }: cria o arquivo (ou a pasta) e as pastas do caminho; nunca grava por cima.
 fn _new(r Req) !str {
 	b := body_json(r)?
@@ -101,7 +103,7 @@ fn _new(r Req) !str {
 	if win.exists(p.path) { fail base.oops(409, "Já existe ${rel}") }
 	if base.flag_at(b, "dir") {
 		win.make_dirs(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
-		return "{\"path\":${base.quote(rel)}}"
+		return base.json(_Path{path: rel})
 	}
 	win.make_dirs(base.parent(p.path)) catch e { fail "Não deu para criar a pasta: ${e}" }
 	h := win.create_new(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
@@ -110,7 +112,7 @@ fn _new(r Req) !str {
 		fail "Não deu para gravar ${rel}: ${e}"
 	}
 	win.close_handle(h)
-	return "{\"path\":${base.quote(rel)}}"
+	return base.json(_Path{path: rel})
 }
 
 fn _move(r Req) !str {
@@ -123,12 +125,12 @@ fn _move(r Req) !str {
 	dst := place(root, to)?
 	if base.same(src.path, root) { fail base.oops(400, "fora do projeto") }
 	if !win.exists(src.path) { fail base.oops(404, "${from} não existe") }
-	if src.path == dst.path { return "{\"path\":${base.quote(to)}}" }
+	if src.path == dst.path { return base.json(_Path{path: to}) }
 	// só a caixa das letras (main.java para Main.java): o destino "já existe" porque é o próprio arquivo
 	if win.exists(dst.path) && !base.same(src.path, dst.path) { fail base.oops(409, "Já existe ${to}") }
 	win.make_dirs(base.parent(dst.path))?
 	win.move(src.path, dst.path) catch e { fail "Não deu para mover: ${e}" }
-	return "{\"path\":${base.quote(to)}}"
+	return base.json(_Path{path: to})
 }
 
 fn _delete(r Req) !str {
@@ -145,15 +147,14 @@ fn _delete(r Req) !str {
 	return "{\"deleted\":${len(list)}}"
 }
 
+struct _Package { root str  kind str  pkg ?str }
+
 // O pacote Java de uma pasta, para o arquivo novo já nascer com ele.
 fn _package(r Req) !str {
 	p := in_project(r, "dir")?
 	rel := _clean(p.rel)
 	root := work.root_of(work.model_of(r.app.hub, p.project, false), rel) or return "{\"root\":null}"
-	pkg := "null"
-	if root.kind == "src" || root.kind == "test" {
-		pkg = "\"\""
-		if rel != root.path { pkg = base.quote(replace(rel[len(root.path) + 1..], "/", ".")) }
-	}
-	return "{\"root\":${base.quote(root.path)},\"kind\":\"${root.kind}\",\"pkg\":${pkg}}"
+	x := _Package{root: root.path, kind: root.kind}
+	if root.kind == "src" || root.kind == "test" { x.pkg = replace(rel[min(len(rel), len(root.path) + 1)..], "/", ".") }
+	return base.json(x)
 }

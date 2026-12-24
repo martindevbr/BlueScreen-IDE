@@ -126,12 +126,14 @@ fn files_json(path str) str {
 	list := win.list(path)
 	sort_by(list, e => e.name)
 	sort_by(list, e => !e.dir)
-	return "{\"entries\":${base.list_of(map(list, e => base.json(_Listed{name: e.name, dir: e.dir, size: e.size, modified: int(e.mtime)})))}}"
+	return "{\"entries\":${base.json(map(list, e => _Listed{name: e.name, dir: e.dir, size: e.size, modified: int(e.mtime)}))}}"
 }
+
+struct _Info { id str  dataDir str  filesDir str  exists bool }
 
 fn info_json(s Site, id str) str {
 	d := data_dir(s, id)
-	return base.object(["id", base.quote(id), "dataDir", base.quote(d), "filesDir", base.quote(d + "\\files"), "exists", "${win.folder(d)}"])
+	return base.json(_Info{id: id, dataDir: d, filesDir: d + "\\files", exists: win.folder(d)})
 }
 
 fn wipe_data(s Site, id str) ! {
