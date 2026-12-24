@@ -9,6 +9,11 @@ extern "kernel32.dll" "GetFileType" fn _file_type(h int) i32
 extern "kernel32.dll" "CreateFileW" fn _open_file(path ptr, mode int, share int, sec int, how int, flags int, t int) int
 extern "user32.dll" "MessageBoxW" fn _message_box(h int, text ptr, title ptr, kind int) i32
 
+extern "kernel32.dll" "SetDefaultDllDirectories" fn _dll_dirs(where int) i32
+
+// Daqui em diante, uma DLL pedida pelo nome só vem da pasta do Windows. As de antes do início ficam com o manifesto.
+fn system_dlls_only() { _dll_dirs(0x800) }
+
 // O programa instalado não tem console. Aberto num terminal, escreve nele; aberto pelo Explorer, escreve no vazio
 // (sem isto, as saídas ficariam sem dono e a primeira escrita falharia).
 fn console() {

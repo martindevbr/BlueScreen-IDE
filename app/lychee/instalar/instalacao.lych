@@ -1,0 +1,155 @@
+// O que a instalação deixa no Windows, sempre só para este usuário: arquivos, atalhos, "Abrir com" e a entrada em
+// Configurações > Aplicativos. E como tudo isso sai.
+
+import "std/fs"
+import "std/proc"
+import "../atualizar"
+import "../base"
+import "../nativo"
+import "../win"
+
+// A identidade desta versão. É outra de propósito: enquanto a versão em Rust estiver em uso, uma não encosta na outra.
+const TITLE = "BlueScreen Lychee"
+const _KEY = "BlueScreenLychee"
+const _PROGID = "BlueScreenLychee.Planilha"
+const EXTENSIONS = [".csv", ".tsv", ".xlsx", ".xlsm"]
+
+extern "shell32.dll" "SHGetFolderPathW" fn _folder(owner int, which int, token int, flags int, out ptr) i32
+
+// Onde ficam atalhos e registro. Nos testes, BLUESCREEN_INSTALAR_TESTE=<pasta> leva tudo para um canto à parte.
+struct Places { menu str  desktop str  classes str  uninstall str }
+
+fn _special(which int) str {
+	b := make([]byte, 65536, 0)
+	if _folder(0, which, 0, 0, b) != 0 { return "" }
+	return win.narrow_at(b, 0, 32000)
+}
+
+fn places() Places {
+	t := env("BLUESCREEN_INSTALAR_TESTE") or ""
+	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenTeste\\Classes", uninstall: "Software\\BlueScreenTeste\\Uninstall\\${_KEY}"} }
+	return Places{menu: _special(2), desktop: _special(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
+}
+
+fn default_dir() str { return "${env("LOCALAPPDATA") or "C:\\"}\\Programs\\${TITLE}" }
+
+// "" quando dá para instalar ali; senão, por que não.
+fn dir_problem(dir str) str {
+	if !base.is_absolute(dir) || base.is_unc(dir) || len(dir) < 4 { return "Escolha uma pasta deste PC, com o caminho inteiro." }
+	if len(dir) > 180 { return "O caminho da pasta é comprido demais." }
+	if contains(dir[2..], ":") || !all(bytes(dir), c => (c >= 32 && !contains("*?\"<>|;%", chr(c)))) { return "O nome da pasta tem uma letra que o Windows não aceita." }
+	win_dir := env("SystemRoot") or "C:\\Windows"
+	if base.within(win_dir, dir) { return "Essa pasta é do Windows." }
+	if win.regular(dir) { return "Já existe um arquivo com esse nome." }
+	if len(win.list(dir)) > 0 && len(atualizar.installed(dir)) == 0 && !win.exists(atualizar.work_dir(dir)) { return "Essa pasta já tem outras coisas. Escolha uma vazia ou nova." }
+	return ""
+}
+
+fn running(dir str) bool {
+	exe := "${dir}\\${atualizar.EXE}"
+	for p in win.processes() {
+		if lower(p.name) == lower(atualizar.EXE) && base.same(nativo.program_of(p.id), exe) { return true }
+	}
+	return false
+}
+
+fn shortcut(path str, exe str) bool {
+	win.com_start()
+	l := win.com_create("00021401-0000-0000-c000-000000000046", "000214f9-0000-0000-c000-000000000046") or 0
+	if l == 0 { return false }
+	nativo.com_text(l, 20, exe)
+	nativo.com_text(l, 9, base.parent(exe))
+	nativo.com_text(l, 7, "BlueScreen IDE")
+	f := nativo.com_as(l, "0000010b-0000-0000-c000-000000000046")
+	p := nativo.held(path)
+	win.make_dirs(base.parent(path)) catch e { }
+	ok := f != 0 && win.com_call(f, 6, [p, 1]) == 0
+	win.release(p)
+	win.com_free(f)
+	win.com_free(l)
+	return ok
+}
+
+struct Choices { dir str  desktop bool  open_with bool  version str }
+
+// Os arquivos já estão no lugar; aqui o Windows fica sabendo deles.
+fn announce(c Choices) ! {
+	w := places()
+	exe := "${c.dir}\\${atualizar.EXE}"
+	if !shortcut("${w.menu}\\${TITLE}.lnk", exe) { fail "não deu para criar o atalho no menu Iniciar" }
+	if c.desktop { shortcut("${w.desktop}\\${TITLE}.lnk", exe) }
+	if c.open_with { register_types(exe) }
+	size := 0
+	for f in atualizar.installed(c.dir) {
+		if e := win.stat("${c.dir}\\${f}") { size += e.size }
+	}
+	ok := true
+	for p in [["DisplayName", TITLE], ["DisplayVersion", c.version], ["Publisher", "Martin Hartfelder"], ["DisplayIcon", "${exe},0"], ["InstallLocation", c.dir], ["UninstallString", "\"${exe}\" --desinstalar"], ["QuietUninstallString", "\"${exe}\" --desinstalar --silencioso"]] { ok = nativo.reg_text(w.uninstall, p[0], p[1]) && ok }
+	for n in ["NoModify", "NoRepair"] { nativo.reg_number(w.uninstall, n, 1) }
+	nativo.reg_number(w.uninstall, "EstimatedSize", size / 1024)
+	if !ok { fail "não deu para registrar em Configurações > Aplicativos" }
+}
+
+// Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
+fn note_version(dir str, version str) {
+	w := places()
+	if base.same(nativo.reg_read(nativo.USER, w.uninstall, "InstallLocation") or "", dir) && (nativo.reg_read(nativo.USER, w.uninstall, "DisplayVersion") or "") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
+}
+
+// O BlueScreen aparece em "Abrir com" para planilhas. Não vira o programa padrão: isso quem escolhe é a pessoa.
+fn register_types(exe str) {
+	c := places().classes
+	nativo.reg_text("${c}\\${_PROGID}", "", "Planilha (BlueScreen)")
+	nativo.reg_text("${c}\\${_PROGID}", "FriendlyTypeName", "Planilha")
+	nativo.reg_text("${c}\\${_PROGID}\\DefaultIcon", "", "\"${exe}\",0")
+	nativo.reg_text("${c}\\${_PROGID}\\shell\\open", "FriendlyAppName", TITLE)
+	nativo.reg_text("${c}\\${_PROGID}\\shell\\open\\command", "", "\"${exe}\" --doc \"%1\"")
+	for e in EXTENSIONS { nativo.reg_text("${c}\\${e}\\OpenWithProgids", _PROGID, "") }
+	nativo.shell_changed()
+}
+
+// Só sai o que aponta para esta instalação: outra pasta com o mesmo programa pode ter registrado por último.
+fn unregister_types(exe str) {
+	c := places().classes
+	if !contains(nativo.reg_read(nativo.USER, "${c}\\${_PROGID}\\shell\\open\\command", "") or "", "\"${exe}\"") { return }
+	nativo.reg_drop_tree("${c}\\${_PROGID}")
+	for e in EXTENSIONS { nativo.reg_drop_value("${c}\\${e}\\OpenWithProgids", _PROGID) }
+	nativo.shell_changed()
+}
+
+// Um programa não apaga a si mesmo: uma cópia em TEMP faz o trabalho e fica lá, para a limpeza do Windows.
+fn start_removal(dir str) ! {
+	at := "${env("TEMP") or dir}\\bluescreen-remover-${win.unique()}"
+	win.make_dirs(at)?
+	copy_file("${dir}\\${atualizar.EXE}", "${at}\\${atualizar.EXE}")?
+	proc_start(["${at}\\${atualizar.EXE}", "--remover", dir, "${proc_id()}"], RunOptions{detached: true, dir: at})?
+}
+
+// Apaga só o que está na lista da instalação. As pastas que sobrarem com coisas da pessoa ficam; os dados também.
+fn remove_all(dir str) {
+	files := atualizar.installed(dir)
+	if len(files) == 0 { return }
+	for i in 0..100 {
+		if !running(dir) { break }
+		sleep(100)
+	}
+	exe := "${dir}\\${atualizar.EXE}"
+	unregister_types(exe)
+	w := places()
+	for p in [w.menu, w.desktop] { win.erase("${p}\\${TITLE}.lnk") }
+	if base.same(nativo.reg_read(nativo.USER, w.uninstall, "InstallLocation") or "", dir) { nativo.reg_drop_tree(w.uninstall) }
+	atualizar.remove_installed(dir, files)
+}
+
+test "pastas que não servem" {
+	for bad in ["", "C:\\", "pasta", "\\\\srv\\x", "C:\\Windows\\x", "C:\\a|b", "C:\\a%b", "C:\\x:y"] { assert dir_problem(bad) != "" }
+	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	assert dir_problem(d) == ""
+	win.make_dirs(d)?
+	assert dir_problem(d) == ""
+	// uma instalação da versão em Rust também é "outras coisas"
+	win.save(d + "\\.bluescreen-files", "BlueScreen.exe\n")?
+	win.save(d + "\\BlueScreen.exe", "x")?
+	assert dir_problem(d) != ""
+	delete_tree(d)?
+}

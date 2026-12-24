@@ -4,6 +4,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
+import "../atualizar"
 import "../base"
 import "../captura"
 import "../hub"
@@ -34,6 +35,9 @@ fn notify(app App, title str, text str) {
 
 fn native(r Req) !?Response {
 	n := r.name
+	if starts_with(n, "update/") { return update(r)? }
+	// a primeira pergunta da página: a versão em prova está de pé
+	if n == "session" && hub.get(r.app.hub, "em-prova") != none { atualizar.mark_alive(_installed_dir()) }
 	if n == "vault" || starts_with(n, "vault/") { return vault(r)? }
 	if n == "capture/sources" { return ok(captura.sources_json(arg(r, "thumbs") != "0")) }
 	if n == "capture/ws" {

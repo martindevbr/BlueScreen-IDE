@@ -1,0 +1,5 @@
+// Uma pasta num zip:   lychee run compactar.lych <pasta> <saída.zip>
+
+import "std/zip"
+
+fn main() ! { zip_dir(args()[0], args()[1])? }

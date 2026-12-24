@@ -3,7 +3,7 @@
 import "std/fs"
 import "../win"
 
-fn _install(names map[str]str, stage map[str]str) !str {
+fn _sample(names map[str]str, stage map[str]str) !str {
 	d := "${env("TEMP") or "."}\\bs-troca-${win.unique()}"
 	for k, v in names {
 		win.make_dirs(_parent(_at(d, k)))?
@@ -34,7 +34,7 @@ fn _first() map[str]str { return {"BlueScreen.exe": "um", "wwwroot/app.js": "a1"
 fn _second() map[str]str { return {"BlueScreen.exe": "dois", "wwwroot/app.js": "a2", "wwwroot/novo/n.js": "n2"} }
 
 test "troca, confirma e volta" {
-	d := _install(_first(), _second())?
+	d := _sample(_first(), _second())?
 	was := _picture(d)
 	swap(d, "1.0.0", "2.0.0")?
 	now := _picture(d)
@@ -48,7 +48,7 @@ test "troca, confirma e volta" {
 
 test "queda em cada passo: o próximo início volta a versão inteira" {
 	for step in 0..14 {
-		d := _install(_first(), _second())?
+		d := _sample(_first(), _second())?
 		was := _picture(d)
 		// a troca até o passo `step`, e o programa morre
 		p := _planned(d)?
@@ -90,7 +90,7 @@ fn _cut(d str, p Plan, steps int) ! {
 }
 
 test "um arquivo preso no meio desfaz tudo" {
-	d := _install(_first(), _second())?
+	d := _sample(_first(), _second())?
 	was := _picture(d)
 	h := win.open_write(d + "\\wwwroot\\app.js")?
 	assert contains(error_of(swap(d, "1", "2")) or "", "app.js")
@@ -102,7 +102,7 @@ test "um arquivo preso no meio desfaz tudo" {
 }
 
 test "duas tentativas sem abrir, e volta" {
-	d := _install(_first(), _second())?
+	d := _sample(_first(), _second())?
 	was := _picture(d)
 	swap(d, "1.0.0", "2.0.0")?
 	assert recover(d) == "" && recover(d) == "" && contains(_picture(d), "exe=dois")
@@ -113,7 +113,7 @@ test "duas tentativas sem abrir, e volta" {
 test "planos e listas hostis não saem da pasta" {
 	for bad in ["", "../x", "a/../b", "/etc", "C:/x", "a\\b", ".bs-update/trava", ".BS-Update/x", "a//b", "a/.", "x.", "a:b", "a/b "] { assert !safe_rel(bad) }
 	assert safe_rel("wwwroot/app.js") && safe_rel(".bluescreen-lychee")
-	d := _install(_first(), _second())?
+	d := _sample(_first(), _second())?
 	win.save(d + "-fora.txt", "fica")?
 	name := d[find_last(d, "\\") + 1..]
 	win.save(_plan_file(d), "{\"state\":\"trocando\",\"from\":\"1\",\"to\":\"2\",\"tries\":0,\"fresh\":[\"../${name}-fora.txt\"],\"replaced\":[],\"gone\":[]}")?

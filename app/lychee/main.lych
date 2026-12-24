@@ -11,8 +11,10 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/url"
+import "atualizar"
 import "base"
 import "hub"
+import "instalar"
 import "janela"
 import "nativo"
 import "srv"
@@ -156,7 +158,13 @@ fn _ide(x Start, window bool, web bool) {
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
 	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
 	base.note(x.home, "pasta: ${x.root}")
+	here := base.parent(base.absolute(exe_path(), x.dir))
+	if atualizar.on_trial(here) { hub.put(app.hub, "em-prova", "1", 1000000000000) }
+	atualizar.tidy(here)
+	instalar.note_version(here, VERSION)
 	o := _window(x, app.hub, "ide", "BlueScreen", "")
+	o.notice = env("BLUESCREEN_AVISO") or ""
+	win.unset_env("BLUESCREEN_AVISO")
 	if window {
 		problem := janela.run(o)
 		if problem != "" { janela.run_browser(o, problem) }
@@ -166,11 +174,70 @@ fn _ide(x Start, window bool, web bool) {
 	while !stopping() { sleep(500) }
 }
 
+fn _uninstall(silent bool) {
+	dir := base.parent(base.absolute(exe_path(), "C:\\"))
+	if len(atualizar.installed(dir)) == 0 { _fatal(_home(dir), "Este BlueScreen não foi instalado: basta apagar a pasta dele.") }
+	if !silent {
+		d := nativo.dialog_new(instalar.TITLE, 460, true, false) or return
+		nativo.add_title(d, "Desinstalar o BlueScreen?")
+		nativo.add_text(d, "Saem o programa, os atalhos e o \"Abrir com\".")
+		nativo.add_text(d, "Suas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}.")
+		nativo.add_buttons(d, ["Desinstalar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
+		nativo.dialog_show(d, 0, false)
+		yes := false
+		while e := nativo.dialog_next(d, nativo.DLG_OK) {
+			if e.b == 0 && (e.a == nativo.DLG_OK || e.a == nativo.DLG_CANCEL) {
+				yes = e.a == nativo.DLG_OK
+				break
+			}
+		}
+		nativo.dialog_close(d)
+		if !yes { return }
+	}
+	instalar.start_removal(dir) catch e { _fatal(_home(dir), "Não deu para desinstalar: ${e}") }
+}
+
+// Antes de abrir: uma troca de versão que caiu no meio se desfaz, e uma versão já baixada entra agora.
+fn _settle(home str, a []str) {
+	dir := base.parent(base.absolute(exe_path(), home))
+	if len(atualizar.installed(dir)) == 0 { return }
+	said := atualizar.recover(dir)
+	if said != "" {
+		base.note(home, "atualização: ${said}")
+		// o programa no disco pode já ser o outro
+		cmd := [exe_path()]
+		for x in a { append(cmd, x) }
+		if (env("BLUESCREEN_AVISO") or "") == "" && atualizar.read_plan_state(dir) == "" {
+			proc_start(cmd, RunOptions{detached: true, env: {"BLUESCREEN_AVISO": said}}) catch e { return }
+			exit(0)
+		}
+	} else if atualizar.ready(dir) != "" && _twin(parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, home) == none {
+		atualizar.hand_over(dir, home, a) catch e {
+			base.note(home, "atualização: ${e}")
+			return
+		}
+		exit(0)
+	}
+}
+
 fn main() {
+	nativo.system_dlls_only()
 	nativo.console()
 	nativo.dpi_aware()
 	here := win.current_dir()
 	a := args()
+	if len(a) > 0 && a[0] == atualizar.GUARD {
+		atualizar.guard(a[1..])
+		return
+	}
+	if len(a) == 3 && a[0] == "--remover" {
+		instalar.remove_all(a[1])
+		return
+	}
+	if contains(a, "--desinstalar") {
+		_uninstall(contains(a, "--silencioso"))
+		return
+	}
 	x := Start{home: _home(here), dir: _app_dir() or "", port: parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, devtools: contains(a, "--devtools")}
 	if x.dir == "" { _fatal(x.home, "Não achei a pasta wwwroot ao lado do programa.") }
 	if contains(a, "--quit") {
@@ -199,6 +266,7 @@ fn main() {
 		x.root = base.absolute(first, here)
 		if contains(a, "--doc") || win.regular(x.root) { _document(x, x.root) }
 	}
+	_settle(x.home, a)
 	quiet := contains(a, "--no-open") || (env("BLUESCREEN_NO_OPEN") or "") != ""
 	web := contains(a, "--web")
 	_ide(x, !quiet && !web, web && !quiet)

@@ -1,0 +1,20 @@
+// Monta o instalador: o programa dele com o pacote no fim.   lychee run empacotar.lych <instalador.exe> <pacote.zip> <saída.exe>
+
+import "std/encoding"
+import "std/hash"
+import "../win"
+
+fn main() ! {
+	a := args()
+	zip := win.read_all_of(a[1])?
+	size := make([]byte, 8, 0)
+	win.put64(size, 0, len(zip))
+	b := make([]byte, 0)
+	push(b, win.read_all_of(a[0])?)
+	push(b, zip)
+	push(b, str(size))
+	push(b, hex_encode(sha256(bytes(zip))))
+	push(b, "BLUESCREEN-ZIP-1")
+	win.save(a[2], str(b))?
+	println("${a[2]}: ${len(b) / 1024} KB")
+}
