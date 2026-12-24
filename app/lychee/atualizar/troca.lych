@@ -10,7 +10,6 @@
 import "std/fs"
 import "std/json"
 import "../base"
-import "../nativo"
 import "../win"
 
 const FOLDER = ".bs-update"
@@ -79,9 +78,9 @@ fn _write_plan(dir str, p Plan) ! { win.save(_plan_file(dir), json_encode(p))? }
 fn _move(from str, to str) ! {
 	win.make_dirs(base.parent(to))?
 	// um antivírus ou o indexador segura um arquivo novo por instantes
-	for i in 0..20 {
-		nativo.move_over(from, to) catch e {
-			if i == 19 || !win.exists(from) { fail "${to}: ${e}" }
+	for i in 0..4 {
+		win.move_over(from, to) catch e {
+			if i == 3 || !win.exists(from) { fail "${to}: ${e}" }
 			sleep(100)
 			continue
 		}
@@ -172,7 +171,7 @@ fn undo(dir str) ! {
 fn _exe_back(dir str, old str) ! {
 	at := _at(dir, EXE)
 	if (win.read_all_of(at) or "") == win.read_all_of(old)? { return }
-	nativo.move_over(old, at) catch e {
+	win.move_over(old, at) catch e {
 		_move(at, "${work_dir(dir)}\\saiu-${win.unique()}.exe")?
 		_move(old, at)?
 	}

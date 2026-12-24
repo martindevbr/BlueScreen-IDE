@@ -13,10 +13,13 @@ fn creds_file(file str) str { return base.join(base.parent(file), "automator-cre
 
 // Um arquivo JSON daqui; vazio quando não existe. O que não dá para ler nunca é gravado por cima.
 fn read_json(path str, what str) !Val {
-	if !win.exists(path) { return nothing() }
-	text := strip_start(win.read_all_of(path)?, "\xEF\xBB\xBF")
-	if clean(text) == "" { return nothing() }
-	return val_parse(text) catch e { fail oops(500, "${what} (${path}) não deu para ler: ${e}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
+	return _kept_val(path) catch e { fail oops(500, "${what} (${path}) não deu para ler: ${e}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
+}
+
+fn _kept_val(path str) !Val {
+	text := base.kept(base.parent(path), path)?
+	if text == "" { return nothing() }
+	return val_parse(text)?
 }
 
 fn _load_creds(file str) !Val {
@@ -79,7 +82,7 @@ fn _edit_creds(d Desk, change fn(Val) !) ! {
 	in_turn(d, "creds", fn() ! {
 		all := _load_creds(d.file)?
 		change(all)?
-		save_file(creds_file(d.file), val_pretty(Obj({"creds": all})))?
+		base.keep_only(creds_file(d.file), val_pretty(Obj({"creds": all})))?
 	})?
 }
 

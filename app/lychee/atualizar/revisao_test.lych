@@ -65,7 +65,7 @@ test "revisão: a oferta não manda buscar fora do https nem numa versão torta"
 // Uma versão pronta espera o reinício e a pessoa manda baixar outra mais nova. Se a IDE sai no meio da extração, o que
 // sobra em novo\ é meia versão: a anotação "pronta" da anterior tem de cair antes de se mexer ali.
 test "revisão: meia extração não fica pronta com o nome da versão anterior" {
-	d := "${env("TEMP") or "."}\\bs-revisao-${win.unique()}"
+	d := win.temp_dir("revisao")
 	win.make_dirs(work_dir(d) + "\\novo")?
 	win.save("${work_dir(d)}\\novo\\${EXE}", "3.0.1")?
 	win.save("${work_dir(d)}\\pronta.txt", "3.0.1")?

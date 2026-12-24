@@ -117,17 +117,9 @@ fn valid_plugin(n str) bool { return regex_match(base.re("^[A-Za-z0-9][\\w-]{0,6
 
 // Sites ou programas, de uma lista ou de um texto separado por vírgula, espaço, linha ou ponto e vírgula.
 fn names_of(v Json) []str {
-	raw := make([]str, 0)
+	raw := base.texts_at(JObj({"v": v}), "v")
 	match v {
 		JStr(s) { raw = split(replace(replace(replace(s, ";", ","), " ", ","), "\n", ","), ",") }
-		JList(xs) {
-			for x in xs {
-				match x {
-					JStr(s) { append(raw, s) }
-					else { }
-				}
-			}
-		}
 		else { }
 	}
 	out := make([]str, 0)
@@ -176,10 +168,13 @@ fn _entry(name str, j Json) Entry {
 }
 
 // Um cofre que não se lê é um erro, nunca "vazio": a gravação seguinte apagaria todos os segredos.
-fn load(file str) !Store {
+fn load(home str, file str) !Store {
 	s := Store{}
-	if !win.exists(file) { return s }
-	text := win.read_all_of(file) catch e { fail "o cofre não pôde ser lido: ${e}" }
+	text := base.kept(home, file) catch e { fail "o cofre não pôde ser lido: ${e}" }
+	if text == "" {
+		if win.exists(file) { fail "o cofre está vazio (${file}); apague o arquivo para começar outro" }
+		return s
+	}
 	odd := "o cofre (${file}) está num formato inesperado; nada foi gravado"
 	j := json_parse(text) or fail odd
 	entries := json_get(j, "entries") or fail odd

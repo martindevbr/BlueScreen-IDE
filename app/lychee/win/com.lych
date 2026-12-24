@@ -31,24 +31,31 @@ fn com_create(class str, iid str) !int {
 	return get64(out, 0)
 }
 
-// Chama o método `slot` (o lugar dele na tabela, contando os três de IUnknown) com números ou endereços.
-fn com_call(obj int, slot int, args []int) int {
-	n := len(args)
+// Chama um endereço (sem objeto) ou o método que está a `at` bytes na tabela de `obj`. `kinds` diz de que tipo é cada
+// valor: 20 é um número ou endereço, 5 um número com vírgula, que vai em outro registrador. A resposta tem 64 bits.
+fn invoke(obj int, at int, kinds []int, values []int) int {
+	n := len(values)
 	types := make([]byte, 2 * n + 2, 0)
 	// cada argumento num VARIANT de 24 bytes, com o valor no byte 8
-	values := reserve(24 * n + 24)
+	block := reserve(24 * n + 24)
 	where := make([]byte, 8 * n + 8, 0)
-	for i, a in args {
-		types[2 * i] = byte(20)
-		poke64(values + 24 * i, 20)
-		poke64(values + 24 * i + 8, a)
-		put64(where, 8 * i, values + 24 * i)
+	for i, v in values {
+		types[2 * i] = byte(kinds[i])
+		poke(block + 24 * i, filled(16, [0, kinds[i], 8, v]))
+		put64(where, 8 * i, block + 24 * i)
 	}
 	out := make([]byte, 24, 0)
-	code := _call(obj, 8 * slot, 4, 3, n, types, where, out)
-	release(values)
+	code := _call(obj, at, 4, 20, n, types, where, out)
+	release(block)
 	if code != 0 { return code }
-	return get32(out, 8)
+	return get64(out, 8)
+}
+
+// Chama o método `slot` (o lugar dele na tabela, contando os três de IUnknown) com números ou endereços. Sem objeto, é
+// como uma chamada que falhou.
+fn com_call(obj int, slot int, args []int) int {
+	if obj == 0 { return 0x80004003 }
+	return invoke(obj, 8 * slot, map(args, _ => 20), args) & 0xffffffff
 }
 
 // Um método cujo último argumento é o lugar da resposta. 0 quando falhou.
@@ -57,15 +64,13 @@ fn com_out(obj int, slot int, args []int) int {
 	all_ := args[..]
 	append(all_, p)
 	code := com_call(obj, slot, all_)
-	v := get64(peek(p, 8), 0)
+	v := read64(p)
 	release(p)
 	if code != 0 { return 0 }
 	return v
 }
 
-fn com_free(obj int) {
-	if obj != 0 { com_call(obj, 2, []) }
-}
+fn com_free(obj int) { com_call(obj, 2, []) }
 
 fn com_mem_free(p int) { _co_free(p) }
 

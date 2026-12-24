@@ -9,7 +9,6 @@ import "../plugins"
 import "../rede"
 import "../tasks"
 import "../watch"
-import "../win"
 
 // `token`: o segredo dos programas; `key`: o da página (entry/).
 struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str  room rede.Room }

@@ -47,7 +47,7 @@ fn edit_history(d Desk, change fn([]RunRow) []RunRow) ! {
 	locked(d, "historico", fn() !bool {
 		rows := history(d)?
 		now := join(map(change(rows), r => _row_text(r)), "")
-		if now != join(map(rows, r => _row_text(r)), "") { save_file(history_file(d), now)? }
+		if now != join(map(rows, r => _row_text(r)), "") { win.save_whole(history_file(d), now)? }
 		return true
 	})?
 }

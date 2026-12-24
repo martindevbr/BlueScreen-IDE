@@ -38,7 +38,7 @@ fn _run_github(g _Github) { http_serve(0, _as_github, g) catch e { println(e) } 
 fn _seen(dir str) int { return len(filter(win.list(dir), e => starts_with(e.name, "visto-"))) }
 
 test "loja pelo GitHub e servidor de equipe" {
-	home := "${env("TEMP") or "."}\\bs-loja-${win.unique()}"
+	home := win.temp_dir("loja")
 	web := home + "\\web"
 	win.make_dirs(web)?
 	zip := zip_files({"repo-main/README.md": "raiz", "repo-main/plugins/um/plugin.json": "\xef\xbb\xbf{\"id\":\"um\",\"name\":\"Um\",\"version\":\"1.2.0\",\"server\":\"server.mjs\"}", "repo-main/plugins/um/ui.js": "1;", "repo-main/plugins/um/icon.svg": "<svg/>", "repo-main/plugins/um/automator.json": "{\"nodes\":[{\"name\":\"A\"}]}", "repo-main/plugins/um/.origin.json": "{}", "repo-main/plugins/outro/plugin.json": "{\"id\":\"nao-bate\"}", "repo-main/plugins/sem/ui.js": "x"})?

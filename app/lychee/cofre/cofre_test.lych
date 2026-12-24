@@ -19,10 +19,10 @@ fn _seal(v str) str {
 }
 
 fn _test_vault() !Vault {
-	home := "${env("TEMP") or "."}\\bs-cofre-${win.unique()}"
+	home := win.temp_dir("cofre")
 	win.make_dirs(home)?
 	asks := json_parse("[{\"key\":\"github\",\"label\":\"GH\",\"hosts\":[\"api.github.com\"]},{\"key\":\"a/b\"}]")?
-	return Vault{home: home, hub: hub.hub_start(), look: Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
+	return Vault{home: home, hub: hub.hub_start(), look: nativo.Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
 }
 
 fn _put(v Vault, name str, value str) ! {
@@ -112,7 +112,7 @@ test "o valor só sai para quem pode" {
 	assert contains(status_json(v, "p1")?, "\"granted\":true") && !contains(status_json(v, "p2")?, "github")
 	log := win.read_all_of(v.home + "\\bluescreen.log")?
 	assert contains(log, "recusado") && !contains(log, "ghp_segredo")
-	assert entry_of(load(_file(v))?, "github") != none
+	assert entry_of(load(v.home, _file(v))?, "github") != none
 	delete_tree(v.home)?
 }
 
@@ -121,12 +121,18 @@ test "restringir não pergunta, e um cofre estragado não é apagado" {
 	_put(v, "github", "abc")?
 	manage(v, json_parse("{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[],\"label\":\" Meu \"}")?)?
 	manage(v, json_parse("{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"p1\",\"use\":false}")?)?
-	e := entry_of(load(_file(v))?, "github") or Entry{}
+	e := entry_of(load(v.home, _file(v))?, "github") or Entry{}
 	assert len(e.hosts) == 0 && e.programs == ["gh"] && e.label == "Meu" && len(e.grants) == 0 && e.updated > 1700000000000
 	for bad in ["{\"action\":\"edit\",\"name\":\"../x\"}", "{\"action\":\"edit\",\"name\":\"nada\"}", "{\"action\":\"x\",\"name\":\"github\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"../p\"}", "{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"*.com\"]}", "[]"] { assert error_of(manage(v, json_parse(bad)?)) != none }
 	// uma caixa já aberta: a segunda é recusada na hora
 	_open_box(v)?
 	assert contains(error_of(manage(v, json_parse("{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"x.com\"]}")?)) or "", "já há uma janela")
+	// estragado, volta a cópia; e nela não sobra o que foi apagado
+	had := win.read_all_of(_file(v))?
+	win.save(_file(v), repeat("\x00", len(had)))?
+	assert entry_of(_read(v)?, "github") != none && len(base.kept_notes(v.home)) == 1
+	assert win.read_all_of(_file(v) + ".antes")? == had
+	win.erase(_file(v) + ".antes")
 	for odd in ["{quebrado", "[]", "{}", ""] {
 		win.save(_file(v), odd)?
 		assert error_of(manage(v, json_parse("{\"action\":\"delete\",\"name\":\"github\"}")?)) != none && win.read_all_of(_file(v))? == odd

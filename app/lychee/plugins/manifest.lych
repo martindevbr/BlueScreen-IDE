@@ -7,7 +7,6 @@ import "../base"
 import "../cofre"
 import "../hub"
 import "../win"
-import "../work"
 
 // Onde a IDE está, para quem abre e atende plugins. `light`: a janela de um documento só, que não abre servidores.
 struct Site { version str  dir str  home str  port int  token str  hub hub.Hub  light bool }
@@ -29,15 +28,17 @@ fn safe_rel(p str) bool {
 	return all(split(p, "/"), c => (c != "" && !ends_with(c, ".") && !ends_with(c, " ") && all(bytes(c), x => (x >= 32 && x != 127 && !contains("*?\"<>|", chr(x))))))
 }
 
-fn config(s Site) Json { return JObj(base.fields(json_parse(win.read_all_of("${s.home}\\plugins.json") or "") or JNull)) }
+fn config(s Site) Json {
+	return JObj(base.kept_map(s.home, "${s.home}\\plugins.json") or make(map[str]Json))
+}
 
 fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
 
 fn save_config(s Site, key str, value Json) ! {
 	file := "${s.home}\\plugins.json"
-	c := work.json_file(file, 409)?
+	c := base.json_file(s.home, file, 409)?
 	c[key] = value
-	win.save(file, json_text(JObj(c)))?
+	base.keep(file, json_text(JObj(c)))?
 }
 
 // Na ordem em que carregam, sem olhar as dependências.

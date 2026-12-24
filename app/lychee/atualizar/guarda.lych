@@ -52,7 +52,7 @@ fn guard(args []str) {
 	}
 	cmd := [exe]
 	for m in args[3..] { append(cmd, m) }
-	if _others(exe) {
+	if running(dir) {
 		_say(home, "há outra janela do BlueScreen aberta; a versão nova entra no próximo início")
 		return
 	}
@@ -67,8 +67,9 @@ fn guard(args []str) {
 	proc_start(cmd, RunOptions{detached: true, dir: dir, env: {"BLUESCREEN_AVISO": bad}}) catch e { nativo.error_box("O BlueScreen não abriu: ${e}") }
 }
 
-// A própria versão rodando em outra porta ou numa janela de documento.
-fn _others(exe str) bool {
+// O programa desta pasta está aberto? Vale também para outra porta ou uma janela de documento.
+fn running(dir str) bool {
+	exe := "${dir}\\${EXE}"
 	for p in win.processes() {
 		if lower(p.name) == lower(EXE) && base.same(nativo.program_of(p.id), exe) { return true }
 	}

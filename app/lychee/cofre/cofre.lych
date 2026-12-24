@@ -16,12 +16,11 @@ import "std/json"
 import "../base"
 import "../hub"
 import "../nativo"
-import "../win"
 
 // `asks`: o que os plugins pedem no plugin.json ("vault").
 struct Plugin { id str  name str  enabled bool  asks Json }
 
-struct Vault { home str  hub hub.Hub  look Look  plugins []Plugin }
+struct Vault { home str  hub hub.Hub  look nativo.Look  plugins []Plugin }
 
 // Desde 1970, como a página e a versão em Rust contam; time_ms() conta desde que o PC ligou.
 fn now_ms() int { return unix_time() * 1000 }
@@ -32,21 +31,21 @@ fn _file(v Vault) str { return "${v.home}\\vault.json" }
 
 fn _change(v Vault, f fn(Store) !) ! {
 	hub.alone(v.hub, "cofre", 20000, () => {
-		s := load(_file(v)) catch e { fail base.oops(500, e) }
+		s := load(v.home, _file(v)) catch e { fail base.oops(500, e) }
 		f(s)?
 		sort_by(s.entries, e => e.name)
-		win.save(_file(v), store_text(s))?
+		base.keep_only(_file(v), store_text(s))?
 		return true
 	})?
 }
 
-fn _read(v Vault) !Store { return load(_file(v)) catch e { fail base.oops(500, e) } }
+fn _read(v Vault) !Store { return load(v.home, _file(v)) catch e { fail base.oops(500, e) } }
 
 // Uma caixa por vez: um plugin não empilha dezenas de pedidos. `again` a solta sozinha se o pedido morrer no meio.
 fn _open_box(v Vault) ! {
 	t := hub.claim(v.hub, "cofre-porta", 2000)
 	busy := hub.get(v.hub, "cofre-aberto") != none
-	if !busy { hub.put(v.hub, "cofre-aberto", "1", 2 * _PATIENCE) }
+	if !busy { hub.put(v.hub, "cofre-aberto", "1", 2 * nativo.PATIENCE) }
 	hub.free(v.hub, "cofre-porta", t)
 	if busy { fail base.oops(409, "já há uma janela do cofre aberta") }
 }
