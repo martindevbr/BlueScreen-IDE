@@ -1,27 +1,43 @@
 // Reconhece os sistemas de build pelos arquivos que os marcam, na pasta aberta e em subpastas até dois níveis. Cada um
-// vira um grupo de tarefas; as dinâmicas saem do próprio arquivo (scripts do package.json, alvos do Makefile...).
+// vira um grupo de tarefas. O que cada sistema tem está em systems.txt; aqui, como a tabela se lê e o que não cabe nela.
 
 import "std/json"
+import "std/regex"
 import "../base"
 import "../win"
 import "../work"
 
-// Uma pasta sendo olhada: os nomes que há nela e as tarefas que um sistema acrescenta.
-struct _Look { dir str  names map[str]bool  java bool  tasks []Task  marker str }
+// Um sistema da tabela.
+struct _Kind { name str  marks str  programs str  java bool  note str  rows []str }
 
-struct _Seen { name str  tool str  ok bool  note str }
+// Uma pasta sendo olhada: os nomes que há nela e as tarefas de um sistema. `marker`: o arquivo que o
+// marca. `have`: os programas já procurados, porque procurar um no PATH demora.
+struct _Look { dir str  names map[str]bool  tasks []Task  marker str  have map[str]bool }
 
 struct Found { systems []System  tasks []Task }
 
-fn _add(k _Look, label str, desc str, program str, args []str) { _add_task(k, label, desc, program, args, false) }
+struct _Tool { program str  ok bool }
 
-fn _add_long(k _Look, label str, desc str, program str, args []str) { _add_task(k, label, desc, program, args, true) }
+fn _cells(l str) []str { return map(split(l + " ", " | "), x => trim(x)) }
 
-fn _add_task(k _Look, label str, desc str, program str, args []str, long bool) {
-	line := trim("${base.file_name(program)} ${join(args, " ")}")
-	step := Step{kind: "cmd", label: line, args: args, program: program, cwd: k.dir, java: k.java}
-	append(k.tasks, Task{label: label, desc: desc, steps: [step], long: long})
+fn _kinds() []_Kind {
+	out := make([]_Kind, 0)
+	for l in lines(embed("systems.txt")) {
+		if l == "" || l[0] == '#' { continue }
+		if l[0] != '[' {
+			append(out[len(out) - 1].rows, l)
+			continue
+		}
+		end := find(l, "] ")
+		c := _cells(l[end + 2..] + " |  | ")
+		append(out, _Kind{name: l[1..end], marks: c[0], programs: c[1], java: c[2] == "java", note: c[3]})
+	}
+	return out
 }
+
+fn _with_rows(s _Kind, rows []str) _Kind { return _Kind{name: s.name, marks: s.marks, programs: s.programs, java: s.java, note: s.note, rows: rows} }
+
+fn _kind(all_ []_Kind, name str) _Kind { return filter(all_, s => s.name == name)[0] }
 
 fn _read(k _Look, name str) str {
 	if !has(k.names, name) { return "" }
@@ -30,238 +46,223 @@ fn _read(k _Look, name str) str {
 	return base.decode_text(win.read_all_of(base.join(k.dir, name)) or "").text
 }
 
-fn _json(k _Look, name str) Json { return json_parse(_read(k, name)) or JNull }
+fn _json(k _Look, name str) Json { return json_parse(regex_replace(base.re("(?m)^\\s*//.*$"), _read(k, name), "")) or JNull }
 
-// O primeiro da lista que existe na pasta; "" quando nenhum.
-fn _first(k _Look, names []str) str {
-	for n in names {
-		if has(k.names, n) { return n }
+// Os arquivos da pasta que servem a uma condição da tabela.
+fn _matches(k _Look, marks str) []str {
+	out := make([]str, 0)
+	for mark in split(marks, ", ") {
+		p := split(mark, "~")
+		found := filter([p[0]], n => has(k.names, n))
+		if contains(p[0], "*") {
+			ends := split(p[0], "*")
+			found = filter(keys(k.names), n => starts_with(lower(n), ends[0]) && any(split(ends[1], "|"), end => ends_with(lower(n), end)))
+			sort_strs(found)
+		}
+		if len(p) > 1 { found = filter(found, n => regex_match(base.re(p[1]), _read(k, n))) }
+		base.add(out, found)
 	}
-	return ""
+	return out
 }
 
-fn _ending(k _Look, ends []str) []str {
-	out := filter(keys(k.names), n => any(ends, e => ends_with(lower(n), e)))
-	sort_strs(out)
-	return out
+fn _when(k _Look, when str) bool {
+	return all(split(when, " & "), c => {
+		if starts_with(c, "!") { return len(_matches(k, c[1..])) == 0 }
+		return len(_matches(k, c)) > 0
+	})
+}
+
+fn _tool(k _Look, s _Kind) _Tool {
+	list := split(s.programs, ", ")
+	for p in list {
+		own := ends_with(p, ".bat") || ends_with(p, ".cmd")
+		if own && has(k.names, p) { return _Tool{program: base.join(k.dir, p), ok: true} }
+		if !own && !has(k.have, p) { k.have[p] = _have(p) }
+		if !own && k.have[p] { return _Tool{program: p, ok: true} }
+	}
+	return _Tool{program: filter(list, p => !contains(p, "."))[0]}
 }
 
 // Nome de tarefa que fica rodando: start, serve, dev, watch ou preview, sozinho ou antes de dois-pontos.
 fn _stays(name str) bool { return contains(["start", "serve", "dev", "watch", "preview"], split(lower(name), ":")[0]) }
 
-fn _missing(ok bool, note str) str {
-	if ok { return "" }
-	return note
+// Os nomes que o arquivo do sistema declara: os campos de `what` num JSON, ou o que a expressão acha.
+fn _declared(k _Look, what str, most int) []str {
+	names := make([]str, 0)
+	if what[0] == '{' { names = base.names_at(_json(k, k.marker), what[1..len(what) - 1]) } else {
+		text := _read(k, k.marker)
+		// num Taskfile só vale o que está debaixo de "tasks:"
+		if starts_with(lower(k.marker), "taskfile") { text = join(split("\n" + text, "\ntasks:")[1..], "\n") }
+		for n in base.all_of("(?m)" + what[1..len(what) - 1], replace(text, "\r", "")) {
+			if n != "" && !contains(names, n) { append(names, n) }
+		}
+	}
+	return names[..min(most, len(names))]
 }
 
-fn _gradle(k _Look) ?_Seen {
-	k.marker = _first(k, ["build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle"])
-	if k.marker == "" { return none }
-	k.java = true
-	prog := "gradle"
-	ok := _have("gradle")
-	if has(k.names, "gradlew.bat") {
-		prog = base.join(k.dir, "gradlew.bat")
-		ok = true
+// Acrescenta as tarefas que a tabela dá a este sistema.
+fn _add_tasks(k _Look, s _Kind) {
+	tool := _tool(k, s).program
+	for row in s.rows {
+		c := _cells(row)
+		long := starts_with(c[0], "*")
+		label := c[0]
+		if long { label = label[1..] }
+		names := [""]
+		some := label[0] == '{' || label[0] == '/'
+		if some { names = _declared(k, label, parse_int(c[3]) or 0) } else if len(c) > 3 && !_when(k, c[3]) { continue }
+		for name in names {
+			fill := fn(x str) str { return replace(replace(replace(replace(x, "␣", " "), "{m}", k.marker), "{dir}", base.fold_case(base.file_name(k.dir))), "{}", name) }
+			args := map(filter(split(c[2], " "), a => a != ""), fill)
+			program := tool
+			if len(args) > 0 && args[0][0] == '@' { program = args[0][1..] }
+			args = filter(args, a => a[0] != '@' || a != "@" + program)
+			t := Task{label: fill(label), desc: c[1], long: long}
+			if some {
+				t.label = name
+				t.long = long && _stays(name)
+			}
+			line := trim("${base.file_name(program)} ${join(args, " ")}")
+			t.steps = [Step{kind: "cmd", label: line, args: args, program: program, cwd: k.dir, java: s.java}]
+			append(k.tasks, t)
+		}
 	}
-	for t in [["Build", "compila, testa e empacota", "build"], ["Compilar", "só compila", "classes"], ["Testes", "roda os testes", "test"], ["Empacotar", "gera os artefatos sem testar", "assemble"], ["Verificar", "testes e checagens", "check"], ["Limpar", "apaga build/", "clean"], ["Dependências", "árvore de dependências", "dependencies"], ["Listar tarefas", "todas as tarefas do Gradle", "tasks"]] { _add(k, t[0], t[1], prog, [t[2]]) }
-	script := _read(k, "build.gradle") + "\n" + _read(k, "build.gradle.kts")
-	if contains(script, "org.springframework.boot") { _add_long(k, "Spring Boot", "sobe a aplicação", prog, ["bootRun"]) } else if _has_application(script) { _add_long(k, "Executar", "plugin application", prog, ["run"]) }
-	if contains(script, "com.android") { _add(k, "APK debug", "gera o APK", prog, ["assembleDebug"]) }
-	return _Seen{name: "Gradle", tool: prog, ok: ok, note: _missing(ok, "Gradle não encontrado (nem gradlew no projeto)")}
-}
-
-// O plugin application do Gradle, e não outro que só tem a palavra no nome (com.android.application).
-fn _has_application(script str) bool {
-	for l in lines(replace(script, "'", "\"")) {
-		t := replace(replace(replace(l, " ", ""), "\t", ""), "(", "")
-		if starts_with(t, "application{") || contains(t, "id\"application\"") || contains(t, "applyplugin:\"application\"") { return true }
-	}
-	return false
-}
-
-fn _maven(k _Look) ?_Seen {
-	k.java = true
-	prog := "mvn"
-	ok := _have("mvn")
-	if has(k.names, "mvnw.cmd") {
-		prog = base.join(k.dir, "mvnw.cmd")
-		ok = true
-	}
-	_add(k, "Compilar", "mvn compile", prog, ["-B", "compile"])
-	_add(k, "Empacotar", "sem testes", prog, ["-B", "package", "-DskipTests"])
-	_add(k, "Testes", "mvn test", prog, ["-B", "test"])
-	_add(k, "Instalar", "no ~/.m2", prog, ["-B", "install"])
-	_add(k, "Limpar", "apaga target/", prog, ["-B", "clean"])
-	return _Seen{name: "Maven", tool: prog, ok: ok, note: _missing(ok, "Maven não encontrado no PATH")}
 }
 
 // O gerenciador de pacotes do Node: o declarado, ou o do arquivo de versões travadas.
 fn node_manager(pj Json, there fn(str) bool) str {
 	declared := split(base.text_at(pj, "packageManager"), "@")[0]
 	if declared != "" { return declared }
-	if there("pnpm-lock.yaml") { return "pnpm" }
-	if there("yarn.lock") { return "yarn" }
-	if there("bun.lockb") || there("bun.lock") { return "bun" }
+	for l in ["pnpm-lock.yaml pnpm", "yarn.lock yarn", "bun.lockb bun", "bun.lock bun"] {
+		if there(split(l, " ")[0]) { return split(l, " ")[1] }
+	}
 	return "npm"
 }
 
-fn _node(k _Look) ?_Seen {
-	if !has(k.names, "package.json") { return none }
-	k.marker = "package.json"
+fn _node(k _Look, s _Kind) System {
 	pj := _json(k, "package.json")
 	names := k.names
 	pm := node_manager(pj, f => has(names, f))
-	_add(k, "Instalar dependências", "${pm} install", pm, ["install"])
-	scripts := base.names_at(pj, "scripts")
-	for s in scripts[..min(40, len(scripts))] {
-		args := [s]
-		if pm == "npm" || pm == "bun" { args = ["run", s] }
-		_add_task(k, s, "script do package.json", pm, args, _stays(s))
+	how := "{}"
+	if pm == "npm" || pm == "bun" { how = "run {}" }
+	own := _with_rows(s, map(s.rows, r => replace(replace(r, "{pm}", pm), "{run}", how)))
+	own.programs = pm
+	_add_tasks(k, own)
+	shown := {"yarn": "Yarn", "bun": "Bun", "pnpm": "pnpm"}[pm] or "npm"
+	return System{name: "${shown} · ${base.opt(base.text_at(pj, "name")) or "package.json"}", tool: pm, available: _tool(k, own).ok, note: "${pm} não encontrado (instale o Node.js)"}
+}
+
+fn _python(k _Look, all_ []_Kind) System {
+	s := _kind(all_, "=pip")
+	for name in ["=uv", "=Poetry", "=PDM", "=Hatch", "=Pipenv", "=Conda"] {
+		if s.name == "=pip" && _when(k, _kind(all_, name).marks) { s = _kind(all_, name) }
 	}
-	if has(k.names, "nx.json") { _add(k, "Nx: build de tudo", "nx run-many -t build", "npx", ["nx", "run-many", "-t", "build"]) }
-	if has(k.names, "turbo.json") { _add(k, "Turbo: build", "turbo run build", "npx", ["turbo", "run", "build"]) }
-	if has(k.names, "tsconfig.json") && !contains(scripts, "typecheck") { _add(k, "Checar tipos", "tsc --noEmit", "npx", ["tsc", "--noEmit"]) }
-	shown := {"pnpm": "pnpm", "yarn": "Yarn", "bun": "Bun"}[pm] or "npm"
-	project := base.text_at(pj, "name")
-	if project == "" { project = "package.json" }
-	ok := _have(pm)
-	return _Seen{name: "${shown} · ${project}", tool: pm, ok: ok, note: _missing(ok, "${pm} não encontrado (instale o Node.js)")}
-}
-
-fn _deno(k _Look) ?_Seen {
-	k.marker = _first(k, ["deno.json", "deno.jsonc"])
-	if k.marker == "" { return none }
-	text := join(filter(lines(_read(k, k.marker)), l => !starts_with(trim(l), "//")), "\n")
-	j := json_parse(text) or JNull
-	for t in base.names_at(j, "tasks") { _add_task(k, t, "tarefa do deno.json", "deno", ["task", t], _stays(t)) }
-	_add(k, "Checar tipos", "deno check", "deno", ["check", "."])
-	_add(k, "Testes", "deno test", "deno", ["test"])
-	_add(k, "Lint", "deno lint", "deno", ["lint"])
-	return _Seen{name: "Deno", tool: "deno", ok: _have("deno")}
-}
-
-fn _cargo(k _Look) ?_Seen {
-	if !has(k.names, "Cargo.toml") { return none }
-	k.marker = "Cargo.toml"
-	for t in [["Build", "cargo build", "build"], ["Build release", "otimizado", "build --release"], ["Testes", "cargo test", "test"], ["Checar", "cargo check", "check"], ["Clippy", "lint do Rust", "clippy"], ["Formatar", "cargo fmt", "fmt"], ["Limpar", "apaga target/", "clean"]] { _add(k, t[0], t[1], "cargo", split(t[2], " ")) }
-	_add_long(k, "Executar", "cargo run", "cargo", ["run"])
-	return _Seen{name: "Cargo (Rust)", tool: "cargo", ok: _have("cargo")}
-}
-
-fn _go(k _Look) ?_Seen {
-	if !has(k.names, "go.mod") { return none }
-	k.marker = "go.mod"
-	for t in [["Build", "go build ./...", "build ./..."], ["Testes", "go test ./...", "test ./..."], ["Vet", "análise estática", "vet ./..."], ["Arrumar módulos", "go mod tidy", "mod tidy"]] { _add(k, t[0], t[1], "go", split(t[2], " ")) }
-	_add_long(k, "Executar", "go run .", "go", ["run", "."])
-	return _Seen{name: "Go", tool: "go", ok: _have("go")}
-}
-
-fn _dotnet(k _Look) ?_Seen {
-	f := _ending(k, [".slnx", ".sln"])
-	single := len(f) == 0
-	if single { f = _ending(k, [".csproj", ".fsproj", ".vbproj"]) }
-	if len(f) == 0 { return none }
-	k.marker = f[0]
-	for t in [["Build", "dotnet build", "build"], ["Testes", "dotnet test", "test"], ["Restaurar", "pacotes NuGet", "restore"], ["Limpar", "dotnet clean", "clean"]] { _add(k, t[0], t[1], "dotnet", [t[2], f[0]]) }
-	_add(k, "Publicar", "Release", "dotnet", ["publish", f[0], "-c", "Release"])
-	if single { _add_long(k, "Executar", "dotnet run", "dotnet", ["run", "--project", f[0]]) }
-	return _Seen{name: ".NET · ${f[0]}", tool: "dotnet", ok: _have("dotnet")}
-}
-
-fn _python(k _Look) ?_Seen {
-	k.marker = _first(k, ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", "tox.ini", "environment.yml"])
-	needs := filter(_ending(k, [".txt"]), f => starts_with(f, "requirements"))
-	if k.marker == "" && len(needs) > 0 { k.marker = needs[0] }
-	if k.marker == "" { return none }
-	pp := _read(k, "pyproject.toml")
-	py := first_tool(["py", "python", "python3"])
-	tests := has(k.names, "pytest.ini") || contains(pp, "pytest") || has(k.names, "tests") || has(k.names, "test")
-	tool := "pip"
-	shown := "pip"
-	ok := _have(py)
-	for m in [["uv", "uv.lock", "[tool.uv]", "uv"], ["poetry", "poetry.lock", "[tool.poetry", "Poetry"], ["pdm", "pdm.lock", "[tool.pdm", "PDM"]] {
-		if tool == "pip" && (has(k.names, m[1]) || contains(pp, m[2])) {
-			tool = m[0]
-			shown = m[3]
-			if tool == "uv" { _add(k, "Sincronizar", "uv sync", "uv", ["sync"]) } else { _add(k, "Instalar", "${tool} install", tool, ["install"]) }
-			if tests { _add(k, "Testes", "pytest", tool, ["run", "pytest"]) }
-			_add(k, "Build", "${tool} build", tool, ["build"])
-		}
+	if s.name == "=pip" {
+		s = _with_rows(s, base.joined(map(_matches(k, "requirements*.txt"), f => "pip install -r ${f} | instala dependências | -m pip install -r ${replace(f, " ", "␣")}"), s.rows))
 	}
-	if tool != "pip" { ok = _have(tool) } else if contains(pp, "[tool.hatch") {
-		_add(k, "Testes", "hatch test", "hatch", ["test"])
-		_add(k, "Build", "hatch build", "hatch", ["build"])
-		shown = "Hatch"
-		ok = _have("hatch")
-	} else if has(k.names, "Pipfile") {
-		_add(k, "Instalar", "pipenv install", "pipenv", ["install", "--dev"])
-		if tests { _add(k, "Testes", "pytest", "pipenv", ["run", "pytest"]) }
-		shown = "Pipenv"
-		ok = _have("pipenv")
-	} else if has(k.names, "environment.yml") {
-		_add(k, "Criar ambiente", "conda env create", "conda", ["env", "create", "-f", "environment.yml"])
-		shown = "Conda"
-		ok = _have("conda")
-	} else {
-		for r in needs { _add(k, "pip install -r ${r}", "instala dependências", py, ["-m", "pip", "install", "-r", r]) }
-		if has(k.names, "pyproject.toml") || has(k.names, "setup.py") {
-			_add(k, "Instalar o projeto", "pip install -e .", py, ["-m", "pip", "install", "-e", "."])
-			_add(k, "Build", "python -m build", py, ["-m", "build"])
-		}
-		if tests { _add(k, "Testes", "pytest", py, ["-m", "pytest"]) }
-	}
-	if has(k.names, "tox.ini") { _add(k, "Tox", "testes em vários ambientes", "tox", []) }
-	if has(k.names, "manage.py") {
-		_add_long(k, "Django: servidor", "runserver", py, ["manage.py", "runserver"])
-		_add(k, "Django: testes", "manage.py test", py, ["manage.py", "test"])
-	}
-	return _Seen{name: "Python · ${shown}", tool: lower(shown), ok: ok}
+	_add_tasks(k, s)
+	_add_tasks(k, _kind(all_, "=qualquer Python"))
+	return System{name: "Python · ${s.name[1..]}", tool: lower(s.name[1..]), available: _tool(k, s).ok}
 }
 
-fn _cmake(k _Look) ?_Seen {
-	if !has(k.names, "CMakeLists.txt") { return none }
-	k.marker = "CMakeLists.txt"
+// Com presets, são eles que dizem o que configurar e montar.
+fn _cmake(k _Look, plain _Kind) {
+	s := plain
 	presets := _json(k, "CMakePresets.json")
-	shown := filter(base.items_at(presets, "configurePresets"), p => !base.flag_at(p, "hidden") && base.text_at(p, "name") != "")
-	if len(shown) == 0 {
-		_add(k, "Configurar", "cmake -B build", "cmake", ["-S", ".", "-B", "build"])
-		_add(k, "Build", "cmake --build build", "cmake", ["--build", "build"])
-		_add(k, "Testes", "ctest", "ctest", ["--test-dir", "build", "--output-on-failure"])
-		_add(k, "Limpar", "alvo clean", "cmake", ["--build", "build", "--target", "clean"])
-	}
-	for p in shown { _add(k, "Configurar (${base.text_at(p, "name")})", "preset do CMake", "cmake", ["--preset", base.text_at(p, "name")]) }
+	named := fn(what str) []str { return filter(map(filter(base.items_at(presets, what), p => !base.flag_at(p, "hidden")), p => base.text_at(p, "name")), n => n != "") }
+	shown := named("configurePresets")
 	if len(shown) > 0 {
-		for p in base.items_at(presets, "buildPresets") {
-			n := base.text_at(p, "name")
-			if n != "" { _add(k, "Build (${n})", "preset de build", "cmake", ["--build", "--preset", n]) }
+		s = _with_rows(plain, map(shown, n => "Configurar (${n}) | preset do CMake | --preset ${replace(n, " ", "␣")}"))
+		base.add(s.rows, map(named("buildPresets"), n => "Build (${n}) | preset de build | --build --preset ${replace(n, " ", "␣")}"))
+	}
+	_add_tasks(k, s)
+}
+
+// O nome do sistema pelo que ele é e onde está ("npm@web/package.json"): criar uma pasta no projeto não troca a tarefa
+// que "Executar de novo" lembra.
+fn _system_id(f Found, name str, file str) str {
+	id := "${regex_replace(base.re("^-|-$"), regex_replace(base.re("[^a-z0-9\\u{b8}-\\u{10ffff}]+"), base.fold_case(name), "-"), "")}@${file}"
+	same := len(filter(f.systems, s => s.id == id || starts_with(s.id, id + "~")))
+	if same > 0 { return "${id}~${same + 1}" }
+	return id
+}
+
+fn _keep_found(f Found, k _Look, rel str, s System) {
+	s.file = base.without_end(work.under(rel, k.marker), "/")
+	s.id = _system_id(f, s.name, s.file)
+	if s.available { s.note = "" }
+	for t in k.tasks {
+		t.system = s.id
+		t.id = "${s.id}#${t.steps[0].label}"
+	}
+	base.add(f.tasks, k.tasks)
+	append(f.systems, s)
+}
+
+fn _look_folders(project str, rel str, depth int, out []str) {
+	if depth > 2 || len(out) > 400 { return }
+	for e in win.list(work.on_disk(project, rel)) {
+		if !e.dir || e.link || e.name[0] == '.' || work.ignored(e.name) || contains(["src", "test", "tests", "docs", "vendor", "bin", "obj", "out", "venv", "env"], e.name) { continue }
+		r := work.under(rel, e.name)
+		append(out, r)
+		_look_folders(project, r, depth + 1, out)
+	}
+}
+
+fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, dir str, names map[str]bool, maven bool) {
+	// os que só declaram tarefas ficam num grupo só
+	joined := _Look{dir: dir, names: names, have: have}
+	said := make([]str, 0)
+	for s in all_ {
+		found := _matches(_Look{dir: dir, names: names, have: have}, s.marks)
+		if len(found) == 0 || s.name[0] == '=' { continue }
+		if s.name[0] == '+' {
+			append(said, s.name[1..])
+			for m in found[..min(3, len(found))] {
+				if m != found[0] && !contains(s.rows[0], "{m}") { break }
+				joined.marker = m
+				_add_tasks(joined, s)
+			}
+			continue
+		}
+		k := _Look{dir: dir, names: names, have: have, marker: found[0]}
+		if s.name == "Node" { _keep_found(f, k, rel, _node(k, s)) } else if s.name == "Python" { _keep_found(f, k, rel, _python(k, all_)) } else {
+			if s.name == "CMake" { _cmake(k, s) } else { _add_tasks(k, s) }
+			tool := _tool(k, s)
+			_keep_found(f, k, rel, System{name: replace(s.name, "{m}", k.marker), tool: tool.program, available: tool.ok, note: s.note})
 		}
 	}
-	return _Seen{name: "CMake", tool: "cmake", ok: _have("cmake")}
-}
-
-fn _make(k _Look) ?_Seen {
-	k.marker = _first(k, ["GNUmakefile", "Makefile", "makefile"])
-	if k.marker == "" { return none }
-	prog := first_tool(["make", "mingw32-make", "gmake"])
-	_add(k, "make", "alvo padrão", prog, [])
-	seen := make(map[str]bool)
-	for l in lines(_read(k, k.marker)) {
-		t := _target(l, "_.-")
-		if t == "" || (contains(t, ".") && !contains(t, "-")) || has(seen, t) || len(seen) >= 30 { continue }
-		seen[t] = true
-		_add_task(k, t, "alvo do Makefile", prog, [t], _stays(t))
+	if len(joined.tasks) > 0 {
+		joined.marker = ""
+		for m in _matches(joined, "build.xml, Rakefile, composer.json, justfile, Taskfile.yml, Dockerfile") {
+			joined.marker = m
+			break
+		}
+		_keep_found(f, joined, rel, System{name: join(said, " · "), available: true})
 	}
-	ok := _have(prog)
-	return _Seen{name: "Make", tool: prog, ok: ok, note: _missing(ok, "make não encontrado (instale via MSYS2, Git Bash ou Chocolatey)")}
+	if maven {
+		k := _Look{dir: dir, names: names, have: have, marker: "pom.xml"}
+		s := _kind(all_, "=Maven")
+		_add_tasks(k, s)
+		_keep_found(f, k, rel, System{name: "Maven", tool: _tool(k, s).program, available: _tool(k, s).ok, note: s.note})
+	}
 }
 
-// O nome antes dos dois-pontos no começo de uma linha ("alvo: ..."), e não uma atribuição ("x := 1"); "" quando não é.
-fn _target(line str, also str) str {
-	n := 0
-	while n < len(line) && (is_letter(line[n]) || is_digit(line[n]) || contains(also, chr(line[n]))) { n += 1 }
-	if n == 0 || !(is_letter(line[0]) || is_digit(line[0])) { return "" }
-	rest := trim_start(line[n..])
-	if !starts_with(rest, ":") || (len(rest) > 1 && rest[1] == '=') { return "" }
-	return line[..n]
+// Os sistemas e as tarefas do projeto. O pom.xml de `maven_root` fica de fora: tem tratamento próprio, com escolha de
+// Maven, JDK e repositório.
+fn detect(project str, maven_root str) Found {
+	f := Found{}
+	all_ := _kinds()
+	have := make(map[str]bool)
+	folders := [""]
+	_look_folders(project, "", 1, folders)
+	for rel in folders {
+		dir := work.on_disk(project, rel)
+		names := make(map[str]bool)
+		for e in win.list(dir) { names[e.name] = true }
+		maven := has(names, "pom.xml") && !(maven_root != "" && base.same(maven_root, dir)) && (rel == "" || has(names, "mvnw.cmd"))
+		_in_folder(f, all_, have, rel, dir, names, maven)
+		if len(f.systems) > 40 { break }
+	}
+	return f
 }

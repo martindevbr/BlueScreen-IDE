@@ -7,6 +7,13 @@ fn add[T](list []T, more []T) {
 	for x in more { append(list, x) }
 }
 
+// As duas numa lista nova.
+fn joined[T](a []T, b []T) []T {
+	out := a[..]
+	add(out, b)
+	return out
+}
+
 // Uma expressão escrita no programa: se estiver errada, o erro é do programa.
 fn re(pattern str) Regex {
 	return regex_compile(pattern) catch e {

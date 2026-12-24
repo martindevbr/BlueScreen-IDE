@@ -35,16 +35,11 @@ fn poms_of(root str) Poms {
 }
 
 fn _maven_tasks(pom str) []Task {
-	return map([["Compilar", "compila todos os módulos", "compile"], ["Empacotar", "gera ear/war/jar sem rodar testes", "clean install -DskipTests"], ["Testes", "roda os testes unitários", "test"], ["Dependências", "árvore de dependências", "dependency:tree"], ["Limpar", "apaga target/", "clean"]], t => {
-		goals := split(t[2], " ")
-		return Task{id: replace(join(goals, "-"), ":", ""), label: t[0], desc: t[1], system: "maven", steps: [_maven_step("mvn ${t[2]}", with_all(["-f", pom], goals))]}
+	return map(_kind(_kinds(), "=Maven da raiz").rows, row => {
+		c := _cells(row)
+		id := replace(replace(c[2], " ", "-"), ":", "")
+		return Task{id: id, label: c[0], desc: c[1], system: "maven", steps: [_maven_step("mvn ${c[2]}", base.joined(["-f", pom], split(c[2], " ")))]}
 	})
-}
-
-fn with_all(a []str, b []str) []str {
-	out := a[..]
-	for x in b { append(out, x) }
-	return out
 }
 
 fn _maven_step(label str, args []str) Step { return Step{kind: "maven", label: label, args: args, java: true} }
@@ -77,7 +72,7 @@ fn pick_jdk(all_ []kits.Jdk, want str) ?kits.Jdk {
 fn _through_jvm(s Step, m kits.Maven, j kits.Jdk, root str) {
 	args := ["-classpath", m.classworlds, "-Dclassworlds.conf=${m.home}\\bin\\m2.conf", "-Dmaven.home=${m.home}", "-Dmaven.multiModuleProjectDirectory=${root}", "-Dfile.encoding=UTF-8", "-Djavax.net.ssl.trustStoreType=Windows-ROOT", "org.codehaus.plexus.classworlds.launcher.Launcher"]
 	s.shown = "mvn ${join(s.args, " ")}"
-	s.args = with_all(args, s.args)
+	s.args = base.joined(args, s.args)
 	s.program = j.home + "\\bin\\java.exe"
 	s.cwd = root
 	for p in [["JAVA_HOME", j.home], ["M2_HOME", m.home], ["MAVEN_HOME", m.home]] {
@@ -89,9 +84,9 @@ fn _through_jvm(s Step, m kits.Maven, j kits.Jdk, root str) {
 fn _maven_flags(s Step, offline bool, settings str) {
 	args := s.args
 	if offline { args = filter(args, a => a != "-U") }
-	if !contains(args, "-B") { args = with_all(["-B"], args) }
-	if offline && !contains(args, "-o") { args = with_all(["-o"], args) }
-	if settings != "" && !contains(args, "-s") { args = with_all(["-s", settings], args) }
+	if !contains(args, "-B") { args = base.joined(["-B"], args) }
+	if offline && !contains(args, "-o") { args = base.joined(["-o"], args) }
+	if settings != "" && !contains(args, "-s") { args = base.joined(["-s", settings], args) }
 	s.args = args
 }
 
