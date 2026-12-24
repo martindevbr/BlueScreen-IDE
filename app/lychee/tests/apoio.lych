@@ -66,7 +66,7 @@ fn clean_env() {
 
 fn start_app(a App) !Proc {
 	clean_env()
-	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_LAN_PORT": str(a.port + 1), "BLUESCREEN_BEACON_PORT": str(a.port + 2), "BLUESCREEN_PROVA_PRIVADO": "1", "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": a.dir, "TEMP": a.dir + "\\temp", "TMP": a.dir + "\\temp"}
+	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_LAN_PORT": str(a.port + 1), "BLUESCREEN_BEACON_PORT": str(a.port + 2), "BLUESCREEN_PROVA_PRIVADO": "1", "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": a.dir, "ProgramData": "C:\\ProgramData", "TEMP": a.dir + "\\temp", "TMP": a.dir + "\\temp"}
 	win.make_dirs(a.dir + "\\temp")?
 	for k, v in a.env { vars[k] = v }
 	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: vars, output: a.dir + "\\saida.log"})?

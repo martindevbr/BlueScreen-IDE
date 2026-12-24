@@ -15,7 +15,7 @@ if not k.SetInformationJobObject(C.c_void_p(job), 9, C.byref(info), 144) or not 
 import os
 
 KEEP = ("PATH", "SYSTEMROOT", "TEMP", "USERPROFILE")
-PARAMS = ("LAB", "LYCHEE_HOST", "PROVA", "AGENTE", "WV")
+PARAMS = ("LAB", "LYCHEE_HOST", "PROVA", "AGENTE", "WV", "LISTA")
 
 
 def limpo(**more):

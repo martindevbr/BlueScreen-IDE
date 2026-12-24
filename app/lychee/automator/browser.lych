@@ -196,8 +196,9 @@ fn device(name str) Device { return {"wide": Device{w: 1920, h: 1080}, "tablet":
 
 fn find_browser() str {
 	for name in ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe"] {
-		for k in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-			p := "${env(k) or "C:"}\\${name}"
+		// quem abriu o BlueScreen pode não ter passado estas variáveis: valem as pastas de sempre
+		for k, usual in ({"ProgramFiles(x86)": "C:\\Program Files (x86)", "ProgramFiles": "C:\\Program Files", "LOCALAPPDATA": "${env("USERPROFILE") or "C:"}\\AppData\\Local"}) {
+			p := "${env(k) or usual}\\${name}"
 			if win.regular(p) { return p }
 		}
 	}
