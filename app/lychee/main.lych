@@ -47,7 +47,7 @@ fn _take_over(home str) {
 		if (env("BLUESCREEN_HOME") or "") != "" { return }
 		from = "${env("USERPROFILE") or ""}\\.bluescreen"
 	}
-	for f in ["settings.json", "plugins.json", "window.json"] {
+	for f in ["settings.json", "plugins.json", "window.json", "vault.json"] {
 		if win.exists("${home}\\${f}") || !win.regular("${from}\\${f}") { continue }
 		data := win.read_all_of("${from}\\${f}") or continue
 		win.save("${home}\\${f}", data) catch e { continue }
@@ -131,7 +131,8 @@ fn _document(x Start, file str) {
 	if !win.regular(file) { _fatal(x.home, "Arquivo não encontrado: ${file}") }
 	x.root = base.parent(file)
 	for i in 0..20 {
-		x.port = 49152 + random(16000)
+		b := random_bytes(2)
+		x.port = 49152 + (int(b[0]) * 256 + int(b[1])) % 16000
 		app := _app(x.dir, x.root, x.home, x.port)
 		if _start(x.port, app) != "" { continue }
 		o := _window(x, app.hub, "doc", "${base.file_name(file)} - BlueScreen", "?doc=${url_encode(file)}")

@@ -57,7 +57,9 @@ fn _on_event(this int, a int, b int) int {
 		if a & 0xffffffff != 0 || b == 0 { push_event(s, EV_FAILED, a & 0xffffffff, 0, "") } else { _ready(s, b) }
 	} else if what == _MESSAGE {
 		from := com_read(b, 3)
-		push_event(s, EV_MESSAGE, 0, 0, from + "\n" + com_read(b, 5))
+		text := com_read(b, 5)
+		// as mensagens da IDE são curtas; uma enorme só serviria para encher a memória
+		if len(text) < 1000000 { push_event(s, EV_MESSAGE, 0, 0, from + "\n" + text) }
 		if files := _files(b) { push_event(s, EV_DROPPED, 0, 0, from + "\n" + files) }
 	} else if what == _NAVIGATE {
 		uri := com_read(b, 3)

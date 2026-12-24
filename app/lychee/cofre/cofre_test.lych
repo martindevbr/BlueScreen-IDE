@@ -1,0 +1,149 @@
+// O cofre sem as caixas: formatos, o caminho do valor, quem pode o quê e os abusos que não passam.
+
+import "std/json"
+import "std/crypto"
+import "std/fs"
+import "../base"
+import "../hub"
+import "../nativo"
+import "../win"
+
+fn _wide_of(s str) []byte { return win.wide(s) }
+
+fn _seal(v str) str {
+	w := _wide_of(v)
+	m := measure(w)
+	o := out_new(3 * len(w) + 1)
+	put_wide(o, w, m, false)
+	return seal_out(o) or ""
+}
+
+fn _test_vault() !Vault {
+	home := "${env("TEMP") or "."}\\bs-cofre-${win.unique()}"
+	win.make_dirs(home)?
+	asks := json_parse("[{\"key\":\"github\",\"label\":\"GH\",\"hosts\":[\"api.github.com\"]},{\"key\":\"a/b\"}]")?
+	return Vault{home: home, hub: hub.hub_start(), look: Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
+}
+
+fn _put(v Vault, name str, value str) ! {
+	_change(v, fn(s Store) ! { append(s.entries, Entry{name: name, value: _seal(value), hosts: ["api.github.com"], programs: ["gh"], grants: {"p1": Grant{use_: true}}, length: len(value)}) })?
+}
+
+test "UTF-16 vira JSON" {
+	for t in ["abc", "  ação €\t", "a\"b\\c\nd\x01", "😀 日本", "x\r\ny"] {
+		w := _wide_of(t)
+		m := measure(w)
+		o := out_new(6 * len(w) + 2)
+		put_wide(o, w, m, true)
+		assert json_parse("\"${str(o.b[..o.n])}\"")? == JStr(replace(trim(t), "\r\n", "\n"))
+	}
+	assert measure(_wide_of("a😀b")).letters == 3 && _hint(_wide_of("ghp_cdefghijklmnop"), measure(_wide_of("ghp_cdefghijklmnop"))) == "ghp_"
+	for p in ["minha senha comprida", "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", "Abcd-efghijklmnopqrs", "1234567890123456"] { assert _hint(_wide_of(p), measure(_wide_of(p))) == "" }
+	// metade de um par: não é letra nenhuma
+	o := out_new(20)
+	put_wide(o, [byte(0x3d), byte(0xd8), byte('a'), byte(0)], Wide{to: 2, letters: 2}, false)
+	assert str(o.b[..o.n]) == "\xEF\xBF\xBDa"
+}
+
+test "onde está cada valor" {
+	b := bytes("{ \"a\" : \"x\\\"y\", \"b\":\"\" }")
+	at := spans(b) or make(map[str]Span)
+	assert _field_text(b, at["a"]) == "x\"y" && at["b"].from == at["b"].to
+	for bad in ["", "{", "[]", "{\"a\"}", "{\"a\":1}", "{\"a\":\"x", "{\"a\":\"x\"", "{\"a\":\"x\\", "{\"a\":\"x\",", "x"] { assert spans(bytes(bad)) == none }
+	assert len(spans(bytes("{}")) or {"x": Span{}}) == 0
+}
+
+test "bytes ao acaso não derrubam a leitura" {
+	letters := bytes("{}\"\\:, a")
+	for i in 0..3000 {
+		r := random_bytes(1 + i % 24)
+		spans(map(r, c => letters[int(c) % len(letters)]))
+		w := random_bytes(2 * (i % 16))
+		m := measure(w)
+		o := out_new(6 * len(w) + 2)
+		put_wide(o, w, m, true)
+		assert base.is_utf8(str(o.b[..o.n]))
+		wrong(Ask{label: "x", kind: ["url", "email", "number"][i % 3]}, w, m)
+		names_of(JStr(str(r)))
+		plain_line(str(r), 5)
+	}
+}
+
+test "campos e tipos prontos" {
+	f := fields_of(_items(json_parse("[\"user\",{\"key\":\"password\",\"label\":\"Senha\"},\"user\",\"a/b\",{\"key\":\"pin\",\"secret\":false}]")?))
+	assert map(f, x => "${x.key}${x.secret}") == ["userfalse", "passwordtrue", "pinfalse"] && f[1].label == "Senha" && main_field(f) == "password"
+	assert map(fields_for(json_parse("{\"kind\":\"aws\"}")?), x => x.key) == ["access_key_id", "secret_access_key", "session_token", "region"]
+	assert fields_for(json_parse("{\"kind\":\"basic\",\"fields\":[\"pin\"]}")?)[0].key == "pin" && len(fields_for(json_parse("{\"kind\":\"nada\"}")?)) == 0
+	t := fields_of(_items(json_parse("[{\"key\":\"pem\",\"type\":\"multiline\"},{\"key\":\"pw\",\"type\":\"password\"},{\"key\":\"x\",\"type\":\"zzz\"}]")?))
+	assert map(t, x => "${x.kind}${x.secret}") == ["multilinetrue", "true", "true"]
+	assert preset("apiKeySecret")[0].label == "Chave (key / id)"
+	for k in KINDS { assert main_field(preset(split(k, "|")[0])) != "" }
+}
+
+test "um rótulo não empurra nem disfarça nada na caixa" {
+	assert plain_line("Token\n\n\nPode ir para: nada", 80) == "Token   Pode ir para: nada"
+	assert !contains(plain_line("a\xE2\x80\xAEb\xE2\x80\x8Bc", 80), "\xE2\x80\xAE") && len(plain_line(repeat("x", 500), 80)) == 83
+}
+
+test "destinos" {
+	assert names_of(JStr("https://api.github.com/, *.x.com;gh")) == ["*.x.com", "api.github.com", "gh"]
+	assert host_ok("api.github.com", "API.github.com") && host_ok("*.atlassian.net", "acme.atlassian.net") && host_ok("*.atlassian.net", "atlassian.net")
+	assert !host_ok("*.atlassian.net", "atlassian.net.evil.com") && !host_ok("github.com", "api.github.com") && !host_ok("*.x.com", "evilx.com")
+	check_hosts(["api.github.com", "*.empresa.com", "localhost", "[::1]", "10.0.0.1"])?
+	for bad in ["*.com", "*", "*.com.br", "githuƄ.com", "a b", "x.com/y", "user@x.com", "..", "x.com:443", repeat("a", 300)] { assert error_of(check_hosts([bad])) != none }
+	assert error_of(check_programs(["git & calc"])) != none
+	check_programs(["git", "g++"])?
+}
+
+test "o valor só sai para quem pode" {
+	v := _test_vault()?
+	_put(v, "github", "ghp_segredo1234567890")?
+	assert resolve(v, "p1", "github")? == "ghp_segredo1234567890"
+	assert contains(error_of(resolve(v, "p2", "github")) or "", "não tem permissão") && contains(error_of(resolve(v, "p1", "outro")) or "", "não está no cofre")
+	assert error_of(resolve(v, "p1", "github/user")) != none
+	check(v, "p1", ["github"], Site("https", "api.github.com"))?
+	check(v, "p1", ["github"], Program("C:\\x\\GH.exe"))?
+	assert error_of(check(v, "p1", ["github"], Site("http", "api.github.com"))) != none
+	assert error_of(check(v, "p1", ["github"], Site("https", "api.github.com.evil.com"))) != none
+	assert error_of(check(v, "p1", ["github"], Program("C:\\x\\git.exe"))) != none
+	assert error_of(reveal_json(v, "p1", false, "github")) != none && error_of(reveal_json(v, "p1", true, "github")) != none
+	shown := state_json(v)?
+	assert !contains(shown, "ghp_segredo") && !contains(shown, "\"value\":\"") && !contains(shown, _seal("x")[..20])
+	assert contains(status_json(v, "p1")?, "\"granted\":true") && !contains(status_json(v, "p2")?, "github")
+	log := win.read_all_of(v.home + "\\bluescreen.log")?
+	assert contains(log, "recusado") && !contains(log, "ghp_segredo")
+	assert entry_of(load(_file(v))?, "github") != none
+	delete_tree(v.home)?
+}
+
+test "restringir não pergunta, e um cofre estragado não é apagado" {
+	v := _test_vault()?
+	_put(v, "github", "abc")?
+	manage(v, json_parse("{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[],\"label\":\" Meu \"}")?)?
+	manage(v, json_parse("{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"p1\",\"use\":false}")?)?
+	e := entry_of(load(_file(v))?, "github") or Entry{}
+	assert len(e.hosts) == 0 && e.programs == ["gh"] && e.label == "Meu" && len(e.grants) == 0
+	for bad in ["{\"action\":\"edit\",\"name\":\"../x\"}", "{\"action\":\"edit\",\"name\":\"nada\"}", "{\"action\":\"x\",\"name\":\"github\"}", "{\"action\":\"grant\",\"name\":\"github\",\"plugin\":\"../p\"}", "{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"*.com\"]}", "[]"] { assert error_of(manage(v, json_parse(bad)?)) != none }
+	// uma caixa já aberta: a segunda é recusada na hora
+	_open_box(v)?
+	assert contains(error_of(manage(v, json_parse("{\"action\":\"edit\",\"name\":\"github\",\"hosts\":[\"x.com\"]}")?)) or "", "já há uma janela")
+	for odd in ["{quebrado", "[]", "{}", ""] {
+		win.save(_file(v), odd)?
+		assert error_of(manage(v, json_parse("{\"action\":\"delete\",\"name\":\"github\"}")?)) != none && win.read_all_of(_file(v))? == odd
+	}
+	delete_tree(v.home)?
+}
+
+test "apelidos" {
+	e := Entry{name: "dynatrace", grants: {"rastro": Grant{use_: true, alias: "rastro.dynatrace"}, "drill": Grant{use_: true, alias: "drill.dynatrace"}}}
+	s := Store{entries: [e]}
+	assert find_for(s, "rastro", "rastro.dynatrace") != none && find_for(s, "drill", "drill.dynatrace") != none
+	assert find_for(s, "outro", "rastro.dynatrace") == none && find_for(s, "rastro", "drill.dynatrace") == none
+}
+
+test "o valor some das respostas" {
+	assert scrub("token=abcd1234 ok", ["abcd1234"]) == "token=${HIDDEN} ok"
+	v := "s3cr3t/+=&x"
+	for f in forms(v) { assert !contains(scrub("a ${f} b", [v]), f) }
+	assert scrub_tail([v]) >= 15 && !contains(scrub("{\"t\":\"a\\\"b\\\\c\"}", ["a\"b\\c"]), "\\\\c")
+}

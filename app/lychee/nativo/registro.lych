@@ -45,7 +45,7 @@ fn reg_drop_value(key str, name str) { _reg_value(USER, win.wide(key), win.wide(
 fn shell_changed() { _shell_changed(0x08000000, 0, 0, 0) }
 
 test "registro" {
-	k := "Software\\BlueScreenTeste\\r${random(1000000000)}"
+	k := "Software\\BlueScreenTeste\\r${win.unique()}"
 	assert reg_read(USER, k, "") == none
 	assert reg_text(k + "\\x", "", "ação") && reg_text(k, "n", "") && reg_number(k, "num", 7)
 	assert reg_read(USER, k + "\\x", "") == "ação" && reg_read(USER, k, "n") == ""
