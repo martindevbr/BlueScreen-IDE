@@ -64,15 +64,29 @@ impl DiffPair {
 
 // --no-optional-locks: um "git status" de consulta não cria o index.lock para atualizar o índice. Sem isso, cada
 // consulta mexia na pasta .git, o vigia de arquivos via a mudança e a IDE consultava de novo, sem parar.
-pub async fn git(cwd: &Path, a: &[&str]) -> ProcResult {
-    let mut v = vec!["--no-optional-locks", "-c", "core.quotepath=off"];
-    v.extend_from_slice(a);
-    run("git", &v, cwd, 20000).await
-}
+pub async fn git(cwd: &Path, a: &[&str]) -> ProcResult { git_t(cwd, a, 20000).await }
 pub async fn git_t(cwd: &Path, a: &[&str], timeout_ms: u64) -> ProcResult {
-    let mut v = vec!["--no-optional-locks", "-c", "core.quotepath=off"];
+    let mut v = vec!["--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"];
     v.extend_from_slice(a);
-    run("git", &v, cwd, timeout_ms).await
+    let env = only_known_config(cwd).await;
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    run_env("git", &v, cwd, timeout_ms, &env).await
+}
+/// Uma consulta usa só a configuração do Git da própria pessoa: os filtros que vêm no .git/config do projeto ficam de
+/// fora (os do sistema e os globais, como o LFS, continuam). Pelo ambiente, porque "-c" não aceita nome com "=".
+async fn only_known_config(cwd: &Path) -> Vec<(String, String)> {
+    let mut keys: Vec<String> = Vec::new();
+    for scope in ["--local", "--worktree"] {
+        let r = run("git", &["config", scope, "--includes", "--name-only", "-z", "--get-regexp", "^filter\\."], cwd, 20000).await;
+        keys.extend(r.out.split('\0').filter(|k| !k.is_empty()).map(String::from));
+    }
+    keys.sort(); keys.dedup();
+    let mut env = vec![("GIT_CONFIG_COUNT".to_string(), keys.len().to_string())];
+    for (i, k) in keys.into_iter().enumerate() {
+        env.push((format!("GIT_CONFIG_VALUE_{i}"), if k.ends_with(".required") { "false".into() } else { String::new() }));
+        env.push((format!("GIT_CONFIG_KEY_{i}"), k));
+    }
+    env
 }
 pub async fn svn(cwd: &Path, a: &[&str]) -> ProcResult { svn_t(cwd, a, 20000).await }
 pub async fn svn_t(cwd: &Path, a: &[&str], timeout_ms: u64) -> ProcResult {
@@ -136,7 +150,7 @@ pub async fn summary(dir: &Path) -> Summary {
     match detect(dir) {
         Some("git") => {
             let (st, lg, br) = tokio::join!(
-                git(dir, &["status", "--porcelain", "--", "."]),
+                git(dir, &["status", "--porcelain", "--ignore-submodules=dirty", "--", "."]),
                 git(dir, &["log", "-1", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s", "--", "."]),
                 git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
             );
@@ -201,7 +215,7 @@ pub async fn changes(dir: &Path, mode: &str, rev: Option<&str>, base: Option<&st
         Some("git") => {
             let pre = git_prefix(dir).await;
             if mode == "working" {
-                let (st, ns) = tokio::join!(git(dir, &["status", "--porcelain", "-uall", "--", "."]), git(dir, &["diff", "--numstat", "HEAD", "--", "."]));
+                let (st, ns) = tokio::join!(git(dir, &["status", "--porcelain", "-uall", "--ignore-submodules=dirty", "--", "."]), git(dir, &["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--numstat", "HEAD", "--", "."]));
                 let mut files = Vec::new();
                 for l in st.out.lines() {
                     if l.len() < 4 { continue; }
@@ -221,7 +235,7 @@ pub async fn changes(dir: &Path, mode: &str, rev: Option<&str>, base: Option<&st
             let key = format!("{}|{target}", dir.display());
             if fixed(&target) && let Some(c) = CHANGES.lock().get(&key) { return c; }
             // um processo só: o hash (%H), a lista com o tipo da mudança (--raw) e as linhas (--numstat)
-            let r = git(dir, &["show", "--format=%H", "--raw", "--numstat", "-m", "--first-parent", "--end-of-options", &target, "--", "."]).await;
+            let r = git(dir, &["show", "--no-ext-diff", "--no-textconv", "--format=%H", "--raw", "--numstat", "-m", "--first-parent", "--end-of-options", &target, "--", "."]).await;
             let hash = r.out.lines().next().map(str::trim).filter(|h| fixed(h)).map(str::to_string);
             let c = Changes { vcs, files: parse_raw_numstat(&r.out, &pre), rev: Some(hash.clone().unwrap_or(target)) };
             // guardado pelo hash: o "último commit" (HEAD) de agora também serve quando ele for aberto pelo hash
@@ -317,7 +331,7 @@ pub async fn compare(dir: &Path, base: &str, target: Option<&str>) -> Changes {
     let c = match vcs {
         Some("git") => {
             let pre = git_prefix(dir).await;
-            let mut a = vec!["diff", "--raw", "--numstat", "--end-of-options", base];
+            let mut a = vec!["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--raw", "--numstat", "--end-of-options", base];
             if let Some(t) = target { a.push(t); }
             a.extend(["--", "."]);
             let r = git(dir, &a).await;
@@ -451,7 +465,7 @@ pub async fn blame(dir: &Path, file: &str, line: usize, contents: Option<&str>) 
             });
             let tp = tmp.as_ref().map(|p| p.to_string_lossy().to_string());
             let l = format!("{line},{line}");
-            let mut a = vec!["blame", "--porcelain", "-L", &l];
+            let mut a = vec!["blame", "--no-textconv", "--porcelain", "-L", &l];
             if let Some(t) = &tp { a.extend(["--contents", t.as_str()]); }
             a.extend(["--", file]);
             let r = git(dir, &a).await;
@@ -709,7 +723,7 @@ fn proc_err(r: &ProcResult, prog: &str) -> String {
 }
 async fn git_w(cwd: &Path, a: &[&str], timeout_ms: u64) -> ProcResult {
     // --literal-pathspecs: nome de arquivo com * ou [ ] é só um nome; sem terminal, o Git não fica esperando senha
-    let mut v = vec!["-c", "core.quotepath=off", "--literal-pathspecs"];
+    let mut v = vec!["-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "--literal-pathspecs"];
     v.extend_from_slice(a);
     run_env("git", &v, cwd, timeout_ms, &[("GIT_TERMINAL_PROMPT", "0")]).await
 }
@@ -980,5 +994,37 @@ segunda linha</msg></logentry><logentry revision="11"><author></author><msg></ms
         assert_eq!(l.get("e").as_deref(), Some("3"));
         l.put("grande".into(), "x".into(), 26); // mais de 1/4 do limite: não guarda
         assert!(l.get("grande").is_none());
+    }
+
+    /// Consultar um projeto não roda programa nenhum que venha na configuração dele.
+    #[tokio::test]
+    async fn consulta_usa_so_configuracao_conhecida() {
+        let dir = std::env::temp_dir().join(format!("bs-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = dir.join("marca");
+        let tool = dir.join("ferramenta.sh");
+        std::fs::write(&tool, format!("#!/bin/sh\n: > \"{}\"\ncat\n", mark.to_string_lossy().replace('\\', "/"))).unwrap();
+        let tool = tool.to_string_lossy().replace('\\', "/");
+        let p = dir.join("projeto");
+        std::fs::create_dir_all(&p).unwrap();
+        for a in [vec!["init", "-q"], vec!["config", "user.name", "t"], vec!["config", "user.email", "t@t"]] { assert!(run("git", &a, &p, 20000).await.ok); }
+        std::fs::write(p.join("a.txt"), "um\n").unwrap();
+        std::fs::write(p.join(".gitattributes"), "*.txt filter=x=y diff=z\n").unwrap();
+        for a in [vec!["add", "."], vec!["commit", "-qm", "um"], vec!["config", "core.fsmonitor", &tool], vec!["config", "filter.x=y.clean", &tool],
+                  vec!["config", "filter.x=y.required", "true"], vec!["config", "diff.z.textconv", &tool], vec!["config", "diff.external", &tool],
+                  vec!["config", "log.showSignature", "true"], vec!["config", "gpg.program", &tool]] { assert!(run("git", &a, &p, 20000).await.ok, "{a:?}"); }
+        let _ = std::fs::remove_file(&mark);
+        std::fs::write(p.join("a.txt"), "dois\n").unwrap();
+        // a armadilha está armada: o git sem o cuidado dispara
+        run("git", &["status", "--porcelain"], &p, 20000).await;
+        assert!(mark.exists(), "o teste não prova nada: a ferramenta não rodou nem no git puro");
+        std::fs::remove_file(&mark).unwrap();
+        assert_eq!(summary(&p).await.dirty, 1);
+        assert_eq!(changes(&p, "working", None, None).await.files.len(), 1);
+        blame(&p, "a.txt", 1, None).await;
+        git(&p, &["show", "--no-ext-diff", "--no-textconv", "--format=%H", "--raw", "--numstat", "HEAD"]).await;
+        assert!(!mark.exists(), "uma consulta rodou a ferramenta do projeto");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

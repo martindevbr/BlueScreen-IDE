@@ -64,6 +64,9 @@ pub(super) fn add_routes(m: &mut HashMap<String, RouteFn>) {
             // ?expectMtime=&expectSize=: como o editor leu o arquivo. Mudou no disco desde então (outro programa, git
             // checkout entre a conferência do sync.js e esta gravação): 409, e o editor mostra o conflito em vez de gravar
             // por cima. Sem os parâmetros (plugins, arquivo novo), grava como antes.
+            // A conferência e a gravação ficam juntas, uma por vez: duas gravações da mesma versão não passam as duas.
+            static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let _one = ONE.lock().await;
             if let (Some(m), Some(s)) = (r.q("expectMtime").and_then(|v| v.parse::<f64>().ok()), r.q("expectSize").and_then(|v| v.parse::<u64>().ok())) {
                 if let Ok(md) = tokio::fs::metadata(&abs).await {
                     let now = md.modified().map(mtime_ms).unwrap_or(0.0);
