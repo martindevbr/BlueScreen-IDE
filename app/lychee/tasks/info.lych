@@ -15,18 +15,10 @@ struct Repo { id str  label str  plugin str  first bool }
 
 struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []Repo  repo str  extra str }
 
-fn _checkout_root(h hub.Hub, dir str, kind str) str {
-	out := ""
-	if kind == "git" { out = trim(vcs.git(dir, ["rev-parse", "--show-toplevel"]).out) }
-	if kind == "svn" { out = trim(vcs.svn(dir, ["info", "--show-item", "wc-root"]).out) }
-	if out == "" { return dir }
-	return base.absolute(out, dir)
-}
-
 // O contexto que os plugins recebem para dizer o que acrescentam.
 fn info_context(h hub.Hub, home str, dir str) str {
 	kind := work.vcs_of(h, dir)
-	root := _checkout_root(h, dir, kind)
+	root := work.checkout_root(dir)
 	p := poms_of(root)
 	return base.object(["project", base.quote(dir), "root", base.quote(root), "rel", base.quote(_rel(root, dir)), "vcs", work.or_null(kind), "aggregator", work.or_null(p.main), "poms", _strs(p.all_), "mavens", json_encode(kits.mavens(kits.chosen(home, "maven"), kits.root_of_kind(home, "maven"))), "jdks", json_encode(kits.jdks(kits.chosen(home, "jdk")))])
 }
@@ -39,7 +31,7 @@ fn _rel(root str, dir str) str {
 
 fn info(h hub.Hub, home str, dir str, more []Contribution) Info {
 	kind := work.vcs_of(h, dir)
-	i := Info{dir: dir, root: _checkout_root(h, dir, kind), kind: kind, repo: "user"}
+	i := Info{dir: dir, root: work.checkout_root(dir), kind: kind, repo: "user"}
 	p := poms_of(i.root)
 	i.poms = p.all_
 	i.pom = p.main

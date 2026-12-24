@@ -198,6 +198,7 @@ function builtinOff(tool) {
 // ----- documentos abertos -----
 async function openDoc(tab) {
   if (!tab || tab.mode !== 'editor' || tab.virtual || !tab.model || LS.docs.has(tab.model.id)) return;
+  if (BS.trust && !BS.trust.ok()) return; // pasta só para edição (trust.js)
   await lsTools();
   const tool = serverFor(tab.lang); if (!tool) { lsStatus(); return; }
   let c; try { c = await clientFor(tool, tab.project); } catch { return; }
@@ -523,7 +524,7 @@ function lsStatus() {
   if (!stEl) return;
   const t = S.active; const lang = t && t.mode === 'editor' ? t.lang : null;
   const known = lang ? knownFor(lang) : [];
-  if (!lang || !known.length) { stEl.hidden = true; return; }
+  if (!lang || !known.length || (BS.trust && !BS.trust.ok())) { stEl.hidden = true; return; } // só edição: nenhum roda
   stEl.hidden = false;
   const tool = serverFor(lang);
   if (!tool && BUILTIN[lang]) { stEl.innerHTML = `<span class="lsp-dot ok"></span>${esc(BUILTIN[lang])}`; stEl.title = `${BUILTIN[lang]}: erros, autocompletar e navegação embutidos, sem instalar nada.\nClique para opções`; return; }

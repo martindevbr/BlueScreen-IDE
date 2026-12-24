@@ -1,13 +1,13 @@
 // Plugins e servidores de linguagem pela página: os de mentira de falsos/ (na pasta de dados do núcleo), a corrente de
 // eventos, o servidor de linguagem do TypeScript de verdade, se a máquina o tem, e a janela de Plugins.
 import fs from 'node:fs';
-import { LAB, js, shot, until, sleep, errs, failed, W, port, end } from './cdp.mjs';
+import { LAB, trust, js, shot, until, sleep, errs, failed, W, port, end } from './cdp.mjs';
 const P=`${LAB}/uso-plugins-${port}-${W}`; fs.rmSync(P,{recursive:true,force:true}); fs.mkdirSync(P,{recursive:true});
 fs.writeFileSync(P+'/a.ts',"export function soma(a: number, b: number) { return a + b; }\nconst x: string = soma(1, 2);\n"); fs.writeFileSync(P+'/tsconfig.json','{"compilerOptions":{"strict":true}}');
 fs.writeFileSync(P+'/x.eco','um\ndois\n');
 console.log('página em', await until(`typeof S==='object' && S.started===true`), 'ms'); await sleep(1500);
 console.log('ui do plugin', await js(`window.SO_UI`), await js(`window.DEP`));
-await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))}).then(()=>1)`); await sleep(1000);
+await trust(port,P); await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))}).then(()=>1)`); await sleep(1000);
 console.log('corrente', JSON.stringify(await js(`new Promise(ok=>{const v=[];const e=new EventSource('/api/corrente/eventos');window.E=e;e.onmessage=m=>{v.push(m.data);if(v.length===3)ok(v)};e.onerror=()=>ok(['erro',e.readyState,...v])})`)));
 console.log('abertas', JSON.stringify(await js(`api('corrente/abertas')`)));
 await js(`E.close()`); await sleep(1500); console.log('depois de fechar', JSON.stringify(await js(`api('corrente/abertas')`)));

@@ -51,7 +51,7 @@ fn remote(h hub.Hub, dir str) !str {
 	kind := work.vcs_of(h, dir)
 	if kind == "git" {
 		if trim(git(dir, ["remote"]).out) == "" { fail "sem remoto configurado" }
-		r := git_write(dir, ["fetch", "--prune", "--quiet"], 90000)
+		r := git_ask_remote(dir, ["fetch", "--upload-pack=git-upload-pack", "--prune", "--quiet"], 90000)
 		if r.code != 0 { fail _complaint(r, "Git") }
 		u := _upstream(dir)
 		if u.name == "" { fail "a branch atual não acompanha nenhuma remota" }

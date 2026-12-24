@@ -362,10 +362,15 @@ function docMode(file) {
   $('#projName').textContent = name; $('#projChip').title = file;
   welcomeMode(false); syncUnsaved();
   // sem nada a perder, a janela fecha direto (até no meio da leitura do arquivo, quando a aba ainda nem terminou de abrir)
+  if (BS.trust) BS.trust.check(dir, true); // só edição, sem perguntar, até a pasta ser aberta na IDE
   window.BS_DOC_CLOSE = () => S.tabs.some(losesWork) ? askClose(S.tabs.slice()) : desktop({ type: 'close' });
   return openFile(name, 'editor');
 }
-function showLogin() { $('#login').hidden = false; $('#loginPin').focus(); }
+// neste PC não há PIN: um 401 quer dizer que o BlueScreen foi aberto de novo e esta aba é a de antes
+function showLogin() {
+  if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>O BlueScreen foi aberto de novo</h3><p>Esta aba é a de antes e não fala mais com ele. Copie o que não salvou e abra a IDE pelo programa.</p></div></div>`); return; }
+  $('#login').hidden = false; $('#loginPin').focus();
+}
 $('#loginBtn').onclick = async () => {
   const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ pin: $('#loginPin').value.trim() }) });
   // login de novo no meio do uso (a sessão expirou): recarrega, em vez de rodar start() de novo (plugins em dobro)
@@ -401,6 +406,7 @@ async function selectProject(p) {
   const rec = store.get('recents', []).filter(x => x !== p); rec.unshift(p); store.set('recents', rec.slice(0, 12));
   rememberProject(S.project);
   $('#projName').textContent = S.project.name;
+  if (BS.trust) await BS.trust.check(p); // antes de qualquer coisa que rode algo da pasta
   // abas de outro projeto saem (as não salvas ficam, para não perder trabalho)
   S.tabs.filter(t => t.project !== p && !t.dirty && !t.page).forEach(closeTab); // telas de plugin (bs.pages) não são do projeto
   if (S.tool === 'changes' || S.tool === 'history') S.tool = 'project';
