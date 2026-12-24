@@ -1,5 +1,5 @@
 // Como os testes entram no núcleo que eles mesmos abriram: com BLUESCREEN_CHAVE no ambiente dele, este é o segredo que
-// vale no cabeçalho..
+// vale no cabeçalho.
 
 import "std/http"
 import "std/json"
