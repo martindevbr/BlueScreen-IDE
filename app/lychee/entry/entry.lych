@@ -109,7 +109,8 @@ test "entrada" {
 	assert files_key("a") != files_key("b") && len(files_key("a")) == 64
 	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
 	home := "C:\\x-${win.unique()}"
-	assert twin(4826, home) == none && open_door(4826, home, "segredo") && !open_door(4826, home, "outro")
-	x := twin(4826, home) or Twin{}
-	assert x.token == "segredo" && x.pid == proc_id() && twin(4826, home + "y") == none
+	port := 20000 + proc_id() % 28000
+	assert twin(port, home) == none && open_door(port, home, "segredo") && !open_door(port, home, "outro")
+	x := twin(port, home) or Twin{}
+	assert x.token == "segredo" && x.pid == proc_id() && twin(port, home + "y") == none
 }

@@ -71,18 +71,19 @@ test "endereços digitados" {
 }
 
 test "anúncios" {
+	port := 20000 + proc_id() % 28000
 	h := hub.hub_start()
-	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
+	assert contains(found_json(h, "eu", "127.0.0.1", port), "\"found\":[]")
 	sleep(200)
 	s := win.udp_new("", 0)
-	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"eu\",\"port\":1}")
+	win.udp_say(s, "127.0.0.1", port, "{\"bs\":\"bluescreen\",\"id\":\"eu\",\"port\":1}")
 	sleep(100)
-	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
-	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"host\":\"PC <b>\",\"port\":4748,\"project\":null,\"url\":\"http://evil\"}")
+	assert contains(found_json(h, "eu", "127.0.0.1", port), "\"found\":[]")
+	win.udp_say(s, "127.0.0.1", port, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"host\":\"PC <b>\",\"port\":4748,\"project\":null,\"url\":\"http://evil\"}")
 	sleep(100)
-	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"host\":\"PC <b>\",\"project\":null,\"version\":\"\",\"url\":\"http://127.0.0.1:4748\"")
-	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"port\":99999}")
+	assert contains(found_json(h, "eu", "127.0.0.1", port), "\"host\":\"PC <b>\",\"project\":null,\"version\":\"\",\"url\":\"http://127.0.0.1:4748\"")
+	win.udp_say(s, "127.0.0.1", port, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"port\":99999}")
 	sleep(100)
-	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
+	assert contains(found_json(h, "eu", "127.0.0.1", port), "\"found\":[]")
 	win.udp_end(s)
 }
