@@ -6,10 +6,11 @@ import "../base"
 
 const H_TOKEN = "x-bluescreen-token"
 
-struct Ask { method str  route str  query str  body str  type str  internal bool }
+struct Ask { method str  route str  query str  body str  type str  internal bool  far bool }
 
-fn _headers(s Site, internal bool, type str) map[str]str {
+fn _headers(s Site, internal bool, far bool, type str) map[str]str {
 	h := {H_TOKEN: s.token, "x-bluescreen-remote": "0", "x-bluescreen-internal": "0"}
+	if far { h["x-bluescreen-remote"] = "1" }
 	if internal { h["x-bluescreen-internal"] = "1" }
 	if type != "" { h["content-type"] = type }
 	return h
@@ -24,9 +25,11 @@ fn _url(o Owner, route str, query str) str {
 fn pass(s Site, o Owner, a Ask, origin str) !Response {
 	// um plugin pode demorar o quanto quiser: quem desiste é a página
 	http_timeout(0)
-	r := http_stream(a.method, _url(o, a.route, a.query), _headers(s, a.internal, a.type), a.body) catch e { fail base.oops(502, "O plugin ${o.plugin} não respondeu (${e}). Recarregue os plugins na aba Plugins.") }
+	r := http_stream(a.method, _url(o, a.route, a.query), _headers(s, a.internal, a.far, a.type), a.body) catch e { fail base.oops(502, "O plugin ${o.plugin} não respondeu (${e}). Recarregue os plugins na aba Plugins.") }
 	if starts_with(r.type, "text/event-stream") && a.method == "GET" {
 		http_stop(r)
+		// a porta das correntes só existe nesta máquina
+		if a.far { fail base.oops(501, "o plugin ${o.plugin} manda esta resposta aos poucos, e isso ainda não passa pela rede") }
 		return stream_door(s, a.route, a.query, origin)?
 	}
 	body := make([]byte, 0)
@@ -42,7 +45,7 @@ fn pass(s Site, o Owner, a Ask, origin str) !Response {
 fn call(s Site, route str, body str) !Json {
 	o := route_owner(s, route) or fail "nenhum plugin atende ${route}"
 	http_timeout(120000)
-	r := http_fetch("POST", _url(o, route, ""), _headers(s, true, "application/json"), body)?
+	r := http_fetch("POST", _url(o, route, ""), _headers(s, true, false, "application/json"), body)?
 	j := json_parse(r.body) or JNull
 	if r.status < 200 || r.status > 299 {
 		why := base.text_at(j, "error")

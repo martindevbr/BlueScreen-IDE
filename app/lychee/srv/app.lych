@@ -6,16 +6,18 @@ import "../automator"
 import "../base"
 import "../hub"
 import "../plugins"
+import "../rede"
 import "../tasks"
 import "../watch"
 import "../win"
 
 // `token`: o segredo dos programas; `key`: o da página (entry/).
-struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str }
+struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str  room rede.Room }
 
 fn site(app App) plugins.Site { return plugins.Site{version: app.version, dir: app.dir, home: app.home, port: app.port, token: app.token, hub: app.hub, light: app.light} }
 
-struct Req { app App  http Request  name str  q map[str]str }
+// `far`: veio de um aparelho da rede, de `ip`. Fica no pedido, e não em `app`, que é um só para todas as threads.
+struct Req { app App  http Request  name str  q map[str]str  far bool  ip str }
 
 fn reply(status int, json str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: json, headers: {"Cache-Control": "no-store, no-transform"}} }
 
@@ -54,10 +56,7 @@ fn need_post(r Req) ! {
 }
 
 // O corpo do pedido. O que não é texto chega num arquivo, para não ocupar memória.
-fn body_of(r Req) !str {
-	if len(r.http.parts) > 0 && r.http.parts[0].path != "" { return win.read_all_of(r.http.parts[0].path)? }
-	return r.http.body
-}
+fn body_of(r Req) !str { return rede.body_of(r.http)? }
 
 fn body_json(r Req) !Json {
 	t := body_of(r)?

@@ -33,7 +33,7 @@ async function netConnect(addr) {
   try {
     const r = await api('network/probe', { addr });
     NET.addr = addr; store.set('netAddr', addr);
-    toast('Conectando a ' + r.url.replace('http://', '') + '…');
+    toast('Conectando a ' + r.url.replace(/^https?:\/\//, '') + '…');
     if (inDesktop()) desktop({ type: 'connect', url: r.url }); else location.href = r.url + '/';
   } catch (e) { $('#netErr').textContent = e.message; }
   finally { $('#netGo').disabled = false; }
