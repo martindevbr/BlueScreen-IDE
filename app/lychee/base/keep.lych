@@ -101,10 +101,10 @@ fn kept_map(home str, path str) !map[str]Json {
 	}
 }
 
-// Sobras de quem morreu entre gravar e trocar o nome.
+// Sobras de quem morreu entre gravar e trocar o nome; as de há pouco podem ser de outra janela que está gravando.
 fn keep_sweep(home str) {
 	for e in win.list(home) {
-		if !e.dir && ((starts_with(e.name, ".") && contains(e.name, ".bs-") && ends_with(e.name, ".tmp")) || contains(e.name, ".antes.")) { win.erase("${home}\\${e.name}") }
+		if !e.dir && e.mtime < float(unix_time() - 600) * 1000.0 && ((starts_with(e.name, ".") && contains(e.name, ".bs-") && ends_with(e.name, ".tmp")) || contains(e.name, ".antes.")) { win.erase("${home}\\${e.name}") }
 	}
 }
 

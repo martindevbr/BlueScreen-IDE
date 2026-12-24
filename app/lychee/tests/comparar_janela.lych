@@ -62,6 +62,9 @@ fn window_cases() []Case {
 	append(c, get("/api/ide/open"))
 	append(c, get("/api/ide/open"))
 	append(c, without(get("/api/capture/sources?thumbs=0"), ["windows"]))
+	for q in ["config", "take?project={P}"] { append(c, on(get("/api/draft/${q}"), "rota nova: o que não foi salvo")) }
+	append(c, on(post("/api/draft/drop?all=1", ""), "rota nova: o que não foi salvo"))
+	append(c, on(get("/api/page/state"), "rota nova: cópia do que a página lembra"))
 	append(c, on(get("/api/capture/ws?src=m0"), "a recusa é JSON, como as outras"))
 	return c
 }

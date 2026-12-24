@@ -18,7 +18,7 @@ const _LONG = 1000000000000
 // A janela guardada em `key` ("janela" ou "janela-bandeja"); 0 quando não há.
 fn window_of(app App, key str) int {
 	h := parse_int(hub.get(app.hub, key) or "0") or 0
-	if h != 0 && !nativo.is_window(h) { return 0 }
+	if h != 0 && nativo.IsWindow(h) == 0 { return 0 }
 	return h
 }
 

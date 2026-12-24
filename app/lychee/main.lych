@@ -171,7 +171,7 @@ fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
 	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
 	if window {
 		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
-		nativo.let_front(t.pid)
+		nativo.AllowSetForegroundWindow(t.pid)
 		got := _ask(x.port, "activate", t.token, "")
 		if dir != "" { got = _ask(x.port, "ide/open", t.token, "{\"path\":${base.quote(dir)},\"other\":true}") }
 		if got.status != 409 { return got.status == 200 }
@@ -229,7 +229,7 @@ fn _uninstall(silent bool) {
 	dir := base.parent(base.absolute(exe_path(), "C:\\"))
 	if len(atualizar.installed(dir)) == 0 { _fatal(_home(dir), "Este BlueScreen não foi instalado: basta apagar a pasta dele.") }
 	if !silent {
-		yes := nativo.ask(nativo.Question{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}.", yes: "Desinstalar", no: "Cancelar", dark: true})
+		yes := nativo.ask(nativo.Form{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", parts: [nativo.Part{text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}."}], yes: "Desinstalar", no: "Cancelar", look: nativo.Look{dark: true}})
 		if !yes { return }
 	}
 	instalar.start_removal(dir) catch e { _fatal(_home(dir), "Não deu para desinstalar: ${e}") }
@@ -324,6 +324,7 @@ fn main() {
 	quiet := contains(a, "--no-open") || (env("BLUESCREEN_NO_OPEN") or "") != ""
 	web := contains(a, "--web")
 	_alone(x, folder, !quiet && !web, web && !quiet)
+	base.keep_sweep(x.home)
 	_settle(x.home, a)
 	_ide(x, !quiet && !web, web && !quiet)
 }

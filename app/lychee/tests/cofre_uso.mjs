@@ -65,7 +65,7 @@ try {
   for (const n of ['dois', 'tres']) { r = post({ action: 'paste', name: n, clear: false }); h = await wait(); await sleep(1100); click(h, 'Guardar'); r = await r; check('colar sem limpar: ' + n, r.status === 200 && JSON.parse(file()).entries[n].length === 11 && run('copia.py', 'ver') === 'outra coisa'); }
   // de fora
   const evil = { origin: 'http://evil.com', 'sec-fetch-site': 'cross-site' };
-  check('outro site não chega ao cofre', (await api('vault', undefined, { origin: 'http://evil.com' })).status === 403);
+  check('outro site não chega ao cofre', (await api('vault', undefined, { origin: 'http://evil.com', 'x-bluescreen-token': '' })).status === 403);
   check('sites abertos demais', (await post({ action: 'edit', name: 'gh', hosts: ['*.com'] })).status === 400 && !box());
   check('servidor de plugin não administra', (await api('vault', { action: 'delete', name: 'gh' }, { 'x-bluescreen-plugin-token': 'x' })).status === 403);
   check('apagar', (await post({ action: 'delete', name: 'gh' })).status === 200 && !file().includes('"gh"'));

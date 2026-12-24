@@ -174,7 +174,7 @@ Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e co
 
 As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 
-1. **Nada se perde numa queda.** O texto não salvo é guardado na pasta da IDE enquanto se digita; hoje só existe na página. Já feito para os arquivos grandes: os remendos ficam em disco. Vê-se: depois de uma queda de energia, a aba volta com o que estava escrito.
+1. **Nada se perde numa queda.** O texto não salvo é guardado na pasta da IDE enquanto se digita; no Rust só existia na página. Já feito, também para os arquivos da própria IDE: veja "O que não foi salvo" em [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Vê-se: depois de uma queda de energia, a aba volta com o que estava escrito.
 2. **Terminal que sobrevive ao recarregar.** O shell pertence ao núcleo, não à conexão. Vê-se: recarregar a página traz o terminal de volta com a saída.
 3. **Salvar sem corrida.** A conferência "o arquivo mudou no disco?" e a troca do arquivo ficam seguidas no núcleo, uma gravação por vez no mesmo arquivo. Já feito. Vê-se: o aviso de conflito aparece sempre, nunca uma gravação por cima.
 4. **Projeto desconhecido não roda nada sozinho.** Abrir um repositório baixado hoje já pode iniciar servidores de linguagem e tarefas dele. Vê-se: na primeira vez a IDE pergunta se a pasta é de confiança; até lá, só edita.

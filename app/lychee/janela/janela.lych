@@ -67,21 +67,21 @@ fn run(o Options) str {
 		p.x += 32
 		p.y += 32
 	}
-	flags := nativo.FRAMELESS
-	if o.quiet { flags = flags | nativo.QUIET }
+	if o.quiet {
+		p.x = -20000
+		p.y = -20000
+	}
 	nativo.set_cell(w.s, nativo.AT_LEAST_W, 640)
 	nativo.set_cell(w.s, nativo.AT_LEAST_H, 420)
-	at := nativo.Rect{x: p.x, y: p.y, w: 800, h: 600}
-	if o.quiet { at = nativo.Rect{x: -20000, y: -20000, w: 800, h: 600} }
-	w.h = nativo.window_new(w.s, "BlueScreenLychee", o.title, at, flags, nativo.color_of(w.caption)) catch e { return e }
+	color := nativo.color_of(w.caption)
+	w.h = nativo.window_new(w.s, "BlueScreenLychee", o.title, nativo.Rect{x: p.x, y: p.y, w: 800, h: 600}, o.quiet, false, color) catch e { return e }
 	_first_place(w, p)
 	_paint(w)
 	if ide {
 		hub.put(o.hub, "janela", "${w.h}", 1000000000000)
-		if !o.guest && (!o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1") { w.tray = nativo.tray_add(w.h, "BlueScreen — clique para abrir") }
+		if !o.guest && (!o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1") { w.tray = nativo.tray_add(w.h, TIP) }
 	}
-	if nativo.view_version(o.loader) == "" { w.why = "o Microsoft Edge WebView2 não foi encontrado" } else { w.why = nativo.view_open(w.s, o.loader, o.data, nativo.color_of(w.caption)) }
-	if w.why == "" {
+	if nativo.view_version(o.loader) == "" { w.why = "o Microsoft Edge WebView2 não foi encontrado" } else if _open_view(w) {
 		// um WebView2 que não responde não pode deixar a pessoa sem nada na tela
 		nativo.timer(w.h, _T_OPEN, 30000)
 		_loop(w)
@@ -109,30 +109,34 @@ fn _loop(w _Win) {
 fn _first_place(w _Win, p Place) {
 	k := nativo.dpi_of(w.h)
 	r := nativo.Rect{x: p.x, y: p.y, w: p.w * k / 96, h: p.h * k / 96}
-	if w.o.quiet { r = nativo.Rect{x: -20000, y: -20000, w: r.w, h: r.h} } else if !p.known || !nativo.on_screen(r) { r = nativo.centered(w.h, p.w, p.h) }
+	if !w.o.quiet && (!p.known || !nativo.on_screen(r)) { r = nativo.centered(w.h, p.w, p.h) }
 	nativo.move_to(w.h, r)
 	w.max = p.max
 }
 
 fn _paint(w _Win) { nativo.paint_frame(w.h, w.dark, nativo.color_of(w.caption)) }
 
+fn _show(w _Win, how int) { nativo.ShowWindow(w.h, how) }
+
 fn _appear(w _Win) {
 	nativo.timer(w.h, _T_SHOW, 0)
 	if w.shown { return }
 	w.shown = true
-	if w.o.quiet { nativo.show(w.h, nativo.SHOW_QUIET) } else if w.max { nativo.show(w.h, nativo.SHOW_MAX) } else { nativo.show(w.h, nativo.SHOW_NORMAL) }
-	if !w.o.quiet { nativo.bring_front(w.h) }
+	if w.o.quiet { _show(w, nativo.SHOW_QUIET) } else {
+		if w.max { _show(w, nativo.SHOW_MAX) } else { _show(w, nativo.SHOW_NORMAL) }
+		nativo.bring_front(w.h)
+	}
 	base.note(w.o.home, "janela na tela")
 	if w.o.notice != "" && w.tray { nativo.tray_notify(w.h, "Atualização do BlueScreen", w.o.notice) }
 }
 
 fn _front(w _Win) {
-	if w.o.quiet { nativo.show(w.h, nativo.SHOW_QUIET) } else { nativo.bring_front(w.h) }
+	if w.o.quiet { _show(w, nativo.SHOW_QUIET) } else { nativo.bring_front(w.h) }
 	nativo.view_rest(w.s, false)
 }
 
 fn _hide(w _Win) {
-	nativo.hide(w.h)
+	_show(w, nativo.SHOW_NONE)
 	nativo.view_rest(w.s, true)
 }
 
@@ -142,7 +146,7 @@ fn _on(w _Win, e nativo.Event) bool {
 	if k == nativo.EV_READY {
 		nativo.timer(w.h, _T_OPEN, 0)
 		w.ready = true
-		nativo.view_setup(w.s, nativo.ViewOptions{devtools: w.o.devtools, origin: w.origin, script: _script(w)})
+		nativo.view_setup(w.s, w.o.devtools, _script(w), w.origin)
 		nativo.view_go(w.s, w.o.url)
 		// a janela aparece quando a página já pintou ("shown"); se ela demorar, aparece assim mesmo
 		if !w.shown { nativo.timer(w.h, _T_SHOW, 1500) }
@@ -160,11 +164,11 @@ fn _on(w _Win, e nativo.Event) bool {
 		paths := split(e.text, "\n")
 		if nativo.origin_of(paths[0]) == w.origin { nativo.view_run(w.s, dropped(paths[1..])) }
 	} else if k == nativo.EV_TITLE {
-		nativo.set_title(w.h, e.text)
+		nativo.SetWindowTextW(w.h, win.wide(e.text))
 	} else if k == nativo.EV_OUTSIDE {
 		_outside(w, e.text)
-	} else if k == nativo.EV_CHANGED {
-		if e.a >= 0 { nativo.view_run(w.s, "window.BS_WIN && BS_WIN.max(${nativo.is_max(w.h)})") }
+	} else if k == nativo.EV_CHANGED || k == nativo.EV_MOVED {
+		if k == nativo.EV_CHANGED { nativo.view_run(w.s, "window.BS_WIN && BS_WIN.max(${nativo.is_max(w.h)})") }
 		if w.shown { nativo.timer(w.h, _T_SAVE, 800) }
 	} else if k == nativo.EV_TIMER {
 		return _tick(w, e.a)
@@ -173,7 +177,7 @@ fn _on(w _Win, e nativo.Event) bool {
 	} else if k == nativo.EV_LEAVING {
 		_save(w)
 	} else if k == nativo.EV_TRAY {
-		return _tray(w, e.a)
+		return _tray(w, e.b)
 	} else if k == nativo.EV_POSTED {
 		return _posted(w, e.a)
 	} else if k == nativo.EV_CRASHED { return _crashed(w, e.a) }
@@ -209,7 +213,7 @@ fn _crashed(w _Win, kind int) bool {
 		return false
 	}
 	if kind == 1 {
-		win.com_call(nativo.cell(w.s, nativo.AT_VIEW), 31, [])
+		nativo.view_reload(w.s)
 		return true
 	}
 	nativo.view_close(w.s)
@@ -221,15 +225,18 @@ fn _open_view(w _Win) bool {
 	return w.why == ""
 }
 
-fn _tray(w _Win, what int) bool {
-	if what == -1 { nativo.tray_add(w.h, "BlueScreen — clique para abrir") }
-	if what == nativo.TRAY_CLICK || what == nativo.TRAY_BALLOON { _front(w) }
-	if what == nativo.TRAY_RIGHT || what == nativo.TRAY_MENU {
-		n := nativo.tray_menu(w.h, ["Abrir BlueScreen", "Sair do BlueScreen"])
-		if n == 1 { _front(w) }
-		if n == 2 { return _quit(w) }
-	}
-	return true
+const TIP = "BlueScreen — clique para abrir"
+
+// O que se pediu pelo ícone: 1 abre, 2 sai, 0 nada. Se a barra de tarefas nasceu de novo, põe o ícone de volta.
+fn tray_wish(h int, click int) int {
+	if click == -1 { nativo.tray_add(h, TIP) }
+	return nativo.tray_wish(h, click, ["Abrir BlueScreen", "Sair do BlueScreen"])
+}
+
+fn _tray(w _Win, click int) bool {
+	n := tray_wish(w.h, click)
+	if n == 1 { _front(w) }
+	return n != 2 || _quit(w)
 }
 
 fn _posted(w _Win, what int) bool {
@@ -269,7 +276,7 @@ fn _quit(w _Win) bool {
 
 fn _leave_anyway(w _Win) bool {
 	base.note(w.o.home, "a página não respondeu ao pedido de sair")
-	if !w.o.quiet && !nativo.ask(nativo.Question{caption: "BlueScreen", title: "A tela do BlueScreen não responde", text: "Sair mesmo assim? O que não foi salvo volta ao abrir de novo, menos os últimos instantes e os arquivos de senhas.", yes: "Sair", no: "Esperar", dark: w.dark, near: w.h}) { return false }
+	if !w.o.quiet && !nativo.ask(nativo.Form{caption: "BlueScreen", title: "A tela do BlueScreen não responde", parts: [nativo.Part{text: "Sair mesmo assim? O que não foi salvo volta ao abrir de novo, menos os últimos instantes e os arquivos de senhas."}], yes: "Sair", no: "Esperar", look: nativo.Look{dark: w.dark, near: w.h}}) { return false }
 	_save(w)
 	return true
 }
@@ -315,11 +322,11 @@ fn _message(w _Win, from str, text str) bool {
 	}
 	if kind == "drag" { nativo.drag(w.h, "") }
 	if kind == "resize" && !w.welcome && !nativo.is_max(w.h) { nativo.drag(w.h, base.text_at(m, "dir")) }
-	if kind == "min" { nativo.show(w.h, nativo.SHOW_MIN) }
+	if kind == "min" { _show(w, nativo.SHOW_MIN) }
 	if kind == "max" && !w.welcome {
 		how := nativo.SHOW_MAX
 		if nativo.is_max(w.h) { how = nativo.SHOW_RESTORE }
-		nativo.show(w.h, how)
+		_show(w, how)
 	}
 	if kind == "fullscreen" { _full(w, base.flag_at(m, "on")) }
 	if kind == "zoom" { nativo.view_zoom(w.s, min(2.0, max(0.6, base.number_at(m, "factor") or 1.0))) }
@@ -362,13 +369,13 @@ fn _welcome(w _Win, on bool) {
 	if on {
 		_save(w)
 		w.welcome = true
-		if nativo.is_max(w.h) { nativo.show(w.h, nativo.SHOW_RESTORE) }
+		if nativo.is_max(w.h) { _show(w, nativo.SHOW_RESTORE) }
 		if !w.o.quiet { nativo.move_to(w.h, nativo.centered(w.h, WELCOME_W, WELCOME_H)) }
 	} else {
 		w.welcome = false
 		p := place_for(_load(w.o.home), "ide", false)
 		_first_place(w, p)
-		if p.max && w.shown && !w.o.quiet { nativo.show(w.h, nativo.SHOW_MAX) }
+		if p.max && w.shown && !w.o.quiet { _show(w, nativo.SHOW_MAX) }
 	}
 	_save(w)
 }

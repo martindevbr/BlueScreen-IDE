@@ -10,7 +10,7 @@ fn _names(n int, end str) str { return join(map(cofre.range_of(n), i => "servido
 fn main() {
 	nativo.dpi_aware()
 	a := args()
-	look := cofre.Look{dark: a[1] == "escuro", quiet: len(a) < 5, photo: true, scale: parse_int(a[2]) or 96, room: parse_int(a[3]) or 0}
+	look := nativo.Look{dark: a[1] == "escuro", quiet: len(a) < 5, photo: true, scale: parse_int(a[2]) or 96, room: parse_int(a[3]) or 0}
 	if a[0] == "confirmar" {
 		println(cofre.confirm_box("Permitir o uso de \"github\"?", "Plugin: Pull Requests (pulls)\n\nEle não vê o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: api.github.com, *.empresa.com.br\n\nProgramas: gh, git", "Permitir", look))
 		return
@@ -20,7 +20,7 @@ fn main() {
 		return
 	}
 	if a[0] == "pergunta" {
-		println(nativo.ask(nativo.Question{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", text: "C:\\Users\\Pessoa\\AppData\\Local\\Programs\\BlueScreen Lychee", yes: "Abrir o BlueScreen", no: "Fechar", dark: look.dark, quiet: look.quiet, scale: look.scale, room: look.room}))
+		println(nativo.ask(nativo.Form{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", parts: [nativo.Part{text: "C:\\Users\\Pessoa\\AppData\\Local\\Programs\\BlueScreen Lychee"}], yes: "Abrir o BlueScreen", no: "Fechar", look: look}))
 		return
 	}
 	fields := cofre.preset(a[0])

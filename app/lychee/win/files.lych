@@ -212,10 +212,10 @@ fn put_in_place(from str, path str) ! {
 		_dress_as(h, path)
 		close_handle(h)
 	}
-	_switch(from, path)?
+	move_over(from, path)?
 }
 
-fn _switch(from str, path str) ! {
+fn move_over(from str, path str) ! {
 	wait := 1
 	while _move(wide_path(from), wide_path(path), 9) == 0 {
 		code := error_code()
@@ -342,7 +342,7 @@ fn save_whole(path str, data str) ! {
 	_dress_as(h, path)
 	_doomed(h, false)
 	close_handle(h)
-	_switch(tmp, path) catch e {
+	move_over(tmp, path) catch e {
 		erase(tmp)
 		fail e
 	}

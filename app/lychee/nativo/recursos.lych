@@ -3,9 +3,9 @@
 
 import "../win"
 
-extern "kernel32.dll" "BeginUpdateResourceW" fn _res_begin(path ptr, clean int) int
-extern "kernel32.dll" "UpdateResourceW" fn _res_put(h int, kind int, name int, lang int, data ptr, n int) i32
-extern "kernel32.dll" "EndUpdateResourceW" fn _res_end(h int, drop int) i32
+extern "kernel32.dll" fn BeginUpdateResourceW(path ptr, clean int) int
+extern "kernel32.dll" fn UpdateResourceW(h int, kind int, name int, lang int, data ptr, n int) i32
+extern "kernel32.dll" fn EndUpdateResourceW(h int, drop int) i32
 
 // asInvoker: nunca pede administrador, nem o Windows adivinha que é um instalador pelo nome. Sem limite de 260 letras.
 // UTF-8: a biblioteca da linguagem conta com isso para argumentos e caminhos com acento.
@@ -59,16 +59,9 @@ fn _numbers(version str) []int {
 
 fn version_info(a About) []byte {
 	v := _numbers(a.version)
-	fixed := make([]byte, 52, 0)
-	win.put32(fixed, 0, 0xfeef04bd)
-	win.put32(fixed, 4, 0x10000)
-	for at in [8, 16] {
-		win.put32(fixed, at, v[0] << 16 | v[1])
-		win.put32(fixed, at + 4, v[2] << 16 | v[3])
-	}
-	win.put32(fixed, 24, 0x3f)
-	win.put32(fixed, 32, 0x40004)
-	win.put32(fixed, 36, 1)
+	high := v[0] << 16 | v[1]
+	low := v[2] << 16 | v[3]
+	fixed := win.filled(52, [0, 0xfeef04bd, 4, 0x10000, 8, high, 12, low, 16, high, 20, low, 24, 0x3f, 32, 0x40004, 36, 1])
 	texts := make([][]byte, 0)
 	for p in [["CompanyName", a.company], ["FileDescription", a.description], ["FileVersion", a.version], ["InternalName", a.name], ["LegalCopyright", a.copyright], ["OriginalFilename", a.file], ["ProductName", a.name], ["ProductVersion", a.version]] { append(texts, _block(p[0], win.wide(p[1]), true, [])) }
 	none_ := make([]byte, 0)
@@ -85,7 +78,7 @@ fn stamp_program(path str, icon str, a About, windowed bool) ! {
 	ico := win.read_all_of(icon)?
 	n := win.get32(bytes(ico[..8]), 4) & 0xffff
 	if len(ico) < 6 + 16 * n || n == 0 { fail "não é um ícone: ${icon}" }
-	h := _res_begin(win.wide_path(path), 0)
+	h := BeginUpdateResourceW(win.wide_path(path), 0)
 	if h == 0 { fail "${path}: ${win.why(win.error_code())}" }
 	b := bytes(ico)
 	group := b[..6]
@@ -95,15 +88,15 @@ fn stamp_program(path str, icon str, a About, windowed bool) ! {
 		size := win.get32(e, 8)
 		at := win.get32(e, 12)
 		if at + size > len(b) { fail "ícone cortado: ${icon}" }
-		ok = ok && _res_put(h, 3, i + 1, 0, b[at..at + size], size) != 0
+		ok = ok && UpdateResourceW(h, 3, i + 1, 0, b[at..at + size], size) != 0
 		push(group, str(e[..12]))
 		_put16(group, i + 1)
 	}
 	v := version_info(a)
 	files := join(map(_SYSTEM_ONLY, f => "<file name=\"${f}\" loadFrom=\"%SystemRoot%\\system32\\${f}\"/>"), "")
 	m := bytes(replace(_MANIFEST, "{FILES}", files))
-	ok = ok && _res_put(h, 14, 1, 0, group, len(group)) != 0 && _res_put(h, 16, 1, 0x416, v, len(v)) != 0 && _res_put(h, 24, 1, 0, m, len(m)) != 0
-	if _res_end(h, 0) == 0 || !ok { fail "${path}: o Windows não gravou os recursos (${win.why(win.error_code())})" }
+	ok = ok && UpdateResourceW(h, 14, 1, 0, group, len(group)) != 0 && UpdateResourceW(h, 16, 1, 0x416, v, len(v)) != 0 && UpdateResourceW(h, 24, 1, 0, m, len(m)) != 0
+	if EndUpdateResourceW(h, 0) == 0 || !ok { fail "${path}: o Windows não gravou os recursos (${win.why(win.error_code())})" }
 }
 
 fn _no_console(path str) ! {

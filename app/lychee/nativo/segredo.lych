@@ -4,49 +4,44 @@
 
 import "../win"
 
-extern "crypt32.dll" "CryptProtectData" fn _protect(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
-extern "crypt32.dll" "CryptUnprotectData" fn _unprotect(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
-extern "kernel32.dll" "LocalFree" fn _local_free(p int) int
-extern "kernel32.dll" "RtlFillMemory" fn _fill_memory(p int, n int, value int)
-extern "kernel32.dll" "RtlFillMemory" fn _fill_bytes(b ptr, n int, value int)
-extern "user32.dll" "OpenClipboard" fn _clip_open(h int) i32
-extern "user32.dll" "CloseClipboard" fn _clip_close() i32
-extern "user32.dll" "EmptyClipboard" fn _clip_empty() i32
-extern "user32.dll" "GetClipboardData" fn _clip_get(kind int) int
-extern "user32.dll" "GetClipboardSequenceNumber" fn _clip_number() i32
-extern "kernel32.dll" "GlobalLock" fn _global_lock(h int) int
-extern "kernel32.dll" "GlobalUnlock" fn _global_unlock(h int) i32
-extern "kernel32.dll" "GlobalSize" fn _global_size(h int) int
+extern "crypt32.dll" fn CryptProtectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
+extern "crypt32.dll" fn CryptUnprotectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
+extern "kernel32.dll" fn LocalFree(p int) int
+extern "kernel32.dll" fn RtlFillMemory(b ptr, n int, value int)
+extern "user32.dll" fn OpenClipboard(h int) i32
+extern "user32.dll" fn CloseClipboard() i32
+extern "user32.dll" fn EmptyClipboard() i32
+extern "user32.dll" fn GetClipboardData(kind int) int
+// Muda a cada cópia nova: para só limpar o que se leu, e não o que a pessoa copiou depois.
+extern "user32.dll" fn GetClipboardSequenceNumber() i32
+extern "kernel32.dll" fn GlobalLock(h int) int
+extern "kernel32.dll" fn GlobalUnlock(h int) i32
+extern "kernel32.dll" fn GlobalSize(h int) int
 
 fn wipe(b []byte) {
-	if len(b) > 0 { _fill_bytes(b, len(b), 0) }
+	if len(b) > 0 { RtlFillMemory(b, len(b), 0) }
 }
 
-fn _blob(p int, n int) []byte {
-	b := make([]byte, 16, 0)
-	win.put32(b, 0, n)
-	win.put64(b, 8, p)
-	return b
-}
+fn _wipe_at(p int, n int) { win.poke(p, make([]byte, n, 0)) }
 
 fn _dpapi(data []byte, salt str, seal bool) ?[]byte {
-	p := win.reserve(len(data) + 1)
-	win.poke(p, data)
-	q := win.reserve(len(salt) + 1)
-	win.poke(q, bytes(salt))
+	p := held_bytes(data)
+	q := held_bytes(bytes(salt))
+	from := win.filled(16, [0, len(data), 8, p])
+	key := win.filled(16, [0, len(salt), 8, q])
 	out := make([]byte, 16, 0)
 	done := 0
 	// sem janelas do Windows: quem pergunta é a IDE
-	if seal { done = _protect(_blob(p, len(data)), 0, _blob(q, len(salt)), 0, 0, 1, out) } else { done = _unprotect(_blob(p, len(data)), 0, _blob(q, len(salt)), 0, 0, 1, out) }
-	_fill_memory(p, len(data) + 1, 0)
+	if seal { done = CryptProtectData(from, 0, key, 0, 0, 1, out) } else { done = CryptUnprotectData(from, 0, key, 0, 0, 1, out) }
+	_wipe_at(p, len(data))
 	win.release(p)
 	win.release(q)
 	at := win.get64(out, 8)
 	if done == 0 || at == 0 { return none }
 	n := win.get32(out, 0)
 	r := win.peek(at, n)
-	_fill_memory(at, n, 0)
-	_local_free(at)
+	_wipe_at(at, n)
+	LocalFree(at)
 	return r
 }
 
@@ -57,7 +52,7 @@ fn unseal_bytes(data []byte, salt str) ?[]byte { return _dpapi(data, salt, false
 
 fn _clip_wait() bool {
 	for i in 0..10 {
-		if _clip_open(0) != 0 { return true }
+		if OpenClipboard(0) != 0 { return true }
 		sleep(30)
 	}
 	return false
@@ -65,37 +60,29 @@ fn _clip_wait() bool {
 
 // O texto copiado, em UTF-16 e sem o zero do fim; vazio quando não há texto.
 fn clipboard_wide() []byte {
-	none_ := make([]byte, 0)
-	if !_clip_wait() { return none_ }
-	h := _clip_get(13)
-	if h == 0 {
-		_clip_close()
-		return none_
-	}
-	p := _global_lock(h)
-	size := min(_global_size(h), 2097152) / 2
-	n := 0
-	b := none_
+	b := make([]byte, 0)
+	if !_clip_wait() { return b }
+	h := GetClipboardData(13)
+	p := GlobalLock(h)
 	if p != 0 {
-		all_ := win.peek(p, 2 * size)
-		while n < size && (all_[2 * n] != 0 || all_[2 * n + 1] != 0) { n += 1 }
-		b = all_[..2 * n]
+		size := min(GlobalSize(h), 2097152) / 2 * 2
+		all_ := win.peek(p, size)
+		n := 0
+		while n < size && (all_[n] != 0 || all_[n + 1] != 0) { n += 2 }
+		b = all_[..n]
 		wipe(all_)
 		// o Windows deixou uma cópia só nossa neste endereço, e ela não some ao fechar
-		_fill_memory(p, 2 * size, 0)
-		_global_unlock(h)
+		_wipe_at(p, size)
+		GlobalUnlock(h)
 	}
-	_clip_close()
+	CloseClipboard()
 	return b
 }
 
-// Muda a cada cópia nova: para só limpar o que se leu, e não o que a pessoa copiou depois.
-fn clipboard_number() int { return _clip_number() }
-
 fn clipboard_clear() {
 	if _clip_wait() {
-		_clip_empty()
-		_clip_close()
+		EmptyClipboard()
+		CloseClipboard()
 	}
 }
 

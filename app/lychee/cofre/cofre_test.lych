@@ -22,7 +22,7 @@ fn _test_vault() !Vault {
 	home := win.temp_dir("cofre")
 	win.make_dirs(home)?
 	asks := json_parse("[{\"key\":\"github\",\"label\":\"GH\",\"hosts\":[\"api.github.com\"]},{\"key\":\"a/b\"}]")?
-	return Vault{home: home, hub: hub.hub_start(), look: Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
+	return Vault{home: home, hub: hub.hub_start(), look: nativo.Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
 }
 
 fn _put(v Vault, name str, value str) ! {
