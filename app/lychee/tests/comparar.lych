@@ -9,6 +9,7 @@ import "../base"
 import "../win"
 import "amostra.lych"
 import "amostra_build.lych"
+import "amostra_lint.lych"
 import "comparar_lang.lych"
 
 // `app`: a pasta do programa de cada um.
@@ -362,18 +363,34 @@ fn plugin_cases() []Case {
 	append(c, get("/api/eco/ola"))
 	append(c, post("/api/plugins", "{}"))
 	append(c, post("/api/plugin/info?plugin=p1", "{\"wipe\":true}"))
-	append(c, without(get("/api/plugins/remote?fresh=1"), ["checked"]))
+	append(c, without(get("/api/plugins/remote?fresh=1"), ["checked", "error"]))
 	for x in ["loja-um", "so-ui", "eco-node", "sheets", "nada"] { append(c, get("/api/plugins/about?id=${x}")) }
 	append(c, on(post("/api/plugins/install", "{\"id\":\"novo-demais\"}"), "a versão deste núcleo é outra"))
 	append(c, on(post("/api/plugins/install", "{\"id\":\"../x\"}"), "um id inválido é erro do pedido (400), não do servidor"))
 	for x in ["loja-um", "so-ui", "nada"] { append(c, post("/api/plugins/install", "{\"id\":\"${x}\"}")) }
 	append(c, post("/api/plugins/install", "{\"id\":\"loja-um\",\"server\":\"http://127.0.0.1:2\"}"))
 	append(c, get("/api/loja/um"))
-	append(c, without(get("/api/plugins/remote"), ["checked", "installed"]))
+	append(c, without(get("/api/plugins/remote"), ["checked", "installed", "error"]))
 	append(c, without(get("/api/plugins"), ["installed"]))
 	append(c, post("/api/plugins/uninstall", "{\"id\":\"sheets\"}"))
 	append(c, post("/api/plugins/uninstall", "{\"id\":\"nada\"}"))
 	return c
+}
+
+fn compare_lint(sides []Side, t Tally, all_ bool) {
+	for f in lint_files() {
+		for s in sides {
+			at := "${s.dir}\\lint\\${f[0]}"
+			win.make_dirs(base.parent(at)) catch e { println(e) }
+			win.save(at, f[1]) catch e { println(e) }
+		}
+		q := "/api/lint?project={P}&file=lint/${f[0]}"
+		c := [get(q), post(q, f[1])]
+		for x in c {
+			if len(f) > 2 { x = on(x, f[2]) }
+			compare(sides[0], sides[1], x, t, all_)
+		}
+	}
 }
 
 fn _run_on(s Side, what []str) !str {
@@ -483,6 +500,7 @@ fn main() ! {
 	compare_runs(sides, t)
 	for c in lang_cases() { compare(sides[0], sides[1], c, t, all_) }
 	compare_talks(sides, t)
+	compare_lint(sides, t, all_)
 	for c in plugin_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in history_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in writes() { compare(sides[0], sides[1], c, t, all_) }

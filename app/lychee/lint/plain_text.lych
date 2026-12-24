@@ -1,0 +1,184 @@
+// Formatos de texto menores: MANIFEST.MF, traduções (.po), diferenças (.diff) e legendas (.srt, .vtt).
+
+fn manifest(s str) []Problem {
+	out := make([]Problem, 0)
+	for i, l in rows(s) {
+		if len(l) > 72 { put(out, i + 1, 73, ERROR, "Linha com ${len(l)} bytes: o MANIFEST.MF aceita no máximo 72 (continue na linha seguinte começando com um espaço)", "manifest") }
+		if l == "" || l[0] == ' ' { continue }
+		e := word_end(l, 0, "-")
+		if e == 0 || l[0] == '-' || l[0] == '_' || e >= len(l) || l[e] != ':' || (e + 1 < len(l) && l[e + 1] != ' ') { put(out, i + 1, 1, ERROR, "Esperava \"Nome: valor\"", "manifest") }
+	}
+	if s != "" && !ends_with(s, "\n") { put(out, len(split(s, "\n")), 1, WARNING, "Última linha sem quebra: o Java ignora o último atributo", "manifest") }
+	return out
+}
+
+struct _Po { out []Problem  seen map[str]int  line int  context str  id str  told bool }
+
+fn _po_end(p _Po) {
+	if p.line == 0 { return }
+	if !p.told { put(p.out, p.line, 1, ERROR, "msgid sem msgstr", "po") }
+	k := "${p.context}\x04${p.id}"
+	if k != "\x04" {
+		if at := p.seen[k] { put(p.out, p.line, 1, ERROR, "msgid repetido (também na linha ${at})", "po") } else { p.seen[k] = p.line }
+	}
+	p.line = 0
+}
+
+// "..." inteiro, com os escapes certos.
+fn _quoted(v str) bool {
+	if len(v) < 2 || v[0] != '"' { return false }
+	i := 1
+	while i < len(v) && v[i] != '"' {
+		if v[i] == '\\' { i += 1 }
+		i += 1
+	}
+	return i == len(v) - 1
+}
+
+fn po(s str) []Problem {
+	p := _Po{}
+	last := ""
+	context := ""
+	for i, l in rows(s) {
+		t := trim(l)
+		if t == "" || t[0] == '#' { continue }
+		kw := ""
+		v := t
+		cut := find(t, " ")
+		if cut > 0 && t[0] != '"' {
+			kw = t[..cut]
+			v = trim(t[cut..])
+		}
+		if !_quoted(v) {
+			put(p.out, i + 1, 1, ERROR, "String mal formada (aspas ou escape)", "po")
+			continue
+		}
+		v = v[1..len(v) - 1]
+		if kw == "" {
+			if last == "msgid" { p.id += v }
+			if last == "msgctxt" { context += v }
+			continue
+		}
+		if kw == "msgctxt" {
+			_po_end(p)
+			context = v
+		} else if kw == "msgid" {
+			if last != "msgctxt" {
+				_po_end(p)
+				context = ""
+			}
+			p.line = i + 1
+			p.context = context
+			p.id = v
+			p.told = false
+		} else if kw == "msgstr" || starts_with(kw, "msgstr[") {
+			if p.line == 0 { put(p.out, i + 1, 1, ERROR, "msgstr sem msgid", "po") }
+			p.told = true
+			kw = "msgstr"
+		} else if kw != "msgid_plural" {
+			put(p.out, i + 1, 1, ERROR, "Palavra-chave desconhecida: ${kw}", "po")
+			continue
+		}
+		last = kw
+	}
+	_po_end(p)
+	return p.out
+}
+
+struct _Hunk { line int  less int  more int  seen_less int  seen_more int }
+
+// "-12,3" ou "+12": quantas linhas; -1 se não é isso.
+fn _lines_of(w str, sign byte) int {
+	if len(w) < 2 || w[0] != sign { return -1 }
+	p := split(w[1..], ",")
+	if len(p) > 2 || (parse_int(p[0]) or -1) < 0 { return -1 }
+	if len(p) == 1 { return 1 }
+	return parse_int(p[1]) or -1
+}
+
+fn _hunk_end(out []Problem, h _Hunk) {
+	if h.line > 0 && (h.less != h.seen_less || h.more != h.seen_more) { put(out, h.line, 1, ERROR, "Hunk anuncia -${h.less} +${h.more} linhas mas tem -${h.seen_less} +${h.seen_more}", "diff") }
+	h.line = 0
+}
+
+fn diff(s str) []Problem {
+	out := make([]Problem, 0)
+	h := _Hunk{}
+	for i, l in rows(s) {
+		w := words(l)
+		if len(w) >= 4 && w[0] == "@@" && w[3] == "@@" && _lines_of(w[1], '-') >= 0 && _lines_of(w[2], '+') >= 0 {
+			_hunk_end(out, h)
+			h = _Hunk{line: i + 1, less: _lines_of(w[1], '-'), more: _lines_of(w[2], '+')}
+			continue
+		}
+		if h.line == 0 { continue }
+		if h.seen_less >= h.less && h.seen_more >= h.more {
+			_hunk_end(out, h)
+			continue
+		}
+		c := byte(' ')
+		// uma linha de contexto vazia pode ter perdido o espaço
+		if l != "" { c = l[0] }
+		if c == ' ' || c == '-' { h.seen_less += 1 }
+		if c == ' ' || c == '+' { h.seen_more += 1 }
+		if !one_of(" -+\\", c) { _hunk_end(out, h) }
+	}
+	_hunk_end(out, h)
+	return out
+}
+
+// "00:01:02,345" em ms; -1 se não é um tempo.
+fn _time(t str, sep str) int {
+	p := split(t, sep)
+	if len(p) != 2 || len(p[1]) != 3 { return -1 }
+	ms := _count(p[1])
+	c := split(p[0], ":")
+	if ms < 0 || len(c) < 2 || len(c) > 3 { return -1 }
+	n := 0
+	for i, x in c {
+		v := _count(x)
+		if v < 0 || (len(x) != 2 && !(i == 0 && len(c) == 3)) { return -1 }
+		n = n * 60 + v
+	}
+	return n * 1000 + ms
+}
+
+fn _count(s str) int {
+	if s == "" || len(s) > 9 || !all(bytes(s), c => is_digit(c)) { return -1 }
+	return parse_int(s) or -1
+}
+
+fn subtitles(s str, vtt bool) []Problem {
+	out := make([]Problem, 0)
+	rule := "srt"
+	sep := ","
+	if vtt {
+		rule = "vtt"
+		sep = "."
+		if !starts_with(s, "WEBVTT") { put(out, 1, 1, ERROR, "Arquivo WebVTT precisa começar com WEBVTT", rule) }
+	}
+	prev := -1
+	for i, l in rows(s) {
+		cut := find(l, "-->")
+		if cut >= 0 {
+			w := words(l[cut + 3..])
+			b := -1
+			if len(w) > 0 { b = _time(w[0], sep) }
+			a := _time(trim(l[..cut]), sep)
+			if a < 0 || b < 0 { put(out, i + 1, 1, ERROR, "Tempo inválido (use 00:00:01${sep}000 --> 00:00:02${sep}000)", rule) } else if b <= a { put(out, i + 1, 1, ERROR, "Tempo final antes do inicial", rule) }
+			continue
+		}
+		n := _count(trim(l))
+		if vtt || n < 0 { continue }
+		if prev >= 0 && n > prev + 1 { put(out, i + 1, 1, WARNING, "Numeração pulou de ${prev} para ${n}", rule) }
+		prev = n
+	}
+	return out
+}
+
+test "manifesto, traduções, diferenças e legendas" {
+	assert manifest("Manifest-Version: 1.0\nMain-Class: a.B\n") == [] && len(manifest("Manifest-Version 1.0\n")) == 1 && len(manifest("A: b")) == 1 && len(manifest("A: ${repeat("x", 80)}\n")) == 1
+	assert po("msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain\\n\"\n\nmsgid \"a\"\nmsgstr \"b\"\n\nmsgctxt \"m\"\nmsgid \"a\"\nmsgstr \"c\"\n") == [] && len(po("msgid \"a\"\nmsgstr \"b\"\nmsgid \"a\"\nmsgstr \"c\"\nmsgid \"x\"\n")) == 2
+	assert diff("--- a\n+++ b\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n") == [] && len(diff("@@ -1,3 +1,2 @@\n a\n-b\n+c\n")) == 1
+	assert subtitles("1\n00:00:01,000 --> 00:00:02,000\noi\n\n2\n00:00:03,000 --> 00:00:04,500\ntchau\n", false) == [] && len(subtitles("WEBVTT\n\n00:01.000 --> 00:00.500\nx\n", true)) == 1 && len(subtitles("1\n\n5\n0:0:1 --> x\n", false)) == 2
+}

@@ -1,0 +1,160 @@
+// A conferência de um arquivo: o que vale para qualquer texto, as regras do formato, a ferramenta da linguagem quando
+// ela existe, ou um plugin que se ofereceu (gancho "lint").
+
+import "../base"
+import "../hub"
+import "../win"
+
+// O que o plugin respondeu; none quando nenhum quis este arquivo. O argumento é o texto, no lint ao vivo.
+struct Asker { ask fn(?str) ?Result }
+
+fn _generic(s str) []Problem {
+	out := make([]Problem, 0)
+	if contains(s, "\x00") { put(out, 1, 1, ERROR, "Arquivo contém bytes nulos (binário?)", "texto") }
+	crlf := 0
+	lf := 0
+	for i in 0..len(s) {
+		if s[i] == '\n' {
+			if i > 0 && s[i - 1] == '\r' { crlf += 1 } else { lf += 1 }
+		}
+	}
+	if crlf > 0 && lf > 0 { put(out, 1, 1, WARNING, "Quebras de linha misturadas (${crlf} CRLF e ${lf} LF)", "eol") }
+	// "=======" sozinho é título em Markdown e em RST: só os outros dois provam um conflito
+	at := -1
+	for mark in ["<<<<<<< ", ">>>>>>> "] {
+		k := find(s, mark)
+		while k > 0 && s[k - 1] != '\n' {
+			next := ahead(s, k + 1, mark)
+			if next < 0 { k = -1 } else { k += next + 1 }
+		}
+		if at < 0 { at = k }
+	}
+	if at >= 0 { put_at(out, s, at, ERROR, "Marcador de conflito de merge", "merge") }
+	return out
+}
+
+// Pelas regras do formato, só olhando o texto; none quando este tipo precisa da ferramenta da linguagem.
+fn _by_text(n Names, text str) ?Result {
+	k := classify(n.base, n.ext, text)
+	if k == "" { return none }
+	s := text
+	if starts_with(s, "\xef\xbb\xbf") { s = s[3..] }
+	return Result{tool: title_of(k), problems: _rules(k, n.ext, s)}
+}
+
+fn _rules(k str, ext str, s str) []Problem {
+	if starts_with(k, "code:") { return pairs(s, language(k[5..])) }
+	if starts_with(k, "csv") {
+		if len(k) == 3 { return csv(s, "") }
+		return csv(s, replace(k[4..], "tab", "\t"))
+	}
+	if k == "html" { return html(s, ext) }
+	if k == "template" { return _both(html(s, ext), template_blocks(s)) }
+	if k == "gotpl" {
+		if contains(s, "</") { return _both(go_template(s), html(s, ext)) }
+		return go_template(s)
+	}
+	if k == "xml" && ext != "dtd" { return markup(s, false) }
+	if k == "json" { return json(s) }
+	if k == "jsonc" { return jsonc(s) }
+	if k == "jsonl" { return jsonl(s) }
+	if k == "yaml" { return yaml(s) }
+	if k == "toml" { return toml(s) }
+	if k == "ini" || k == "ini+" { return ini(s, k == "ini+") }
+	if k == "env" { return dotenv(s) }
+	if k == "properties" { return properties(s) }
+	if k == "css" || k == "scss" || k == "less" { return css(s, k) }
+	if k == "sql" { return sql(s) }
+	if k == "md" { return markdown(s) }
+	if k == "docker" { return dockerfile(s) }
+	if k == "make" { return makefile(s) }
+	if k == "latex" { return latex(s) }
+	if k == "vb" { return vb(s) }
+	if k == "manifest" { return manifest(s) }
+	if k == "po" { return po(s) }
+	if k == "diff" { return diff(s) }
+	if k == "srt" || k == "vtt" { return subtitles(s, k == "vtt") }
+	if k == "gherkin" { return gherkin(s) }
+	return []
+}
+
+fn _both(a []Problem, b []Problem) []Problem {
+	for x in b { append(a, x) }
+	return a
+}
+
+fn _jsp(ext str) bool { return contains(["jsp", "jspf", "tag"], ext) }
+
+// UTF-16 com a marca no começo, comum em .reg e .ps1 do Windows; "" quando não é.
+fn _utf16(data str) str {
+	little := starts_with(data, "\xff\xfe")
+	if !little && !starts_with(data, "\xfe\xff") { return "" }
+	b := bytes(data[2..])
+	if !little {
+		for i in 0..len(b) / 2 {
+			x := b[2 * i]
+			b[2 * i] = b[2 * i + 1]
+			b[2 * i + 1] = x
+		}
+	}
+	return win.narrow(b, len(b) / 2)
+}
+
+// O arquivo como está no disco.
+fn lint_file(p Place, rel str, data str, plugin Asker) Result {
+	if is_binary(names_of(rel, "").ext) { return Result{note: "Binário, sem lint"} }
+	text := _utf16(data)
+	if text == "" {
+		if base.looks_binary(data) { return Result{note: "Binário, sem lint"} }
+		text = base.decode_text(data).text
+	}
+	n := names_of(rel, text)
+	general := _generic(text)
+	ask := plugin.ask
+	if r := ask(none) {
+		// num JSP, o plugin vê o Java dos trechos; as regras do HTML continuam nossas
+		if _jsp(n.ext) {
+			if own := _by_text(n, text) {
+				general = _both(general, own.problems)
+				r.tool = "html/jsp + ${r.tool}"
+			}
+		}
+		r.problems = _both(general, r.problems)
+		return r
+	}
+	r := _by_text(n, text) or check_with_tool(p, n.ext, text)
+	r.problems = _both(general, r.problems)
+	return r
+}
+
+// Enquanto se escreve: o texto do editor, só com as regras de texto. O resto espera o salvar.
+fn lint_live(rel str, text str, plugin Asker) Result {
+	n := names_of(rel, text)
+	r := _by_text(n, text) or return Result{note: "Sem lint ao vivo para este tipo", quiet: true}
+	r.problems = _both(_generic(text), r.problems)
+	if !_jsp(n.ext) { return r }
+	ask := plugin.ask
+	if x := ask(text) {
+		r.tool = "${r.tool} + ${x.tool}"
+		r.problems = _both(r.problems, x.problems)
+		sort_by(r.problems, p => p.col)
+		sort_by(r.problems, p => p.line)
+	}
+	return r
+}
+
+fn no_plugin() Asker { return Asker{ask: fn(t ?str) ?Result { return none }} }
+
+test "conferência de um arquivo" {
+	h := hub.hub_start()
+	p := Place{hub: h, home: ".", project: ".", file: "a"}
+	r := lint_file(p, "a.txt", "a\r\nb\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> z\n", no_plugin())
+	assert r.tool == "texto" && len(r.problems) == 2 && r.problems[1].line == 3
+	assert len(lint_file(p, "a.md", "Título\n=======\n", no_plugin()).problems) == 0
+	assert lint_file(p, "a.png", "x", no_plugin()).note == "Binário, sem lint" && lint_file(p, "a.txt", "a\x00b", no_plugin()).note == "Binário, sem lint"
+	assert lint_file(p, "a.reg", "\xff\xfe[\x00a\x00", no_plugin()).problems[0].rule == "ini"
+	assert lint_live("a.java", "x", no_plugin()).quiet && lint_live("a.json", "{", no_plugin()).problems[0].rule == "json"
+	eco := Asker{ask: fn(t ?str) ?Result { return Result{tool: "eco", problems: [Problem{line: 1, col: 1, sev: INFO, msg: t or "disco", rule: "r"}]} }}
+	assert lint_file(p, "a.json", "{", eco).tool == "eco" && len(lint_live("a.jsp", "<b>", eco).problems) == 2
+	assert result_json(lint_live("a.java", "x", no_plugin())) == "{\"tool\":null,\"problems\":[],\"note\":\"Sem lint ao vivo para este tipo\",\"live\":false}"
+}
