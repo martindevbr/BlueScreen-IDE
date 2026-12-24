@@ -1,0 +1,42 @@
+// Como os testes entram no núcleo que eles mesmos abriram: com BLUESCREEN_CHAVE no ambiente dele, este é o segredo que
+// vale no cabeçalho..
+
+import "std/http"
+import "std/json"
+import "std/net"
+
+const H_KEY = "x-bluescreen-token"
+
+fn test_key() str { return env("BLUESCREEN_CHAVE") or "chave-de-teste-chave-de-teste-chave-de-teste" }
+
+fn keyed_get(url str) !Response { return http_fetch("GET", url, {H_KEY: test_key()}, "")? }
+
+fn keyed_post(url str, body str) !Response { return http_fetch("POST", url, {H_KEY: test_key(), "content-type": "text/plain"}, body)? }
+
+struct _Head { status int  cookie str }
+
+fn _first(port int, path str) !_Head {
+	c := net_connect("127.0.0.1", port)?
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n")?
+	h := _Head{status: parse_int(split(net_read_line(c)?, " ")[1])?}
+	while true {
+		l := net_read_line(c) or ""
+		if l == "" { break }
+		if starts_with(l, "Set-Cookie: ") && contains(l, "; HttpOnly") && contains(l, "; SameSite=Strict") { h.cookie = split(l[12..], ";")[0] }
+	}
+	net_close(c)
+	return h
+}
+
+// O cookie da página, pelo mesmo caminho dela: um endereço que vale uma vez. "" quando não há essa rota.
+fn enter(url str) !str {
+	r := keyed_post(url + "/api/entrada", "")?
+	if r.status == 404 { return "" }
+	path := "/?entrar=${json_text(json_get(json_parse(r.body)?, "entrar") or JNull)}"
+	path = replace(path, "\"", "")
+	port := parse_int(split(url, ":")[2])?
+	h := _first(port, path)?
+	if h.status != 303 || h.cookie == "" { fail "a entrada não deu o cookie (${h.status})" }
+	if _first(port, path)?.status != 401 { fail "a mesma entrada valeu duas vezes" }
+	return h.cookie
+}

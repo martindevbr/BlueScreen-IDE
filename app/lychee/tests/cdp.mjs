@@ -3,6 +3,10 @@
 // A pasta LAB precisa ter um repositório em amostra/; os prints vão para LAB/prints.
 import { spawn } from 'node:child_process'; import fs from 'node:fs';
 export const LAB=(process.env.LAB||'').replaceAll('\\','/'); if(!LAB){console.error('defina LAB');process.exit(2);}
+export const KEY=process.env.BLUESCREEN_CHAVE||'chave-de-teste-chave-de-teste-chave-de-teste';
+// a página entra por um endereço de uso único; sem a rota, abre direto
+export const enter=async(port,query='')=>{ const r=await fetch(`http://127.0.0.1:${port}/api/entrada`,{method:'POST',headers:{'x-bluescreen-token':KEY}}).then(r=>r.ok?r.json():{}).catch(()=>({})); return `http://127.0.0.1:${port}/${query}${r.entrar?(query?'&':'?')+'entrar='+r.entrar:''}`; };
+export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project=${encodeURIComponent(dir)}`,{method:'POST',headers:{'x-bluescreen-token':KEY},body:'{"trust":true}'}).then(r=>r.status).catch(()=>0);
 const [,, port, width='1280', pre='x', mode='full'] = process.argv; const W=+width, H=W<500?800:800;
 const dir=`${LAB}/edge-${port}-${W}-${process.pid}`; const dbg=9300+(process.pid%500);
 const e=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',`--remote-debugging-port=${dbg}`,`--user-data-dir=${dir}`,`--window-size=${W},${H}`,'--no-first-run','--inprivate','--disable-sync','--disable-features=msImplicitSignin','--disable-gpu','about:blank'],{stdio:'ignore'});
@@ -24,6 +28,6 @@ const key=async(k,code,vk,mod=0)=>{await cmd('Input.dispatchKeyEvent',{type:'raw
 fs.mkdirSync(LAB+'/prints',{recursive:true});
 for(const m of ['Page.enable','Runtime.enable','Network.enable'])await cmd(m);
 await cmd('Emulation.setDeviceMetricsOverride',{width:W,height:H,deviceScaleFactor:1,mobile:W<500});
-const t0=Date.now(); await cmd('Page.navigate',{url:`http://127.0.0.1:${port}/`});
+const t0=Date.now(); await cmd('Page.navigate',{url:await enter(port)});
 export { cmd, js, shot, until, type, key, sleep, errs, failed, t0, W, port };
 export const end=async()=>{ try{await cmd('Browser.close');}catch{} await sleep(500); try{e.kill();}catch{} for(let i=0;i<5;i++){try{fs.rmSync(dir,{recursive:true,force:true});break;}catch{await sleep(500);}} process.exit(0); };

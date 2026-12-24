@@ -12,6 +12,18 @@ fn vcs_here(dir str) str {
 	return ""
 }
 
+// A pasta do checkout inteiro; a própria, quando não há um.
+fn checkout_root(dir str) str {
+	at := dir
+	for i in 0..40 {
+		if vcs_here(at) != "" { return at }
+		up := base.parent(at)
+		if up == "" || up == at { break }
+		at = up
+	}
+	return dir
+}
+
 // "git", "svn" ou "": sobe até a raiz do checkout, porque uma subpasta também é um projeto versionado.
 fn vcs_of(h hub.Hub, dir str) str {
 	key := "vcs:${base.fold_case(dir)}"

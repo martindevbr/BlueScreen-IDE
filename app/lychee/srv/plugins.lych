@@ -4,6 +4,7 @@
 import "std/http"
 import "std/json"
 import "../base"
+import "../entry"
 import "../hub"
 import "../plugins"
 import "../win"
@@ -28,8 +29,11 @@ fn extensions(r Req) !?Response {
 }
 
 fn _pass(r Req, o plugins.Owner) !Response {
+	for k in ["project", "root", "cwd"] {
+		if held(r, arg(r, k)) { fail base.oops(403, WHY) }
+	}
 	h := r.http.headers
-	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: same_secret(h[H_TOKEN] or "", r.app.token)}
+	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: entry.same_secret(h[H_TOKEN] or "", r.app.token)}
 	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
 }
 
@@ -145,6 +149,7 @@ fn _service(r Req, n str) !Response {
 		return ok(plugins.proc_read(ps, c.plugin, id, number(r, "since", 0), number(r, "wait", 0))?)
 	}
 	b := body_json(r)?
+	if held(r, base.text_at(b, "cwd")) { fail base.oops(403, WHY) }
 	if n == "exec" { return ok(plugins.exec_json(who, b)?) }
 	if n == "fetch" { return ok(plugins.fetch_json(who, b, r.app.version)?) }
 	id := int(base.number_at(b, "id") or 0.0)

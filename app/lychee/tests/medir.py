@@ -53,13 +53,13 @@ def main():
         home = os.path.join(lab, "home-medir-" + name)
         shutil.rmtree(home, ignore_errors=True)
         os.makedirs(home)
-        env = dict(os.environ, BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
+        env = dict(os.environ, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
         t = time.time()
         p = subprocess.Popen([exe, lab, "--no-open", "--web"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = f"http://127.0.0.1:{o.porta}/api/"
 
-        def get(path):
-            with urllib.request.urlopen(url + path, timeout=60) as r:
+        def get(path, data=None):
+            with urllib.request.urlopen(urllib.request.Request(url + path, data=data, headers={"x-bluescreen-token": env["BLUESCREEN_CHAVE"]}), timeout=60) as r:
                 return len(r.read())
 
         def step(what, *paths):
@@ -82,6 +82,8 @@ def main():
             time.sleep(1)
             q = "project=" + urllib.parse.quote(proj)
             step("parado", "session")
+            if name == "Lychee":
+                get(f"trust?{q}", b'{"trust":true}')
             step("página (config, plugins...)", "config", "plugins", "settings", "session", "terminal/shells", "config")
             step("projeto (árvore, resumo, visão)", f"tree?{q}", f"summary?{q}", f"overview?{q}", f"changes?{q}", f"watch?{q}")
             step("índice", f"index?{q}&meta=1")

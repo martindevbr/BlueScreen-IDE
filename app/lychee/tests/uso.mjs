@@ -1,12 +1,12 @@
 // O caminho de quem usa: abre um projeto, edita e salva um arquivo Windows-1252, sofre uma mudança por fora, busca,
 // usa o cmd e o PowerShell, abre um arquivo grande e toca no que ainda falta. Conta erros da página e respostas ruins.
 import fs from 'node:fs';
-import { LAB, cmd, js, shot, until, type, key, sleep, errs, failed, t0, W, port, end } from './cdp.mjs';
+import { LAB, trust, cmd, js, shot, until, type, key, sleep, errs, failed, t0, W, port, end } from './cdp.mjs';
 const P=`${LAB}/uso-${port}-${W}`; fs.rmSync(P,{recursive:true,force:true}); fs.cpSync(LAB+'/amostra',P,{recursive:true});
 fs.writeFileSync(P+'/latin.txt',Buffer.from('a\xE7\xE3o\r\nfim\r\n','latin1'));
 const toasts=()=>js(`[...document.querySelectorAll('.toast')].map(x=>x.textContent).join(' | ')`);
 await until(`typeof S==='object' && S.started===true && !document.querySelector('#splash:not([hidden]):not(.done)')`); await sleep(1500);
-await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))})`); await sleep(1500);
+await trust(port,P); await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))})`); await sleep(1500);
 console.log('abrir arquivo', await js(`openFile('latin.txt','editor').then(()=>editor.getValue())`)); await sleep(800);
 await js(`editor.focus(); editor.setPosition({lineNumber:2,column:4})`); await type(' édito'); await sleep(300); await shot('3-editando');
 console.log('sujo', await js(`S.active.dirty ?? (editor.getModel().getAlternativeVersionId())`));

@@ -1,7 +1,7 @@
 // O que a janela tem de fazer, e o que não pode deixar uma página hostil fazer.
 //   LAB=<pasta de trabalho> node janela_uso.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { fresh, open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT } from './janela.mjs';
+import { fresh, open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT, trust } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url));
 const py = (pid, ...a) => execFileSync('python', [PY, String(pid), ...a.map(String)], { encoding: 'utf8' }).trim();
 const windows = pid => py(pid, 'lista').split('\n').filter(Boolean).map(l => { const [h, c, v, x, y, w, hh, t] = l.trim().split('|'); return { h, c, v: v === '1', x: +x, y: +y, w: +w, hh: +hh, t }; });
@@ -21,7 +21,7 @@ async function basics(o, p) {
   await sleep(500); await p.shot('janela-boas-vindas');
   const second = start();
   check('o segundo início sai logo', await until(() => second.code === 0, 5000) >= 0, `${Date.now() - second.t0} ms`);
-  await p.js(`openProject(${JSON.stringify(P)})`); await sleep(1500);
+  await trust(PORT, P); await p.js(`openProject(${JSON.stringify(P)})`); await sleep(1500);
   py(o.p.pid, 'mover', main(o.p.pid).h, -19000, -19000, 1100, 700); await sleep(1300);
   const saved = JSON.parse(fs.readFileSync(HOME + '/window.json'));
   check('lugar guardado', saved.w === 1100 && saved.h === 700 && saved.x === -19000, JSON.stringify(saved));
