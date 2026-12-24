@@ -1,8 +1,10 @@
 // O que há em vault.json, no formato da versão em Rust: cada segredo com o valor cifrado, para onde pode ir e quem usa.
 
 import "std/json"
+import "std/regex"
 import "../base"
 import "../win"
+import "../work"
 
 struct Field { key str  label str  secret bool  optional bool  kind str }
 
@@ -31,44 +33,25 @@ struct Store { entries []Entry }
 // Formatos que a janela confere. "secret" e "password" são texto escondido.
 const FIELD_TYPES = ["text", "secret", "password", "multiline", "url", "email", "number"]
 
-// Tipos prontos, um por linha: id | rótulo | campos (chave;rótulo;s=secreto o=opcional;formato).
-const KINDS = ["token|Um token (ou chave de API)|value;Token;s;", "basic|Usuário e senha|user;Usuário;;/password;Senha;s;", "domain|Usuário, senha e domínio (Windows/AD)|user;Usuário;;/password;Senha;s;/domain;Domínio;o;", "apiKeySecret|Chave e segredo de API|key;Chave (key \x01 id);;/secret;Segredo (secret);s;", "oauthClient|OAuth: client ID e client secret|client_id;Client ID;;/client_secret;Client secret;s;/tenant;Tenant \x01 realm;o;", "aws|AWS: access key e secret key|access_key_id;Access key ID;;/secret_access_key;Secret access key;s;/session_token;Session token;so;/region;Região;o;", "database|Banco de dados: servidor, usuário e senha|host;Servidor;;/port;Porta;o;number/database;Banco;o;/user;Usuário;;/password;Senha;s;", "connectionString|String de conexão|value;String de conexão;s;", "webhook|URL de webhook (com o segredo na URL)|value;URL do webhook;s;url", "sshKey|Chave SSH ou privada (PEM)|private_key;Chave privada (cole o texto inteiro);s;multiline/passphrase;Senha da chave;so;", "certificate|Certificado e chave (PEM)|cert;Certificado (PEM);;multiline/key;Chave privada (PEM);s;multiline/passphrase;Senha da chave;so;", "pin|PIN ou código numérico|value;PIN;s;number", "text|Texto livre (várias linhas)|value;Texto;s;multiline"]
-
 fn preset(id str) []Field {
-	for k in KINDS {
-		p := split(k, "|")
-		if lower(p[0]) == lower(id) { return map(split(p[2], "/"), f => _preset_field(f)) }
+	for k in work.rows(embed("kinds.txt")) {
+		p := work.cells(k)
+		if lower(p[0]) != lower(id) { continue }
+		return map(split(p[2], " + "), f => {
+			x := split(f, ";")
+			return Field{key: x[0], label: x[1], secret: contains(x[2], "s"), optional: contains(x[2], "o"), kind: x[3]}
+		})
 	}
 	return []
 }
 
-fn _preset_field(t str) Field {
-	x := split(t, ";")
-	return Field{key: x[0], label: replace(x[1], "\x01", "/"), secret: contains(x[2], "s"), optional: contains(x[2], "o"), kind: x[3]}
-}
+struct _Shown { key str  label str  secret bool  optional bool  type ?str }
 
-fn kinds_json() str {
-	return base.list_of(map(KINDS, k => {
-		p := split(k, "|")
-		return base.object(["id", base.quote(p[0]), "label", base.quote(p[1]), "fields", _fields_json(preset(p[0]))])
-	}))
-}
+fn _shown(fs []Field) []_Shown { return map(fs, f => _Shown{key: f.key, label: f.label, secret: f.secret, optional: f.optional, type: base.opt(f.kind)}) }
 
-fn _fields_json(fs []Field) str {
-	return base.list_of(map(fs, f => {
-		kind := ""
-		if f.kind != "" { kind = base.quote(f.kind) }
-		return base.object(["key", base.quote(f.key), "label", base.quote(f.label), "secret", "${f.secret}", "optional", "${f.optional}", "type", kind])
-	}))
-}
+struct _Kind { id str  label str  fields []_Shown }
 
-fn _list(j Json, key str) []Json {
-	v := json_get(j, key) or return []
-	match v {
-		JList(xs) { return xs }
-		else { return [] }
-	}
-}
+fn _kinds() []_Kind { return map(map(work.rows(embed("kinds.txt")), work.cells), p => _Kind{id: p[0], label: p[1], fields: _shown(preset(p[0]))}) }
 
 // Texto de fora que aparece numa caixa nossa: uma linha só, sem letras invisíveis nem de direção, e curto. Senão, um
 // rótulo com quinhentas linhas empurraria para fora da tela o destino do segredo.
@@ -114,7 +97,7 @@ fn fields_of(list []Json) []Field {
 }
 
 fn fields_for(d Json) []Field {
-	f := fields_of(_list(d, "fields"))
+	f := fields_of(base.items_at(d, "fields"))
 	if len(f) > 0 { return f }
 	return preset(base.text_at(d, "kind"))
 }
@@ -128,9 +111,9 @@ fn main_field(fs []Field) str {
 	return ""
 }
 
-fn valid_name(n str) bool { return n != "" && len(n) <= 64 && all(bytes(n), c => (is_letter(c) || is_digit(c) || c == '_' || c == '.' || c == '-')) }
+fn valid_name(n str) bool { return regex_match(base.re("^[\\w.-]{1,64}$"), n) }
 
-fn valid_plugin(n str) bool { return n != "" && len(n) <= 64 && (is_letter(n[0]) || is_digit(n[0])) && all(bytes(n), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+fn valid_plugin(n str) bool { return regex_match(base.re("^[A-Za-z0-9][\\w-]{0,63}$"), n) }
 
 // Sites ou programas, de uma lista ou de um texto separado por vírgula, espaço, linha ou ponto e vírgula.
 fn names_of(v Json) []str {
@@ -187,15 +170,8 @@ fn _int(j Json, key str) int { return int(base.number_at(j, key) or 0.0) }
 
 fn _entry(name str, j Json) Entry {
 	e := Entry{name: name, value: base.text_at(j, "value"), label: base.text_at(j, "label"), note: base.text_at(j, "note"), hosts: base.texts_at(j, "hosts"), programs: base.texts_at(j, "programs"), hint: base.text_at(j, "hint"), length: _int(j, "length"), created: _int(j, "created"), updated: _int(j, "updated"), last_used: _int(j, "lastUsed"), last_by: base.text_at(j, "lastBy")}
-	for f in _list(j, "fields") { append(e.fields, Field{key: base.text_at(f, "key"), label: base.text_at(f, "label"), secret: base.flag_at(f, "secret"), optional: base.flag_at(f, "optional"), kind: base.text_at(f, "type")}) }
-	if g := json_get(j, "grants") {
-		match g {
-			JObj(m) {
-				for k, v in m { e.grants[k] = Grant{use_: base.flag_at(v, "use"), reveal: base.flag_at(v, "reveal"), alias: base.text_at(v, "as")} }
-			}
-			else { }
-		}
-	}
+	for f in base.items_at(j, "fields") { append(e.fields, Field{key: base.text_at(f, "key"), label: base.text_at(f, "label"), secret: base.flag_at(f, "secret"), optional: base.flag_at(f, "optional"), kind: base.text_at(f, "type")}) }
+	for k, v in base.fields_at(j, "grants") { e.grants[k] = Grant{use_: base.flag_at(v, "use"), reveal: base.flag_at(v, "reveal"), alias: base.text_at(v, "as")} }
 	return e
 }
 
@@ -217,43 +193,31 @@ fn load(file str) !Store {
 	return s
 }
 
-fn _text_or_none(s str) str {
-	if s == "" { return "null" }
-	return base.quote(s)
-}
+struct _Granted { use bool  reveal bool  as ?str }
+
+struct _Listed { label str  name ?str  value ?str  fields ?[]_Shown  note str  hosts []str  programs []str  grants map[str]_Granted  hint str  length int  created int  updated int  lastUsed ?int  lastBy ?str }
 
 // O segredo como a página vê (`file` false: sem o valor cifrado e com o nome dentro) ou como fica no arquivo.
-fn entry_json(e Entry, file bool) str {
-	name := base.quote(e.name)
-	value := ""
+fn _listed(e Entry, file bool) _Listed {
+	x := _Listed{label: e.label, name: e.name, note: e.note, hosts: e.hosts, programs: e.programs, hint: e.hint, length: e.length, created: e.created, updated: e.updated, lastBy: base.opt(e.last_by)}
 	if file {
-		name = ""
-		value = base.quote(e.value)
+		x.name = none
+		x.value = e.value
 	}
-	fields := ""
-	if len(e.fields) > 0 { fields = _fields_json(e.fields) }
-	grants := make([]str, 0)
+	if len(e.fields) > 0 { x.fields = _shown(e.fields) }
+	if e.last_used > 0 { x.lastUsed = e.last_used }
 	ids := keys(e.grants)
 	sort_strs(ids)
-	for id in ids {
-		g := e.grants[id]
-		alias := ""
-		if g.alias != "" { alias = base.quote(g.alias) }
-		append(grants, id)
-		append(grants, base.object(["use", "${g.use_}", "reveal", "${g.reveal}", "as", alias]))
-	}
-	used := "null"
-	if e.last_used > 0 { used = "${e.last_used}" }
-	return base.object(["name", name, "value", value, "fields", fields, "label", base.quote(e.label), "note", base.quote(e.note), "hosts", json_encode(e.hosts), "programs", json_encode(e.programs), "grants", base.object(grants), "hint", base.quote(e.hint), "length", "${e.length}", "created", "${e.created}", "updated", "${e.updated}", "lastUsed", used, "lastBy", _text_or_none(e.last_by)])
+	for id in ids { x.grants[id] = _Granted{use: e.grants[id].use_, reveal: e.grants[id].reveal, as: base.opt(e.grants[id].alias)} }
+	return x
 }
 
+struct _File { entries map[str]_Listed }
+
 fn store_text(s Store) str {
-	parts := make([]str, 0)
-	for e in s.entries {
-		append(parts, e.name)
-		append(parts, entry_json(e, true))
-	}
-	return "{\"entries\":${base.object(parts)}}\n"
+	f := _File{}
+	for e in s.entries { f.entries[e.name] = _listed(e, true) }
+	return base.slim(f) + "\n"
 }
 
 fn entry_of(s Store, name str) ?Entry {

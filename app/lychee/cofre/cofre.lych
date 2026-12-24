@@ -67,8 +67,10 @@ fn _confirm(v Vault, title str, text str, yes str) ! {
 	if !confirm_box(title, text, yes, v.look) { fail base.oops(409, "cancelado") }
 }
 
+struct _Use { at int  plugin str  name str  target str  ok bool  why str }
+
 fn audit(v Vault, plugin str, name str, target str, allowed bool, why str) {
-	line := base.object(["at", "${now_ms()}", "plugin", base.quote(plugin), "name", base.quote(plain_line(name, 80)), "target", base.quote(plain_line(target, 200)), "ok", "${allowed}", "why", base.quote(why)])
+	line := base.json(_Use{at: now_ms(), plugin: plugin, name: plain_line(name, 80), target: plain_line(target, 200), ok: allowed, why: why})
 	t := hub.claim(v.hub, "cofre-registro", 2000)
 	old := split(hub.get(v.hub, "cofre-registro") or "", "\n")
 	hub.put(v.hub, "cofre-registro", join([line], "") + "\n" + join(old[..min(199, len(old))], "\n"), 30 * _DAY)
@@ -88,34 +90,35 @@ fn _plugin_name(v Vault, id str) str {
 	return id
 }
 
+struct _State { entries []_Listed  requests []_Request  audit []_Use  kinds []_Kind  file str }
+
 fn state_json(v Vault) !str {
 	s := _read(v)?
 	log := filter(split(hub.get(v.hub, "cofre-registro") or "", "\n"), l => l != "")
-	return base.object(["entries", base.list_of(map(s.entries, e => entry_json(e, false))), "requests", base.list_of(_requests(v, s)), "audit", base.list_of(log[..min(100, len(log))]), "kinds", kinds_json(), "file", base.quote(_file(v))])
+	uses := map(log[..min(100, len(log))], l => json_decode[_Use](l) or _Use{})
+	return base.slim(_State{entries: map(s.entries, e => _listed(e, false)), requests: _requests(v, s), audit: uses, kinds: _kinds(), file: _file(v)})
 }
 
-fn _raw(j Json, key str) str {
-	x := json_get(j, key) or return "null"
-	return json_text(x)
-}
+// O que um plugin pede, e o que já existe ou foi liberado para isso.
+struct _Request { plugin str  pluginName str  enabled bool  key str  label ?Json  why ?Json  hosts ?Json  programs ?Json  reveal bool  fields []_Shown  kind ?Json  exists bool  entry ?str  granted bool  revealGranted bool  sameHosts []str }
 
-fn _requests(v Vault, s Store) []str {
-	out := make([]str, 0)
+fn _requests(v Vault, s Store) []_Request {
+	out := make([]_Request, 0)
 	for p in v.plugins {
 		for d in _items(p.asks) {
 			key := base.text_at(d, "key")
 			if !valid_name(key) { continue }
-			hit := find_for(s, p.id, key)
-			g := Grant{}
-			entry := "null"
-			if e := hit {
-				g = e.grants[p.id] or Grant{}
-				entry = base.quote(e.name)
+			x := _Request{plugin: p.id, pluginName: p.name, enabled: p.enabled, key: key, label: json_get(d, "label"), why: json_get(d, "why"), hosts: json_get(d, "hosts"), programs: json_get(d, "programs"), reveal: base.flag_at(d, "reveal"), fields: _shown(fields_for(d)), kind: json_get(d, "kind")}
+			if e := find_for(s, p.id, key) {
+				g := e.grants[p.id] or Grant{}
+				x.exists = true
+				x.entry = e.name
+				x.granted = g.use_
+				x.revealGranted = g.reveal
 			}
 			hosts := names_of(json_get(d, "hosts") or JNull)
-			same := make([]str, 0)
-			if len(hosts) > 0 { same = map(filter(s.entries, e => _sorted(e.hosts) == hosts), e => e.name) }
-			append(out, base.object(["plugin", base.quote(p.id), "pluginName", base.quote(p.name), "enabled", "${p.enabled}", "key", base.quote(key), "label", _raw(d, "label"), "why", _raw(d, "why"), "hosts", _raw(d, "hosts"), "programs", _raw(d, "programs"), "reveal", "${base.flag_at(d, "reveal")}", "fields", _fields_json(fields_for(d)), "kind", _raw(d, "kind"), "exists", "${hit != none}", "entry", entry, "granted", "${g.use_}", "revealGranted", "${g.reveal}", "sameHosts", json_encode(same)]))
+			if len(hosts) > 0 { x.sameHosts = map(filter(s.entries, e => _sorted(e.hosts) == hosts), e => e.name) }
+			append(out, x)
 		}
 	}
 	return out
@@ -134,42 +137,26 @@ fn _items(j Json) []Json {
 	}
 }
 
+struct _Seen { key str  exists bool  granted bool  reveal bool  hosts ?[]str  programs ?[]str  fields ?[]str }
+
 // O que um plugin enxerga dos segredos dele, pelo nome que ele usa e sem valores.
 fn status_json(v Vault, plugin str) !str {
 	s := _read(v)?
-	names := make([]str, 0)
-	for p in v.plugins {
-		if p.id != plugin { continue }
-		for d in _items(p.asks) {
-			if base.text_at(d, "key") != "" { append(names, base.text_at(d, "key")) }
-		}
+	names := make(map[str]bool)
+	for p in filter(v.plugins, p => p.id == plugin) {
+		for d in _items(p.asks) { names[base.text_at(d, "key")] = true }
 	}
 	for e in s.entries {
-		if g := e.grants[plugin] {
-			if g.use_ || g.reveal {
-				if g.alias != "" { append(names, g.alias) } else { append(names, e.name) }
-			}
-		}
+		g := e.grants[plugin] or Grant{}
+		if g.use_ || g.reveal { names[base.opt(g.alias) or e.name] = true }
 	}
-	out := make([]str, 0)
-	last := ""
-	for k in _sorted(names) {
-		if k == last { continue }
-		last = k
-		hosts := "null"
-		programs := "null"
-		fields := "null"
-		g := Grant{}
-		hit := find_for(s, plugin, k)
-		if e := hit {
-			g = e.grants[plugin] or Grant{}
-			hosts = json_encode(e.hosts)
-			programs = json_encode(e.programs)
-			fields = json_encode(map(e.fields, f => f.key))
-		}
-		append(out, base.object(["key", base.quote(k), "exists", "${hit != none}", "granted", "${g.use_}", "reveal", "${g.reveal}", "hosts", hosts, "programs", programs, "fields", fields]))
-	}
-	return "{\"items\":${base.list_of(out)}}"
+	delete(names, "")
+	seen := map(_sorted(keys(names)), k => {
+		e := find_for(s, plugin, k) or return _Seen{key: k}
+		g := e.grants[plugin] or Grant{}
+		return _Seen{key: k, exists: true, granted: g.use_, reveal: g.reveal, hosts: e.hosts, programs: e.programs, fields: map(e.fields, f => f.key)}
+	})
+	return "{\"items\":${base.json(seen)}}"
 }
 
 struct _Name { name str  field str }
@@ -179,6 +166,8 @@ fn _split_name(full str) _Name {
 	if cut < 0 { return _Name{name: trim(full)} }
 	return _Name{name: trim(full[..cut]), field: trim(full[cut + 1..])}
 }
+
+struct _Value { value str  fields ?map[str]str }
 
 // O valor cru. `verified`: quem pede provou ser o servidor do plugin; a página só diz um nome.
 fn reveal_json(v Vault, plugin str, verified bool, full str) !str {
@@ -194,18 +183,14 @@ fn reveal_json(v Vault, plugin str, verified bool, full str) !str {
 		audit(v, plugin, n.name, "valor", false, "sem permissão para ver o valor")
 		fail base.oops(403, "o plugin ${plugin} não pode ver o valor de \"${n.name}\"")
 	}
-	value := value_of(e, n.field)?
-	all_ := "null"
+	x := _Value{value: value_of(e, n.field)?}
 	if n.field == "" && len(e.fields) > 0 {
-		parts := make([]str, 0)
-		for f in e.fields {
-			append(parts, f.key)
-			append(parts, base.quote(value_of(e, f.key)?))
-		}
-		all_ = base.object(parts)
+		all_ := make(map[str]str)
+		for f in e.fields { all_[f.key] = value_of(e, f.key)? }
+		x.fields = all_
 	}
 	audit(v, plugin, full, "valor", true, "")
-	return "{\"value\":${base.quote(value)},\"fields\":${all_}}"
+	return base.json(x)
 }
 
 // Para o núcleo: o valor de `nome` ou `nome/campo` para um plugin liberado. O destino é conferido em `check`, antes.

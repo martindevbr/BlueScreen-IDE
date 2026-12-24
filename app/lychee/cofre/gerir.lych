@@ -318,7 +318,7 @@ struct _Given { plugin str  old Grant  new Grant }
 fn _grant_many(v Vault, b Json, name str) ! {
 	cur := _known(v, name)?
 	list := make([]_Given, 0)
-	for g in _items(json_get(b, "grants") or JNull) {
+	for g in base.items_at(b, "grants") {
 		plugin := base.text_at(g, "plugin")
 		if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
 		old := cur.grants[plugin] or Grant{}
