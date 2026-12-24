@@ -8,6 +8,7 @@ portas de teste e com pastas de dados próprias, e são encerrados pelo id.
 import sys
 sys.stdout.reconfigure(encoding="utf-8")
 import argparse, concurrent.futures, ctypes as C, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import juntos  # nada do que se abre aqui sobra, nem quando o teste é morto no meio
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.dirname(os.path.dirname(here))
 sys.argv, args = sys.argv[:1], sys.argv[1:]

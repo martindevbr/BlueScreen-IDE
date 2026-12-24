@@ -1,0 +1,97 @@
+// O Automator com o Cofre da IDE: o valor chega só aonde pode, e não aparece em lugar nenhum.
+//   cofre_automator <bluescreen.exe> <pasta de trabalho, com o plugin de plugins.lych>
+// O cofre é de mentira, na pasta do teste; o servidor é daqui.
+
+import "std/fs"
+import "std/http"
+import "std/proc"
+import "../automator"
+import "../cofre"
+import "../win"
+import "apoio.lych"
+
+const HERE = 4898
+
+const VALUE = "ghp_mentira_123456"
+
+fn _seal(v str) str {
+	o := cofre.out_new(len(v) + 1)
+	for c in v {
+		o.b[o.n] = c
+		o.n += 1
+	}
+	return cofre.seal_out(o) or ""
+}
+
+fn _vault() str {
+	use := cofre.Grant{use_: true}
+	one := cofre.Entry{name: "api", value: _seal(VALUE), hosts: ["127.0.0.1"], programs: ["powershell"], grants: {"automator": use}}
+	two := cofre.Entry{name: "outro-site", value: _seal(VALUE), hosts: ["exemplo.com"], programs: ["git"], grants: {"automator": use}}
+	three := cofre.Entry{name: "sem-licenca", value: _seal(VALUE), hosts: ["127.0.0.1"], programs: ["powershell"]}
+	four := cofre.Entry{name: "da-peca", value: _seal(VALUE), programs: ["falso"], grants: {"provador": use}}
+	return cofre.store_text(cofre.Store{entries: [one, two, three, four]})
+}
+
+// Devolve o que recebeu; /vai manda para outro lugar.
+fn _server(req Request) !Response {
+	got := "${req.headers["authorization"] or ""}|${req.headers["x-chave"] or ""}|${req.body}"
+	win.save(env("RECEBIDO") or "recebido.txt", got) catch e { println(e) }
+	if starts_with(req.path, "/vai") { return Response{status: 302, headers: {"Location": "http://localhost:${HERE}/chegou"}} }
+	return Response{status: 200, type: "text/plain", body: "recebi ${got}"}
+}
+
+fn _serve() { http_serve(HERE, _server) catch e { eprintln(e) } }
+
+fn _one(a App, kind str, params str) str {
+	flow := save(a, "Cofre", "${node("t", "trigger.manual", "{\"sample\":\"dado {{vault:api}}\"}")},${node("n", kind, params)}", ["t:out>n"], false)
+	said := node_said(run_flow(a, flow, 30000), "n")
+	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
+	return said
+}
+
+fn _request(path str, secret str) str { return "{\"url\":\"http://127.0.0.1:${HERE}${path}\",\"method\":\"POST\",\"headers\":{\"Authorization\":\"Bearer {{vault:${secret}}}\"},\"body\":\"corpo ção\"}" }
+
+fn main() ! {
+	dir := args()[1]
+	got := dir + "\\recebido.txt"
+	win.set_env("RECEBIDO", got)
+	win.save(dir + "\\casa\\vault.json", _vault())?
+	win.erase(dir + "\\casa\\automation-historico.txt")
+	a := App{url: "http://127.0.0.1:4896", dir: dir, port: 4896, exe: args()[0]}
+	spawn(_serve)
+	p := start_app(a)?
+	t := Tally{}
+	heard := () => win.read_all_of(got) or ""
+	r := _one(a, "http.request", _request("/", "api"))
+	check(t, "o valor chega ao servidor liberado", heard() == "Bearer ${VALUE}||corpo ção", heard())
+	check(t, "e sai da resposta", contains(r, "recebi Bearer ••••••||corpo ção"), r)
+	win.erase(got)
+	r = _one(a, "http.request", _request("/vai", "api"))
+	check(t, "não segue para outro endereço", heard() == "Bearer ${VALUE}||corpo ção" && contains(r, "302"), "${r} ${heard()}")
+	for c in [["outro-site", "não pode ir para 127.0.0.1"], ["sem-licenca", "não está no cofre"], ["nao-existe", "não está no cofre"]] {
+		win.erase(got)
+		r = _one(a, "http.request", _request("/", c[0]))
+		check(t, "recusa ${c[0]}", starts_with(r, "ERRO") && heard() == "" && (contains(r, c[1]) || contains(r, "não tem permissão")), "${r} ${heard()}")
+	}
+	r = _one(a, "http.request", "{\"url\":\"http://127.0.0.1:${HERE}/\",\"method\":\"POST\",\"headers\":{},\"body\":\"{{input}}\"}")
+	check(t, "referência que vem nos dados é recusada", starts_with(r, "ERRO") && heard() == "", "${r} ${heard()}")
+	r = _one(a, "windows.powershell", "{\"script\":\"\$x = \\\"{{vault:api}}\\\"; Write-Output \$x.Length \$x\"}")
+	check(t, "script recebe por variável, e a saída não mostra", contains(r, "18") && contains(r, "••••••"), r)
+	r = _one(a, "windows.powershell", "{\"script\":\"Write-Output \\\"{{vault:outro-site}}\\\"\"}")
+	check(t, "programa não liberado", contains(r, "não está liberado para o programa powershell"), r)
+	r = _one(a, "sec.token", "{\"got\":\"${VALUE}\",\"expected\":\"{{vault:api}}\"}")
+	check(t, "Exigir token compara com o do cofre", !starts_with(r, "ERRO"), r)
+	r = _one(a, "sec.token", "{\"got\":\"errado\",\"expected\":\"{{vault:api}}\"}")
+	check(t, "e recusa o errado", contains(r, "inválido"), r)
+	r = _one(a, "plugin.provador.eco", "{\"a\":\"{{vault:da-peca}}\"}")
+	check(t, "nó de plugin usa o que é dele", contains(r, "••••••") && contains(r, "BS_SECRET_0"), r)
+	r = _one(a, "plugin.provador.eco", "{\"a\":\"{{vault:api}}\"}")
+	check(t, "e não o do Automator", starts_with(r, "ERRO"), r)
+	sleep(1500)
+	saved := (win.read_all_of(dir + "\\casa\\automation-historico.txt") or "") + (win.read_all_of(dir + "\\casa\\bluescreen.log") or "") + (win.read_all_of(dir + "\\casa\\automation.json") or "")
+	check(t, "o valor não fica em disco", len(saved) > 1000 && !contains(saved, VALUE), "")
+	proc_stop(p, 0)
+	println("${t.good} certos, ${t.bad} errados")
+	if t.bad > 0 { exit(1) }
+	exit(0)
+}

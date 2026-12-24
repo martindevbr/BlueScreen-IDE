@@ -1,8 +1,5 @@
 // Os nós de dados: listas, contas, CSV e tabelas. As planilhas do Excel estão em sheets.lych.
-
 import "std/time"
-import "../base"
-import "../win"
 
 fn data_nodes(t map[str]fn(Job) !Val) {
 	t["data.set"] = j => out(get(j.p, "value"))
@@ -19,234 +16,139 @@ fn data_nodes(t map[str]fn(Job) !Val) {
 }
 
 fn _date_now(j Job) !Val {
-	f := text_of(j.p, "format")
-	if clean(f) == "" { f = "%d/%m/%Y %H:%M" }
-	days := min(36500, max(-36500, whole(get(j.p, "offset_days")) or 0))
-	return out(Txt(strftime(f, win.now_ms() + days * DAY) or fail base.oops(400, "formato de data inválido: ${f}")))
+	f := either(text_of(j.p, "format"), "%d/%m/%Y %H:%M")
+	return out(Txt(strftime(f, now_ms() + int_in(j.p, "offset_days", 0, -36500, 36500) * DAY) or fail wrong("formato de data inválido: ${f}")))
 }
-
-const _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-
-const _DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 fn _zeros(n int, size int) str { return repeat("0", max(0, size - len(str(n)))) + str(n) }
 
 // Os códigos de data de sempre (%d, %H, %A...); nomes em inglês, como os fluxos de hoje os recebem.
 fn strftime(f str, t int) !str {
 	d := local(t)
+	h12 := (d.hour + 11) % 12 + 1
+	half := pick(d.hour >= 12, "PM", "AM")
+	month := split("January February March April May June July August September October November December", " ")[d.month - 1]
+	day := split("Sunday Monday Tuesday Wednesday Thursday Friday Saturday", " ")[d.weekday]
+	iso := iso_local(t)
+	zone := pick(ends_with(iso, "Z"), "+00:00", iso[max(0, len(iso) - 6)..])
+	two := (n int) => _zeros(n, 2)
+	date := "${_zeros(d.year, 4)}-${two(d.month)}-${two(d.day)}"
+	short := "${two(d.month)}/${two(d.day)}/${two(d.year % 100)}"
+	clock := "${two(d.hour)}:${two(d.minute)}"
+	codes := {
+		"d": two(d.day), "m": two(d.month), "Y": _zeros(d.year, 4), "y": two(d.year % 100),
+		"H": two(d.hour), "I": two(h12), "M": two(d.minute), "S": two(d.second), "p": half, "P": lower(half),
+		"e": pad_left(str(d.day), 2), "k": pad_left(str(d.hour), 2), "l": pad_left(str(h12), 2), "j": _zeros(day_of_year(d), 3),
+		"B": month, "b": month[..3], "h": month[..3], "A": day, "a": day[..3], "w": str(d.weekday), "u": str((d.weekday + 6) % 7 + 1),
+		"V": two(iso_week(d).week), "G": str(iso_week(d).year), "F": date, "T": "${clock}:${two(d.second)}", "X": "${clock}:${two(d.second)}", "R": clock, "D": short, "x": short,
+		"s": str(_secs(t)), "f": _zeros(t - _secs(t) * 1000, 3) + "000000", "z": replace(zone, ":", ""), "Z": zone, "n": "\n", "t": "\t", "%": "%"
+	}
 	b := make([]byte, 0)
-	i := 0
-	while i < len(f) {
-		if f[i] != '%' {
-			append(b, f[i])
-			i += 1
-			continue
-		}
-		i += 1
-		if i >= len(f) { fail "código incompleto" }
-		pad := true
-		if f[i] == '-' && i + 1 < len(f) {
-			pad = false
-			i += 1
-		}
-		s := _date_code(f[i], d, t)?
-		if !pad && len(s) > 1 && s[0] == '0' { s = s[1..] }
-		push(b, s)
-		i += 1
+	parts := split(replace(f, "%%", "%\0"), "%")
+	push(b, parts[0])
+	for x in parts[1..] {
+		// %-d: sem o zero da frente
+		plain := starts_with(x, "-")
+		if plain { x = x[1..] }
+		if x == "" { fail "código incompleto" }
+		s := codes[replace(x[..1], "\0", "%")] or fail "código desconhecido"
+		push(b, pick(plain && len(s) > 1, strip_start(s[..1], "0") + s[min(1, len(s))..], s) + x[1..])
 	}
 	return str(b)
-}
-
-fn _date_code(c byte, d Date, t int) !str {
-	h12 := (d.hour + 11) % 12 + 1
-	half := "AM"
-	if d.hour >= 12 { half = "PM" }
-	if c == 'd' { return pad2(d.day) }
-	if c == 'm' { return pad2(d.month) }
-	if c == 'Y' { return _zeros(d.year, 4) }
-	if c == 'y' { return pad2(d.year % 100) }
-	if c == 'H' { return pad2(d.hour) }
-	if c == 'I' { return pad2(h12) }
-	if c == 'M' { return pad2(d.minute) }
-	if c == 'S' { return pad2(d.second) }
-	if c == 'p' { return half }
-	if c == 'P' { return lower(half) }
-	if c == 'e' { return pad_left(str(d.day), 2) }
-	if c == 'k' { return pad_left(str(d.hour), 2) }
-	if c == 'l' { return pad_left(str(h12), 2) }
-	if c == 'j' { return _zeros(day_of_year(d), 3) }
-	if c == 'B' { return _MONTHS[d.month - 1] }
-	if c == 'b' || c == 'h' { return _MONTHS[d.month - 1][..3] }
-	if c == 'A' { return _DAYS[d.weekday] }
-	if c == 'a' { return _DAYS[d.weekday][..3] }
-	if c == 'w' { return str(d.weekday) }
-	if c == 'u' { return str((d.weekday + 6) % 7 + 1) }
-	if c == 'V' { return pad2(iso_week(d).week) }
-	if c == 'G' { return str(iso_week(d).year) }
-	if c == 'F' { return date_format(d, "%Y-%m-%d") }
-	if c == 'T' || c == 'X' { return date_format(d, "%H:%M:%S") }
-	if c == 'R' { return date_format(d, "%H:%M") }
-	if c == 'D' || c == 'x' { return "${pad2(d.month)}/${pad2(d.day)}/${pad2(d.year % 100)}" }
-	if c == 's' { return str(_floor(t)) }
-	if c == 'f' { return _zeros(t - _floor(t) * 1000, 3) + "000000" }
-	if c == 'z' || c == 'Z' {
-		iso := iso_local(t)
-		zone := iso[len(iso) - 6..]
-		if ends_with(iso, "Z") { zone = "+00:00" }
-		if c == 'z' { return replace(zone, ":", "") }
-		return zone
-	}
-	if c == 'n' { return "\n" }
-	if c == 't' { return "\t" }
-	if c == '%' { return "%" }
-	fail "código desconhecido"
 }
 
 // O separador que mais aparece na primeira linha; as linhas em branco saem.
 fn _read_csv(j Job) !Val {
 	text := text_of(j.p, "text")
-	first := text
-	if find(text, "\n") >= 0 { first = text[..find(text, "\n")] }
-	sep := txt(get(j.p, "sep"))
-	if sep != "," && sep != ";" && sep != "\t" {
+	sep := word(j.p, "sep")
+	if !contains([",", ";", "\t"], sep) {
+		count := (c str) => len(split(cut_at(text, "\n").left, c))
 		sep = ";"
-		for c in ["\t", ","] {
-			if len(split(first, c)) >= len(split(first, sep)) { sep = c }
-		}
+		for c in ["\t", ","] { sep = pick(count(c) >= count(sep), c, sep) }
 	}
 	rows := csv_rows(text, sep[0])
-	if len(rows) == 0 { return out(Arr([])) }
-	head := map(rows[0], c => clean(c))
 	list := make([]Val, 0)
-	for r in rows[1..] {
-		o := make(map[str]Val)
-		for i, h in head {
-			if i < len(r) { o[h] = Txt(clean(r[i])) } else { o[h] = Txt("") }
-		}
-		append(list, Obj(o))
+	for r in rows[min(1, len(rows))..] {
+		o := nothing()
+		for i, h in rows[0] { put(o, clean(h), Txt(clean(nth(r, i) or ""))) }
+		append(list, o)
 	}
 	return out(Arr(list))
 }
 
-fn _keep_row(rows [][]str, row []str) {
-	if any(row, c => clean(c) != "") { append(rows, row) }
-}
-
+// O da biblioteca recusa aspas no meio de um campo, que as planilhas de verdade têm.
 fn csv_rows(s str, sep byte) [][]str {
 	rows := make([][]str, 0)
 	row := make([]str, 0)
 	cell := make([]byte, 0)
-	quoted := false
-	i := 0
-	while i < len(s) {
-		c := s[i]
-		i += 1
-		if quoted {
-			if c != '"' { append(cell, c) } else if i < len(s) && s[i] == '"' {
-				append(cell, c)
-				i += 1
-			} else { quoted = false }
-		} else if c == '"' && len(cell) == 0 { quoted = true } else if c == sep || c == '\n' {
+	inside := false
+	closed := -2
+	for i, c in bytes(s + "\n") {
+		if c == '"' && (inside || len(cell) == 0 || closed == i - 1) {
+			// "" dentro de aspas é uma aspa
+			if !inside && closed == i - 1 { append(cell, c) }
+			inside = !inside
+			if !inside { closed = i }
+		} else if inside && i < len(s) { append(cell, c) } else if c == sep || c == '\n' {
 			append(row, str(cell))
-			cell = make([]byte, 0)
+			cell = []
 			if c == '\n' {
-				_keep_row(rows, row)
-				row = make([]str, 0)
+				if any(row, x => clean(x) != "") { append(rows, row) }
+				row = []
 			}
 		} else if c != '\r' { append(cell, c) }
 	}
-	append(row, str(cell))
-	_keep_row(rows, row)
 	return rows
 }
 
-fn _filter_list(j Job) !Val {
-	field := _key(j.p, "field")
-	op := txt(get(j.p, "op"))
-	if op == "" { op = "eq" }
-	keep := make([]Val, 0)
-	for x in list_of(get(j.p, "list")) {
-		if compare(at_path(x, field), op, get(j.p, "equals")) or false { append(keep, x) }
-	}
-	return out(Arr(keep))
-}
+fn _filter_list(j Job) !Val { return out(Arr(filter(list_of(get(j.p, "list")), x => compare(at_path(x, trimmed(j.p, "field")), either(word(j.p, "op"), "eq"), get(j.p, "equals")) or false))) }
 
-fn _stats(j Job) !Val {
-	field := _key(j.p, "field")
+// Quantos, soma, média, menor e maior; sem número nenhum, os três últimos são nulos.
+fn _sums(list []Val) map[str]Val {
 	xs := make([]float, 0)
-	for v in list_of(get(j.p, "list")) { append(xs, number_of(at_path(v, field)) or continue) }
-	total := 0.0
-	for x in xs { total += x }
-	o := Obj({"count": Int(len(xs)), "sum": Num(total), "avg": Nil, "min": Nil, "max": Nil})
-	if len(xs) > 0 {
-		put(o, "avg", Num(total / float(len(xs))))
-		put(o, "min", Num(min_of(xs)))
-		put(o, "max", Num(max_of(xs)))
-	}
-	return out(o)
+	for v in list { append(xs, number_of(v) or continue) }
+	total := fold(xs, 0.0, (a, x) => a + x)
+	if len(xs) == 0 { return {"count": Int(0), "sum": Num(0.0), "avg": Nil, "min": Nil, "max": Nil} }
+	return {"count": Int(len(xs)), "sum": Num(total), "avg": Num(total / float(len(xs))), "min": Num(min_of(xs)), "max": Num(max_of(xs))}
 }
 
-fn _cell(r Val, col str) str {
-	if !is_obj(r) { return shown(r) }
-	return text_of(r, col)
-}
-
-fn _csv_cell(s str) str {
-	if contains(s, ";") || contains(s, "\"") || contains(s, "\n") { return "\"${replace(s, "\"", "\"\"")}\"" }
-	return s
-}
+fn _stats(j Job) !Val { return out(Obj(_sums(map(list_of(get(j.p, "list")), v => at_path(v, trimmed(j.p, "field")))))) }
 
 fn html_text(s str) str { return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
 
 fn _md_cell(s str) str { return replace(replace(s, "|", "\\|"), "\n", " ") }
 
 fn columns_of(rows []Val) []str {
-	cols := make([]str, 0)
 	seen := make(map[str]bool)
 	for r in rows {
-		for k in names(r) {
-			if has(seen, k) { continue }
-			seen[k] = true
-			append(cols, k)
-		}
+		for k in names(r) { seen[k] = true }
 	}
-	return cols
+	return keys(seen)
 }
 
 fn _table(j Job) !Val {
 	rows := list_of(get(j.p, "list"))
 	cols := columns_of(rows[..min(200, len(rows))])
 	if len(cols) == 0 { append(cols, "valor") }
-	kind := txt(get(j.p, "format"))
-	list := make([]str, 0)
+	table := map(rows, r => map(cols, c => pick(is_obj(r), text_of(r, c), shown(r))))
+	kind := word(j.p, "format")
+	each_row := (r []str, open str, between str, close str, f fn(str) str) => open + join(map(r, x => f(x)), between) + close
 	if kind == "csv" {
-		append(list, join(map(cols, c => _csv_cell(c)), ";"))
-		for r in rows { append(list, join(map(cols, c => _csv_cell(_cell(r, c))), ";")) }
-		return out(Txt(join(list, "\r\n")))
+		cell := (s str) => pick(has_any(s, [";", "\"", "\n"]), "\"${replace(s, "\"", "\"\"")}\"", s)
+		return out(Txt(join(map(plus([cols], table), r => each_row(r, "", ";", "", cell)), "\r\n")))
 	}
-	if kind == "html" {
-		for r in rows { append(list, "<tr>${join(map(cols, c => "<td>${html_text(_cell(r, c))}</td>"), "")}</tr>") }
-		head := join(map(cols, c => "<th>${html_text(c)}</th>"), "")
-		return out(Txt("<table>\n<thead><tr>${head}</tr></thead>\n<tbody>\n${join(list, "\n")}\n</tbody>\n</table>"))
-	}
-	append(list, "| ${join(map(cols, c => _md_cell(c)), " | ")} |")
-	append(list, "|${join(map(cols, _ => "---"), "|")}|")
-	for r in rows { append(list, "| ${join(map(cols, c => _md_cell(_cell(r, c))), " | ")} |") }
-	return out(Txt(join(list, "\n")))
+	if kind == "html" { return out(Txt("<table>\n<thead>${each_row(cols, "<tr><th>", "</th><th>", "</th></tr>", html_text)}</thead>\n<tbody>\n${join(map(table, r => each_row(r, "<tr><td>", "</td><td>", "</td></tr>", html_text)), "\n")}\n</tbody>\n</table>")) }
+	rows_text := map(plus([cols], table), r => each_row(r, "| ", " | ", " |", _md_cell))
+	return out(Txt(join(plus([rows_text[0], "|${repeat("---|", len(cols))}"], rows_text[1..]), "\n")))
 }
 
 fn _calc(j Job) !Val {
-	op := txt(get(j.p, "op"))
-	if op == "" { op = "add" }
+	op := either(word(j.p, "op"), "add")
 	a := need_number(j.p, "a", "primeiro número")?
-	b := 0.0
+	b := 1.0
 	if op != "round" { b = need_number(j.p, "b", "segundo número")? }
-	v := a
-	if op == "add" { v = a + b } else if op == "sub" { v = a - b } else if op == "mul" { v = a * b } else if op == "pct_of" { v = a * b / 100.0 } else if op == "max" { v = max(a, b) } else if op == "min" { v = min(a, b) } else if op == "div" || op == "pct" {
-		if b == 0.0 { fail base.oops(400, "não dá para dividir por zero: o segundo número é 0") }
-		v = a / b
-		if op == "pct" { v = a / b * 100.0 }
-	} else if op != "round" { fail base.oops(400, "conta desconhecida: ${op}") }
+	if b == 0.0 && (op == "div" || op == "pct") { fail wrong("não dá para dividir por zero: o segundo número é 0") }
+	v := {"add": a + b, "sub": a - b, "mul": a * b, "pct_of": a * b / 100.0, "max": max(a, b), "min": min(a, b), "div": a / b, "pct": a / b * 100.0, "round": a}[op] or fail wrong("conta desconhecida: ${op}")
 	k := 1.0
 	for i in 0..decimals_of(j.p) { k *= 10.0 }
 	// acima disso o número já não tem casas para arredondar
@@ -254,33 +156,29 @@ fn _calc(j Job) !Val {
 	return out(number_val(v))
 }
 
-fn _item_key(x Val, field str) str { return base.fold_case(clean(shown(at_path(x, field)))) }
+fn _item_key(x Val, field str) str { return folded(clean(shown(at_path(x, field)))) }
 
 fn _dedupe(j Job) !Val {
-	field := _key(j.p, "field")
 	seen := make(map[str]bool)
 	list := make([]Val, 0)
 	for x in list_of(get(j.p, "list")) {
-		k := _item_key(x, field)
-		if has(seen, k) { continue }
+		k := _item_key(x, trimmed(j.p, "field"))
+		if !has(seen, k) { append(list, x) }
 		seen[k] = true
-		append(list, x)
 	}
 	return out(Arr(list))
 }
 
 fn _lookup(j Job) !Val {
-	field := _key(j.p, "field")
 	want := text_of(j.p, "equals")
-	key := base.fold_case(clean(want))
+	key := folded(clean(want))
 	number := br_num(key)
 	for x in list_of(get(j.p, "list")) {
-		k := _item_key(x, field)
+		k := _item_key(x, trimmed(j.p, "field"))
 		// texto igual, ou o mesmo número escrito de outro jeito ("10" e "10,0")
-		if k == key { return port("true", x) }
-		if number != none && !starts_with(k, "0") && br_num(k) == number { return port("true", x) }
+		if k == key || (number != none && !starts_with(k, "0") && br_num(k) == number) { return way(true, x) }
 	}
-	return port("false", Txt(want))
+	return way(false, Txt(want))
 }
 
 test "nós de dados" {

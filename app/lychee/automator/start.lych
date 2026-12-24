@@ -1,6 +1,5 @@
 // Começar, parar e encerrar uma execução. Cada uma roda num processo só dela (este mesmo programa com --fluxo): um fluxo
 // que falha, trava ou enche a memória não leva a IDE junto, e Parar para na hora, faça o nó o que estiver fazendo.
-
 import "std/fs"
 import "std/http"
 import "std/json"
@@ -15,21 +14,14 @@ const H_KEY = "x-bluescreen-flow-key"
 fn enabled(list []Plugin, id str) bool { return any(list, p => p.id == id) }
 
 fn need(list []Plugin, id str) ! {
-	if !enabled(list, id) { fail base.oops(409, "ative o plugin ${id}") }
+	if !enabled(list, id) { fail oops(409, "ative o plugin ${id}") }
 }
-
-fn _plugins_val(list []Plugin) Val { return Arr(map(list, p => Obj({"id": Txt(p.id), "name": Txt(p.name), "dir": Txt(p.dir), "data": Txt(p.data)}))) }
 
 // O registro de uma execução que começa agora, sem os nós.
-fn _head(run str, f Flow, scheduled bool, via str, by str) Val {
-	h := Obj({"id": Txt(run), "flow_id": Txt(f.id), "name": Txt(f.name), "started_at": Int(win.now_ms()), "status": Txt("running"), "scheduled": Yes(scheduled), "via": Txt(via)})
+fn _head(run str, f Flow, via str, by str) Val {
+	h := Obj({"id": Txt(run), "flow_id": Txt(f.id), "name": Txt(f.name), "started_at": Int(now_ms()), "status": Txt("running"), "scheduled": Yes(by == "" && via != ""), "via": Txt(via)})
 	if by != "" { put(h, "called_by", Txt(by)) }
 	return h
-}
-
-fn _with_nodes(head Val) str {
-	put(head, "nodes", Arr([]))
-	return val_text(head)
 }
 
 // `via`: o tipo do gatilho que disparou sozinho; "" quando alguém mandou executar. `payload`: o que esse gatilho entrega
@@ -37,16 +29,14 @@ fn _with_nodes(head Val) str {
 fn start(d Desk, b Book, f Flow, via str, payload Val, plugins []Plugin) !Val {
 	need(plugins, "automator")?
 	validate(f, specs_of(plugins, clis(b)))?
-	if !has_trigger(f) { fail base.oops(400, "o fluxo não tem gatilho: adicione Iniciar manualmente ou outro nó de Gatilhos") }
+	need_trigger(f, "o fluxo não tem gatilho: adicione Iniciar manualmente ou outro nó de Gatilhos")?
 	run := new_id()
-	key := new_id() + new_id()
-	head := _head(run, f, via != "", via, "")
-	job := "{\"run\":${quoted(run)},\"flow\":${flow_text(f)},\"via\":${quoted(via)},\"payload\":${val_text(payload)},\"plugins\":${val_text(_plugins_val(plugins))},\"clis\":${base.list_of(map(clis(b), c => cli_text(c)))},\"home\":${quoted(d.home)},\"file\":${quoted(d.file)}}"
-	why := enter(d, Live{run: run, flow: f.id, head: val_text(head), job: job, key: key, began: win.now_ms(), saved: win.now_ms()})
-	if why == "running" { fail base.oops(409, "este fluxo já está executando") }
-	if why != "" { fail base.oops(409, "já há quatro fluxos executando") }
-	record := _with_nodes(head)
-	_launch(d, run, key, f.id, record) catch e {
+	head := _head(run, f, via, "")
+	job := Obj({"run": Txt(run), "flow": f.v, "via": Txt(via), "payload": payload, "plugins": Txt(json_encode(plugins)), "clis": Txt(json_encode(clis(b))), "home": Txt(d.home), "file": Txt(d.file)})
+	l := Live{run: run, flow: f.id, head: val_text(head), job: val_text(job), key: new_id() + new_id()}
+	why := enter(d, l)
+	if why != "" { fail oops(409, pick(why == "running", "este fluxo já está executando", "já há quatro fluxos executando")) }
+	_launch(d, l) catch e {
 		send(d.keep, Leave(run))
 		fail e
 	}
@@ -55,20 +45,18 @@ fn start(d Desk, b Book, f Flow, via str, payload Val, plugins []Plugin) !Val {
 
 fn run_dir(d Desk, run str) str { return "${d.home}\\tmp\\fluxo-${run}" }
 
-fn _launch(d Desk, run str, key str, flow str, record str) ! {
-	note_start(d, record)
-	dir := run_dir(d, run)
+fn _launch(d Desk, l Live) ! {
+	note_start(d, row_of(l))
+	dir := run_dir(d, l.run)
 	win.make_dirs(dir)?
-	p := proc_start([exe_path(), "--fluxo"], RunOptions{dir: dir, env: {RUN_ENV: "${d.port} ${run} ${key}"}, output: dir + "\\saida.log"}) catch e {
-		finish(d, look(d, run) or Live{run: run, flow: flow, head: record}, "failed", Txt("não deu para abrir o processo do fluxo: ${e}"))
+	p := proc_start([exe_path(), "--fluxo"], RunOptions{dir: dir, env: {RUN_ENV: "${d.port} ${l.run} ${l.key}"}, output: dir + "\\saida.log"}) catch e {
+		finish(d, l, "failed", Txt("não deu para abrir o processo do fluxo: ${e}"))
 		return
 	}
-	send(d.keep, Started(run, json_encode(p)))
-	spawn(_watch, p, run, d.port, d.secret)
+	send(d.keep, Set(l.run, "proc", json_encode(p)))
+	spawn(_watch, p, l.run, d.port, d.secret)
 	// alguém mandou parar enquanto o processo abria
-	if l := look(d, run) {
-		if l.halted { proc_stop(p, 0) }
-	}
+	if (look(d, l.run) or l).halted { proc_stop(p, 0) }
 }
 
 // Numa thread solta, então só espera e avisa: a conta é do pedido.
@@ -77,30 +65,28 @@ fn _watch(p Proc, run str, port int, secret str) {
 	_tell(port, secret, "gone?run=${run}&code=${code}")
 }
 
-fn _tell(port int, secret str, what str) bool {
-	r := http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret}, "") catch e { return false }
-	return r.status == 200
-}
+fn _tell(port int, secret str, what str) bool { return (http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret}, "") or Response{}).status == 200 }
 
 // Fecha a execução: o registro inteiro vai para o histórico e a vaga é liberada.
 fn finish(d Desk, l Live, status str, error Val) {
 	for i, t in l.nodes {
 		// o processo acabou com um nó pela metade
 		n := val_parse(t) or continue
-		if txt(get(n, "status")) != "running" { continue }
+		if word(n, "status") != "running" { continue }
 		put(n, "status", Txt(status))
-		put(n, "ms", Int(win.now_ms() - (whole(get(n, "started_at")) or win.now_ms())))
+		put(n, "ms", Int(now_ms() - (whole(get(n, "started_at")) or now_ms())))
 		if status == "failed" { put(n, "error", error) }
 		l.nodes[i] = val_text(n)
 	}
 	h := val_parse(l.head) or nothing()
 	put(h, "status", Txt(status))
 	put(h, "error", error)
-	put(h, "finished_at", Int(win.now_ms()))
+	put(h, "finished_at", Int(now_ms()))
 	l.head = val_text(h)
 	// quem espera já pode seguir; o disco vem depois
 	send(d.keep, Over(l.run, status, live_text(l)))
 	send(d.bell, 1)
+	if status == "failed" && l.parent == "" { tell_failure(d, l.flow, h, l.nodes) }
 }
 
 // O processo da execução terminou. Se ela não tinha terminado antes, foi parada ou caiu.
@@ -108,71 +94,60 @@ fn gone(d Desk, run str, code int) {
 	dir := run_dir(d, run)
 	l := look(d, run) or Live{over: "nada"}
 	if l.over == "" {
-		for x in all_live(d) {
-			if x.parent == run && x.over == "" { finish(d, x, _ended(l.halted), _why(l, dir, code)) }
-		}
-		finish(d, l, _ended(l.halted), _why(l, dir, code))
+		log := clean(base.lossy(win.read_all_of(dir + "\\saida.log") or ""))
+		why := Txt("O fluxo parou no meio por um erro do próprio Automator; a IDE continua normal. Rode de novo e, se repetir, mande o detalhe técnico a quem cuida do BlueScreen.${DETAIL}processo encerrado com o código ${code}. ${log[..min(len(log), 1500)]}")
+		// primeiro os que ela chamou
+		all := filter(all_live(d), x => (x.over == "" && (x.parent == run || x.run == run)))
+		sort_by(all, x => int(x.run == run))
+		for x in all { finish(d, x, pick(l.halted, "cancelled", "failed"), pick(l.halted, Nil, why)) }
 	}
-	if t := hub.get(d.hub, "automator:navegador:${run}") {
-		hub.drop(d.hub, "automator:navegador:${run}")
-		v := val_parse(t) or Nil
-		close_browser(whole(get(v, "port")) or 0, txt(get(v, "target")), txt(get(v, "clean")))
-		spawn(sweep_profile, txt(get(v, "clean")))
+	if v := take_kept(d, "navegador:${run}") {
+		if int_at(v, "port") == 0 { spawn(close_newborn, word(v, "profile")) } else {
+			close_browser(int_at(v, "port"), word(v, "target"), word(v, "clean"))
+			spawn(sweep_profile, word(v, "clean"))
+		}
 	}
 	delete_tree(dir) catch e { }
 }
 
-fn _ended(halted bool) str {
-	if halted { return "cancelled" }
-	return "failed"
-}
+// Um valor que um pedido deixou para outro, por pouco tempo.
+fn keep_for(d Desk, key str, v Val) { hub.put(d.hub, "automator:${key}", val_text(v), DAY) }
 
-fn _why(l Live, dir str, code int) Val {
-	if l.halted { return Nil }
-	said := clean(base.lossy(win.read_all_of(dir + "\\saida.log") or ""))
-	return Txt("O fluxo parou no meio por um erro do próprio Automator; a IDE continua normal. Rode de novo e, se repetir, mande o detalhe técnico a quem cuida do BlueScreen.${DETAIL}processo encerrado com o código ${code}. ${said[..min(len(said), 1500)]}")
+fn take_kept(d Desk, key str) ?Val {
+	t := hub.get(d.hub, "automator:${key}") or return none
+	hub.drop(d.hub, "automator:${key}")
+	return val_parse(t) or return none
 }
 
 // Para o fluxo: tira da fila e encerra o processo dele com tudo o que ele abriu.
 fn stop(d Desk, flow str) ! {
-	edit(d, b => _unqueue(b, flow))?
-	for l in halt(d, flow) {
-		who := l
-		if l.parent != "" { who = look(d, l.parent) or l }
-		if who.proc == "" || who.run != l.run { continue }
-		proc_stop(json_decode[Proc](who.proc) or continue, 0)
+	unqueue(d, flow)?
+	for l in going(d, flow) {
+		send(d.keep, Set(l.run, "halted", ""))
+		proc_stop(json_decode[Proc]((look(d, l.run) or l).proc) or continue, 0)
 	}
 }
 
-fn _unqueue(b Book, flow str) !bool {
-	b.pending = filter(b.pending, p => p.flow != flow)
-	return true
-}
+fn unqueue(d Desk, flow str) ! { edit_field(d, "pending", v => Arr(filter(items(v), p => word(p, "flow_id") != flow)))? }
 
 // As execuções como a página as mostra: a fila, o que está rodando e o histórico.
 fn runs_text(d Desk, flow str, limit int) !str {
-	live := all_live(d)
 	b := load(d)?
 	out := make([]str, 0)
-	for p in b.pending {
-		if flow != "" && p.flow != flow { continue }
-		name := "null"
-		if f := flow_at(b, p.flow) { name = quoted(f.name) }
-		append(out, "{\"id\":${quoted("queued-" + p.flow)},\"flow_id\":${quoted(p.flow)},\"name\":${name},\"started_at\":${p.at},\"status\":\"queued\",\"nodes\":[]}")
+	queued := make([]str, 0)
+	for p in list_at(b.v, "pending") {
+		id := word(p, "flow_id")
+		if (flow != "" && id != flow) || contains(queued, id) { continue }
+		append(queued, id)
+		f := flow_at(b, id) or no_flow()
+		append(out, val_text(Obj({"id": Txt("queued-" + id), "flow_id": Txt(id), "name": pick(f.id == "", Nil, Txt(f.name)), "started_at": get(p, "at"), "status": Txt("queued"), "nodes": Arr([])})))
 	}
-	sort_by(live, l => -l.began)
-	going := make(map[str]bool)
-	for l in live { going[l.run] = true }
-	live = filter(live, l => (flow == "" || l.flow == flow))
+	all := all_live(d)
+	live := filter(all, l => (flow == "" || l.flow == flow))
+	rows := map(live, l => row_of(l))
 	// um fluxo não roda duas vezes ao mesmo tempo: o que está na memória é o mais novo dele, e o disco não é preciso
-	if flow != "" && limit > 0 && len(filter(live, l => l.parent == "")) >= limit { return base.list_of(map(live[..limit], l => live_text(l))) }
-	for x in stored_runs(d, flow, limit, going)? {
-		while len(live) > 0 && live[0].began >= x.at {
-			append(out, live_text(live[0]))
-			live = live[1..]
-		}
-		append(out, x.text)
-	}
-	for l in live { append(out, live_text(l)) }
-	return base.list_of(out[..min(limit, len(out))])
+	if flow == "" || limit == 0 || len(filter(live, l => l.parent == "")) < limit { add_all(rows, stored_runs(d, flow, limit, map(all, l => l.run))) }
+	sort_by(rows, r => -r.at)
+	add_all(out, map(rows, r => r.text))
+	return "[${join(out[..min(limit, len(out))], ",")}]"
 }

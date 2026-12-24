@@ -7,6 +7,7 @@ da IDE que a pessoa está usando. Por isso ele só é aberto por aqui (ou pelo r
 teste. Portas aceitas: 4800 a 4899. --deixar mantém os dois abertos até um Enter, para olhar no navegador.
 """
 import argparse, json, os, shutil, socket, subprocess, sys, time
+import juntos  # nada do que se abre aqui sobra, nem quando o teste é morto no meio
 
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.dirname(os.path.dirname(here))

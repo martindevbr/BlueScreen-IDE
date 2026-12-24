@@ -1,0 +1,86 @@
+// O que os testes de fora dividem: abrir um BlueScreen só para o teste, chamar as rotas dele e contar os acertos.
+
+import "std/http"
+import "std/proc"
+import "../automator"
+import "../win"
+import "chave.lych"
+
+// `env`: o que o BlueScreen de teste recebe além do de sempre.
+struct App { url str  dir str  port int  exe str  env map[str]str }
+
+struct Tally { good int  bad int }
+
+fn check(t Tally, what str, ok bool, seen str) {
+	if ok { t.good += 1 } else {
+		t.bad += 1
+		println("FALHOU  ${what}: ${seen[..min(400, len(seen))]}")
+	}
+}
+
+fn send_to(a App, method str, path str, headers map[str]str, body str) Response { return http_fetch(method, a.url + path, headers, body) catch e { return Response{status: 0, body: e} } }
+
+fn api(a App, route str, body str) Response {
+	if body == "" { return send_to(a, "GET", "/api/" + route, {H_KEY: test_key()}, "") }
+	return send_to(a, "POST", "/api/" + route, {"content-type": "application/json", H_KEY: test_key()}, body)
+}
+
+fn j(r Response) automator.Val { return automator.val_parse(r.body) or automator.Nil }
+
+fn field(r Response, key str) str { return automator.text_of(j(r), key) }
+
+fn save(a App, name str, nodes str, edges []str, active bool) str {
+	list := map(edges, e => "{\"from\":\"${split(split(e, ">")[0], ":")[0]}\",\"from_port\":\"${(split(split(e, ">")[0], ":")[1..])[0]}\",\"to\":\"${split(e, ">")[1]}\",\"to_port\":\"in\"}")
+	r := api(a, "automator/flows", "{\"name\":\"${name}\",\"active\":${active},\"nodes\":[${nodes}],\"edges\":[${join(list, ",")}]}")
+	if r.status != 200 { println("não salvou ${name}: ${r.body}") }
+	return field(r, "id")
+}
+
+fn node(id str, kind str, params str) str { return "{\"id\":\"${id}\",\"type\":\"${kind}\",\"params\":${params},\"position\":[0,0]}" }
+
+fn last_run(a App, flow str) automator.Val {
+	xs := automator.items(j(api(a, "automator/runs?flow=${flow}&limit=1", "")))
+	if len(xs) == 0 { return automator.Nil }
+	return xs[0]
+}
+
+fn status(v automator.Val) str { return automator.txt(automator.get(v, "status")) }
+
+fn settled(a App, flow str, ms int) automator.Val {
+	until := time_ms() + ms
+	while time_ms() < until {
+		v := last_run(a, flow)
+		if status(v) != "running" && status(v) != "queued" && v != automator.Nil { return v }
+		sleep(30)
+	}
+	return last_run(a, flow)
+}
+
+fn start_app(a App) !Proc {
+	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_LAN_PORT": str(a.port + 1), "BLUESCREEN_BEACON_PORT": str(a.port + 2), "BLUESCREEN_PROVA_PRIVADO": "1", "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": a.dir, "TEMP": a.dir + "\\temp", "TMP": a.dir + "\\temp"}
+	win.make_dirs(a.dir + "\\temp")?
+	for k, v in a.env { vars[k] = v }
+	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: vars, output: a.dir + "\\saida.log"})?
+	for i in 0..100 {
+		if api(a, "session", "").status == 200 { return p }
+		sleep(50)
+	}
+	fail "o BlueScreen de teste não abriu"
+}
+
+// Roda o fluxo e devolve a execução terminada.
+fn run_flow(a App, flow str, ms int) automator.Val {
+	r := api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	if r.status != 200 { println("não começou: ${r.body}") }
+	return settled(a, flow, ms)
+}
+
+// O que o nó `id` entregou, como texto; o erro dele se falhou.
+fn node_said(run automator.Val, id str) str {
+	for n in automator.items(automator.get(run, "nodes")) {
+		if automator.txt(automator.get(n, "id")) != id { continue }
+		if status(n) == "failed" { return "ERRO ${automator.txt(automator.get(n, "error"))}" }
+		return automator.val_text(automator.get(n, "output"))
+	}
+	return "(não rodou)"
+}

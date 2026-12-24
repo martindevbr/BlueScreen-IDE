@@ -1,44 +1,21 @@
-// O que a página mostra de cada nó: nome, campos, portas, o que entra e o que sai. Uma linha por nó em catalogo/, um
-// arquivo por categoria, na ordem da paleta. A função de cada nó está em nodes_*.lych.
-
-import "../base"
+// O que a página mostra de cada nó: nome, campos, portas, o que entra e o que sai. Uma linha por nó em nos.json, na
+// ordem da paleta. A função de cada nó está em nodes_*.lych.
 import "../win"
-
-fn _files() []str { return [embed("catalogo/gatilhos.json"), embed("catalogo/logica.json"), embed("catalogo/data-e-hora.json"), embed("catalogo/texto.json"), embed("catalogo/dados.json"), embed("catalogo/json.json"), embed("catalogo/arquivos.json"), embed("catalogo/windows.json"), embed("catalogo/navegador.json"), embed("catalogo/rede.json"), embed("catalogo/conexoes.json"), embed("catalogo/qa.json"), embed("catalogo/seguranca.json"), embed("catalogo/auditoria.json"), embed("catalogo/integracoes.json"), embed("catalogo/ia.json"), embed("catalogo/imagem.json"), embed("catalogo/audio.json"), embed("catalogo/video.json")] }
 
 // Um plugin ligado: de onde vêm os nós do automator.json dele.
 struct Plugin { id str  name str  dir str  data str }
 
-fn native_nodes() []Val {
-	out := make([]Val, 0)
-	for f in _files() {
-		for n in items(val_parse(f) or Nil) { append(out, n) }
-	}
-	return out
-}
-
-fn _text_or(v Val, key str, other str) Val {
-	if is_txt(get(v, key)) { return get(v, key) }
-	return Txt(other)
-}
-
-fn _good_type(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
-
 fn plugin_nodes(list []Plugin) []Val {
 	out := make([]Val, 0)
 	for p in list {
-		doc := val_parse(win.read_all_of(p.dir + "\\automator.json") or continue) or continue
-		for n in items(get(doc, "nodes")) {
-			kind := txt(get(n, "type"))
-			if !_good_type(kind) || !is_txt(get(n, "name")) || clean(txt(get(get(n, "run"), "program"))) == "" { continue }
-			o := {"type": Txt("plugin.${p.id}.${kind}"), "name": get(n, "name"), "category": _text_or(n, "category", p.name), "desc": _text_or(n, "desc", ""), "inputs": get(n, "inputs"), "outputs": get(n, "outputs"), "params": get(n, "params"), "fields": get(n, "fields"), "plugin": Txt(p.id), "plugin_name": Txt(p.name), "dir": Txt(p.dir), "data": Txt(p.data), "run": get(n, "run"), "expects": _text_or(n, "expects", ""), "returns": _text_or(n, "returns", ""), "takes": _text_or(n, "takes", "any"), "gives": _text_or(n, "gives", "any"), "record": get(n, "record"), "port_labels": get(n, "port_labels")}
-			if !is_arr(o["inputs"]) { o["inputs"] = strs(["in"]) }
-			if !is_arr(o["outputs"]) { o["outputs"] = strs(["out"]) }
-			if !is_obj(o["params"]) { o["params"] = nothing() }
-			if !is_arr(o["fields"]) { o["fields"] = Arr([]) }
-			if get(n, "sample") != Nil { o["sample"] = get(n, "sample") }
-			for f in items(o["fields"]) { _field_hints(Txt(kind), f, o["params"]) }
-			append(out, Obj(o))
+		for n in list_at(val_parse(win.read_all_of(p.dir + "\\automator.json") or "") or Nil, "nodes") {
+			o := shaped(n, "nó de plugin") or continue
+			if !plain_name(word(o, "type")) || trimmed(get(o, "run"), "program") == "" { continue }
+			put(o, "type", Txt("plugin.${p.id}.${word(o, "type")}"))
+			put(o, "category", Txt(either(word(o, "category"), p.name)))
+			for k, v in ({"plugin": p.id, "plugin_name": p.name, "dir": p.dir, "data": p.data}) { put(o, k, Txt(v)) }
+			for f in list_at(o, "fields") { _field_hints(f, get(get(o, "params"), word(f, "name"))) }
+			append(out, o)
 		}
 	}
 	return out
@@ -47,92 +24,83 @@ fn plugin_nodes(list []Plugin) []Val {
 const _NEEDED = ["path", "url", "host", "flow", "tool", "server", "topic", "mac", "token", "chat", "expected", "secret", "env", "find", "field", "local", "remote", "to"]
 
 // Tempo em milissegundos aparece em segundos; campo sem o qual o nó não roda é conferido antes de executar.
-fn _field_hints(kind Val, f Val, params Val) {
-	label := txt(get(f, "label"))
+fn _field_hints(f Val, usual Val) {
+	label := word(f, "label")
 	if contains(label, "(ms)") {
 		put(f, "label", Txt(replace(label, "(ms)", "(segundos)")))
 		put(f, "unit", Txt("ms"))
 	}
-	name := txt(get(f, "name"))
-	v := get(params, name)
-	bare := v == Txt("") || (v == Arr([]) && name == "to")
-	if bare && contains(_NEEDED, name) && !contains(txt(get(f, "placeholder")), "vazio") { put(f, "required", Yes(true)) }
+	name := word(f, "name")
+	if contains(_NEEDED, name) && (usual == Txt("") || (usual == Arr([]) && name == "to")) && !contains(word(f, "placeholder"), "vazio") { put(f, "required", Yes(true)) }
 }
 
 // Os sons do Windows, os de alarme e de toque primeiro.
 fn system_sounds() []str {
 	out := filter(map(win.list(sounds_dir()), e => e.name), n => ends_with(lower(n), ".wav"))
-	sort_by(out, n => lower(n))
-	sort_by(out, n => _sound_rank(lower(n)))
+	sort_by(out, n => pick(starts_with(lower(n), "alarm"), "0", pick(starts_with(lower(n), "ring"), "1", "2")) + lower(n))
 	return out
 }
 
 fn sounds_dir() str { return "${env("WINDIR") or "C:\\Windows"}\\Media" }
 
-fn _sound_rank(n str) int {
-	if starts_with(n, "alarm") { return 0 }
-	if starts_with(n, "ring") { return 1 }
-	return 2
-}
-
 fn _option(value str, label str) Val { return Obj({"value": Txt(value), "label": Txt(label)}) }
 
 // As listas que dependem deste PC: os agentes cadastrados e os sons do Windows.
-fn _fill_choices(all []Val, clis []Cli) {
-	for n in all {
-		kind := txt(get(n, "type"))
-		if kind != "agent.cli" && kind != "windows.alarm" { continue }
-		for f in items(get(n, "fields")) {
-			if kind == "agent.cli" && txt(get(f, "name")) == "provider" { put(f, "options", Arr(map(clis, c => _option(c.id, c.name)))) }
-			if kind == "windows.alarm" && txt(get(f, "name")) == "sound" {
-				o := [_option("", "Sem som")]
-				for s in system_sounds() { append(o, _option(s, s[..len(s) - 4])) }
-				append(o, _option("custom", "Outro arquivo…"))
-				put(f, "options", Arr(o))
-			}
-		}
+fn _with_choices(line str, clis []Cli) str {
+	n := val_parse(line) or Nil
+	choices := map(clis, c => _option(c.id, c.name))
+	if word(n, "type") == "windows.alarm" {
+		choices = [_option("", "Sem som")]
+		add_all(choices, map(system_sounds(), s => _option(s, s[..len(s) - 4])))
+		append(choices, _option("custom", "Outro arquivo…"))
 	}
+	for f in list_at(n, "fields") {
+		if get(f, "options") == Arr([]) { put(f, "options", Arr(choices)) }
+	}
+	return val_text(n)
 }
 
-// O catálogo inteiro como a página o pede; categorias novas, de plugins, vêm depois das de sempre.
-fn catalog(plugins []Plugin, clis []Cli) []Val {
-	all := native_nodes()
-	_fill_choices(all, clis)
+// O catálogo inteiro, um texto por nó: montar os 119 na memória custaria uns 2 MB a cada thread que o pedisse. As
+// categorias novas, de plugins, vêm depois das de sempre.
+fn _catalog(plugins []Plugin, clis []Cli) []str {
+	out := map(filter(lines(embed("nos.json")), l => len(l) > 2), l => strip_end(trim(l), ","))
+	for i, l in out {
+		if contains(l, "\"options\":[]") { out[i] = _with_choices(l, clis) }
+	}
+	add_all(out, map(plugin_nodes(plugins), n => val_text(n)))
+	// a categoria é o primeiro campo de cada linha
 	seen := make(map[str]int)
-	for n in all {
-		c := txt(get(n, "category"))
-		if !has(seen, c) { seen[c] = len(seen) }
+	for l in out {
+		if !has(seen, cut_at(l, ",").left) { seen[cut_at(l, ",").left] = len(seen) }
 	}
-	for n in plugin_nodes(plugins) {
-		c := txt(get(n, "category"))
-		if !has(seen, c) { seen[c] = len(seen) }
-		append(all, n)
-	}
-	sort_by(all, n => seen[txt(get(n, "category"))])
-	return all
+	sort_by(out, l => seen[cut_at(l, ",").left])
+	return out
 }
 
-// O catálogo por tipo de nó.
-struct Specs { of map[str]Val }
+fn catalog_text(plugins []Plugin, clis []Cli) str { return "[${join(_catalog(plugins, clis), ",")}]" }
+
+// O catálogo por tipo de nó, na ordem da paleta.
+struct Specs { of map[str]Val  order []str }
 
 fn specs_of(plugins []Plugin, clis []Cli) Specs {
 	x := Specs{of: make(map[str]Val)}
-	for n in catalog(plugins, clis) { x.of[txt(get(n, "type"))] = n }
+	for n in items(val_parse(catalog_text(plugins, clis)) or Nil) {
+		append(x.order, word(n, "type"))
+		x.of[word(n, "type")] = n
+	}
 	return x
 }
 
-fn spec_name(x Specs, kind str) str {
-	n := txt(get(x.of[kind] or Nil, "name"))
-	if n == "" { return kind }
-	return n
-}
+fn spec(x Specs, kind str) Val { return x.of[kind] or Nil }
 
-fn has_port(x Specs, kind str, side str, port str) bool { return contains(items(get(x.of[kind] or Nil, side)), Txt(port)) }
+fn spec_name(x Specs, kind str) str { return either(word(spec(x, kind), "name"), kind) }
+
+fn ports(x Specs, kind str, side str) []str { return map(list_at(spec(x, kind), side), p => txt(p)) }
 
 test "o catálogo" {
-	x := specs_of([], [Cli{id: "codex", name: "Codex"}])
-	assert len(x.of) == 119
-	assert has_port(x, "logic.if", "outputs", "true") && !has_port(x, "logic.if", "outputs", "out")
+	x := specs_of([Plugin{id: "nada", dir: "C:\\nada"}], [Cli{id: "codex", name: "Codex"}])
+	assert len(x.of) == 121 && x.order[0] == "trigger.manual"
+	assert ports(x, "logic.if", "outputs") == ["true", "false"]
 	assert spec_name(x, "util.text") == "Texto" && spec_name(x, "nada") == "nada"
-	assert len(items(get(items(get(x.of["agent.cli"], "fields"))[0], "options"))) == 1
+	assert len(list_at(list_at(spec(x, "agent.cli"), "fields")[0], "options")) == 1
 }

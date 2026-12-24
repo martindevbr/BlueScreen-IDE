@@ -4,7 +4,9 @@ import "std/http"
 import "std/json"
 import "../automator"
 import "../base"
+import "../cofre"
 import "../plugins"
+import "../rede"
 
 fn _flow_plugins(app App) []automator.Plugin {
 	out := make([]automator.Plugin, 0)
@@ -19,9 +21,34 @@ fn _flow_plugins(app App) []automator.Plugin {
 	return out
 }
 
+// O que o Automator pede à IDE.
+fn _shell_of(app App) automator.Shell {
+	v := vault_of(app)
+	return automator.Shell{
+		fetch: (plugin str, request str) => plugins.fetch_json(plugins.Caller{site: site(app), vault: v, plugin: plugin}, json_parse(request)?, app.version)?,
+		secret: (plugin str, name str, program str) => _secret_for(v, plugin, name, program)?,
+		lan: (on bool) => _lan_of(app, on)?,
+		notify: (title str, text str) => notify(app, title, text),
+		boxed: f => cofre.boxed(v, f)?,
+		look: v.look,
+	}
+}
+
+// Os endereços do Endpoint HTTP na rede local. Ligar a rede daqui mantém o jeito em que ela já está.
+fn _lan_of(app App, on bool) !str {
+	if on && !rede.net_of(app.hub).on { _enable(app, false)? }
+	return network_json(app, true)
+}
+
+fn _secret_for(v cofre.Vault, plugin str, name str, program str) !str {
+	value := cofre.resolve(v, plugin, name)?
+	if program != "" { cofre.check(v, plugin, [name], cofre.Program(program))? }
+	return value
+}
+
 fn flows(r Req) !Response {
 	app := r.app
 	url := "http://${r.http.headers["host"] or ""}${r.http.path}"
 	if r.http.query != "" { url += "?${r.http.query}" }
-	return automator.route(app.desk, automator.Ask{name: r.name, method: r.http.method, q: r.q, headers: r.http.headers, body: body_of(r)?, url: url, ip: r.ip, far: r.far}, () => _flow_plugins(app))?
+	return automator.route(automator.with_shell(app.desk, _shell_of(app)), automator.Ask{name: r.name, method: r.http.method, q: r.q, headers: r.http.headers, body: body_of(r)?, url: url, window: window_of(app, "janela"), ip: r.ip, far: r.far}, () => _flow_plugins(app))?
 }

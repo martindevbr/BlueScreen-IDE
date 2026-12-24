@@ -1,0 +1,47 @@
+// O programa de um plugin de mentira: cada nó dele chama isto com um argumento que diz o que fazer.
+
+import "std/json"
+import "../base"
+
+fn _say(s str) {
+	println(s)
+	flush()
+}
+
+fn main() {
+	what := args()[0]
+	if what == "grava" {
+		first := json_parse(read_line() or "") or JNull
+		_say("{\"ready\":true}")
+		_say("isto não é JSON")
+		_say("{\"do\":\"click\",\"on\":${base.quote(base.text_at(first, "params.alvo"))}}")
+		while true { read_line() or break }
+		_say("{\"do\":\"fim\"}")
+		return
+	}
+	if what == "teimoso" { sleep(60000) }
+	text := read_all()
+	if what == "eco" { println("{\"recebido\":${text},\"segredo\":${base.quote(env("BS_SECRET_0") or "")}}") }
+	if what == "texto" { println("olá, ação  ") }
+	if what == "porta" { println(json_encode(json_get(json_parse(text) or JNull, "input") or JNull)) }
+	if what == "falha" {
+		eprintln("a peça quebrou")
+		exit(3)
+	}
+	if what == "dorme" { sleep(30000) }
+	if what == "vigia" || what == "vigia-cai" {
+		_say("{\"status\":\"no ar\",\"log\":\"começou\",\"level\":\"ok\"}")
+		_say("uma linha solta")
+		_say("{\"port\":\"pedido\",\"value\":{\"n\":1}}")
+		_say("{\"port\":\"pedido\",\"value\":{\"n\":\"dois\"}}")
+		_say("{\"port\":\"pedido\",\"value\":{\"n\":3}}")
+		if what == "vigia-cai" {
+			eprintln("caiu a rede")
+			exit(4)
+		}
+	}
+	if what == "vigia-fica" {
+		_say("{\"port\":\"pedido\",\"value\":{\"n\":1}}")
+		sleep(60000)
+	}
+}

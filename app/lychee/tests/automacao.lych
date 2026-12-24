@@ -8,65 +8,8 @@ import "std/proc"
 import "../automator"
 import "../base"
 import "../win"
+import "apoio.lych"
 import "chave.lych"
-
-struct App { url str  dir str  port int  exe str }
-
-struct Tally { good int  bad int }
-
-fn check(t Tally, what str, ok bool, seen str) {
-	if ok { t.good += 1 } else {
-		t.bad += 1
-		println("FALHOU  ${what}: ${seen[..min(400, len(seen))]}")
-	}
-}
-
-fn send_to(a App, method str, path str, headers map[str]str, body str) Response { return http_fetch(method, a.url + path, headers, body) catch e { return Response{status: 0, body: e} } }
-
-fn api(a App, route str, body str) Response {
-	if body == "" { return send_to(a, "GET", "/api/" + route, {H_KEY: test_key()}, "") }
-	return send_to(a, "POST", "/api/" + route, {"content-type": "application/json", H_KEY: test_key()}, body)
-}
-
-fn j(r Response) automator.Val { return automator.val_parse(r.body) or automator.Nil }
-
-fn field(r Response, key str) str { return automator.text_of(j(r), key) }
-
-fn save(a App, name str, nodes str, edges []str, active bool) str {
-	list := map(edges, e => "{\"from\":\"${split(split(e, ">")[0], ":")[0]}\",\"from_port\":\"${(split(split(e, ">")[0], ":")[1..])[0]}\",\"to\":\"${split(e, ">")[1]}\",\"to_port\":\"in\"}")
-	r := api(a, "automator/flows", "{\"name\":\"${name}\",\"active\":${active},\"nodes\":[${nodes}],\"edges\":[${join(list, ",")}]}")
-	if r.status != 200 { println("não salvou ${name}: ${r.body}") }
-	return field(r, "id")
-}
-
-fn node(id str, kind str, params str) str { return "{\"id\":\"${id}\",\"type\":\"${kind}\",\"params\":${params},\"position\":[0,0]}" }
-
-fn last_run(a App, flow str) automator.Val {
-	xs := automator.items(j(api(a, "automator/runs?flow=${flow}&limit=1", "")))
-	if len(xs) == 0 { return automator.Nil }
-	return xs[0]
-}
-
-fn status(v automator.Val) str { return automator.txt(automator.get(v, "status")) }
-
-fn settled(a App, flow str, ms int) automator.Val {
-	until := time_ms() + ms
-	while time_ms() < until {
-		v := last_run(a, flow)
-		if status(v) != "running" && status(v) != "queued" && v != automator.Nil { return v }
-		sleep(30)
-	}
-	return last_run(a, flow)
-}
-
-fn start_app(a App) !Proc {
-	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port), "BLUESCREEN_SEM_LIXEIRA": a.dir}, output: a.dir + "\\saida.log"})?
-	for i in 0..100 {
-		if api(a, "session", "").status == 200 { return p }
-		sleep(50)
-	}
-	fail "o BlueScreen de teste não abriu"
-}
 
 fn engine(a App, t Tally) {
 	wait_flow := "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":30}")}"
@@ -142,6 +85,33 @@ fn triggers(a App, t Tally) {
 	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${clock}\"}")
 }
 
+// Um programa só roda numa pasta de confiança, também quando é o relógio que começa o fluxo e não há página nenhuma.
+fn trust_first(a App, t Tally) {
+	dir := a.dir + "\\projeto-alheio"
+	win.make_dirs(dir) catch e { }
+	at := replace(dir, "\\", "\\\\")
+	flows := map(["{\"program\":\"cmd\",\"args\":[\"/c\",\"echo rodou> feito.txt\"],\"cwd\":\"${at}\"}", "{\"script\":\"'rodou' > feito.txt\",\"cwd\":\"${at}\"}"], p => save(a, "Na pasta", "${node("t", "trigger.manual", "{}")},${node("p", pick_kind(p), p)}", ["t:out>p"], false))
+	for f in flows {
+		api(a, "automator/run", "{\"flow_id\":\"${f}\"}")
+		v := automator.val_text(settled(a, f, 8000))
+		check(t, "pasta sem confiança para o fluxo", contains(v, "\"failed\"") && contains(v, "ainda não tem a sua confiança") && !win.exists(dir + "\\feito.txt"), v)
+	}
+	api(a, "trust?project=${url_encode(dir)}", "{\"trust\":true}")
+	for f in flows {
+		api(a, "agenda/events", "{\"title\":\"Sem página\",\"at\":${unix_time() * 1000 - 1000},\"flow_id\":\"${f}\"}")
+		until := time_ms() + 12000
+		while time_ms() < until && status(last_run(a, f)) != "completed" { sleep(100) }
+		v := automator.val_text(last_run(a, f))
+		check(t, "com confiança roda, pelo relógio e sem página", contains(v, "\"completed\"") && win.exists(dir + "\\feito.txt"), v)
+		win.erase(dir + "\\feito.txt")
+	}
+}
+
+fn pick_kind(p str) str {
+	if contains(p, "script") { return "windows.powershell" }
+	return "windows.command"
+}
+
 fn call(a App, method str, query str, headers map[str]str, body str) Response { return send_to(a, method, "/api/automator/hook?${query}", headers, body) }
 
 fn endpoint(a App, t Tally) {
@@ -170,6 +140,26 @@ fn endpoint(a App, t Tally) {
 	automator.put(off, "active", automator.Yes(false))
 	api(a, "automator/flows", automator.val_text(off))
 	check(t, "desligado não atende", call(a, "POST", "e=pedidos&token=segredo-do-teste-1", make(map[str]str), "").status == 404, "")
+}
+
+// Pela rede, com o porteiro só em 127.0.0.1: entra a chamada do endpoint que a aceita e mais nada do Automator.
+fn from_network(a App, t Tally) {
+	near := save(a, "Só daqui", node("t", "trigger.webhook", "{\"name\":\"perto\",\"who\":\"local\"}"), [], true)
+	save(a, "Da rede", "${node("t", "trigger.webhook", "{\"name\":\"longe\",\"who\":\"lan\"}")},${node("a", "http.respond", "{\"status\":200,\"type\":\"text\",\"body\":\"remoto {{input.remote}}\"}")}", ["t:out>a"], true)
+	check(t, "a rede começa desligada", field(api(a, "automator/lan", ""), "enabled") == "false", "")
+	on := api(a, "automator/lan", "{\"enable\":true}")
+	check(t, "ligar a rede pelo Automator", contains(on.body, "\"enabled\":true") && contains(on.body, "https://127.0.0.1:${a.port + 1}") && !contains(on.body, "pin"), on.body)
+	far := fn(path str, more []str) str {
+		line := ["curl.exe", "-q", "-s", "-k", "-m", "20", "-w", " [%{http_code}]", "https://127.0.0.1:${a.port + 1}/api/${path}"]
+		for m in more { append(line, m) }
+		return (run(line) or RunResult{out: "não rodou"}).out
+	}
+	said := far("automator/hook?e=longe", ["-d", "x"])
+	check(t, "endpoint da rede responde", contains(said, "remoto true") && contains(said, "[200]"), said)
+	check(t, "o que é só deste PC não", contains(far("automator/hook?e=perto", ["-d", "x"]), "[403]"), "")
+	for p in ["automator/flows", "automator/creds", "automator/runs", "automator/lan", "automator/inner/tick", "agenda/events"] { check(t, "da rede não: ${p}", contains(far(p, []), "[401]"), far(p, [])) }
+	check(t, "da rede não roda fluxo", contains(far("automator/run", ["-H", "content-type: application/json", "-d", "{\"flow_id\":\"${near}\"}"]), "[401]"), "")
+	api(a, "network", "{\"enable\":false}")
 }
 
 fn hostile(a App, t Tally) {
@@ -202,21 +192,31 @@ fn hostile(a App, t Tally) {
 // Parar um fluxo com o navegador aberto fecha a janela dele, e só ela.
 fn browser_stops(a App, t Tally) {
 	flow := save(a, "Com navegador", "${node("t", "trigger.manual", "{}")},${node("b", "browser.run", "{\"url\":\"about:blank\",\"show\":\"no\",\"profile\":\"clean\",\"steps\":[{\"do\":\"sleep\",\"on\":\"\",\"value\":\"40\"}]}")}", ["t:out>b"], false)
-	before := map(filter(win.processes(), p => lower(p.name) == "msedge.exe"), p => p.id)
+	for ready in [true, false, true, false] { _stop_browser(a, t, flow, ready) }
+}
+
+// `ready`: com a página pronta, ou assim que o perfil aparece.
+fn _stop_browser(a App, t Tally, flow str, ready bool) {
 	api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	temp := a.dir + "\\temp"
+	port := 0
 	until := time_ms() + 20000
-	opened := make([]win.Process, 0)
-	while time_ms() < until && len(opened) < 3 {
-		sleep(300)
-		opened = filter(win.processes(), p => (lower(p.name) == "msedge.exe" && !contains(before, p.id)))
+	while time_ms() < until && port == 0 {
+		sleep(200)
+		for e in win.list(temp) {
+			if starts_with(e.name, "bluescreen-navegador-") { port = parse_int(trim(split(win.read_all_of("${temp}\\${e.name}\\DevToolsActivePort") or "", "\n")[0])) or 0 }
+		}
 	}
-	sleep(1500)
-	check(t, "abriu o navegador", len(opened) >= 3, "${len(opened)}")
+	if ready {
+		sleep(3000)
+		check(t, "abriu o navegador", len(automator.pages(port)) > 0, "${port}")
+	}
 	api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${flow}\"}")
-	sleep(4000)
-	left := filter(win.processes(), p => any(opened, o => o.id == p.id))
-	check(t, "parar fecha o navegador", len(left) == 0, "${len(left)}")
-	check(t, "o perfil de uma vez é apagado", len(filter(win.list(env("TEMP") or "."), e => starts_with(e.name, "bluescreen-navegador-"))) == 0, "sobrou")
+	began := time_ms()
+	while time_ms() - began < 15000 && any(win.list(temp), e => starts_with(e.name, "bluescreen-navegador-")) { sleep(100) }
+	println("  navegador (página pronta: ${ready}) fechado e perfil apagado em ${time_ms() - began} ms")
+	check(t, "parar fecha o navegador", error_of(automator.browser_ask(port, "GET", "/json/version")) != none, "")
+	check(t, "o perfil de uma vez é apagado", !any(win.list(temp), e => starts_with(e.name, "bluescreen-navegador-")), "sobrou")
 }
 
 // Uma credencial de verdade, usada num nó: entra no nó e não aparece em lugar nenhum.
@@ -230,7 +230,7 @@ fn secrets(a App, t Tally) {
 	check(t, "a senha entrou e saiu mascarada", contains(v, "ana:••••••:••••••"), v)
 	check(t, "a senha curta segue para o próximo nó", contains(v, "\"chars\":15"), v)
 	check(t, "nem no erro", contains(v, "falhou com ••••••") && !contains(v, "S3nh@"), v)
-	for f in ["automation.json", "automation-historico.json", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
+	for f in ["automation.json", "automation-historico.txt", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
 	page := api(a, "automator/creds", "").body
 	check(t, "a tela não recebe o valor", contains(page, "\"loja\"") && contains(page, "Com senha") && contains(page, "\"lastBy\"") && !contains(page, "S3nh@") && !contains(page, "\"value\""), page)
 	command := save(a, "Senha em argumento", "${node("t", "trigger.manual", "{}")},${node("a", "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo {{cred:loja}}\"]}")}", ["t:out>a"], false)
@@ -241,6 +241,76 @@ fn secrets(a App, t Tally) {
 	api(a, "automator/run", "{\"flow_id\":\"${missing}\"}")
 	m := automator.val_text(settled(a, missing, 5000))
 	check(t, "credencial que falta diz o nome", contains(m, "a credencial \\\"nenhuma\\\" não existe"), m)
+	// quem chama um endpoint escreve o nome da credencial no corpo: continua sendo texto
+	echo := a.dir + "\\eco.txt"
+	save(a, "Eco", "${node("t", "trigger.webhook", "{\"name\":\"eco\",\"method\":\"POST\",\"who\":\"local\",\"wait_s\":10}")},${node("w", "file.write", "{\"path\":${automator.quoted(echo)},\"content\":\"{{input.raw}}\",\"mode\":\"replace\"}")},${node("r", "http.respond", "{\"status\":200,\"type\":\"text\",\"body\":\"{{nodes.t.out.raw}}\"}")}", ["t:out>w", "w:out>r"], true)
+	back := call(a, "POST", "e=eco", {"content-type": "text/plain"}, "x {{cred:loja}} {{ cred:loja.user }}")
+	check(t, "uma credencial pedida por quem chama não é trocada", back.body == "x {{cred:loja}} {{ cred:loja.user }}" && (win.read_all_of(echo) or "") == back.body, back.body)
+	save(a, "Eco no script", "${node("t", "trigger.webhook", "{\"name\":\"eco2\",\"method\":\"POST\",\"who\":\"local\",\"wait_s\":20}")},${node("w", "windows.powershell", "{\"script\":\"Write-Output '{{input.raw}}'\"}")}", ["t:out>w"], true)
+	back = call(a, "POST", "e=eco2", {"content-type": "text/plain"}, "{{cred:loja}}")
+	check(t, "nem num script: o nó recusa", back.status >= 400, "${back.status} ${back.body}")
+}
+
+// O que passa de uma execução para outra: o último valor visto e o aviso de que um fluxo falhou.
+fn between_runs(a App, t Tally) {
+	file := a.dir + "\\estado.txt"
+	at := automator.quoted(file)
+	_write(file, "no ar")
+	nodes := "${node("t", "trigger.manual", "{}")},${node("r", "file.read", "{\"path\":${at}}")},${node("m", "logic.changed", "{\"value\":\"{{input}}\",\"key\":\"\",\"first\":\"no\"}")},${node("s", "util.text", "{\"text\":\"era {{input.before}}, agora {{input.now}}\"}")},${node("x", "file.exists", "{\"path\":${automator.quoted(file + ".trava")}}")},${node("c", "logic.assert", "{\"value\":\"{{input}}\",\"op\":\"eq\",\"equals\":\"nunca\"}")}"
+	flow := save(a, "Mudou", nodes, ["t:out>r", "r:out>m", "m:true>s", "s:out>x", "x:true>c"], false)
+	for i in 0..2 { check(t, "sem mudança segue pelo não", node_said(run_flow(a, flow, 10000), "s") == "null", "") }
+	_write(file, "fora do ar")
+	// o aviso falha: a mudança não se perde
+	_write(file + ".trava", "")
+	v := run_flow(a, flow, 10000)
+	check(t, "mudou, e o que vem depois falha", status(v) == "failed" && contains(node_said(v, "s"), "era no ar, agora fora do ar"), automator.val_text(v))
+	win.erase(file + ".trava")
+	v = run_flow(a, flow, 10000)
+	check(t, "na próxima avisa de novo", status(v) == "completed" && contains(node_said(v, "s"), "era no ar, agora fora do ar"), automator.val_text(v))
+	check(t, "e depois se cala", node_said(run_flow(a, flow, 10000), "s") == "null", "")
+	// uma memória por item
+	each := save(a, "Mudou por item", "${node("t", "trigger.manual", "{\"sample\":\"[1,2]\"}")},${node("j", "json.parse", "{\"text\":\"{{input}}\"}")},${node("e", "logic.each", "{\"list\":\"{{input}}\"}")},${node("m", "logic.changed", "{\"value\":\"{{input}}\",\"key\":\"i{{input}}\",\"first\":\"yes\"}")},${node("s", "util.text", "{\"text\":\"novo\"}")}", ["t:out>j", "j:out>e", "e:item>m", "m:true>s"], false)
+	check(t, "primeira vez conta quando se pede", contains(automator.val_text(run_flow(a, each, 10000)), "novo"), "")
+	check(t, "cada item lembra o seu", !contains(automator.val_text(run_flow(a, each, 10000)), "novo"), "")
+	// a falha de um fluxo que começa sozinho
+	told := a.dir + "\\avisos.txt"
+	mark := "{{input.flow}}|{{input.node}}|{{input.times}}|{{input.error}}"
+	watcher := "${node("t", "trigger.failure", "{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"}")},${node("w", "file.write", "{\"path\":${automator.quoted(told)},\"content\":\"${mark}\\n\",\"mode\":\"append\"}")},${node("c", "logic.assert", "{\"value\":\"1\",\"op\":\"eq\",\"equals\":\"2\"}")}"
+	one := save(a, "Aviso", watcher, ["t:out>w", "w:out>c"], true)
+	two := save(a, "Outro aviso", replace(watcher, "avisos.txt", "segundo.txt"), ["t:out>w"], true)
+	save(a, "Painel", "${node("t", "trigger.webhook", "{\"name\":\"painel\",\"method\":\"any\",\"who\":\"local\",\"wait_s\":10}")},${node("c", "logic.assert", "{\"value\":\"{{input.query.v}}\",\"op\":\"eq\",\"equals\":\"bom\",\"message\":\"veio {{input.token}}\"}")}", ["t:out>c"], true)
+	seen := (want int) => _wait_lines(told, want, 14000)
+	call(a, "GET", "e=painel&v=ruim&token=muito-secreto-77", make(map[str]str), "")
+	text := seen(1)
+	check(t, "a falha chega ao fluxo de aviso", contains(text, "Painel|Conferir") || (contains(text, "Painel|") && contains(text, "|1|")), text)
+	check(t, "sem o segredo da chamada", !contains(text, "muito-secreto-77") && !contains(win.read_all_of(a.dir + "\\casa\\automation.json") or "", "muito-secreto-77"), text)
+	call(a, "GET", "e=painel&v=ruim", make(map[str]str), "")
+	sleep(7000)
+	check(t, "continuar falhando não repete o aviso", len(lines(trim(win.read_all_of(told) or ""))) == 1, win.read_all_of(told) or "")
+	call(a, "GET", "e=painel&v=bom", make(map[str]str), "")
+	call(a, "GET", "e=painel&v=ruim", make(map[str]str), "")
+	check(t, "voltou e falhou de novo: avisa", len(lines(trim(seen(2)))) == 2, seen(2))
+	// o próprio aviso falha (o Conferir dele) e não chama o outro
+	check(t, "um aviso que falha não chama outro", status(settled(a, one, 5000)) == "failed" && !contains(win.read_all_of(a.dir + "\\segundo.txt") or "", "Aviso|"), win.read_all_of(a.dir + "\\segundo.txt") or "")
+	run_flow(a, flow, 5000)
+	_write(file, "x")
+	_write(file + ".trava", "")
+	check(t, "executado à mão falha", status(run_flow(a, flow, 5000)) == "failed", "")
+	sleep(6000)
+	check(t, "e à mão não avisa", len(lines(trim(win.read_all_of(told) or ""))) == 2, win.read_all_of(told) or "")
+	for f in [one, two] { api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${f}\"}") }
+}
+
+fn _write(file str, text str) { win.save(file, text) catch e { println(e) } }
+
+fn _wait_lines(file str, want int, ms int) str {
+	until := time_ms() + ms
+	while time_ms() < until {
+		text := win.read_all_of(file) or ""
+		if len(filter(lines(text), l => trim(l) != "")) >= want { return text }
+		sleep(100)
+	}
+	return win.read_all_of(file) or ""
 }
 
 fn main() ! {
@@ -255,10 +325,13 @@ fn main() ! {
 	p := start_app(a)?
 	engine(a, t)
 	hostile(a, t)
+	from_network(a, t)
 	endpoint(a, t)
 	secrets(a, t)
 	browser_stops(a, t)
 	triggers(a, t)
+	trust_first(a, t)
+	between_runs(a, t)
 	queue_and_crash(a, t)
 	// a IDE cai com um fluxo no meio
 	slow := save(a, "Interrompido", "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":60}")}", ["t:out>d"], false)
