@@ -17,7 +17,7 @@ struct Shell {
 	look cofre.Look
 }
 
-fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, bell: d.bell, secret: d.secret, shell: s} }
+fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, seed: d.seed, bell: d.bell, secret: d.secret, shell: s} }
 
 // Os endereços pelos quais a rede local chama um Endpoint HTTP; { enable: true } liga a rede.
 fn lan_text(d Desk, on bool) !str {

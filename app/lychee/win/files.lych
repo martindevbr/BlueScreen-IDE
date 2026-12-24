@@ -42,10 +42,13 @@ fn _ms(data []byte, at int) float {
 fn _size_of(data []byte, high int, low int) int { return get32(data, high) << 32 | get32(data, low) }
 
 // O que há numa pasta, na ordem do disco. Vazio também quando a pasta não abre.
-fn list(dir str) []Entry {
+fn list(dir str) []Entry { return list_like(dir, "*") }
+
+// Só os nomes que casam com `pattern` (* e ?): numa pasta enorme, o resto nem ocupa memória.
+fn list_like(dir str, pattern str) []Entry {
 	out := make([]Entry, 0)
 	data := make([]byte, 592, 0)
-	h := _find_first(wide_path(dir + "\\*"), 1, data, 0, 0, 2)
+	h := _find_first(wide_path("${dir}\\${pattern}"), 1, data, 0, 0, 2)
 	if h == -1 { return out }
 	while true {
 		if !(data[44] == '.' && data[45] == 0 && (data[46] == 0 || (data[46] == '.' && data[48] == 0))) {
@@ -89,8 +92,13 @@ fn regular(path str) bool {
 fn real_path(path str) ?str {
 	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
 	if h == -1 { return none }
-	b := make([]byte, 65536, 0)
-	n := _final_path(h, b, 32767, 0)
+	// quase todo caminho cabe em 500 letras; o que não cabe diz quanto precisa
+	b := make([]byte, 1000, 0)
+	n := _final_path(h, b, 500, 0)
+	if n >= 500 {
+		b = make([]byte, 65536, 0)
+		n = _final_path(h, b, 32767, 0)
+	}
 	close_handle(h)
 	if n <= 0 || n > 32767 { return none }
 	p := narrow(b, n)

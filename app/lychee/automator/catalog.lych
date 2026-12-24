@@ -62,12 +62,12 @@ fn _with_choices(line str, clis []Cli) str {
 
 // O catálogo inteiro, um texto por nó: montar os 119 na memória custaria uns 2 MB a cada thread que o pedisse. As
 // categorias novas, de plugins, vêm depois das de sempre.
-fn _catalog(plugins []Plugin, clis []Cli) []str {
-	out := map(filter(lines(embed("nos.json")), l => len(l) > 2), l => strip_end(trim(l), ","))
+fn _catalog(plugins []Plugin, clis []Cli, wanted fn(str) bool) []str {
+	out := map(filter(lines(embed("nos.json")), l => (len(l) > 2 && wanted(l))), l => strip_end(trim(l), ","))
 	for i, l in out {
 		if contains(l, "\"options\":[]") { out[i] = _with_choices(l, clis) }
 	}
-	add_all(out, map(plugin_nodes(plugins), n => val_text(n)))
+	add_all(out, filter(map(plugin_nodes(plugins), n => val_text(n)), wanted))
 	// a categoria é o primeiro campo de cada linha
 	seen := make(map[str]int)
 	for l in out {
@@ -77,14 +77,23 @@ fn _catalog(plugins []Plugin, clis []Cli) []str {
 	return out
 }
 
-fn catalog_text(plugins []Plugin, clis []Cli) str { return "[${join(_catalog(plugins, clis), ",")}]" }
+fn catalog_text(plugins []Plugin, clis []Cli) str { return "[${join(_catalog(plugins, clis, l => true), ",")}]" }
 
 // O catálogo por tipo de nó, na ordem da paleta.
 struct Specs { of map[str]Val  order []str }
 
-fn specs_of(plugins []Plugin, clis []Cli) Specs {
+fn specs_of(plugins []Plugin, clis []Cli) Specs { return _specs(_catalog(plugins, clis, l => true)) }
+
+// Só os tipos que o fluxo usa: o resto do catálogo nem chega à memória de quem salva, confere ou começa um fluxo.
+fn specs_for(f Flow, plugins []Plugin, clis []Cli) Specs {
+	kinds := _unique(map(f.nodes, n => "\"type\":${json_encode(n.kind)}"), 1000)
+	return _specs(_catalog(plugins, clis, l => any(kinds, k => contains(l, k))))
+}
+
+fn _specs(list []str) Specs {
 	x := Specs{of: make(map[str]Val)}
-	for n in items(val_parse(catalog_text(plugins, clis)) or Nil) {
+	for l in list {
+		n := val_parse(l) or continue
 		append(x.order, word(n, "type"))
 		x.of[word(n, "type")] = n
 	}
@@ -98,6 +107,8 @@ fn spec_name(x Specs, kind str) str { return either(word(spec(x, kind), "name"),
 fn ports(x Specs, kind str, side str) []str { return map(list_at(spec(x, kind), side), p => txt(p)) }
 
 test "o catálogo" {
+	few := specs_for(flow_of(val_parse("{\"name\":\"x\",\"nodes\":[${join(map(["logic.if", "windows.alarm", "nada", "logic.if"], k => "{\"id\":\"${k}\",\"type\":\"${k}\"}"), ",")}]}")?)?, [], [])
+	assert few.order == ["logic.if", "windows.alarm"] && few.of["logic.if"] == specs_of([], []).of["logic.if"]
 	x := specs_of([Plugin{id: "nada", dir: "C:\\nada"}], [Cli{id: "codex", name: "Codex"}])
 	assert len(x.of) == 121 && x.order[0] == "trigger.manual"
 	assert ports(x, "logic.if", "outputs") == ["true", "false"]
