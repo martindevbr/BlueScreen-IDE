@@ -2,6 +2,7 @@
 
 import "std/regex"
 import "../base"
+import "../work"
 
 struct FileRun { title str  steps []Step }
 
@@ -9,9 +10,9 @@ fn run_file(path str) ?FileRun {
 	dir := base.parent(path)
 	e := lower(base.extension(path))
 	exe := "${env("TEMP") or dir}\\bluescreen-run"
-	for l in lines(embed("run_file.txt")) {
-		row := split(l, " | ")
-		if l[0] == '#' || !contains(split(row[0], " "), e) { continue }
+	for l in work.rows(embed("run_file.txt")) {
+		row := work.cells(l)
+		if !contains(split(row[0], " "), e) { continue }
 		ways := split(row[1], " || ")
 		way := ways[len(ways) - 1]
 		for w in ways {

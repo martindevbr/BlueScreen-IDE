@@ -36,7 +36,7 @@ fn poms_of(root str) Poms {
 
 fn _maven_tasks(pom str) []Task {
 	return map(_kind(_kinds(), "=Maven da raiz").rows, row => {
-		c := _cells(row)
+		c := work.cells(row)
 		id := replace(replace(c[2], " ", "-"), ":", "")
 		return Task{id: id, label: c[0], desc: c[1], system: "maven", steps: [_maven_step("mvn ${c[2]}", base.joined(["-f", pom], split(c[2], " ")))]}
 	})

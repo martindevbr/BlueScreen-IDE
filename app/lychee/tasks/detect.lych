@@ -4,32 +4,30 @@
 import "std/json"
 import "std/regex"
 import "../base"
+import "../kits"
 import "../win"
 import "../work"
 
 // Um sistema da tabela.
 struct _Kind { name str  marks str  programs str  java bool  note str  rows []str }
 
-// Uma pasta sendo olhada: os nomes que há nela e as tarefas de um sistema. `marker`: o arquivo que o
+// Uma pasta sendo olhada e as tarefas de um sistema. `marker`: o arquivo que o
 // marca. `have`: os programas já procurados, porque procurar um no PATH demora.
-struct _Look { dir str  names map[str]bool  tasks []Task  marker str  have map[str]bool }
+struct _Look { in work.Folder  tasks []Task  marker str  have map[str]bool }
 
 struct Found { systems []System  tasks []Task }
 
 struct _Tool { program str  ok bool }
 
-fn _cells(l str) []str { return map(split(l + " ", " | "), x => trim(x)) }
-
 fn _kinds() []_Kind {
 	out := make([]_Kind, 0)
-	for l in lines(embed("systems.txt")) {
-		if l == "" || l[0] == '#' { continue }
+	for l in work.rows(embed("systems.txt")) {
 		if l[0] != '[' {
 			append(out[len(out) - 1].rows, l)
 			continue
 		}
 		end := find(l, "] ")
-		c := _cells(l[end + 2..] + " |  | ")
+		c := work.cells(l[end + 2..] + " |  | ")
 		append(out, _Kind{name: l[1..end], marks: c[0], programs: c[1], java: c[2] == "java", note: c[3]})
 	}
 	return out
@@ -39,44 +37,13 @@ fn _with_rows(s _Kind, rows []str) _Kind { return _Kind{name: s.name, marks: s.m
 
 fn _kind(all_ []_Kind, name str) _Kind { return filter(all_, s => s.name == name)[0] }
 
-fn _read(k _Look, name str) str {
-	if !has(k.names, name) { return "" }
-	e := win.stat(base.join(k.dir, name)) or return ""
-	if e.size > 1048576 { return "" }
-	return base.decode_text(win.read_all_of(base.join(k.dir, name)) or "").text
-}
-
-fn _json(k _Look, name str) Json { return json_parse(regex_replace(base.re("(?m)^\\s*//.*$"), _read(k, name), "")) or JNull }
-
-// Os arquivos da pasta que servem a uma condição da tabela.
-fn _matches(k _Look, marks str) []str {
-	out := make([]str, 0)
-	for mark in split(marks, ", ") {
-		p := split(mark, "~")
-		found := filter([p[0]], n => has(k.names, n))
-		if contains(p[0], "*") {
-			ends := split(p[0], "*")
-			found = filter(keys(k.names), n => starts_with(lower(n), ends[0]) && any(split(ends[1], "|"), end => ends_with(lower(n), end)))
-			sort_strs(found)
-		}
-		if len(p) > 1 { found = filter(found, n => regex_match(base.re(p[1]), _read(k, n))) }
-		base.add(out, found)
-	}
-	return out
-}
-
-fn _when(k _Look, when str) bool {
-	return all(split(when, " & "), c => {
-		if starts_with(c, "!") { return len(_matches(k, c[1..])) == 0 }
-		return len(_matches(k, c)) > 0
-	})
-}
+fn _json(k _Look, name str) Json { return json_parse(regex_replace(base.re("(?m)^\\s*//.*$"), work.text_in(k.in, name), "")) or JNull }
 
 fn _tool(k _Look, s _Kind) _Tool {
 	list := split(s.programs, ", ")
 	for p in list {
 		own := ends_with(p, ".bat") || ends_with(p, ".cmd")
-		if own && has(k.names, p) { return _Tool{program: base.join(k.dir, p), ok: true} }
+		if own && has(k.in.names, p) { return _Tool{program: base.join(k.in.dir, p), ok: true} }
 		if !own && !has(k.have, p) { k.have[p] = _have(p) }
 		if !own && k.have[p] { return _Tool{program: p, ok: true} }
 	}
@@ -90,7 +57,7 @@ fn _stays(name str) bool { return contains(["start", "serve", "dev", "watch", "p
 fn _declared(k _Look, what str, most int) []str {
 	names := make([]str, 0)
 	if what[0] == '{' { names = base.names_at(_json(k, k.marker), what[1..len(what) - 1]) } else {
-		text := _read(k, k.marker)
+		text := work.text_in(k.in, k.marker)
 		// num Taskfile só vale o que está debaixo de "tasks:"
 		if starts_with(lower(k.marker), "taskfile") { text = join(split("\n" + text, "\ntasks:")[1..], "\n") }
 		for n in base.all_of("(?m)" + what[1..len(what) - 1], replace(text, "\r", "")) {
@@ -104,15 +71,15 @@ fn _declared(k _Look, what str, most int) []str {
 fn _add_tasks(k _Look, s _Kind) {
 	tool := _tool(k, s).program
 	for row in s.rows {
-		c := _cells(row)
+		c := work.cells(row)
 		long := starts_with(c[0], "*")
 		label := c[0]
 		if long { label = label[1..] }
 		names := [""]
 		some := label[0] == '{' || label[0] == '/'
-		if some { names = _declared(k, label, parse_int(c[3]) or 0) } else if len(c) > 3 && !_when(k, c[3]) { continue }
+		if some { names = _declared(k, label, parse_int(c[3]) or 0) } else if len(c) > 3 && !work.holds_all(k.in, c[3]) { continue }
 		for name in names {
-			fill := fn(x str) str { return replace(replace(replace(replace(x, "␣", " "), "{m}", k.marker), "{dir}", base.fold_case(base.file_name(k.dir))), "{}", name) }
+			fill := fn(x str) str { return replace(replace(replace(replace(x, "␣", " "), "{m}", k.marker), "{dir}", base.fold_case(base.file_name(k.in.dir))), "{}", name) }
 			args := map(filter(split(c[2], " "), a => a != ""), fill)
 			program := tool
 			if len(args) > 0 && args[0][0] == '@' { program = args[0][1..] }
@@ -123,26 +90,16 @@ fn _add_tasks(k _Look, s _Kind) {
 				t.long = long && _stays(name)
 			}
 			line := trim("${base.file_name(program)} ${join(args, " ")}")
-			t.steps = [Step{kind: "cmd", label: line, args: args, program: program, cwd: k.dir, java: s.java}]
+			t.steps = [Step{kind: "cmd", label: line, args: args, program: program, cwd: k.in.dir, java: s.java}]
 			append(k.tasks, t)
 		}
 	}
 }
 
-// O gerenciador de pacotes do Node: o declarado, ou o do arquivo de versões travadas.
-fn node_manager(pj Json, there fn(str) bool) str {
-	declared := split(base.text_at(pj, "packageManager"), "@")[0]
-	if declared != "" { return declared }
-	for l in ["pnpm-lock.yaml pnpm", "yarn.lock yarn", "bun.lockb bun", "bun.lock bun"] {
-		if there(split(l, " ")[0]) { return split(l, " ")[1] }
-	}
-	return "npm"
-}
-
 fn _node(k _Look, s _Kind) System {
 	pj := _json(k, "package.json")
-	names := k.names
-	pm := node_manager(pj, f => has(names, f))
+	here := k.in
+	pm := kits.node_manager(pj, f => has(here.names, f))
 	how := "{}"
 	if pm == "npm" || pm == "bun" { how = "run {}" }
 	own := _with_rows(s, map(s.rows, r => replace(replace(r, "{pm}", pm), "{run}", how)))
@@ -155,10 +112,10 @@ fn _node(k _Look, s _Kind) System {
 fn _python(k _Look, all_ []_Kind) System {
 	s := _kind(all_, "=pip")
 	for name in ["=uv", "=Poetry", "=PDM", "=Hatch", "=Pipenv", "=Conda"] {
-		if s.name == "=pip" && _when(k, _kind(all_, name).marks) { s = _kind(all_, name) }
+		if s.name == "=pip" && work.holds_all(k.in, _kind(all_, name).marks) { s = _kind(all_, name) }
 	}
 	if s.name == "=pip" {
-		s = _with_rows(s, base.joined(map(_matches(k, "requirements*.txt"), f => "pip install -r ${f} | instala dependências | -m pip install -r ${replace(f, " ", "␣")}"), s.rows))
+		s = _with_rows(s, base.joined(map(work.matches(k.in, "requirements*.txt"), f => "pip install -r ${f} | instala dependências | -m pip install -r ${replace(f, " ", "␣")}"), s.rows))
 	}
 	_add_tasks(k, s)
 	_add_tasks(k, _kind(all_, "=qualquer Python"))
@@ -199,22 +156,12 @@ fn _keep_found(f Found, k _Look, rel str, s System) {
 	append(f.systems, s)
 }
 
-fn _look_folders(project str, rel str, depth int, out []str) {
-	if depth > 2 || len(out) > 400 { return }
-	for e in win.list(work.on_disk(project, rel)) {
-		if !e.dir || e.link || e.name[0] == '.' || work.ignored(e.name) || contains(["src", "test", "tests", "docs", "vendor", "bin", "obj", "out", "venv", "env"], e.name) { continue }
-		r := work.under(rel, e.name)
-		append(out, r)
-		_look_folders(project, r, depth + 1, out)
-	}
-}
-
-fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, dir str, names map[str]bool, maven bool) {
+fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, here work.Folder, maven bool) {
 	// os que só declaram tarefas ficam num grupo só
-	joined := _Look{dir: dir, names: names, have: have}
+	joined := _Look{in: here, have: have}
 	said := make([]str, 0)
 	for s in all_ {
-		found := _matches(_Look{dir: dir, names: names, have: have}, s.marks)
+		found := work.matches(here, s.marks)
 		if len(found) == 0 || s.name[0] == '=' { continue }
 		if s.name[0] == '+' {
 			append(said, s.name[1..])
@@ -225,7 +172,7 @@ fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, dir str, names 
 			}
 			continue
 		}
-		k := _Look{dir: dir, names: names, have: have, marker: found[0]}
+		k := _Look{in: here, have: have, marker: found[0]}
 		if s.name == "Node" { _keep_found(f, k, rel, _node(k, s)) } else if s.name == "Python" { _keep_found(f, k, rel, _python(k, all_)) } else {
 			if s.name == "CMake" { _cmake(k, s) } else { _add_tasks(k, s) }
 			tool := _tool(k, s)
@@ -234,14 +181,14 @@ fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, dir str, names 
 	}
 	if len(joined.tasks) > 0 {
 		joined.marker = ""
-		for m in _matches(joined, "build.xml, Rakefile, composer.json, justfile, Taskfile.yml, Dockerfile") {
+		for m in work.matches(here, "build.xml, Rakefile, composer.json, justfile, Taskfile.yml, Dockerfile") {
 			joined.marker = m
 			break
 		}
 		_keep_found(f, joined, rel, System{name: join(said, " · "), available: true})
 	}
 	if maven {
-		k := _Look{dir: dir, names: names, have: have, marker: "pom.xml"}
+		k := _Look{in: here, have: have, marker: "pom.xml"}
 		s := _kind(all_, "=Maven")
 		_add_tasks(k, s)
 		_keep_found(f, k, rel, System{name: "Maven", tool: _tool(k, s).program, available: _tool(k, s).ok, note: s.note})
@@ -254,14 +201,12 @@ fn detect(project str, maven_root str) Found {
 	f := Found{}
 	all_ := _kinds()
 	have := make(map[str]bool)
-	folders := [""]
-	_look_folders(project, "", 1, folders)
-	for rel in folders {
+	skip := fn(name str) bool { return work.ignored(name) || contains(["src", "test", "tests", "docs", "vendor", "bin", "obj", "out", "venv", "env"], name) }
+	for rel in work.near_folders(project, skip) {
 		dir := work.on_disk(project, rel)
-		names := make(map[str]bool)
-		for e in win.list(dir) { names[e.name] = true }
-		maven := has(names, "pom.xml") && !(maven_root != "" && base.same(maven_root, dir)) && (rel == "" || has(names, "mvnw.cmd"))
-		_in_folder(f, all_, have, rel, dir, names, maven)
+		here := work.folder_of(dir, false)
+		maven := has(here.names, "pom.xml") && !(maven_root != "" && base.same(maven_root, dir)) && (rel == "" || has(here.names, "mvnw.cmd"))
+		_in_folder(f, all_, have, rel, here, maven)
 		if len(f.systems) > 40 { break }
 	}
 	return f

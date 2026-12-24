@@ -1,5 +1,6 @@
 // Os JDK e Maven instalados na máquina, com as versões.
 
+import "std/regex"
 import "../base"
 import "../win"
 
@@ -13,14 +14,7 @@ fn _subfolders(dir str) []str { return map(filter(win.list(dir), e => e.dir), e 
 
 // "3.2.5" antes de "3.10.1": compara os números.
 fn version_key(s str) []int {
-	out := make([]int, 0)
-	n := -1
-	for c in s + "." {
-		if is_digit(c) { n = min(1000000000, max(0, n) * 10 + int(c) - '0') } else if n >= 0 {
-			append(out, n)
-			n = -1
-		}
-	}
+	out := map(regex_find_all(base.re("\\d+"), s), m => min(1000000000, parse_int(m.text) or 1000000000))
 	while len(out) < 6 { append(out, 0) }
 	return out[..6]
 }
@@ -34,73 +28,51 @@ fn _home_of(program str) str {
 
 fn _unique(paths []str) []str {
 	seen := make(map[str]bool)
-	out := make([]str, 0)
-	for p in paths {
+	return filter(paths, p => {
 		k := base.fold_case(p)
-		if p == "" || has(seen, k) { continue }
+		again := p == "" || has(seen, k)
 		seen[k] = true
-		append(out, p)
-	}
-	return out
+		return !again
+	})
 }
 
 // `chosen` é o escolhido na janela de SDKs: vem primeiro. Só JDK: um JRE não compila.
 fn jdks(chosen str) []Jdk {
 	places := [chosen, env("JAVA_HOME") or "", _home_of("javac")]
 	for b in ["Java", "Semeru", "AdoptOpenJDK", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "Zulu"] {
-		for d in _subfolders("C:\\Program Files\\${b}") { append(places, d) }
+		base.add(places, _subfolders("C:\\Program Files\\${b}"))
 	}
-	for d in _subfolders(_home() + "\\.jdks") { append(places, d) }
+	base.add(places, _subfolders(_home() + "\\.jdks"))
 	out := make([]Jdk, 0)
 	for d in _unique(places) {
 		if !win.regular(d + "\\bin\\javac.exe") { continue }
 		name := base.file_name(d)
-		version := name
-		for l in lines(win.read_all_of(d + "\\release") or "") {
-			if starts_with(l, "JAVA_VERSION=") { version = replace(trim(l[13..]), "\"", "") }
-		}
-		append(out, Jdk{home: d, major: java_major(version), name: name})
+		said := base.all_of("(?m)^JAVA_VERSION=\"?([^\"\r\n]*)", win.read_all_of(d + "\\release") or "")
+		append(out, Jdk{home: d, major: java_major(append(said, name)[0]), name: name})
 	}
-	sort_by(out, j => -j.major)
-	sort_by(out, j => j.major != 8)
-	sort_by(out, j => !base.same(j.home, chosen))
+	// o escolhido, depois o 8, depois do mais novo para o mais velho
+	sort_by(out, j => [int(!base.same(j.home, chosen)), int(j.major != 8), -j.major])
 	return out
 }
 
 // 21 de "21.0.2" e "jdk-21", 8 de "1.8.0_402".
 fn java_major(version str) int {
-	i := 0
-	while i < len(version) && !is_digit(version[i]) { i += 1 }
-	n := version_key(version[i..])
-	if n[0] == 1 && starts_with(version[i..], "1.") && n[1] > 0 { return n[1] }
-	return n[0]
+	for m in base.all_of("^\\D*(?:1\\.)?([1-9]\\d*)", version) { return parse_int(m) or 0 }
+	return 0
 }
 
 fn _maven_at(d str) ?Maven {
-	jar := ""
-	for e in win.list(d + "\\boot") {
-		if starts_with(e.name, "plexus-classworlds") && ends_with(e.name, ".jar") && jar == "" { jar = e.name }
-	}
-	if jar == "" || !win.regular(d + "\\bin\\m2.conf") { return none }
-	version := ""
-	at := find(lower(d), "apache-maven-")
-	if at >= 0 { version = split(d[at + 13..], "\\")[0] }
-	if version == "" || !is_digit(version[0]) {
-		version = "?"
-		for e in win.list(d + "\\lib") {
-			if starts_with(e.name, "maven-core-") && ends_with(e.name, ".jar") { version = e.name[11..len(e.name) - 4] }
-		}
-	}
-	return Maven{home: d, version: version, classworlds: "${d}\\boot\\${jar}"}
+	jars := filter(win.list(d + "\\boot"), e => starts_with(e.name, "plexus-classworlds") && ends_with(e.name, ".jar"))
+	if len(jars) == 0 || !win.regular(d + "\\bin\\m2.conf") { return none }
+	said := base.all_of("(?i)apache-maven-(\\d[^\\\\]*)", d)
+	for e in win.list(d + "\\lib") { base.add(said, base.all_of("^maven-core-(.*)\\.jar$", e.name)) }
+	return Maven{home: d, version: append(said, "?")[0], classworlds: "${d}\\boot\\${jars[0].name}"}
 }
 
 fn mavens(chosen str, own str) []Maven {
 	places := [env("MAVEN_HOME") or "", env("M2_HOME") or "", chosen, _home_of("mvn")]
 	for b in [own, _home() + "\\Tools", "C:", "C:\\Program Files", "C:\\tools", _home()] {
-		for d in _subfolders(b) {
-			n := lower(base.file_name(d))
-			if starts_with(n, "apache-maven-") && len(n) > 13 && is_digit(n[13]) { append(places, d) }
-		}
+		base.add(places, filter(_subfolders(b), d => regex_match(base.re("(?i)^apache-maven-\\d"), base.file_name(d))))
 	}
 	out := make([]Maven, 0)
 	for d in _unique(places) {

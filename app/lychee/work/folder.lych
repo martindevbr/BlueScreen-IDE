@@ -1,0 +1,84 @@
+// Perguntas a uma pasta: que arquivos ela tem e o que há neles. Com elas, as tabelas dizem quando uma linha vale.
+
+import "std/json"
+import "std/regex"
+import "../base"
+import "../win"
+
+// Os nomes que há numa pasta. `loose`: sem distinguir maiúsculas, como o Windows.
+struct Folder { dir str  names map[str]bool  loose bool }
+
+fn folder_of(dir str, loose bool) Folder {
+	f := Folder{dir: dir, loose: loose}
+	for e in win.list(dir) { f.names[e.name] = true }
+	return f
+}
+
+fn holds(f Folder, name str) bool { return has(f.names, name) || ((f.loose || contains(name, "\\")) && win.regular(base.join(f.dir, name))) }
+
+fn text_in(f Folder, name str) str {
+	if !holds(f, name) { return "" }
+	e := win.stat(base.join(f.dir, name)) or return ""
+	if e.size > 1048576 { return "" }
+	return base.decode_text(win.read_all_of(base.join(f.dir, name)) or "").text
+}
+
+// Os arquivos que servem: nomes separados por ", ". "*.a|.b" são os que terminam de um desses jeitos; "nome~expressão"
+// pede que o arquivo tenha isso dentro.
+fn matches(f Folder, marks str) []str {
+	out := make([]str, 0)
+	for mark in split(marks, ", ") {
+		p := split(mark, "~")
+		found := filter([p[0]], n => holds(f, n))
+		if contains(p[0], "*") {
+			ends := split(p[0], "*")
+			found = filter(keys(f.names), n => starts_with(lower(n), ends[0]) && any(split(ends[1], "|"), end => ends_with(lower(n), end)))
+			sort_strs(found)
+		}
+		if len(p) > 1 { found = filter(found, n => regex_match(base.re(p[1]), text_in(f, n))) }
+		base.add(out, found)
+	}
+	return out
+}
+
+// Uma condição: marcas de arquivos, juntas por " & " e negadas por "!".
+fn holds_all(f Folder, when str) bool {
+	return all(split(when, " & "), c => {
+		if starts_with(c, "!") { return len(matches(f, c[1..])) == 0 }
+		return len(matches(f, c)) > 0
+	})
+}
+
+// As linhas de uma tabela de texto, sem as vazias nem os comentários, e as células de uma linha.
+fn rows(table str) []str { return filter(lines(table), l => l != "" && l[0] != '#') }
+
+fn cells(row str) []str { return map(split(replace(row + " ", " | | ", " |  | "), " | "), x => trim(x)) }
+
+// As pastas de um projeto até dois níveis abaixo da raiz, que é a primeira. As que `skip` recusa ficam de fora.
+fn near_folders(project str, skip fn(str) bool) []str {
+	out := [""]
+	_near(project, "", 1, skip, out)
+	return out
+}
+
+fn _near(project str, rel str, depth int, skip fn(str) bool, out []str) {
+	if depth > 2 || len(out) > 400 { return }
+	for e in win.list(on_disk(project, rel)) {
+		if !e.dir || e.link || e.name[0] == '.' || skip(e.name) { continue }
+		append(out, under(rel, e.name))
+		_near(project, under(rel, e.name), depth + 1, skip, out)
+	}
+}
+
+// Um arquivo JSON para mudar e gravar: estragado é erro, porque gravar por cima perderia o que há nele.
+fn json_file(file str, code int) !map[str]Json {
+	if !win.regular(file) { return make(map[str]Json) }
+	text := win.read_all_of(file)?
+	if trim(text) == "" { return make(map[str]Json) }
+	j := json_parse(text) catch e { fail base.oops(code, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
+	match j {
+		JObj(m) { return m }
+		else { }
+	}
+	fail base.oops(code, "${file} não é um objeto JSON; conserte ou apague o arquivo")
+}
