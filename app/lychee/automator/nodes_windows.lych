@@ -1,0 +1,187 @@
+// Os nós do Windows: programas, scripts, avisos e o estado do PC. O que abre uma janela que tem de continuar depois do
+// fluxo (Abrir, Alarme sem espera) é pedido ao núcleo: o que o processo do fluxo abre sai junto com ele.
+
+import "../base"
+import "../win"
+
+fn windows_nodes(t map[str]fn(Job) !Val) {
+	t["windows.command"] = _command
+	t["windows.powershell"] = _script
+	t["windows.notify"] = _notify
+	t["windows.open"] = _open_target
+	t["windows.clipboard"] = _clipboard
+	t["windows.alarm"] = _alarm
+	t["windows.screenshot"] = _screenshot
+	t["sys.info"] = _health
+	t["sys.process"] = _is_running
+}
+
+fn _command(j Job) !Val {
+	program := clean(txt(get(j.p, "program")))
+	if program == "" { fail base.oops(400, "program obrigatório") }
+	args := map(items(get(j.p, "args")), a => shown(a))
+	if any(args, a => (contains(a, "{{vault:") || contains(a, "{{secret:"))) { fail base.oops(400, "segredos vão em env (variáveis de ambiente) ou stdin, não nos argumentos") }
+	r := execute(program, args, Exec{dir: txt(get(j.p, "cwd")), ms: millis(get(j.p, "timeout"), 60000)})?
+	return out(Txt(said(r)?))
+}
+
+// As credenciais de um texto de script viram variáveis de ambiente: o valor não fica escrito no arquivo.
+fn _script(j Job) !Val {
+	script := text_of(j.p, "script")
+	if clean(script) == "" { fail base.oops(400, "o script está vazio") }
+	if contains(script, "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}") }
+	vars := {"BS_INPUT": shown(j.input)}
+	secrets := make([]str, 0)
+	for i, s in resolve_creds(j.w.file, script)? {
+		vars["BS_SECRET_${i}"] = s.value
+		script = replace(script, s.mark, "\${env:BS_SECRET_${i}}")
+		append(secrets, s.value)
+	}
+	r := powershell(j.w, script, txt(get(j.p, "cwd")), millis(get(j.p, "timeout"), 60000), vars) catch e { fail hide_text(e, secrets) }
+	return out(Txt(r))
+}
+
+fn _notify(j Job) !Val {
+	title := txt(get(j.p, "title"))
+	if title == "" { title = "BlueScreen" }
+	ask_core(j.w, Obj({"what": Txt("notice"), "title": Txt(title), "text": Txt(text_of(j.p, "message"))}))?
+	return out(j.input)
+}
+
+fn _open_target(j Job) !Val {
+	what := clean(text_of(j.p, "target"))
+	if what == "" { fail base.oops(400, "informe o que abrir") }
+	ask_core(j.w, Obj({"what": Txt("open"), "target": Txt(what)}))?
+	return out(j.input)
+}
+
+fn _clipboard(j Job) !Val {
+	if txt(get(j.p, "op")) == "write" {
+		said(execute("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value \$env:BS_TEXT"], Exec{ms: 15000, vars: {"BS_TEXT": text_of(j.p, "text")}})?)?
+		return out(j.input)
+	}
+	return out(Txt(said(execute("powershell", ["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"], Exec{ms: 15000})?)?))
+}
+
+fn _sound_path(p Val) !str {
+	name := text_of(p, "sound")
+	if name == "" { return "" }
+	if name == "custom" {
+		if bare_path(text_of(p, "sound_file")) == "" { fail base.oops(400, "escolha o arquivo de som") }
+		f := path_of(p, "sound_file")?
+		if !win.regular(f) { fail base.oops(404, "arquivo de som não encontrado: ${f}") }
+		return f
+	}
+	if !contains(system_sounds(), name) { fail base.oops(404, "som do Windows não encontrado: ${name}") }
+	return "${sounds_dir()}\\${name}"
+}
+
+fn _accent(p Val) !str {
+	c := clean(text_of(p, "color"))
+	if c != "" {
+		if len(c) != 7 || c[0] != '#' || !all(bytes(lower(c[1..])), x => (is_digit(x) || (x >= 'a' && x <= 'f'))) { fail base.oops(400, "a cor de destaque é no formato #RRGGBB") }
+		return c
+	}
+	level := txt(get(p, "level"))
+	if level == "info" { return "#3B82F6" }
+	if level == "ok" { return "#2EA66B" }
+	if level == "error" { return "#E0483F" }
+	return "#E3A63A"
+}
+
+fn _either(p Val, key str, other str) Val {
+	if is_txt(get(p, key)) { return get(p, key) }
+	return Txt(other)
+}
+
+fn _limited(p Val, key str, other int, lo int, hi int) Val { return Int(min(hi, max(lo, whole(get(p, key)) or other))) }
+
+// O que a janela do alarme precisa saber.
+fn alarm_setup(p Val) !Val {
+	seconds := min(86400, max(0, whole(get(p, "seconds")) or 0))
+	title := _cut(text_of(p, "title"), 200)
+	if clean(title) == "" { title = "Alarme" }
+	button := _cut(clean(text_of(p, "button")), 40)
+	// sem botão nenhum e sem tempo, ninguém conseguiria fechar
+	if button == "" && seconds == 0 { button = "OK" }
+	return Obj({"title": Txt(title), "message": Txt(_cut(text_of(p, "message"), 2000)), "color": Txt(_accent(p)?), "theme": _either(p, "theme", "dark"), "opacity": _limited(p, "opacity", 100, 30, 100), "width": _limited(p, "width", 380, 240, 900), "position": _either(p, "position", "br"), "sound_path": Txt(_sound_path(p)?), "repeat": _either(p, "repeat", "once"), "seconds": Int(seconds), "blink": _either(p, "blink", "yes"), "button": Txt(button), "button2": Txt(_cut(clean(text_of(p, "button2")), 40))})
+}
+
+const _ALARM_NAME = "bluescreen-alarme.ps1"
+
+fn _alarm(j Job) !Val {
+	setup := alarm_setup(j.p)?
+	if txt(get(j.p, "wait")) != "yes" {
+		ask_core(j.w, Obj({"what": Txt("alarm"), "setup": setup}))?
+		return out(j.input)
+	}
+	seconds := whole(get(setup, "seconds")) or 0
+	ms := 3600000
+	if seconds > 0 { ms = seconds * 1000 + 20000 }
+	r := powershell_or(j.w, embed("scripts/alarme.ps1"), ms, {"BS_ALARM": val_text(setup)}, "o alarme não abriu: ")?
+	rows := lines(r)
+	closed := Txt("timeout")
+	if len(rows) > 0 { closed = get(val_parse(clean(rows[len(rows) - 1])) or Obj({"closed": Txt("timeout")}), "closed") }
+	return out(Obj({"closed": closed, "title": get(setup, "title")}))
+}
+
+// Do lado do núcleo: abre o alarme e o deixa por conta dele.
+fn launch_alarm(d Desk, setup Val) ! {
+	file := "${d.home}\\tmp\\${_ALARM_NAME}"
+	script := "\xEF\xBB\xBF" + embed("scripts/alarme.ps1")
+	if (win.read_all_of(file) or "") != script { win.save(file, script)? }
+	c := win.child_start("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], win.ChildOptions{vars: {"BS_ALARM": val_text(setup)}, joined: true, no_input: true})?
+	spawn(_mind, c)
+}
+
+fn _mind(c win.Child) {
+	while win.child_read(c.output) != "" { }
+	win.child_wait(c, -1) or 0
+	win.close_handle(c.output)
+	win.child_free(c, false)
+}
+
+fn _pictures() str {
+	p := home_dir() + "\\Pictures"
+	if win.folder(p) { return p }
+	return env("TEMP") or home_dir()
+}
+
+fn _screenshot(j Job) !Val {
+	file := bare_path(text_of(j.p, "path"))
+	if file == "" { file = "${_pictures()}\\tela-${day_text(win.now_ms(), "%Y-%m-%d_%H-%M-%S")}.png" } else { file = full(file) }
+	if base.extension(file) == "" { file += ".png" }
+	win.make_dirs(base.parent(file))?
+	powershell_or(j.w, embed("scripts/tela.ps1"), 30000, {"BS_OUT": file}, "não deu para capturar a tela: ")?
+	return out(Txt(file))
+}
+
+fn _health(j Job) !Val {
+	r := powershell(j.w, embed("scripts/saude.ps1"), "", 30000, make(map[str]str))?
+	return out(val_parse(clean(r)) or Txt(r))
+}
+
+fn _is_running(j Job) !Val {
+	name := clean(text_of(j.p, "name"))
+	if ends_with(lower(name), ".exe") { name = name[..len(name) - 4] }
+	if name == "" || !all(bytes(name), c => (is_letter(c) || is_digit(c) || c >= 128 || contains(" ._-+", chr(c)))) { fail base.oops(400, "informe o nome do programa (sem a pasta)") }
+	low := base.fold_case(name)
+	n := 0
+	for p in win.processes() {
+		x := base.fold_case(p.name)
+		if x == low || x == low + ".exe" { n += 1 }
+	}
+	return way(n > 0, Obj({"name": Txt(name), "running": Yes(n > 0), "count": Int(n)}))
+}
+
+test "nós do Windows que não mexem em nada" {
+	t := make(map[str]fn(Job) !Val)
+	windows_nodes(t)
+	assert _run_test(t, "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo a b\"]}") == "{\"out\":\"a b\"}"
+	assert starts_with(_run_test(t, "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"exit 4\"]}"), "ERRO o programa falhou: saiu com código 4")
+	assert contains(_run_test(t, "sys.process", "{\"name\":\"SVCHOST.exe\"}"), "\"running\":true") && contains(_run_test(t, "sys.process", "{\"name\":\"nada-disso\"}"), "{\"false\":{\"count\":0")
+	assert starts_with(_run_test(t, "sys.process", "{\"name\":\"a|b\"}"), "ERRO informe")
+	s := alarm_setup(_j("{\"title\":\" \",\"seconds\":0,\"button\":\"\",\"level\":\"ok\",\"width\":5000,\"sound\":\"\"}"))?
+	assert txt(get(s, "title")) == "Alarme" && txt(get(s, "button")) == "OK" && txt(get(s, "color")) == "#2EA66B" && get(s, "width") == Int(900)
+	assert error_of(alarm_setup(_j("{\"color\":\"vermelho\"}"))) != none && error_of(alarm_setup(_j("{\"sound\":\"..\\\\x.wav\"}"))) != none
+}

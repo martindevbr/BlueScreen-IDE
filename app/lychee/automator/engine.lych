@@ -62,11 +62,30 @@ fn all_nodes() map[str]fn(Job) !Val {
 	data_nodes(t)
 	json_nodes(t)
 	file_nodes(t)
+	windows_nodes(t)
+	net_nodes(t)
+	audit_nodes(t)
+	qa_nodes(t)
+	link_nodes(t)
+	media_nodes(t)
+	ai_nodes(t)
 	return t
 }
 
+// Este programa foi aberto para ajudar, e não como a IDE? Roda um fluxo (--fluxo), ou responde a senha ao ssh, que
+// chama quem está em SSH_ASKPASS e lê a resposta na saída.
+fn helper() bool {
+	if pass := env("BLUESCREEN_ASKPASS") {
+		println(pass)
+		flush()
+		return true
+	}
+	if contains(args(), "--fluxo") { _flow_main() }
+	return false
+}
+
 // O começo do processo: BLUESCREEN_FLUXO diz a porta, a execução e a senha dela.
-fn flow_main() {
+fn _flow_main() {
 	at := split(env(RUN_ENV) or "", " ")
 	if len(at) != 3 { exit(2) }
 	// o que o fluxo abrir não herda nem a senha nem o que é só da IDE

@@ -83,6 +83,15 @@ fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
 		show_notice(d, txt(get(v, "title")), txt(get(v, "text")))
 		return Nil
 	}
+	if what == "open" {
+		target := txt(get(v, "target"))
+		if !win.open_with_shell(target, "") { fail base.oops(422, "o Windows não abriu ${target}: confira o endereço ou o caminho") }
+		return Nil
+	}
+	if what == "alarm" {
+		launch_alarm(d, get(v, "setup")) catch e { fail base.oops(500, "o alarme não abriu: ${e}") }
+		return Nil
+	}
 	if what == "used" {
 		cred_used(d, v)
 		return Nil

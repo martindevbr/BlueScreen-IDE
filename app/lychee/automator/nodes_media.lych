@@ -1,0 +1,190 @@
+// Imagem (pelo System.Drawing do Windows), áudio e vídeo (pelo FFmpeg). Cada nó grava um arquivo novo ao lado do
+// original, ou onde o campo "Gravar em" disser, e entrega o caminho dele.
+
+import "../base"
+import "../win"
+
+fn media_nodes(t map[str]fn(Job) !Val) {
+	for k in ["resize", "convert", "crop", "rotate", "info"] { t["image.${k}"] = _image }
+	t["audio.convert"] = _sound_only
+	t["video.audio"] = _sound_only
+	t["audio.trim"] = _trim
+	t["video.trim"] = _trim
+	t["audio.volume"] = _volume
+	t["video.convert"] = _video
+	t["video.frame"] = _frame
+	t["media.info"] = _media_info
+}
+
+fn _media_in(p Val) !str {
+	if bare_path(text_of(p, "file")) == "" { fail base.oops(400, "informe o arquivo") }
+	f := path_of(p, "file")?
+	if !win.regular(f) { fail base.oops(404, "arquivo não encontrado: ${f}") }
+	return f
+}
+
+fn _ext_of(path str, other str) str {
+	e := lower(base.extension(path))
+	if e == "" { return other }
+	return e
+}
+
+fn _media_out(p Val, input str, suffix str, ext str) !str {
+	name := "${base.file_name(_stem(input))}${suffix}.${ext}"
+	asked := bare_path(text_of(p, "out"))
+	to := base.join(base.parent(input), name)
+	if asked != "" {
+		to = full(asked)
+		if win.folder(to) { to = base.join(to, name) }
+	}
+	if base.same(to, input) { fail base.oops(400, "o arquivo de saída é o mesmo da entrada: escolha outro nome em \"Gravar em\"") }
+	win.make_dirs(base.parent(to))?
+	return to
+}
+
+// Segundos (90, 1.5) ou hh:mm:ss.
+fn _time_arg(p Val, key str) !str {
+	t := replace(clean(text_of(p, key)), ",", ".")
+	if t != "" && (!all(bytes(t), c => (is_digit(c) || c == ':' || c == '.')) || !any(bytes(t), c => is_digit(c))) { fail base.oops(400, "tempo inválido: ${t} (use segundos, ou 00:01:30)") }
+	return t
+}
+
+fn _amount(p Val, key str) int { return whole(get(p, key)) or parse_int(clean(txt(get(p, key)))) or 0 }
+
+const _TURNS = ["Rotate90FlipNone", "Rotate270FlipNone", "Rotate180FlipNone", "RotateNoneFlipX", "RotateNoneFlipY"]
+
+fn _image(j Job) !Val {
+	op := j.node.kind[6..]
+	input := _media_in(j.p)?
+	ext := _ext_of(input, "png")
+	suffix := {"resize": "-redimensionada", "crop": "-recorte", "rotate": "-girada"}[op] or ""
+	if op == "convert" {
+		ext = "jpg"
+		if contains(["png", "bmp", "gif"], txt(get(j.p, "format"))) { ext = txt(get(j.p, "format")) }
+	}
+	to := input
+	if op != "info" { to = _media_out(j.p, input, suffix, ext)? }
+	turn := "Rotate90FlipNone"
+	if contains(_TURNS, txt(get(j.p, "turn"))) { turn = txt(get(j.p, "turn")) }
+	r := powershell_or(j.w, embed("scripts/imagem.ps1"), 120000, {"BS_IN": input, "BS_OUT": to, "BS_OP": op, "BS_W": str(_amount(j.p, "width")), "BS_H": str(_amount(j.p, "height")), "BS_X": str(_amount(j.p, "x")), "BS_Y": str(_amount(j.p, "y")), "BS_Q": str(min(100, max(1, _amount(j.p, "quality")))), "BS_TURN": turn}, "a imagem não pôde ser tratada: ")?
+	if op == "info" { return out(val_parse(clean(r)) or Txt(r)) }
+	return out(Txt(to))
+}
+
+fn _ff(program str, args []str) !str {
+	r := execute(program, args, Exec{ms: 3600000}) catch e {
+		if base.oops_of(e).status == 404 { fail base.oops(404, "o FFmpeg não está instalado. No terminal: winget install Gyan.FFmpeg (e reabra o BlueScreen).") }
+		fail e
+	}
+	if r.code == 0 && !r.late { return r.out }
+	rows := lines(clean(r.err))
+	why := join(rows[max(0, len(rows) - 4)..], " ")
+	if r.late { why = "passou de uma hora" } else if why == "" { why = "saiu com código ${r.code}" }
+	fail base.oops(422, "o FFmpeg não conseguiu: ${why}")
+}
+
+fn _ffmpeg(args []str, to str) !Val {
+	all := ["-hide_banner", "-loglevel", "error", "-y"]
+	_add_all(all, args)
+	append(all, to)
+	_ff("ffmpeg", all)?
+	return out(Txt(to))
+}
+
+fn _choice(p Val, key str, list []str, other str) str {
+	if contains(list, txt(get(p, key))) { return txt(get(p, key)) }
+	return other
+}
+
+fn _sound_only(j Job) !Val {
+	input := _media_in(j.p)?
+	kind := _choice(j.p, "format", ["wav", "m4a", "ogg", "flac"], "mp3")
+	to := _media_out(j.p, input, "", kind)?
+	args := ["-i", input, "-vn"]
+	if kind != "wav" && kind != "flac" { _add_all(args, ["-b:a", _choice(j.p, "bitrate", ["96", "128", "320"], "192") + "k"]) }
+	return _ffmpeg(args, to)?
+}
+
+fn _trim(j Job) !Val {
+	input := _media_in(j.p)?
+	to := _media_out(j.p, input, "-trecho", _ext_of(input, "mp4"))?
+	args := make([]str, 0)
+	start := _time_arg(j.p, "start")?
+	long := _time_arg(j.p, "duration")?
+	if start != "" { _add_all(args, ["-ss", start]) }
+	_add_all(args, ["-i", input])
+	if long != "" { _add_all(args, ["-t", long]) }
+	if txt(get(j.p, "mode")) == "fast" { _add_all(args, ["-c", "copy"]) }
+	return _ffmpeg(args, to)?
+}
+
+fn _volume(j Job) !Val {
+	input := _media_in(j.p)?
+	to := _media_out(j.p, input, "-volume", _ext_of(input, "mp3"))?
+	how := "loudnorm"
+	if txt(get(j.p, "mode")) == "percent" { how = "volume=${fmt(float(min(1000, max(1, _amount(j.p, "percent")))) / 100.0, 2)}" }
+	return _ffmpeg(["-i", input, "-af", how], to)?
+}
+
+fn _video_quality(kind str, wish str) str {
+	if kind == "webm" { return {"high": "26", "low": "40"}[wish] or "33" }
+	return {"high": "20", "low": "30"}[wish] or "25"
+}
+
+fn _video(j Job) !Val {
+	input := _media_in(j.p)?
+	kind := _choice(j.p, "format", ["webm", "mkv", "gif"], "mp4")
+	suffix := ""
+	if _ext_of(input, "") == kind { suffix = "-convertido" }
+	to := _media_out(j.p, input, suffix, kind)?
+	h := _choice(j.p, "height", ["1080", "720", "480", "360"], "")
+	quality := _video_quality(kind, txt(get(j.p, "quality")))
+	args := ["-i", input]
+	if kind == "gif" {
+		if h == "" { h = "360" }
+		_add_all(args, ["-vf", "fps=12,scale=-1:${h}:flags=lanczos", "-an"])
+		return _ffmpeg(args, to)?
+	}
+	if h != "" { _add_all(args, ["-vf", "scale=-2:${h}"]) }
+	if kind == "webm" { _add_all(args, ["-c:v", "libvpx-vp9", "-crf", quality, "-b:v", "0"]) } else { _add_all(args, ["-c:v", "libx264", "-crf", quality, "-preset", "medium", "-pix_fmt", "yuv420p"]) }
+	if txt(get(j.p, "sound")) == "mute" { append(args, "-an") } else if kind == "webm" { _add_all(args, ["-c:a", "libopus"]) } else { _add_all(args, ["-c:a", "aac"]) }
+	return _ffmpeg(args, to)?
+}
+
+fn _frame(j Job) !Val {
+	input := _media_in(j.p)?
+	to := _media_out(j.p, input, "-quadro", "png")?
+	t := _time_arg(j.p, "time")?
+	if t == "" { t = "0" }
+	r := _ffmpeg(["-ss", t, "-i", input, "-frames:v", "1"], to)?
+	if !win.regular(to) { fail base.oops(422, "esse instante fica depois do fim do vídeo") }
+	return r
+}
+
+fn _stream_of(v Val, kind str) Val {
+	for s in items(get(v, "streams")) {
+		if get(s, "codec_type") == Txt(kind) { return s }
+	}
+	return Nil
+}
+
+fn media_summary(v Val) Val {
+	f := get(v, "format")
+	video := _stream_of(v, "video")
+	secs := parse_float(txt(get(f, "duration"))) or 0.0
+	n := int(secs)
+	size := Nil
+	if s := _whole_text(txt(get(f, "size"))) { size = Int(s) }
+	return Obj({"seconds": Num(_tenth(secs)), "duration": Txt("${pad2(n / 3600)}:${pad2(n / 60 % 60)}:${pad2(n % 60)}"), "size": size, "format": get(f, "format_name"), "width": get(video, "width"), "height": get(video, "height"), "video": get(video, "codec_name"), "audio": get(_stream_of(v, "audio"), "codec_name")})
+}
+
+fn _media_info(j Job) !Val {
+	raw := _ff("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", _media_in(j.p)?])?
+	return out(media_summary(val_parse(raw) or fail base.oops(422, "o FFmpeg não reconheceu o arquivo")))
+}
+
+test "mídia" {
+	v := media_summary(_j("{\"streams\":[{\"codec_type\":\"audio\",\"codec_name\":\"aac\"}],\"format\":{\"duration\":\"93.44\",\"size\":\"10\",\"format_name\":\"mp4\"}}"))
+	assert val_text(v) == "{\"audio\":\"aac\",\"duration\":\"00:01:33\",\"format\":\"mp4\",\"height\":null,\"seconds\":93.4,\"size\":10,\"video\":null,\"width\":null}"
+	assert _time_arg(_j("{\"t\":\"1,5\"}"), "t")? == "1.5" && error_of(_time_arg(_j("{\"t\":\"1;x\"}"), "t")) != none
+}

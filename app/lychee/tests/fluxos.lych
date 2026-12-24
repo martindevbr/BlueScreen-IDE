@@ -21,7 +21,11 @@ fn api(s Side, method str, route str, body str) !automator.Val {
 	return automator.val_parse(r.body)?
 }
 
-fn _place(t str, s Side, server str) str { return replace(replace(t, "{D}", replace(s.dir, "\\", "\\\\")), "{S}", server) }
+fn _place(t str, s Side, f Fake) str {
+	x := replace(replace(t, "{D}", replace(s.dir, "\\", "\\\\")), "{S}", f.http)
+	for pair in [["\"{SMTP}\"", str(f.smtp)], ["\"{IMAP}\"", str(f.imap)], ["\"{FTP}\"", str(f.ftp)], ["\"{MQTT}\"", str(f.mqtt)], ["{PORTA}", split(f.http, ":")[2]]] { x = replace(x, pair[0], pair[1]) }
+	return x
+}
 
 fn flow_json(c automator.Val, name str) str {
 	nodes := make([]automator.Val, 0)
@@ -86,7 +90,7 @@ fn _essence(s Side, run automator.Val, skip []str) str {
 	return replace(replace(t, replace(s.dir, "\\", "\\\\"), "<D>"), s.dir, "<D>")
 }
 
-fn one(s Side, c automator.Val, name str, server str) !Got {
+fn one(s Side, c automator.Val, name str, server Fake) !Got {
 	// cada lado parte da mesma pasta
 	delete_tree(s.dir) catch e { }
 	win.make_dirs(s.dir)?
@@ -121,7 +125,7 @@ fn main() ! {
 	new := Side{name: "lychee", url: a[1], dir: work + "\\lychee"}
 	want := ""
 	if len(a) > 3 && !starts_with(a[3], "--") { want = a[3] }
-	server := fake_server()?
+	server := fake_servers(work + "\\mentira")?
 	same := 0
 	meant := 0
 	bad := 0

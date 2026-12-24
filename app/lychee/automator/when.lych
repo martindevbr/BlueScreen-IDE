@@ -180,6 +180,12 @@ const _WEEK = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sá
 
 fn iso_local(t int) str { return iso_text(_floor(t), here()) }
 
+fn utc_text(t int) str {
+	s := iso_text(_floor(t), zone_fixed(0))
+	if ends_with(s, "Z") { return s[..len(s) - 1] + "+00:00" }
+	return s
+}
+
 fn day_text(t int, pattern str) str { return date_format(local(t), pattern) }
 
 fn time_fields(t int) Val {

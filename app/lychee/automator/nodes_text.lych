@@ -292,7 +292,9 @@ fn _write_number(j Job) !Val {
 	return out(Txt(s))
 }
 
-fn _test_job(params str) Job { return Job{node: Node{params: Nil, place: Nil, size: Nil}, p: _j(params), input: Nil, w: Worker{link: Link{notes: make(chan str), done: make(chan int)}, flow: Flow{ui: Nil}, specs: Specs{}}} }
+fn _test_worker() Worker { return Worker{link: Link{notes: make(chan str), done: make(chan int)}, flow: Flow{ui: Nil}, specs: Specs{}, tmp: env("TEMP") or "."} }
+
+fn _test_job(params str) Job { return Job{node: Node{params: Nil, place: Nil, size: Nil}, p: _j(params), input: Nil, w: _test_worker()} }
 
 fn _run_test(t map[str]fn(Job) !Val, kind str, params str) str {
 	run := t[kind]

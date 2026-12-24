@@ -49,7 +49,7 @@ fn _take_over(home str) {
 }
 
 fn main() {
-	if contains(args(), "--fluxo") { automator.flow_main() }
+	if automator.helper() { return }
 	started := time_ms()
 	here := win.current_dir()
 	dir := _app_dir() or ""
