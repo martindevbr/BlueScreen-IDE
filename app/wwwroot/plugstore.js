@@ -87,13 +87,22 @@ async function movedNotice() {
   window.dialog('movedDlg', `<div class="dlg-hd"><span class="dlg-ic">${IC.store}</span><div><h3>${esc(names)}: agora pela loja</h3><p>${had.length > 1 ? 'Eles deixaram' : 'Ele deixou'} de vir junto com o BlueScreen e ${had.length > 1 ? 'passaram' : 'passou'} para a loja de plugins. O que você tinha guardado (configurações e dados) continua no lugar.</p></div></div>
     <div class="actions"><button class="chip" data-close>Agora não</button><button class="chip primary" id="movedGo">${IC.down}Instalar ${esc(names)}</button></div>`, (el) => {
     bs.store.set('movedAsk', true);
-    el.querySelector('#movedGo').onclick = () => { el.hidden = true; install(had); };
+    el.querySelector('#movedGo').onclick = () => { el.hidden = true; install(had, true); };
   });
 }
 
 // instala/atualiza (um ou vários) e liga o plugin na hora, sem recarregar a janela
-async function install(list) {
+// Um plugin pode tudo o que a IDE pode: quem instala precisa saber disso antes, e não numa página de ajuda
+const agree = (list) => new Promise((ok) => {
+  const el = window.dialog('plugTrust', `<div class="dlg-hd"><span class="dlg-ic">${IC.store}</span><div><h3>Instalar ${esc(list.map(p => p.name).join(', '))}?</h3><p>de ${esc([...new Set(list.map(p => p.author || p.server || 'autor desconhecido'))].join(', '))}</p></div></div>
+    <p class="trust-p">Um plugin tem os mesmos poderes da IDE: lê e grava seus arquivos, abre o terminal, roda programas e usa o que você liberar no cofre. Instale só o que vem de quem você confia.</p>
+    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="ptGo">Instalar</button></div>`);
+  const watch = new MutationObserver(() => { if (el.hidden) { watch.disconnect(); ok(false); } }); watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+  el.querySelector('#ptGo').onclick = () => { watch.disconnect(); el.hidden = true; ok(true); };
+});
+async function install(list, agreed) {
   list = list.filter(p => p && !P.busy.has(p.id)); if (!list.length) return;
+  const fresh = list.filter(p => !p.installed); if (fresh.length && !agreed && !(await agree(fresh))) return;
   list.forEach(p => P.busy.add(p.id)); paint(); if (bs.S.tool === 'plugins') bs.renderTool();
   let done = 0;
   for (const p of list) {

@@ -1,0 +1,82 @@
+// Um cano com nome, para dois programas desta máquina se falarem sabendo quem é o outro: o Windows diz o número do
+// processo de cada ponta. Só de um lado para o outro: quem abre o cano escreve, quem se liga lê.
+
+import "std/proc"
+
+extern "kernel32.dll" "CreateNamedPipeW" fn _pipe_new(name ptr, open int, mode int, most int, out int, in_ int, ms int, sec int) int
+extern "kernel32.dll" "ConnectNamedPipe" fn _pipe_wait(h int, ov int) i32
+extern "kernel32.dll" "DisconnectNamedPipe" fn _pipe_drop(h int) i32
+extern "kernel32.dll" "GetNamedPipeClientProcessId" fn _pipe_client(h int, pid ptr) i32
+extern "kernel32.dll" "GetNamedPipeServerProcessId" fn _pipe_server(h int, pid ptr) i32
+extern "kernel32.dll" "WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
+extern "kernel32.dll" "CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
+extern "kernel32.dll" "FlushFileBuffers" fn _pipe_read_all(h int) i32
+
+fn _pipe_name(name str) []byte { return wide("\\\\.\\pipe\\${name}") }
+
+// 0 quando o nome já tem dono. Só para programas desta máquina.
+fn named_pipe(name str) int {
+	h := _pipe_new(_pipe_name(name), 0x80002, 8, 1, 4096, 0, 0, 0)
+	if h == -1 { return 0 }
+	return h
+}
+
+// Espera alguém se ligar e diz o processo dele; 0 quando não deu certo.
+fn pipe_visitor(h int) int {
+	if _pipe_wait(h, 0) == 0 && error_code() != 535 { return 0 }
+	pid := make([]byte, 8, 0)
+	if _pipe_client(h, pid) == 0 { return 0 }
+	return get32(pid, 0)
+}
+
+// `text` "" só despede o visitante.
+fn pipe_answer(h int, text str) {
+	if text != "" && write_pipe(h, text) { _pipe_read_all(h) }
+	_pipe_drop(h)
+}
+
+struct Told { pid int  text str }
+
+// Liga-se ao cano; `check` recebe o processo que o abriu, antes de se ler qualquer coisa. none quando não há cano.
+fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
+	n := _pipe_name(name)
+	if _pipe_free(n, ms) == 0 { return none }
+	// quem atende só pode saber quem somos, não agir em nosso nome
+	h := _pipe_open(n, 0x80000080, 0, 0, 3, 0x110000, 0)
+	if h == -1 { return none }
+	pid := make([]byte, 8, 0)
+	t := Told{}
+	if _pipe_server(h, pid) != 0 { t.pid = get32(pid, 0) }
+	if t.pid != 0 && check(t.pid) {
+		while true {
+			s := pty_read(h)
+			if s == "" { break }
+			t.text += s
+			if len(t.text) > 65536 { break }
+		}
+	}
+	close_handle(h)
+	return t
+}
+
+fn _greet(h int, me int) {
+	for i in 0..2 {
+		who := pipe_visitor(h)
+		if who == me { pipe_answer(h, "olá") } else { pipe_answer(h, "") }
+	}
+	close_handle(h)
+}
+
+test "cano com nome" {
+	name := "bs-teste-${unique()}"
+	h := named_pipe(name)
+	assert h != 0 && named_pipe(name) == 0
+	me := proc_id()
+	spawn(_greet, h, me)
+	t := pipe_ask(name, 3000, pid => pid == me) or Told{}
+	assert t.pid == me && t.text == "olá"
+	u := pipe_ask(name, 3000, pid => false) or Told{}
+	assert u.pid == me && u.text == ""
+	sleep(100)
+	assert pipe_ask(name, 100, pid => true) == none
+}

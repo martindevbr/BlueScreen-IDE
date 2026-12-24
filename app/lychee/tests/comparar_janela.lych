@@ -5,6 +5,7 @@ import "std/json"
 import "../base"
 import "../cofre"
 import "../win"
+import "chave.lych"
 import "comparar_base.lych"
 
 fn _seal(v str) str {
@@ -18,7 +19,7 @@ fn _seal(v str) str {
 
 // Escreve o cofre de mentira onde o próprio núcleo diz que o dele fica, e só se for numa pasta de testes.
 fn seed_vault(url str, text str) ! {
-	r := http_get("${url}/api/vault")?
+	r := keyed_get("${url}/api/vault")?
 	file := base.text_at(json_parse(r.body)?, "file")
 	if !contains(lower(file), "\\target\\") { fail "o cofre de ${url} não está numa pasta de testes: ${file}" }
 	win.save(file, text)?

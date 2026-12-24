@@ -5,6 +5,7 @@ import "std/http"
 import "std/json"
 import "../atualizar"
 import "../base"
+import "../entry"
 import "../hub"
 import "../janela"
 import "../win"
@@ -68,7 +69,7 @@ fn update(r Req) !?Response {
 		if !is_post(r) { fail base.oops(405, "use POST") }
 		if n == "update/apply" { return _apply(app)? }
 		if n == "update/restart" { return _restart(app)? }
-		if !same_secret(r.http.headers[H_TOKEN] or "", app.token) { fail base.oops(403, "só pelo próprio BlueScreen") }
+		if !entry.same_secret(r.http.headers[H_TOKEN] or "", app.token) { fail base.oops(403, "só pelo próprio BlueScreen") }
 		_run(app)
 		return ok("{\"ok\":true}")
 	}

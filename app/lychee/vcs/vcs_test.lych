@@ -48,7 +48,7 @@ test "commit parcial, branches, emenda e remoto" {
 	assert contains(sync(h, d, "push")?, "\"ok\":true")
 	assert contains(sync(h, d, "push")?, "\"upToDate\":true")
 	// outra cópia envia; esta só vê depois de perguntar ao remoto
-	assert git(top, ["clone", "-q", "remoto.git", "dois"]).code == 0
+	assert git_write(top, ["clone", "-q", "remoto.git", "dois"], 20000).code == 0
 	e := top + "\\dois"
 	_mine(e)
 	win.save(e + "\\a.txt", "um\nmais\n")?

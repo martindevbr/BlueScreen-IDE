@@ -1,7 +1,7 @@
 // Git e build pela página: commit de um arquivo, branch nova, linha do tempo, uma tarefa, um programa que pergunta o
 // nome e o Parar. Mesmos argumentos do uso.mjs; LAB/uso-git é criado e apagado aqui.
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
-import { LAB, cmd, js, shot, until, type, key, sleep, errs, failed, W, port, end } from './cdp.mjs';
+import { LAB, trust, cmd, js, shot, until, type, key, sleep, errs, failed, W, port, end } from './cdp.mjs';
 const P=`${LAB}/uso-git-${port}-${W}`; fs.rmSync(P,{recursive:true,force:true}); fs.mkdirSync(P+'/src',{recursive:true});
 const git=(...a)=>execFileSync('git',a,{cwd:P,encoding:'utf8'});
 const put=(f,t)=>fs.writeFileSync(P+'/'+f,t);
@@ -9,7 +9,7 @@ put('package.json','{"name":"exemplo","scripts":{"ola":"node src/ola.js","falha"
 execFileSync('git',['init','-q','--bare','-b','main',P+'-remoto.git']); git('init','-q','-b','main'); for(const [k,v] of [['user.name','Teste'],['user.email','t@e.com'],['commit.gpgsign','false']])git('config',k,v);
 git('add','-A'); git('commit','-qm','primeiro'); git('remote','add','origin',P+'-remoto.git'); git('push','-q','-u','origin','main'); put('LEIA.md','# Exemplo\nmudou\n'); put('novo.txt','novo\n');
 await until(`typeof S==='object' && S.started===true`); await sleep(1200);
-await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))}).then(()=>1)`); await sleep(1500);
+await trust(port,P); await js(`openProject(${JSON.stringify(P.replaceAll('/','\\'))}).then(()=>1)`); await sleep(1500);
 const api=(r,q,b)=>js(`api(${JSON.stringify(r)},Object.assign({project:S.project.path},${JSON.stringify(q||{})})${b?`,{method:'POST',body:${JSON.stringify(JSON.stringify(b))}}`:''}).catch(e=>({erro:e.message}))`);
 await js(`document.querySelector('[data-tool="vcs"],[data-tool="changes"],[data-tool="commit"]')?.click()`); await sleep(1500); await shot('g1-alteracoes');
 console.log('commit', JSON.stringify(await api('vcs/commit',{}, {files:[{path:'LEIA.md',code:'M'}],message:'mudança pela página'})));
