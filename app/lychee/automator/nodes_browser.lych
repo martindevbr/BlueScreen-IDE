@@ -91,6 +91,35 @@ fn sweep_profile(dir str) {
 	}
 }
 
+// Perfis de uma vez que ficaram para trás porque a IDE caiu no meio: de mais de uma hora e sem navegador neles.
+fn sweep_old_profiles(dir str) {
+	for e in win.list(dir) {
+		at := "${dir}\\${e.name}"
+		if !e.dir || !starts_with(e.name, _CLEAN_NAME) || win.now_ms() - int(e.mtime) < 3600000 || _port_in(at) > 0 { continue }
+		erase_tree(at)
+	}
+}
+
+// O perfil, se só vale para uma execução; "" se é o de sempre.
+fn once_only(profile str) str {
+	if starts_with(base.file_name(profile), _CLEAN_NAME) { return profile }
+	return ""
+}
+
+// O fluxo parou enquanto o navegador ainda abria: espera ele responder e o fecha.
+fn close_newborn(profile str) {
+	until := time_ms() + 20000
+	while time_ms() < until {
+		port := _port_in(profile)
+		if port > 0 {
+			close_browser(port, "", once_only(profile))
+			break
+		}
+		sleep(100)
+	}
+	sweep_profile(once_only(profile))
+}
+
 // A execução `run` terminou.
 fn finish_browser(w Worker, run str) {
 	s := w.browsers[run] or return

@@ -180,7 +180,7 @@ fn has_port(x Specs, kind str, side str, port str) bool { return contains(items(
 
 test "o catálogo" {
 	x := specs_of([], [Cli{id: "codex", name: "Codex"}])
-	assert len(x.of) == 119
+	assert len(x.of) == 121
 	assert has_port(x, "logic.if", "outputs", "true") && !has_port(x, "logic.if", "outputs", "out")
 	assert spec_name(x, "util.text") == "Texto" && spec_name(x, "nada") == "nada"
 	p := [Plugin{id: "nada", dir: "C:\\nada"}]

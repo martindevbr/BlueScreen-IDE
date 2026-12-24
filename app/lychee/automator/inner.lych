@@ -17,8 +17,9 @@ fn _inner(d Desk, a Ask, plugins []Plugin) !str {
 	key := a.headers[H_KEY] or ""
 	if a.method != "POST" { fail base.oops(405, "use POST") }
 	if _secret_ok(key, d.secret) {
-		if what == "boot" { 
+		if what == "boot" {
 			open_history(d)?
+			sweep_old_profiles(env("TEMP") or "")
 			return "{}"
 		}
 		if what == "save" {
@@ -93,6 +94,9 @@ fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
 		return Nil
 	}
 	if what == "browser" {
+		// já se sabe de quem ele é antes de a aba existir: se pararem o fluxo agora, ele também fecha
+		profile := txt(get(v, "profile"))
+		hub.put(d.hub, "automator:navegador:${l.run}", val_text(Obj({"port": Int(0), "profile": Txt(profile), "clean": Txt(once_only(profile))})), DAY)
 		open_browser(d, v)?
 		return Nil
 	}
@@ -103,6 +107,10 @@ fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
 			hub.drop(d.hub, key)
 			spawn(sweep_profile, txt(get(v, "clean")))
 		}
+		return Nil
+	}
+	if what == "remember" {
+		remember(d, get(v, "seen"))?
 		return Nil
 	}
 	if what == "used" {

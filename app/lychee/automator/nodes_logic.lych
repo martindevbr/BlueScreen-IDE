@@ -11,6 +11,7 @@ fn logic_nodes(t map[str]fn(Job) !Val) {
 	t["trigger.schedule"] = j => out(Obj({"at": Int(win.now_ms())}))
 	t["trigger.startup"] = j => out(Obj({"at": Int(win.now_ms())}))
 	t["trigger.file"] = _by_hand
+	t[FAILURE] = j => out(_sample_of(j))
 	t["trigger.webhook"] = j => out(Obj({"method": Txt("GET"), "query": nothing(), "headers": nothing(), "body": Nil, "raw": Txt(""), "token": Txt("")}))
 	t["util.output"] = j => out(j.input)
 	t["util.delay"] = _delay
@@ -145,3 +146,6 @@ fn _need_fields(j Job) !Val {
 	}
 	return out(j.input)
 }
+
+// Pelo botão Executar, este gatilho entrega o exemplo do catálogo: dá para montar e testar o aviso sem quebrar nada.
+fn _sample_of(j Job) Val { return get(j.w.specs.of[j.node.kind] or Nil, "sample") }

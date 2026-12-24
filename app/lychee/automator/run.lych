@@ -281,6 +281,7 @@ fn _work(r Run, n Node, input Val, first bool) !Val {
 	p := fill(n.params, r.seen)?
 	if first && r.payload != Nil { return out(r.payload) }
 	if n.kind == "logic.var" { return _variable(r, p)? }
+	if n.kind == "logic.changed" { return _changed(r, n, p)? }
 	if n.kind == "flow.call" { return _call_flow(r, p)? }
 	v := _with_creds(r, n, p, input)?
 	if n.kind == "http.respond" { send(r.w.link.notes, "r ${r.id} ${val_text(get(v, "out"))}") }

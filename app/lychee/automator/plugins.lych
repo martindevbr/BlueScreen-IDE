@@ -165,6 +165,7 @@ fn _service_event(r Run, n Node, body []int, at str, value Val, v _Service) {
 	r.seen.out[n.id] = Obj({at: value, "index": Int(v.events)})
 	t := _round(r, body, v.events, v.events <= LOUD_ROUNDS)
 	match t.step {
+		Go { keep_memory(r.w) }
 		Failed(why) { _say(v, "O que está ligado em \"${at}\" falhou: ${base.oops_of(why).text}", "error") }
 		else { }
 	}

@@ -192,12 +192,24 @@ fn _begin(d Desk, p Pending, plugins []Plugin) ! {
 				text := val_text(Obj({"id": Txt(run), "flow_id": Txt(p.flow), "name": Txt(f.name), "started_at": Int(p.at), "finished_at": Int(win.now_ms()), "status": Txt("failed"), "error": Txt(o.text), "nodes": Arr([])}))
 				edit_history(d, rows => trim_runs(put_run(rows, RunRow{id: run, flow: p.flow, status: "failed", at: p.at, text: text}), keep_runs(b)))?
 				base.note(d.home, "automator: ${o.text}")
-				edit(d, x => _unqueue(x, p.flow))?
+				edit(d, x => _served(x, p))?
+				tell_failure(d, p.flow, via, val_parse(text) or Nil, [], o.text)?
 				return
 			}
 		}
 	}
-	edit(d, x => _unqueue(x, p.flow))?
+	edit(d, x => _served(x, p))?
+}
+
+// Sai da fila só este: podem esperar vários avisos de falha para o mesmo fluxo.
+fn _served(b Book, done Pending) !bool {
+	left := make([]Pending, 0)
+	gone_ := false
+	for p in b.pending {
+		if !gone_ && p.flow == done.flow && p.via == done.via && p.at == done.at { gone_ = true } else { append(left, p) }
+	}
+	b.pending = left
+	return true
 }
 
 test "arquivo só conta quando para de mudar" {

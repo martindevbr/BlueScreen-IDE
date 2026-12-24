@@ -101,6 +101,9 @@ fn finish(d Desk, l Live, status str, error Val) {
 	// quem espera já pode seguir; o disco vem depois
 	send(d.keep, Over(l.run, status, live_text(l)))
 	send(d.bell, 1)
+	if status == "failed" && l.parent == "" {
+		tell_failure(d, l.flow, txt(get(h, "via")), h, l.nodes, shown(error)) catch e { base.note(d.home, "automator: não avisou a falha: ${base.oops_of(e).text}") }
+	}
 }
 
 // O processo da execução terminou. Se ela não tinha terminado antes, foi parada ou caiu.
@@ -116,8 +119,10 @@ fn gone(d Desk, run str, code int) {
 	if t := hub.get(d.hub, "automator:navegador:${run}") {
 		hub.drop(d.hub, "automator:navegador:${run}")
 		v := val_parse(t) or Nil
-		close_browser(whole(get(v, "port")) or 0, txt(get(v, "target")), txt(get(v, "clean")))
-		spawn(sweep_profile, txt(get(v, "clean")))
+		if (whole(get(v, "port")) or 0) == 0 { spawn(close_newborn, txt(get(v, "profile"))) } else {
+			close_browser(whole(get(v, "port")) or 0, txt(get(v, "target")), txt(get(v, "clean")))
+			spawn(sweep_profile, txt(get(v, "clean")))
+		}
 	}
 	delete_tree(dir) catch e { }
 }
@@ -154,8 +159,10 @@ fn runs_text(d Desk, flow str, limit int) !str {
 	live := all_live(d)
 	b := load(d)?
 	out := make([]str, 0)
+	waiting := make(map[str]bool)
 	for p in b.pending {
-		if flow != "" && p.flow != flow { continue }
+		if (flow != "" && p.flow != flow) || has(waiting, p.flow) { continue }
+		waiting[p.flow] = true
 		name := "null"
 		if f := flow_at(b, p.flow) { name = quoted(f.name) }
 		append(out, "{\"id\":${quoted("queued-" + p.flow)},\"flow_id\":${quoted(p.flow)},\"name\":${name},\"started_at\":${p.at},\"status\":\"queued\",\"nodes\":[]}")

@@ -79,7 +79,7 @@ function typeFlow(s) {
 // categoria que um plugin inventou: cor e ícone neutros
 const PLUG_CAT = { c: 'var(--muted)', i: svg('<path d="M9 3h6v4h3a2 2 0 0 1 2 2v3h-2.5a2 2 0 1 0 0 4H20v3a2 2 0 0 1-2 2h-4v-2.5a2 2 0 1 0-4 0V21H6a2 2 0 0 1-2-2v-4h2.5a2 2 0 1 0 0-4H4V9a2 2 0 0 1 2-2h3z"/>') };
 // gatilhos que disparam sozinhos: valem com o interruptor "Ligado" do fluxo
-const AUTO = ['trigger.schedule', 'trigger.startup', 'trigger.file', 'trigger.webhook'];
+const AUTO = ['trigger.schedule', 'trigger.startup', 'trigger.file', 'trigger.webhook', 'trigger.failure'];
 // endereço que chama um Endpoint HTTP
 const hookUrl = (name) => `${location.origin}/api/automator/hook?e=${encodeURIComponent(String(name || '').trim())}`;
 // Os endereços de um Endpoint HTTP: o deste PC e, se o nó aceita a rede local, os da rede (IP do PC na rede e a
@@ -312,7 +312,7 @@ async function importFlows(pack) {
   // nó Chamar fluxo: o id antigo vira o do fluxo que acabou de entrar
   for (const g of saved) {
     let touched = false;
-    for (const n of g.nodes) if (n.type === 'flow.call' && ids.has(n.params?.flow)) { n.params.flow = ids.get(n.params.flow); touched = true; }
+    for (const n of g.nodes) if ((n.type === 'flow.call' || n.type === 'trigger.failure') && ids.has(n.params?.flow)) { n.params.flow = ids.get(n.params.flow); touched = true; }
     if (touched) await post('automator/flows', { flow: g });
   }
   for (const [name, color] of Object.entries(pack.folder_colors || {})) {
@@ -450,6 +450,7 @@ function summary(n) {
     case 'time.shift': { const u = spec(n.type).fields.find(f => f.name === 'unit').options.find(x => x.value === p.unit)?.label || ''; return `${one(p.value) || 'agora'}${+p.amount ? ` ${p.amount > 0 ? '+' : '−'} ${Math.abs(p.amount)} ${u}` : ''}`; }
     case 'time.until': return 'até as ' + (p.time || '--:--');
     case 'flow.call': return A.flows.find(x => x.id === p.flow || x.name === p.flow)?.name || (p.flow ? 'fluxo que não existe mais' : 'escolha o fluxo');
+    case 'trigger.failure': return A.flows.find(x => x.id === p.flow || x.name === p.flow)?.name || (p.flow ? 'fluxo que não existe mais' : 'qualquer fluxo');
     case 'logic.if': { const o = spec(n.type).fields.find(f => f.name === 'op').options.find(x => x.value === (p.op || 'eq')); return `${one(p.value)} ${o?.label || ''}${['empty', 'not_empty', 'true'].includes(p.op) ? '' : ' ' + one(p.equals)}`; }
     case 'util.delay': return `${p.seconds} s`;
     case 'logic.each': return 'cada item de ' + (one(p.list) || 'uma lista');
@@ -1013,7 +1014,7 @@ function field(n, f) {
     // um fluxo salvo (fora este), agrupado pelas pastas da lista
     const others = A.flows.filter(x => x.id && x.id !== A.flow?.id), hit = others.find(x => x.id === cur || x.name === cur);
     const opt = (x) => el('option', { value: x.id, selected: x === hit }, x.name || 'Fluxo sem nome');
-    input = el('select', {}, el('option', { value: '' }, others.length ? 'Escolha um fluxo…' : 'Nenhum outro fluxo salvo ainda'),
+    input = el('select', {}, el('option', { value: '' }, others.length ? (f.placeholder || 'Escolha um fluxo…') : 'Nenhum outro fluxo salvo ainda'),
       cur && !hit && el('option', { value: cur, selected: true }, 'Fluxo que não existe mais'),
       ...others.filter(x => !x.folder).map(opt),
       ...A.folders.filter(g => others.some(x => x.folder === g)).map(g => el('optgroup', { label: pathLabel(g) }, ...others.filter(x => x.folder === g).map(opt))));
