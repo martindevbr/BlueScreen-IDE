@@ -1,0 +1,148 @@
+// Roda os mesmos fluxos nos dois núcleos e compara cada nó: estado, saída, erro e voltas.
+//   lychee run tests/fluxos.lych http://127.0.0.1:4881 http://127.0.0.1:4891 <pasta de trabalho> [parte do nome] [--tudo]
+// Os casos estão em fluxos.json: nós [id, tipo, parâmetros], fios "a>b" ou "a:porta>b", e `why` quando a diferença é de
+// propósito. {D} é a pasta do lado, {S} um servidor de mentira aqui mesmo. Nada sai desta máquina.
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "../automator"
+import "../base"
+import "../win"
+import "mentira.lych"
+
+struct Side { name str  url str  dir str }
+
+struct Got { text str  ms int }
+
+fn api(s Side, method str, route str, body str) !automator.Val {
+	r := http_fetch(method, "${s.url}/api/${route}", {"content-type": "application/json"}, body)?
+	if r.status != 200 { fail "${route}: ${r.status} ${r.body[..min(300, len(r.body))]}" }
+	return automator.val_parse(r.body)?
+}
+
+fn _place(t str, s Side, server str) str { return replace(replace(t, "{D}", replace(s.dir, "\\", "\\\\")), "{S}", server) }
+
+fn flow_json(c automator.Val, name str) str {
+	nodes := make([]automator.Val, 0)
+	for i, n in automator.items(automator.get(c, "nodes")) {
+		x := automator.items(n)
+		o := automator.nothing()
+		automator.put(o, "id", x[0])
+		automator.put(o, "type", x[1])
+		automator.put(o, "position", automator.Arr([automator.Int(60 + 200 * i), automator.Int(100)]))
+		if len(x) > 2 { automator.put(o, "params", x[2]) } else { automator.put(o, "params", automator.nothing()) }
+		if len(x) > 3 { automator.put(o, "disabled", x[3]) }
+		append(nodes, o)
+	}
+	edges := make([]automator.Val, 0)
+	for e in automator.items(automator.get(c, "edges")) {
+		p := split(automator.txt(e), ">")
+		from := split(p[0], ":")
+		port := "out"
+		if len(from) > 1 { port = from[1] }
+		o := automator.nothing()
+		automator.put(o, "from", automator.Txt(from[0]))
+		automator.put(o, "from_port", automator.Txt(port))
+		automator.put(o, "to", automator.Txt(p[1]))
+		automator.put(o, "to_port", automator.Txt("in"))
+		append(edges, o)
+	}
+	f := automator.nothing()
+	automator.put(f, "name", automator.Txt(name))
+	automator.put(f, "nodes", automator.Arr(nodes))
+	automator.put(f, "edges", automator.Arr(edges))
+	automator.put(f, "active", automator.Yes(automator.flag(c, "active")))
+	return automator.val_text(f)
+}
+
+// Uma execução do começo ao fim, só com o que não muda de uma vez para a outra.
+fn run_once(s Side, flow str, skip []str) !Got {
+	began := time_ms()
+	r := api(s, "POST", "automator/run", "{\"flow_id\":\"${flow}\"}")?
+	id := automator.txt(automator.get(r, "id"))
+	while time_ms() - began < 60000 {
+		for x in automator.items(api(s, "GET", "automator/runs?flow=${flow}&limit=1", "")?) {
+			if automator.txt(automator.get(x, "id")) != id || automator.txt(automator.get(x, "status")) == "running" { continue }
+			return Got{text: _essence(s, x, skip), ms: time_ms() - began}
+		}
+		sleep(20)
+	}
+	fail "${s.name}: não terminou em 60 s"
+}
+
+fn _essence(s Side, run automator.Val, skip []str) str {
+	out := make([]str, 0)
+	append(out, "${automator.txt(automator.get(run, "status"))} ${automator.val_text(automator.get(run, "error"))}")
+	for n in automator.items(automator.get(run, "nodes")) {
+		id := automator.txt(automator.get(n, "id"))
+		line := "${id} ${automator.txt(automator.get(n, "status"))}"
+		for k in ["round", "rounds", "code", "error", "output"] {
+			if automator.has_key(n, k) && !contains(skip, "${id}.${k}") { line += " ${k}=${automator.val_text(automator.get(n, k))}" }
+		}
+		append(out, line)
+	}
+	t := join(out, "\n")
+	return replace(replace(t, replace(s.dir, "\\", "\\\\"), "<D>"), s.dir, "<D>")
+}
+
+fn one(s Side, c automator.Val, name str, server str) !Got {
+	// cada lado parte da mesma pasta
+	delete_tree(s.dir) catch e { }
+	win.make_dirs(s.dir)?
+	for f, t in automator.fields(automator.get(c, "files")) {
+		win.make_dirs(base.parent("${s.dir}\\${f}"))?
+		win.save("${s.dir}\\${f}", automator.txt(t))?
+	}
+	others := make([]str, 0)
+	for k, o in automator.fields(automator.get(c, "others")) {
+		saved := api(s, "POST", "automator/flows", _place(flow_json(o, k), s, server))?
+		append(others, automator.txt(automator.get(saved, "id")))
+	}
+	saved := api(s, "POST", "automator/flows", _place(flow_json(c, name), s, server))?
+	id := automator.txt(automator.get(saved, "id"))
+	got := run_once(s, id, map(automator.items(automator.get(c, "skip")), k => automator.txt(k)))?
+	append(others, id)
+	for o in others { api(s, "POST", "automator/flows", "{\"action\":\"delete\",\"id\":\"${o}\"}")? }
+	extra := make([]str, 0)
+	for f in automator.items(automator.get(c, "made")) { append(extra, "${automator.txt(f)}: ${win.read_all_of("${s.dir}\\${automator.txt(f)}") or "(não existe)"}") }
+	if len(extra) > 0 { got.text += "\n" + join(extra, "\n") }
+	return got
+}
+
+fn main() ! {
+	a := args()
+	if len(a) < 3 {
+		eprintln("uso: fluxos URL_RUST URL_LYCHEE PASTA [parte do nome] [--tudo]")
+		exit(2)
+	}
+	work := base.absolute(a[2], win.current_dir())
+	old := Side{name: "rust", url: a[0], dir: work + "\\rust"}
+	new := Side{name: "lychee", url: a[1], dir: work + "\\lychee"}
+	want := ""
+	if len(a) > 3 && !starts_with(a[3], "--") { want = a[3] }
+	server := fake_server()?
+	same := 0
+	meant := 0
+	bad := 0
+	time := [0, 0]
+	for c in automator.items(automator.val_parse(embed("fluxos.json"))?) {
+		name := automator.txt(automator.get(c, "name"))
+		if !contains(name, want) { continue }
+		x := one(old, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
+		y := one(new, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
+		time[0] += x.ms
+		time[1] += y.ms
+		why := automator.txt(automator.get(c, "why"))
+		if x.text == y.text {
+			same += 1
+			if contains(a, "--tudo") { println("igual    ${name}\n${x.text}\n") }
+			continue
+		}
+		if why != "" { meant += 1 } else { bad += 1 }
+		if why == "" || contains(a, "--tudo") { println("DIFERE   ${name} ${why}\n--- rust\n${x.text}\n--- lychee\n${y.text}\n") }
+	}
+	println("${same} iguais, ${meant} diferentes de propósito, ${bad} diferentes sem motivo; ao todo ${time[0]} ms no Rust e ${time[1]} ms no Lychee")
+	if bad > 0 { exit(1) }
+	exit(0)
+}

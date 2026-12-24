@@ -1,0 +1,250 @@
+// O motor do Automator de fora: parar, fila, queda no meio, gatilhos, endpoint, agenda e pedidos hostis.
+//   lychee run tests/automacao.lych <bluescreen.exe> <pasta de trabalho>
+// Abre um BlueScreen só para isto, numa pasta e numa porta à parte, e o encerra pelo próprio id no fim.
+
+import "std/fs"
+import "std/http"
+import "std/proc"
+import "../automator"
+import "../base"
+import "../win"
+
+struct App { url str  dir str  port int  exe str }
+
+struct Tally { good int  bad int }
+
+fn check(t Tally, what str, ok bool, seen str) {
+	if ok { t.good += 1 } else {
+		t.bad += 1
+		println("FALHOU  ${what}: ${seen[..min(400, len(seen))]}")
+	}
+}
+
+fn send_to(a App, method str, path str, headers map[str]str, body str) Response { return http_fetch(method, a.url + path, headers, body) catch e { return Response{status: 0, body: e} } }
+
+fn api(a App, route str, body str) Response {
+	if body == "" { return send_to(a, "GET", "/api/" + route, make(map[str]str), "") }
+	return send_to(a, "POST", "/api/" + route, {"content-type": "application/json"}, body)
+}
+
+fn j(r Response) automator.Val { return automator.val_parse(r.body) or automator.Nil }
+
+fn field(r Response, key str) str { return automator.text_of(j(r), key) }
+
+fn save(a App, name str, nodes str, edges []str, active bool) str {
+	list := map(edges, e => "{\"from\":\"${split(split(e, ">")[0], ":")[0]}\",\"from_port\":\"${(split(split(e, ">")[0], ":")[1..])[0]}\",\"to\":\"${split(e, ">")[1]}\",\"to_port\":\"in\"}")
+	r := api(a, "automator/flows", "{\"name\":\"${name}\",\"active\":${active},\"nodes\":[${nodes}],\"edges\":[${join(list, ",")}]}")
+	if r.status != 200 { println("não salvou ${name}: ${r.body}") }
+	return field(r, "id")
+}
+
+fn node(id str, kind str, params str) str { return "{\"id\":\"${id}\",\"type\":\"${kind}\",\"params\":${params},\"position\":[0,0]}" }
+
+fn last_run(a App, flow str) automator.Val {
+	xs := automator.items(j(api(a, "automator/runs?flow=${flow}&limit=1", "")))
+	if len(xs) == 0 { return automator.Nil }
+	return xs[0]
+}
+
+fn status(v automator.Val) str { return automator.txt(automator.get(v, "status")) }
+
+fn settled(a App, flow str, ms int) automator.Val {
+	until := time_ms() + ms
+	while time_ms() < until {
+		v := last_run(a, flow)
+		if status(v) != "running" && status(v) != "queued" && v != automator.Nil { return v }
+		sleep(30)
+	}
+	return last_run(a, flow)
+}
+
+fn start_app(a App) !Proc {
+	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: {"BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port)}, output: a.dir + "\\saida.log"})?
+	for i in 0..100 {
+		if api(a, "session", "").status == 200 { return p }
+		sleep(50)
+	}
+	fail "o BlueScreen de teste não abriu"
+}
+
+fn engine(a App, t Tally) {
+	wait_flow := "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":30}")}"
+	slow := save(a, "Demorado", wait_flow, ["t:out>d"], false)
+	check(t, "começa", api(a, "automator/run", "{\"flow_id\":\"${slow}\"}").status == 200, "")
+	check(t, "não roda duas vezes", api(a, "automator/run", "{\"flow_id\":\"${slow}\"}").status == 409, "")
+	until := time_ms() + 10000
+	check(t, "não exclui rodando", api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${slow}\"}").status == 409, "")
+	// o primeiro processo de um programa recém-compilado passa pela vistoria do antivírus
+	while time_ms() < until && !contains(automator.val_text(last_run(a, slow)), "\"id\":\"d\"") { sleep(50) }
+	began := time_ms()
+	api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${slow}\"}")
+	v := settled(a, slow, 5000)
+	check(t, "para na hora", status(v) == "cancelled" && time_ms() - began < 1000, automator.val_text(v))
+	check(t, "o nó parado fica como cancelado", contains(automator.val_text(v), "\"id\":\"d\",\"ms\"") && !contains(automator.val_text(automator.get(v, "nodes")), "\"running\""), automator.val_text(v))
+	check(t, "exclui depois de parar", api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${slow}\"}").status == 200, "")
+	check(t, "sem fluxo, 404", api(a, "automator/run", "{\"flow_id\":\"${slow}\"}").status == 404, "")
+	locked := field(api(a, "automator/flows", "{\"name\":\"Trancado\",\"locked\":true,\"nodes\":[${node("t", "trigger.manual", "{}")}],\"edges\":[]}"), "id")
+	r := api(a, "automator/flows", "{\"id\":\"${locked}\",\"name\":\"Outro nome\",\"locked\":true,\"nodes\":[${node("t", "trigger.manual", "{}")}],\"edges\":[]}")
+	check(t, "trancado não muda", r.status == 423, r.body)
+	check(t, "trancado não sai", api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${locked}\"}").status == 423, "")
+	check(t, "aviso de GET", send_to(a, "GET", "/api/automator/run", make(map[str]str), "").status == 405, "")
+}
+
+// Quatro fluxos ocupam as vagas; o da agenda espera na fila. Depois um processo cai no meio.
+fn queue_and_crash(a App, t Tally) {
+	wait_flow := "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":60}")}"
+	busy := make([]str, 0)
+	for i in 0..4 {
+		id := save(a, "Ocupado ${i}", wait_flow, ["t:out>d"], false)
+		append(busy, id)
+		api(a, "automator/run", "{\"flow_id\":\"${id}\"}")
+	}
+	quick := save(a, "Rápido", node("t", "trigger.manual", "{\"sample\":\"oi\"}"), [], false)
+	r := api(a, "automator/run", "{\"flow_id\":\"${quick}\"}")
+	check(t, "a quinta não cabe", r.status == 409 && contains(r.body, "quatro"), r.body)
+	e := api(a, "agenda/events", "{\"title\":\"Na fila\",\"at\":${unix_time() * 1000 - 1000},\"flow_id\":\"${quick}\"}")
+	check(t, "guarda compromisso", e.status == 200, e.body)
+	until := time_ms() + 12000
+	while time_ms() < until && status(last_run(a, quick)) != "queued" { sleep(100) }
+	check(t, "espera na fila", status(last_run(a, quick)) == "queued", automator.val_text(last_run(a, quick)))
+	check(t, "o compromisso avisou", contains(api(a, "agenda/events", "").body, "\"notified\":true"), "")
+	core := field(api(a, "config", ""), "pid")
+	kids := filter(win.processes(), p => (str(p.parent) == core && lower(p.name) == "bluescreen.exe"))
+	check(t, "um processo por fluxo", len(kids) == 4, "${len(kids)}")
+	if len(kids) > 0 { check(t, "encerra um processo", (run(["taskkill", "/F", "/PID", str(kids[0].id)]) or RunResult{code: 9}).code == 0, "") }
+	sleep(500)
+	fell := filter(busy, id => status(last_run(a, id)) == "failed")
+	check(t, "processo morto vira falha explicada", len(fell) == 1 && contains(automator.val_text(last_run(a, fell[0])), "parou no meio"), "${len(fell)}")
+	check(t, "a IDE continua", api(a, "session", "").status == 200, "")
+	check(t, "a fila anda", status(settled(a, quick, 12000)) == "completed", automator.val_text(last_run(a, quick)))
+	for id in busy { api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${id}\"}") }
+	sleep(300)
+	check(t, "todos pararam", !contains(api(a, "automator/runs", "").body, "\"running\""), "")
+}
+
+fn triggers(a App, t Tally) {
+	dir := a.dir + "\\vigiada"
+	win.make_dirs(dir) catch e { }
+	flow := save(a, "Vigia", "${node("t", "trigger.file", "{\"path\":\"${replace(dir, "\\", "\\\\")}\"}")},${node("r", "util.output", "{}")}", ["t:out>r"], true)
+	clock := save(a, "Relógio", node("t", "trigger.schedule", "{\"mode\":\"interval\",\"every_minutes\":1}"), [], true)
+	next := automator.whole(automator.get(filter(automator.items(j(api(a, "automator/flows", ""))), f => automator.txt(automator.get(f, "id")) == clock)[0], "next_run")) or 0
+	check(t, "marca o próximo disparo", next > unix_time() * 1000 + 50000 && next < unix_time() * 1000 + 61000, "${next}")
+	sleep(6000)
+	win.save(dir + "\\a.txt", "1") catch e { }
+	win.save(dir + "\\b.txt", "2") catch e { }
+	v := settled(a, flow, 16000)
+	check(t, "arquivo novo dispara", status(v) == "completed" && contains(automator.val_text(v), "a.txt") && contains(automator.val_text(v), "b.txt"), automator.val_text(v))
+	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
+	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${clock}\"}")
+}
+
+fn call(a App, method str, query str, headers map[str]str, body str) Response { return send_to(a, method, "/api/automator/hook?${query}", headers, body) }
+
+fn endpoint(a App, t Tally) {
+	big := repeat("x", 40000)
+	flow := save(a, "Pedidos", "${node("t", "trigger.webhook", "{\"name\":\"pedidos\",\"method\":\"POST\",\"who\":\"local\",\"wait_s\":10}")},${node("k", "sec.token", "{\"got\":\"{{input.token}}\",\"expected\":\"segredo-do-teste-1\"}")},${node("x", "util.text", "{\"text\":\"veio de {{input.url}}\"}")},${node("a", "http.respond", "{\"status\":201,\"type\":\"json\",\"body\":{\"nome\":\"{{nodes.t.out.body.nome}}\",\"token\":\"do fluxo\",\"grande\":\"${big}\"}}")}", ["t:out>k", "k:out>x", "x:out>a"], true)
+	r := call(a, "POST", "e=pedidos", {"authorization": "Bearer segredo-do-teste-1", "content-type": "application/json"}, "{\"nome\":\"Ana\"}")
+	check(t, "responde o que o nó disse, inteiro", r.status == 201 && contains(r.body, "\"nome\":\"Ana\"") && contains(r.body, "do fluxo") && contains(r.body, big), "${r.status} ${r.body}")
+	r = call(a, "POST", "e=pedidos&token=segredo-do-teste-1", {"content-type": "application/json"}, "{\"nome\":\"B\"}")
+	check(t, "token no endereço", r.status == 201, r.body)
+	history := api(a, "automator/runs?flow=${flow}", "").body
+	check(t, "o token não fica no histórico", len(history) > 100 && !contains(history, "segredo-do-teste-1"), history)
+	check(t, "campo token mascarado no histórico", contains(history, "\"token\":\"••••••\"") && !contains(history, "do fluxo"), history)
+	check(t, "nem no registro da IDE", !contains(win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "", "segredo-do-teste"), "")
+	r = call(a, "POST", "e=pedidos", {"x-api-key": "errado"}, "")
+	check(t, "token errado", r.status == 401 && contains(r.body, "token ausente ou inválido"), "${r.status} ${r.body}")
+	check(t, "outro método", call(a, "GET", "e=pedidos", make(map[str]str), "").status == 405, "")
+	check(t, "nome errado", call(a, "POST", "e=nada", make(map[str]str), "").status == 404, "")
+	check(t, "corpo grande demais", call(a, "POST", "e=pedidos&token=segredo-do-teste-1", {"content-type": "text/plain"}, repeat("a", 1100000)).status == 413, "")
+	// uma página de outro site aberta no navegador
+	for h in [{"origin": "http://evil.com"}, {"sec-fetch-site": "cross-site"}, {"origin": "null"}] {
+		h["authorization"] = "Bearer segredo-do-teste-1"
+		check(t, "página de fora não chama o endpoint", call(a, "POST", "e=pedidos", h, "{}").status == 403, "")
+	}
+	saved := api(a, "automator/flows", "").body
+	off := filter(automator.items(automator.val_parse(saved) or automator.Nil), f => automator.txt(automator.get(f, "id")) == flow)[0]
+	automator.put(off, "active", automator.Yes(false))
+	api(a, "automator/flows", automator.val_text(off))
+	check(t, "desligado não atende", call(a, "POST", "e=pedidos&token=segredo-do-teste-1", make(map[str]str), "").status == 404, "")
+}
+
+fn hostile(a App, t Tally) {
+	flow := save(a, "Alvo", node("t", "trigger.manual", "{}"), [], false)
+	run := "{\"flow_id\":\"${flow}\"}"
+	for h in [{"origin": "http://evil.com"}, {"sec-fetch-site": "cross-site"}, {"origin": "null"}, {"origin": "http://127.0.0.1:1"}, {"host": "evil.com"}, {"host": "evil.com:${a.port}"}] {
+		for path in ["automator/run", "automator/flows", "automator/folders", "automator/settings", "automator/creds", "agents/clis", "agenda/events", "automator/open"] {
+			r := send_to(a, "POST", "/api/" + path, h, run)
+			check(t, "página de fora em ${path}", r.status == 403, "${r.status} ${r.body}")
+		}
+	}
+	check(t, "nada rodou", last_run(a, flow) == automator.Nil, "")
+	// as rotas de dentro só com a senha da execução
+	for path in ["take?run=x", "log?run=x", "ask?run=x", "tick", "boot", "gone?run=x&code=0"] {
+		for h in [make(map[str]str), {"x-bluescreen-flow-key": ""}, {"x-bluescreen-flow-key": "0000000000000000"}] { check(t, "rota interna ${path}", send_to(a, "POST", "/api/automator/inner/${path}", h, "e x {\"status\":\"completed\"}").status == 403, "") }
+	}
+	for bad in ["{", "[]", "{\"flow\":5}", "{\"nodes\":{}}", "{\"name\":\"x\",\"nodes\":[{\"id\":\"a\"}]}", "{\"name\":\"x\",\"nodes\":[1]}", repeat("[", 5000), "{\"name\":\"x\",\"nodes\":[{\"id\":\"a\",\"type\":\"trigger.manual\"}],\"edges\":[{\"from\":\"a\"}]}"] {
+		r := api(a, "automator/flows", bad)
+		check(t, "fluxo estragado", r.status == 400 && contains(r.body, "error"), "${r.status} ${r.body}")
+	}
+	for p in ["C:\\\\Windows\\\\System32\\\\cmd.exe", "\\\\\\\\srv\\\\x\\\\a.html", "..\\\\a.txt", "C:\\\\nada.html"] { check(t, "abrir só o que um nó gerou", api(a, "automator/open", "{\"path\":\"${p}\"}").status == 404, "") }
+	check(t, "som fora da pasta", api(a, "automator/sound?name=..%5C..%5Cwin.ini", "").status == 404, "")
+	// a saída de um nó que parece uma expressão não é executada de novo
+	inject := save(a, "Texto que parece expressão", "${node("t", "trigger.manual", "{\"sample\":\"{{nodes.s.out}} {{cred:x}}\"}")},${node("s", "util.text", "{\"text\":\"[{{input}}]\"}")}", ["t:out>s"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${inject}\"}")
+	v := automator.val_text(settled(a, inject, 5000))
+	check(t, "o que chega não vira expressão", contains(v, "falhou") == false && contains(v, "\"failed\""), v)
+}
+
+// Uma credencial de verdade, usada num nó: entra no nó e não aparece em lugar nenhum.
+fn secrets(a App, t Tally) {
+	d := automator.test_desk(a.dir + "\\casa", a.dir + "\\casa\\automation.json")
+	automator.add_cred(d, "loja", "ana", "S3nh@-secreta", "Loja", "") catch e { check(t, "guarda credencial", false, e) }
+	automator.add_cred(d, "curta", "", "2026", "", "") catch e { check(t, "guarda credencial", false, e) }
+	flow := save(a, "Com senha", "${node("t", "trigger.manual", "{}")},${node("a", "util.text", "{\"text\":\"{{cred:loja.user}}:{{cred:loja}}:{{cred:curta}}\"}")},${node("b", "text.count", "{\"text\":\"{{input}}\"}")},${node("c", "logic.stop", "{\"message\":\"falhou com {{cred:loja}}\"}")}", ["t:out>a", "a:out>b", "a:out>c"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	v := automator.val_text(settled(a, flow, 5000))
+	check(t, "a senha entrou e saiu mascarada", contains(v, "ana:••••••:••••••"), v)
+	check(t, "a senha curta segue para o próximo nó", contains(v, "\"chars\":15"), v)
+	check(t, "nem no erro", contains(v, "falhou com ••••••") && !contains(v, "S3nh@"), v)
+	for f in ["automation.json", "automation-historico.json", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
+	page := api(a, "automator/creds", "").body
+	check(t, "a tela não recebe o valor", contains(page, "\"loja\"") && contains(page, "Com senha") && contains(page, "\"lastBy\"") && !contains(page, "S3nh@") && !contains(page, "\"value\""), page)
+	command := save(a, "Senha em argumento", "${node("t", "trigger.manual", "{}")},${node("a", "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo {{cred:loja}}\"]}")}", ["t:out>a"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${command}\"}")
+	w := automator.val_text(settled(a, command, 5000))
+	check(t, "senha em argumento é recusada", contains(w, "não vai em argumento"), w)
+	missing := save(a, "Senha que falta", "${node("t", "trigger.manual", "{}")},${node("a", "util.text", "{\"text\":\"{{cred:nenhuma}}\"}")}", ["t:out>a"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${missing}\"}")
+	m := automator.val_text(settled(a, missing, 5000))
+	check(t, "credencial que falta diz o nome", contains(m, "a credencial \\\"nenhuma\\\" não existe"), m)
+}
+
+fn main() ! {
+	if len(args()) != 2 {
+		eprintln("uso: automacao BLUESCREEN.EXE PASTA")
+		exit(2)
+	}
+	a := App{exe: base.absolute(args()[0], win.current_dir()), dir: base.absolute(args()[1], win.current_dir()), port: 4895, url: "http://127.0.0.1:4895"}
+	delete_tree(a.dir) catch e { }
+	win.make_dirs(a.dir)?
+	t := Tally{}
+	p := start_app(a)?
+	engine(a, t)
+	hostile(a, t)
+	endpoint(a, t)
+	secrets(a, t)
+	triggers(a, t)
+	queue_and_crash(a, t)
+	// a IDE cai com um fluxo no meio
+	slow := save(a, "Interrompido", "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":60}")}", ["t:out>d"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${slow}\"}")
+	proc_stop(p, 0)
+	check(t, "os processos dos fluxos saem junto", proc_wait(p, 5000) != none, "")
+	p = start_app(a)?
+	sleep(500)
+	check(t, "a execução fica como interrompida", status(last_run(a, slow)) == "interrupted", automator.val_text(last_run(a, slow)))
+	proc_stop(p, 0)
+	println("${t.good} certos, ${t.bad} errados")
+	if t.bad > 0 { exit(1) }
+	exit(0)
+}

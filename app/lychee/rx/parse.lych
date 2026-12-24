@@ -24,15 +24,17 @@ const PROG_MAX = 20000
 
 struct Class { ranges []int  negated bool  words int }
 
-struct Prog { op []int  a []int  b []int  classes []Class  groups int  marks int  fold bool }
+struct Prog { op []int  a []int  b []int  classes []Class  groups int  marks int  fold bool  names map[str]int }
 
-struct _Parser { s str  i int  p Prog  names map[str]int  depth int }
+// `lines`: ^ e $ valem por linha; `all`: o ponto também pega a quebra de linha.
+struct _Parser { s str  i int  p Prog  names map[str]int  depth int  lines int  all int }
 
 fn compile(pattern str, fold bool) !Prog {
 	x := _Parser{s: pattern, p: Prog{fold: fold}}
 	_alternatives(x)?
 	if x.i < len(pattern) { fail "parêntese ) sobrando na posição ${x.i}" }
 	_emit(x, OP_MATCH, 0, 0)?
+	x.p.names = x.names
 	return x.p
 }
 
@@ -197,12 +199,12 @@ fn _atom(x _Parser) !bool {
 	if c == '*' || c == '+' || c == '?' { fail "nada para repetir na posição ${x.i}" }
 	if c == '.' {
 		x.i += 1
-		_emit(x, OP_ANY, 0, 0)?
+		_emit(x, OP_ANY, x.all, 0)?
 		return true
 	}
 	if c == '^' || c == '\$' {
 		x.i += 1
-		if c == '^' { _emit(x, OP_START, 0, 0)? } else { _emit(x, OP_END, 0, 0)? }
+		if c == '^' { _emit(x, OP_START, x.lines, 0)? } else { _emit(x, OP_END, x.lines, 0)? }
 		return false
 	}
 	_emit(x, OP_CHAR, _letter(x), 0)?
@@ -243,16 +245,20 @@ fn _group(x _Parser) !bool {
 		x.names[name] = save
 		x.i = end + 1
 	} else if _at(x, "?") {
-		// (?i) no começo de um trecho: vale daqui em diante
+		// (?i), (?m) e (?s): valem daqui em diante, até o fim do grupo
 		end := find_from(x.s, ")", x.i)
-		if end < 0 || x.s[x.i..end] != "?i" { fail "grupo desconhecido na posição ${from}" }
-		x.p.fold = true
+		if end < x.i + 2 || !all(bytes(x.s[x.i + 1..end]), c => (c == 'i' || c == 'm' || c == 's')) { fail "grupo desconhecido na posição ${from}" }
+		for c in x.s[x.i + 1..end] {
+			if c == 'i' { x.p.fold = true } else if c == 'm' { x.lines = 1 } else { x.all = 1 }
+		}
 		x.i = end + 1
 		return false
 	} else {
 		x.p.groups += 1
 		save = x.p.groups
 	}
+	lines := x.lines
+	whole := x.all
 	if look > 0 {
 		at := _emit(x, OP_LOOK, 0, look)?
 		_alternatives(x)?
@@ -265,6 +271,8 @@ fn _group(x _Parser) !bool {
 	}
 	if !_more(x) { fail "falta fechar o parêntese da posição ${from}" }
 	x.i += 1
+	x.lines = lines
+	x.all = whole
 	return look == 0
 }
 
@@ -293,6 +301,17 @@ fn _escape(x _Parser) !bool {
 		x.i += 2
 		if c == 'b' { _emit(x, OP_WORD, 0, 0)? } else { _emit(x, OP_NOT_WORD, 0, 0)? }
 		return false
+	}
+	if c == 'A' || c == 'z' {
+		x.i += 2
+		if c == 'A' { _emit(x, OP_START, 0, 0)? } else { _emit(x, OP_END, 0, 0)? }
+		return false
+	}
+	if c == 'p' && starts_with(x.s[x.i..], "\\p{L}") {
+		x.i += 5
+		append(x.p.classes, Class{words: 64})
+		_emit(x, OP_CLASS, len(x.p.classes) - 1, 0)?
+		return true
 	}
 	if c >= '1' && c <= '9' {
 		x.i += 2

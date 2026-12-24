@@ -1,0 +1,106 @@
+// Os agentes de IA de linha de comando: Codex, Claude Code e os que a pessoa cadastrou. `kind` diz como falar com o
+// programa: "claude", "codex" ou "custom" (os argumentos são os da pessoa).
+
+import "std/http"
+import "../base"
+
+const _EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+// Programa, argumentos e se o pedido vai pela entrada padrão.
+struct Command { program str  args []str  stdin bool }
+
+fn _extra_args(c Cli) []str { return filter(map(c.args, a => clean(a)), a => a != "") }
+
+fn _add_all(xs []str, more []str) {
+	for m in more { append(xs, m) }
+}
+
+// `access`: "read" (o padrão), "edit" (arquivos da pasta) ou "full" (arquivos e comandos, sem confirmação).
+fn cli_command(c Cli, model_wanted str, effort_wanted str, prompt str, access_wanted str) !Command {
+	model := clean(model_wanted)
+	effort := clean(effort_wanted)
+	access := access_wanted
+	if access == "" { access = "read" }
+	if !contains(["read", "edit", "full"], access) { fail base.oops(400, "nível de acesso desconhecido: ${access}") }
+	if !all(bytes(model), ch => (is_letter(ch) || is_digit(ch) || contains("._-/:@[]", chr(ch)))) { fail base.oops(400, "nome de modelo inválido: ${model}") }
+	if effort != "" && !contains(_EFFORTS, effort) { fail base.oops(400, "esforço desconhecido: ${effort}") }
+	x := Command{program: clean(c.program), stdin: true}
+	if x.program == "" { x.program = c.kind }
+	if c.kind == "codex" {
+		_add_all(x.args, ["exec", "--skip-git-repo-check"])
+		if access == "full" { append(x.args, "--dangerously-bypass-approvals-and-sandbox") } else if access == "edit" { _add_all(x.args, ["--sandbox", "workspace-write"]) } else { _add_all(x.args, ["--sandbox", "read-only"]) }
+		if model != "" { _add_all(x.args, ["-m", model]) }
+		if effort != "" { _add_all(x.args, ["-c", "model_reasoning_effort=\"${effort}\""]) }
+		_add_all(x.args, _extra_args(c))
+		append(x.args, "-")
+		return x
+	}
+	if c.kind == "claude" {
+		_add_all(x.args, ["-p", "--output-format", "text"])
+		// só leitura: modo plan, só as ferramentas de ler, sem MCP nem comandos do usuário
+		if access == "full" { append(x.args, "--dangerously-skip-permissions") } else if access == "edit" { _add_all(x.args, ["--permission-mode", "acceptEdits"]) } else { _add_all(x.args, ["--permission-mode", "plan", "--tools", "Read,Glob,Grep", "--strict-mcp-config", "--disable-slash-commands"]) }
+		if model != "" { _add_all(x.args, ["--model", model]) }
+		if effort != "" { _add_all(x.args, ["--effort", effort]) }
+		_add_all(x.args, _extra_args(c))
+		return x
+	}
+	if clean(c.program) == "" { fail base.oops(400, "o agente ${c.name} não tem programa: configure em Agentes de IA") }
+	x.stdin = !any(c.args, a => contains(a, "{prompt}"))
+	for raw in _extra_args(c) {
+		v := replace(replace(replace(replace(raw, "{model}", model), "{effort}", effort), "{access}", access), "{prompt}", prompt)
+		// argumento que ficou vazio (o modelo não foi informado) sai, junto com a opção que vinha antes dele
+		if v == "" && raw != "{prompt}" {
+			if len(x.args) > 0 && starts_with(x.args[len(x.args) - 1], "-") { pop(x.args) }
+			continue
+		}
+		append(x.args, v)
+	}
+	return x
+}
+
+fn _factory(id str) bool { return id == "codex" || id == "claude" }
+
+fn _clis(d Desk, a Ask) !Response {
+	if a.method != "POST" { return _ok(base.list_of(map(clis(load(d)?), c => cli_text(c)))) }
+	v := _body(a)?
+	what := txt(get(v, "action"))
+	if what == "test" { fail base.oops(501, "testar um agente ainda não existe no núcleo em Lychee") }
+	if what == "delete" { return _ok(edit(d, b => _drop_cli(b, txt(get(v, "id"))))?) }
+	c := cli_of(v)
+	if has_key(v, "cli") { c = cli_of(get(v, "cli")) }
+	c.name = clean(c.name)
+	if c.name == "" || base.rune_count(c.name) > 60 { fail base.oops(400, "dê um nome ao agente (até 60 letras)") }
+	if _factory(c.id) { c.kind = c.id } else {
+		if !contains(["claude", "codex", "custom"], c.kind) { fail base.oops(400, "tipo de agente desconhecido") }
+		if clean(c.program) == "" { fail base.oops(400, "informe o programa (por exemplo: openclaude)") }
+		if c.id == "" || !all(bytes(c.id), ch => (is_letter(ch) || is_digit(ch))) { c.id = "cli${new_id()[..8]}" }
+	}
+	c.args = filter(c.args, x => clean(x) != "")
+	if len(c.args) > 40 { fail base.oops(400, "argumentos demais (até 40)") }
+	// confere modelo e esforço já aqui, para o erro aparecer no formulário e não na execução
+	cli_command(c, c.model, c.effort, "", "")?
+	return _ok(edit(d, b => _put_cli(b, c))?)
+}
+
+fn _drop_cli(b Book, id str) !str {
+	b.clis = filter(b.clis, c => c.id != id)
+	return "{\"ok\":true}"
+}
+
+fn _put_cli(b Book, c Cli) !str {
+	others := filter(b.clis, x => x.id != c.id)
+	if len(others) >= 20 { fail base.oops(400, "até 20 agentes") }
+	name := base.fold_case(c.name)
+	if any(others, x => base.fold_case(x.name) == name) || (!_factory(c.id) && (name == "codex" || name == "claude code")) { fail base.oops(400, "já existe um agente com esse nome") }
+	append(others, c)
+	b.clis = others
+	return cli_text(c)
+}
+
+test "comandos dos agentes" {
+	c := cli_command(Cli{id: "codex", kind: "codex"}, "m", "high", "p", "")?
+	assert c.program == "codex" && c.args == ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-m", "m", "-c", "model_reasoning_effort=\"high\"", "-"] && c.stdin
+	c = cli_command(Cli{id: "x", name: "X", kind: "custom", program: "x", args: ["--model", "{model}", "{prompt}"]}, "", "", "oi", "")?
+	assert c.args == ["oi"] && !c.stdin
+	assert contains(cli_command(Cli{kind: "claude"}, "", "", "", "")?.args, "plan") && error_of(cli_command(Cli{kind: "claude"}, "a b", "", "", "")) != none && error_of(cli_command(Cli{kind: "claude"}, "", "", "", "root")) != none
+}

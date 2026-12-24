@@ -1,0 +1,169 @@
+// Começar, parar e encerrar uma execução. Cada uma roda num processo só dela (este mesmo programa com --fluxo): um fluxo
+// que falha, trava ou enche a memória não leva a IDE junto, e Parar para na hora, faça o nó o que estiver fazendo.
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "../base"
+import "../win"
+
+const RUN_ENV = "BLUESCREEN_FLUXO"
+const H_KEY = "x-bluescreen-flow-key"
+
+fn enabled(list []Plugin, id str) bool { return any(list, p => p.id == id) }
+
+fn need(list []Plugin, id str) ! {
+	if !enabled(list, id) { fail base.oops(409, "ative o plugin ${id}") }
+}
+
+fn _plugins_val(list []Plugin) Val { return Arr(map(list, p => Obj({"id": Txt(p.id), "name": Txt(p.name), "dir": Txt(p.dir), "data": Txt(p.data)}))) }
+
+// O registro de uma execução que começa agora, sem os nós.
+fn _head(run str, f Flow, scheduled bool, via str, by str) Val {
+	h := Obj({"id": Txt(run), "flow_id": Txt(f.id), "name": Txt(f.name), "started_at": Int(win.now_ms()), "status": Txt("running"), "scheduled": Yes(scheduled), "via": Txt(via)})
+	if by != "" { put(h, "called_by", Txt(by)) }
+	return h
+}
+
+fn _with_nodes(head Val) str {
+	put(head, "nodes", Arr([]))
+	return val_text(head)
+}
+
+// `via`: o tipo do gatilho que disparou sozinho; "" quando alguém mandou executar. `payload`: o que esse gatilho entrega
+// ao primeiro nó (Nil: o próprio nó decide). Devolve o registro da execução.
+fn start(d Desk, b Book, f Flow, via str, payload Val, plugins []Plugin) !Val {
+	need(plugins, "automator")?
+	validate(f, specs_of(plugins, clis(b)))?
+	if !has_trigger(f) { fail base.oops(400, "o fluxo não tem gatilho: adicione Iniciar manualmente ou outro nó de Gatilhos") }
+	run := new_id()
+	key := new_id() + new_id()
+	head := _head(run, f, via != "", via, "")
+	job := "{\"run\":${quoted(run)},\"flow\":${flow_text(f)},\"via\":${quoted(via)},\"payload\":${val_text(payload)},\"plugins\":${val_text(_plugins_val(plugins))},\"clis\":${base.list_of(map(clis(b), c => cli_text(c)))},\"home\":${quoted(d.home)},\"file\":${quoted(d.file)}}"
+	why := enter(d, Live{run: run, flow: f.id, head: val_text(head), job: job, key: key, began: win.now_ms(), saved: win.now_ms()})
+	if why == "running" { fail base.oops(409, "este fluxo já está executando") }
+	if why != "" { fail base.oops(409, "já há quatro fluxos executando") }
+	record := _with_nodes(head)
+	_launch(d, run, key, f.id, record) catch e {
+		send(d.keep, Leave(run))
+		fail e
+	}
+	return head
+}
+
+fn run_dir(d Desk, run str) str { return "${d.home}\\tmp\\fluxo-${run}" }
+
+fn _launch(d Desk, run str, key str, flow str, record str) ! {
+	note_start(d, record)
+	dir := run_dir(d, run)
+	win.make_dirs(dir)?
+	p := proc_start([exe_path(), "--fluxo"], RunOptions{dir: dir, env: {RUN_ENV: "${d.port} ${run} ${key}"}, output: dir + "\\saida.log"}) catch e {
+		finish(d, look(d, run) or Live{run: run, flow: flow, head: record}, "failed", Txt("não deu para abrir o processo do fluxo: ${e}"))
+		return
+	}
+	send(d.keep, Started(run, json_encode(p)))
+	spawn(_watch, p, run, d.port, d.secret)
+	// alguém mandou parar enquanto o processo abria
+	if l := look(d, run) {
+		if l.halted { proc_stop(p, 0) }
+	}
+}
+
+// Numa thread solta, então só espera e avisa: a conta é do pedido.
+fn _watch(p Proc, run str, port int, secret str) {
+	code := proc_wait(p, -1) or -1
+	_tell(port, secret, "gone?run=${run}&code=${code}")
+}
+
+fn _tell(port int, secret str, what str) bool {
+	r := http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret}, "") catch e { return false }
+	return r.status == 200
+}
+
+// Fecha a execução: o registro inteiro vai para o histórico e a vaga é liberada.
+fn finish(d Desk, l Live, status str, error Val) {
+	for i, t in l.nodes {
+		// o processo acabou com um nó pela metade
+		n := val_parse(t) or continue
+		if txt(get(n, "status")) != "running" { continue }
+		put(n, "status", Txt(status))
+		put(n, "ms", Int(win.now_ms() - (whole(get(n, "started_at")) or win.now_ms())))
+		if status == "failed" { put(n, "error", error) }
+		l.nodes[i] = val_text(n)
+	}
+	h := val_parse(l.head) or nothing()
+	put(h, "status", Txt(status))
+	put(h, "error", error)
+	put(h, "finished_at", Int(win.now_ms()))
+	l.head = val_text(h)
+	// quem espera já pode seguir; o disco vem depois
+	send(d.keep, Over(l.run, status, live_text(l)))
+	send(d.bell, 1)
+}
+
+// O processo da execução terminou. Se ela não tinha terminado antes, foi parada ou caiu.
+fn gone(d Desk, run str, code int) {
+	dir := run_dir(d, run)
+	l := look(d, run) or Live{over: "nada"}
+	if l.over == "" {
+		for x in all_live(d) {
+			if x.parent == run && x.over == "" { finish(d, x, _ended(l.halted), _why(l, dir, code)) }
+		}
+		finish(d, l, _ended(l.halted), _why(l, dir, code))
+	}
+	delete_tree(dir) catch e { }
+}
+
+fn _ended(halted bool) str {
+	if halted { return "cancelled" }
+	return "failed"
+}
+
+fn _why(l Live, dir str, code int) Val {
+	if l.halted { return Nil }
+	said := clean(base.lossy(win.read_all_of(dir + "\\saida.log") or ""))
+	return Txt("O fluxo parou no meio por um erro do próprio Automator; a IDE continua normal. Rode de novo e, se repetir, mande o detalhe técnico a quem cuida do BlueScreen.${DETAIL}processo encerrado com o código ${code}. ${said[..min(len(said), 1500)]}")
+}
+
+// Para o fluxo: tira da fila e encerra o processo dele com tudo o que ele abriu.
+fn stop(d Desk, flow str) ! {
+	edit(d, b => _unqueue(b, flow))?
+	for l in halt(d, flow) {
+		who := l
+		if l.parent != "" { who = look(d, l.parent) or l }
+		if who.proc == "" || who.run != l.run { continue }
+		proc_stop(json_decode[Proc](who.proc) or continue, 0)
+	}
+}
+
+fn _unqueue(b Book, flow str) !bool {
+	b.pending = filter(b.pending, p => p.flow != flow)
+	return true
+}
+
+// As execuções como a página as mostra: a fila, o que está rodando e o histórico.
+fn runs_text(d Desk, flow str, limit int) !str {
+	live := all_live(d)
+	b := load(d)?
+	out := make([]str, 0)
+	for p in b.pending {
+		if flow != "" && p.flow != flow { continue }
+		name := "null"
+		if f := flow_at(b, p.flow) { name = quoted(f.name) }
+		append(out, "{\"id\":${quoted("queued-" + p.flow)},\"flow_id\":${quoted(p.flow)},\"name\":${name},\"started_at\":${p.at},\"status\":\"queued\",\"nodes\":[]}")
+	}
+	sort_by(live, l => -l.began)
+	going := make(map[str]bool)
+	for l in live { going[l.run] = true }
+	live = filter(live, l => (flow == "" || l.flow == flow))
+	for x in stored_runs(d, flow, limit, going)? {
+		while len(live) > 0 && live[0].began >= x.at {
+			append(out, live_text(live[0]))
+			live = live[1..]
+		}
+		append(out, x.text)
+	}
+	for l in live { append(out, live_text(l)) }
+	return base.list_of(out[..min(limit, len(out))])
+}

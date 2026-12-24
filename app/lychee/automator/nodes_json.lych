@@ -1,0 +1,303 @@
+// Os nós que tratam JSON: pegar, escolher, mudar, juntar, ordenar e agrupar.
+
+import "../base"
+
+fn json_nodes(t map[str]fn(Job) !Val) {
+	t["json.get"] = _json_get
+	t["json.pick"] = _json_pick
+	t["json.omit"] = _json_omit
+	t["json.set"] = _json_set
+	t["json.merge"] = _json_merge
+	t["json.parse"] = _json_parse
+	t["json.text"] = _json_text
+	t["json.entries"] = _json_entries
+	t["json.pluck"] = _json_pluck
+	t["json.sort"] = _json_sort
+	t["json.group"] = _json_group
+	t["json.count"] = _json_count
+}
+
+// Texto que é JSON (objeto ou lista) vira o valor; o resto fica como está.
+fn json_in(v Val) Val {
+	if !is_txt(v) { return v }
+	t := clean(txt(v))
+	if t == "" || (t[0] != '{' && t[0] != '[') { return v }
+	return val_parse(t) or v
+}
+
+// Valor digitado num campo de texto: número, true/false e JSON são reconhecidos; o resto é texto.
+fn _typed(v Val) Val {
+	if !is_txt(v) { return v }
+	return val_parse(clean(txt(v))) or v
+}
+
+fn _keys_of(path str) []str { return filter(split(path, "."), k => k != "") }
+
+fn _spot(xs []Val, k str) !int {
+	why := base.oops(400, "a lista não tem a posição ${k}")
+	if !is_digits(k) { fail why }
+	i := parse_int(k) or fail why
+	if i >= len(xs) { fail why }
+	return i
+}
+
+// Muda `root` no lugar, criando os objetos do caminho que faltarem.
+fn _set_path(root Val, path str, x Val) ! {
+	ks := _keys_of(path)
+	if len(ks) == 0 { fail base.oops(400, "informe o caminho do campo") }
+	cur := root
+	for n, k in ks {
+		last := n == len(ks) - 1
+		match cur {
+			Arr(xs) {
+				if last && k == str(len(xs)) {
+					append(xs, x)
+					return
+				}
+				i := _spot(xs, k)?
+				if last { xs[i] = x } else {
+					if !is_obj(xs[i]) && !is_arr(xs[i]) { xs[i] = nothing() }
+					cur = xs[i]
+				}
+			}
+			Obj(m) {
+				if last { m[k] = x } else {
+					next := m[k] or Nil
+					if !is_obj(next) && !is_arr(next) { next = nothing() }
+					m[k] = next
+					cur = next
+				}
+			}
+			else { }
+		}
+	}
+}
+
+fn _remove_path(root Val, path str) {
+	ks := _keys_of(path)
+	cur := root
+	for n, k in ks {
+		last := n == len(ks) - 1
+		match cur {
+			Arr(xs) {
+				i := _spot(xs, k) or return
+				if last { remove(xs, i) } else { cur = xs[i] }
+			}
+			Obj(m) {
+				if !has(m, k) { return }
+				if last { delete(m, k) } else { cur = m[k] }
+			}
+			else { return }
+		}
+	}
+}
+
+fn _merge(a Val, b Val, deep bool) {
+	x := fields(a)
+	for k, v in fields(b) {
+		if deep && is_obj(v) && is_obj(x[k] or Nil) { _merge(x[k], v, true) } else { x[k] = v }
+	}
+}
+
+// Números pelo valor ("10" depois de "9"), o resto pelo texto, sem diferenciar maiúsculas.
+fn goes_before(a Val, b Val) bool {
+	if x := number_of(a) {
+		if y := number_of(b) { return x < y }
+	}
+	return base.fold_case(shown(a)) < base.fold_case(shown(b))
+}
+
+fn at_path(v Val, path str) Val {
+	if path == "" { return v }
+	return dig(v, path) or Nil
+}
+
+fn _structured(v Val, what str) !Val {
+	if is_obj(v) || is_arr(v) { return v }
+	fail base.oops(400, "${what}: o que chegou não é um JSON (objeto ou lista). Se for texto, ligue um Ler JSON antes.")
+}
+
+fn _key(p Val, name str) str { return clean(text_of(p, name)) }
+
+fn text_lines(v Val) []str {
+	list := lines(shown(v))
+	if is_arr(v) { list = map(items(v), x => shown(x)) }
+	return filter(map(list, l => clean(l)), l => l != "")
+}
+
+fn _json_get(j Job) !Val {
+	path := _key(j.p, "path")
+	v := json_in(get(j.p, "value"))
+	if path == "" { return out(v) }
+	if x := dig(v, path) { return out(x) }
+	how := txt(get(j.p, "missing"))
+	if how == "null" { return out(Nil) }
+	if how == "default" { return out(_typed(get(j.p, "default"))) }
+	fail base.oops(400, "o campo ${path} não existe no dado que chegou")
+}
+
+struct _Pick { name str  path str }
+
+fn _pick_of(l str) _Pick {
+	eq := find(l, "=")
+	if eq >= 0 { return _Pick{name: clean(l[..eq]), path: clean(l[eq + 1..])} }
+	return _Pick{name: l[find_last(l, ".") + 1..], path: l}
+}
+
+fn _picks(v Val, picks []_Pick) Val {
+	o := nothing()
+	for p in picks { put(o, p.name, dig(v, p.path) or Nil) }
+	return o
+}
+
+fn _json_pick(j Job) !Val {
+	picks := map(text_lines(get(j.p, "fields")), l => _pick_of(l))
+	if len(picks) == 0 { fail base.oops(400, "informe ao menos um campo") }
+	v := _structured(json_in(get(j.p, "value")), "Escolher campos")?
+	if is_arr(v) { return out(Arr(map(items(v), x => _picks(x, picks)))) }
+	return out(_picks(v, picks))
+}
+
+fn _without(v Val, drop []str) Val {
+	c := copy(v)
+	for d in drop { _remove_path(c, d) }
+	return c
+}
+
+fn _json_omit(j Job) !Val {
+	drop := text_lines(get(j.p, "fields"))
+	v := _structured(json_in(get(j.p, "value")), "Remover campos")?
+	if is_arr(v) { return out(Arr(map(items(v), x => _without(x, drop)))) }
+	return out(_without(v, drop))
+}
+
+fn _json_set(j Job) !Val {
+	v := json_in(get(j.p, "value"))
+	if v == Nil || (is_txt(v) && clean(txt(v)) == "") { v = nothing() }
+	v = copy(_structured(v, "Definir campo")?)
+	x := _typed(get(j.p, "new"))
+	if txt(get(j.p, "as")) == "text" { x = Txt(shown(get(j.p, "new"))) }
+	_set_path(v, _key(j.p, "path"), x)?
+	return out(v)
+}
+
+fn _json_merge(j Job) !Val {
+	a := json_in(get(j.p, "value"))
+	b := json_in(get(j.p, "other"))
+	if !is_obj(a) || !is_obj(b) { fail base.oops(400, "Juntar objetos: os dois lados precisam ser objetos ({ \"campo\": valor })") }
+	a = copy(a)
+	_merge(a, copy(b), txt(get(j.p, "deep")) == "yes")
+	return out(a)
+}
+
+// Acha o JSON no meio do texto (respostas de IA, saídas de programas), ou exige que o texto inteiro seja JSON.
+fn _json_parse(j Job) !Val {
+	v := get(j.p, "text")
+	if is_obj(v) || is_arr(v) { return out(v) }
+	text := shown(v)
+	if txt(get(j.p, "mode")) == "strict" {
+		x := val_parse(clean(text)) catch e { fail base.oops(400, "o texto não é um JSON válido: ${e}") }
+		return out(x)
+	}
+	return out(first_json(text) or fail base.oops(400, "não achei um JSON no texto"))
+}
+
+fn first_json(text str) ?Val {
+	r := _Scan{s: text}
+	for i, c in bytes(text) {
+		if c != '{' && c != '[' { continue }
+		r.i = i
+		return _value(r, 0) or continue
+	}
+	return none
+}
+
+fn _json_text(j Job) !Val {
+	v := json_in(get(j.p, "value"))
+	if txt(get(j.p, "format")) == "compact" { return out(Txt(val_text(v))) }
+	return out(Txt(val_pretty(v)))
+}
+
+fn _json_entries(j Job) !Val {
+	v := _structured(json_in(get(j.p, "value")), "Listar campos")?
+	list := make([]Val, 0)
+	if is_obj(v) {
+		for k in names(v) { append(list, Obj({"key": Txt(k), "value": get(v, k)})) }
+	} else {
+		for i, x in items(v) { append(list, Obj({"key": Int(i), "value": x})) }
+	}
+	return out(Arr(list))
+}
+
+fn _json_pluck(j Job) !Val {
+	f := _key(j.p, "field")
+	if f == "" { fail base.oops(400, "informe o campo do item") }
+	return out(Arr(map(list_of(get(j.p, "list")), x => at_path(x, f))))
+}
+
+fn _json_sort(j Job) !Val {
+	f := _key(j.p, "field")
+	list := list_of(get(j.p, "list"))[..]
+	sort(list, (a, b) => goes_before(at_path(a, f), at_path(b, f)))
+	if txt(get(j.p, "order")) == "desc" { reverse(list) }
+	most := whole(get(j.p, "limit")) or 0
+	if most > 0 && most < len(list) { list = list[..most] }
+	return out(Arr(list))
+}
+
+struct _Group { key Val  members []Val }
+
+fn _json_group(j Job) !Val {
+	f := _key(j.p, "field")
+	if f == "" { fail base.oops(400, "informe o campo para agrupar") }
+	groups := make([]_Group, 0)
+	place := make(map[str]int)
+	for x in list_of(get(j.p, "list")) {
+		key := at_path(x, f)
+		k := val_text(key)
+		if !has(place, k) {
+			place[k] = len(groups)
+			append(groups, _Group{key: key, members: make([]Val, 0)})
+		}
+		append(groups[place[k]].members, x)
+	}
+	sort_by(groups, g => -len(g.members))
+	return out(Arr(map(groups, g => Obj({"key": g.key, "count": Int(len(g.members)), "items": Arr(g.members)}))))
+}
+
+fn _json_count(j Job) !Val {
+	n := 1
+	match json_in(get(j.p, "value")) {
+		Arr(xs) { n = len(xs) }
+		Obj(m) { n = len(m) }
+		Txt(s) { n = base.rune_count(s) }
+		Nil { n = 0 }
+		else { }
+	}
+	return out(Int(n))
+}
+
+test "nós de JSON" {
+	t := make(map[str]fn(Job) !Val)
+	json_nodes(t)
+	cases := [
+		["json.get", "{\"value\":\"{\\\"a\\\":[{\\\"b\\\":5}]}\",\"path\":\"a.0.b\"}", "5"],
+		["json.get", "{\"value\":{},\"path\":\"x\",\"missing\":\"default\",\"default\":\"12\"}", "12"],
+		["json.pick", "{\"value\":[{\"a\":{\"b\":1},\"c\":2}],\"fields\":[\"a.b\",\"z = c\"]}", "[{\"b\":1,\"z\":2}]"],
+		["json.omit", "{\"value\":{\"a\":1,\"b\":{\"c\":1,\"d\":2}},\"fields\":\"a\\nb.c\"}", "{\"b\":{\"d\":2}}"],
+		["json.set", "{\"value\":\"\",\"path\":\"a.b\",\"new\":\"3\"}", "{\"a\":{\"b\":3}}"],
+		["json.set", "{\"value\":{\"l\":[1]},\"path\":\"l.1\",\"new\":\"3\",\"as\":\"text\"}", "{\"l\":[1,\"3\"]}"],
+		["json.merge", "{\"value\":{\"a\":{\"x\":1}},\"other\":{\"a\":{\"y\":2}},\"deep\":\"yes\"}", "{\"a\":{\"x\":1,\"y\":2}}"],
+		["json.parse", "{\"text\":\"claro: {ok} {\\\"a\\\":1} fim\"}", "{\"a\":1}"],
+		["json.entries", "{\"value\":{\"b\":1,\"a\":2}}", "[{\"key\":\"a\",\"value\":2},{\"key\":\"b\",\"value\":1}]"],
+		["json.pluck", "{\"list\":[{\"a\":1},{}],\"field\":\"a\"}", "[1,null]"],
+		["json.sort", "{\"list\":[\"10\",\"9\",\"b\",\"A\"],\"field\":\"\",\"limit\":3}", "[\"9\",\"10\",\"A\"]"],
+		["json.group", "{\"list\":[{\"k\":1},{\"k\":2},{\"k\":2}],\"field\":\"k\"}", "[{\"count\":2,\"items\":[{\"k\":2},{\"k\":2}],\"key\":2},{\"count\":1,\"items\":[{\"k\":1}],\"key\":1}]"],
+		["json.count", "{\"value\":\"ação\"}", "4"]
+	]
+	for c in cases {
+		got := _run_test(t, c[0], c[1])
+		assert got == "{\"out\":${c[2]}}"
+	}
+	assert starts_with(_run_test(t, "json.set", "{\"value\":{\"l\":[]},\"path\":\"l.4\",\"new\":1}"), "ERRO a lista não tem")
+}

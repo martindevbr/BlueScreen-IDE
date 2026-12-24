@@ -1,0 +1,157 @@
+// Os nós de arquivos. Um caminho sem unidade parte da pasta do usuário.
+
+import "std/fs"
+import "std/zip"
+import "../base"
+import "../rx"
+import "../win"
+
+fn file_nodes(t map[str]fn(Job) !Val) {
+	t["file.read"] = _read_file
+	t["file.write"] = _write_file
+	t["file.list"] = _list_files
+	t["file.exists"] = j => way(win.exists(path_of(j.p, "path")?), j.input)
+	t["file.manage"] = _manage_file
+	t["file.zip"] = _zip_node
+}
+
+fn home_dir() str { return env("USERPROFILE") or "C:\\" }
+
+fn full(path str) str { return base.absolute(path, home_dir()) }
+
+fn path_of(p Val, key str) !str {
+	s := bare_path(text_of(p, key))
+	if s == "" { fail base.oops(400, "informe o caminho do arquivo ou da pasta") }
+	return full(s)
+}
+
+fn _read_file(j Job) !Val {
+	path := path_of(j.p, "path")?
+	e := win.stat(path) or fail base.oops(404, "arquivo não encontrado: ${path}")
+	if e.dir { fail base.oops(404, "arquivo não encontrado: ${path}") }
+	most := min(20480, max(1, whole(get(j.p, "max_kb")) or 1024))
+	if e.size > most * 1024 { fail base.oops(413, "o arquivo tem ${e.size / 1024} KB e o limite deste nó é ${most} KB: aumente o limite") }
+	return out(Txt(text_from(win.read_all_of(path)?)))
+}
+
+// UTF-8 como está; o que não é, lido na codificação do Windows em português, para os acentos não virarem �.
+fn text_from(data str) str {
+	if base.is_utf8(data) { return data }
+	return base.decode_text(data).text
+}
+
+fn _write_file(j Job) !Val {
+	path := path_of(j.p, "path")?
+	text := text_of(j.p, "content")
+	win.make_dirs(base.parent(path))?
+	if txt(get(j.p, "mode")) == "append" {
+		if !ends_with(text, "\n") { text += "\r\n" }
+		append_file(path, text)?
+	} else { win.save(path, text)? }
+	return out(Txt(path))
+}
+
+// Filtro de nomes com * e ?, sem diferenciar maiúsculas.
+fn wildcard(pattern str, name str) bool {
+	t := clean(pattern)
+	if t == "" || t == "*" { return true }
+	p := rx.compile("(?i)^${replace(replace(_escape_rx(t), "\\*", ".*"), "\\?", ".")}\$", false) or return false
+	return rx.search(p, name, 0) != none
+}
+
+fn _list_files(j Job) !Val {
+	dir := path_of(j.p, "path")?
+	if !win.folder(dir) { fail base.oops(404, "pasta não encontrada: ${dir}") }
+	pattern := text_of(j.p, "pattern")
+	list := map(filter(win.list(dir), e => (!e.dir && wildcard(pattern, e.name))), e => base.join(dir, e.name))
+	sort_strs(list)
+	sort_by(list, p => base.fold_case(p))
+	return out(strs(list))
+}
+
+fn _manage_file(j Job) !Val {
+	from := path_of(j.p, "from")?
+	if !win.exists(from) { fail base.oops(404, "não encontrado: ${from}") }
+	op := txt(get(j.p, "op"))
+	if op == "trash" {
+		win.to_trash([from]) catch e { fail base.oops(500, "não deu para excluir: ${e}") }
+		return out(Txt(from))
+	}
+	if win.folder(from) { fail base.oops(400, "copiar e mover valem para arquivos; para uma pasta inteira, use Executar programa com robocopy") }
+	if bare_path(text_of(j.p, "to")) == "" { fail base.oops(400, "informe o destino") }
+	to := path_of(j.p, "to")?
+	if win.folder(to) { to = base.join(to, base.file_name(from)) }
+	win.make_dirs(base.parent(to))?
+	if op == "move" { win.move(from, to)? } else if !base.same(from, to) { copy_file(from, to)? }
+	return out(Txt(to))
+}
+
+// ---------- compactar e descompactar ----------
+
+struct _Packed { path str  name str }
+
+fn _gather(dir str, name str, skip str, list []_Packed) ! {
+	for e in win.list(dir) {
+		p := base.join(dir, e.name)
+		if base.same(p, skip) || e.link { continue }
+		if e.dir { _gather(p, "${name}/${e.name}", skip, list)? } else { append(list, _Packed{path: p, name: "${name}/${e.name}"}) }
+		if len(list) > 50000 { fail base.oops(413, "arquivos demais para um .zip só: até 50 mil") }
+	}
+}
+
+fn _stem(path str) str {
+	ext := base.extension(path)
+	if ext == "" { return path }
+	return path[..len(path) - len(ext) - 1]
+}
+
+fn _pack(from str, to str) ! {
+	list := make([]_Packed, 0)
+	// a pasta entra com o nome dela na frente, como o Windows faz em "Enviar para > Pasta compactada"
+	if win.folder(from) { _gather(from, base.file_name(from), to, list)? } else { append(list, _Packed{path: from, name: base.file_name(from)}) }
+	sort_by(list, f => f.name)
+	win.make_dirs(base.parent(to))?
+	w := zip_create(to) catch e { fail base.oops(500, "não deu para compactar: ${e}") }
+	for f in list { zip_add_file(w, f.name, f.path) catch e { fail base.oops(500, "não deu para compactar: ${e}") } }
+	zip_finish(w) catch e { fail base.oops(500, "não deu para compactar: ${e}") }
+}
+
+fn _zip_node(j Job) !Val {
+	from := path_of(j.p, "from")?
+	if !win.exists(from) { fail base.oops(404, "não encontrei ${from}") }
+	to := bare_path(text_of(j.p, "to"))
+	if to != "" { to = full(to) }
+	if txt(get(j.p, "op")) == "unzip" {
+		if to == "" { to = _stem(from) }
+		z := zip_open(from) catch e { fail base.oops(400, "o arquivo não é um .zip (ou está protegido com senha)") }
+		zip_close(z)
+		win.make_dirs(to)?
+		unzip(from, to) catch e { fail base.oops(500, "não deu para descompactar: ${e}") }
+		return out(Txt(to))
+	}
+	if to == "" { to = _stem(from) + ".zip" }
+	// "Gravar em" pode ser uma pasta: o .zip leva o nome do original
+	if win.folder(to) { to = base.join(to, base.file_name(_stem(from)) + ".zip") }
+	if base.extension(to) == "" { to += ".zip" }
+	_pack(from, to)?
+	return out(Txt(to))
+}
+
+test "nós de arquivos" {
+	t := make(map[str]fn(Job) !Val)
+	file_nodes(t)
+	dir := "${env("TEMP") or "."}\\bs-nos-${win.unique()}"
+	d := replace(dir, "\\", "\\\\")
+	assert starts_with(_run_test(t, "file.write", "{\"path\":\"${d}\\\\a\\\\x.txt\",\"content\":\"um\"}"), "{\"out\"")
+	_run_test(t, "file.write", "{\"path\":\"${d}\\\\a\\\\x.txt\",\"content\":\"dois\",\"mode\":\"append\"}")
+	assert _run_test(t, "file.read", "{\"path\":\"\\\"${d}\\\\a\\\\x.txt\\\"\"}") == "{\"out\":\"umdois\\r\\n\"}"
+	win.save(dir + "\\a\\velho.txt", "a\xE7\xE3o")?
+	assert _run_test(t, "file.read", "{\"path\":\"${d}\\\\a\\\\velho.txt\"}") == "{\"out\":\"ação\"}"
+	assert len(items(get(_j(_run_test(t, "file.list", "{\"path\":\"${d}\\\\a\",\"pattern\":\"X*.TXT\"}")), "out"))) == 1
+	assert starts_with(_run_test(t, "file.manage", "{\"from\":\"${d}\\\\a\\\\x.txt\",\"to\":\"${d}\\\\b\\\\y.txt\",\"op\":\"move\"}"), "{\"out\"") && !win.exists(dir + "\\a\\x.txt")
+	_run_test(t, "file.zip", "{\"from\":\"${d}\\\\b\"}")
+	assert _run_test(t, "file.zip", "{\"op\":\"unzip\",\"from\":\"${d}\\\\b.zip\",\"to\":\"${d}\\\\c\"}") == "{\"out\":\"${d}\\\\c\"}"
+	assert win.read_all_of(dir + "\\c\\b\\y.txt")? == "umdois\r\n"
+	assert starts_with(_run_test(t, "file.read", "{\"path\":\"${d}\\\\nada\"}"), "ERRO arquivo não encontrado") && wildcard("*.pdf", "A.PDF") && !wildcard("a?.txt", "abc.txt")
+	delete_tree(dir)?
+}
