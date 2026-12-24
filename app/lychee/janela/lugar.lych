@@ -1,0 +1,128 @@
+// O que a janela lembra (window.json, no formato da versão em Rust) e o que a página recebe ao nascer.
+
+import "std/json"
+import "std/proc"
+import "../base"
+import "../hub"
+import "../nativo"
+import "../win"
+
+// Tamanho em pontos de 96 por polegada; posição em pontos da tela. `known`: há posição guardada.
+struct Place { x int  y int  w int  h int  max bool  known bool }
+
+fn _load(home str) map[str]Json {
+	j := json_parse(win.read_all_of("${home}\\window.json") or "{}") or JNull
+	match j {
+		JObj(m) { return m }
+		else { return make(map[str]Json) }
+	}
+}
+
+fn _flag(m map[str]Json, key str, other bool) bool {
+	v := m[key] or return other
+	match v {
+		JBool(b) { return b }
+		else { return other }
+	}
+}
+
+fn _size(j Json, key str, other int, least int) int {
+	n := base.number_at(j, key) or return other
+	if n != n || n > 100000.0 || n < 0.0 { return other }
+	return max(least, round(n))
+}
+
+fn _at(j Json, key str) ?int {
+	n := base.number_at(j, key) or return none
+	if n != n || abs(n) > 100000.0 { return none }
+	return round(n)
+}
+
+fn place_for(saved map[str]Json, mode str, welcome bool) Place {
+	if welcome { return Place{w: WELCOME_W, h: WELCOME_H} }
+	j := JObj(saved)
+	if mode != "ide" {
+		d := saved[mode] or JNull
+		if mode == "studio" { return Place{w: _size(d, "w", 1320, 640), h: _size(d, "h", 840, 420), max: base.flag_at(d, "max")} }
+		return Place{w: _size(d, "w", 1180, 640), h: _size(d, "h", 760, 420), max: base.flag_at(d, "max")}
+	}
+	p := Place{w: _size(j, "w", 1500, 640), h: _size(j, "h", 920, 420), max: base.flag_at(j, "max")}
+	x := _at(j, "x") or return p
+	p.y = _at(j, "y") or return p
+	p.x = x
+	p.known = true
+	return p
+}
+
+// Guarda o lugar em `saved`. Na tela de boas-vindas o tamanho não conta: vale o da IDE.
+fn remember(saved map[str]Json, mode str, welcome bool, r nativo.Rect, maxed bool) {
+	size := {"w": JNum(float(r.w)), "h": JNum(float(r.h)), "max": JBool(maxed)}
+	if mode != "ide" {
+		saved[mode] = JObj(size)
+		return
+	}
+	saved["welcome"] = JBool(welcome)
+	if welcome { return }
+	for k, v in size { saved[k] = v }
+	saved["x"] = JNum(float(r.x))
+	saved["y"] = JNum(float(r.y))
+}
+
+// Roda antes de cada página da janela. Dentro de um iframe (a prévia de um projeto) não há janela para comandar.
+fn _script(w _Win) str {
+	return "if(window===window.top){(function(){var v=window.chrome.webview;" +
+		"window.ipc=Object.freeze({postMessage:function(m){v.postMessage(String(m));}});" +
+		"window.BS_DESKTOP=true;window.BS_MAX=${w.max};window.BS_WELCOME=${w.welcome};window.BS_DOC=${w.o.mode == "doc"};window.BS_STUDIO=${w.o.mode == "studio"};" +
+		// arquivos do Explorer soltos na janela: a página só vê o nome; o caminho vem da janela
+		"var f=function(e){return e.dataTransfer&&Array.prototype.indexOf.call(e.dataTransfer.types,'Files')>=0;};" +
+		"addEventListener('dragover',function(e){if(!e.defaultPrevented&&f(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}});" +
+		"addEventListener('drop',function(e){if(!e.defaultPrevented&&f(e)){e.preventDefault();if(e.isTrusted)v.postMessageWithAdditionalObjects('soltou',e.dataTransfer.files);}});" +
+		"})();}"
+}
+
+// O que a página faz com o que se soltou nela: uma pasta vira o projeto; um arquivo abre, no projeto em que está.
+fn dropped(paths []str) str {
+	good := filter(paths, p => (base.is_absolute(p) && !base.is_unc(p)))
+	folders := filter(good, p => win.folder(p))
+	files := filter(good, p => win.regular(p))
+	if len(folders) > 0 { return "window.openProject&&openProject(${_js(folders[0])})" }
+	if len(files) == 0 { return "typeof toast!=='undefined'&&toast('Isso não dá para abrir aqui.')" }
+	dir := base.parent(files[0])
+	list := map(files[..min(12, len(files))], p => _js(p))
+	return "(async function(l,dir){var n=function(p){return p.replace(/\\\\/g,'/');};" +
+		"var root=function(){return S.project&&n(S.project.path).replace(/\\/$/,'')+'/';};" +
+		"var inside=function(p){var r=root();return r&&n(p).toLowerCase().indexOf(r.toLowerCase())===0;};" +
+		"if(!inside(l[0]))await openProject(dir);" +
+		"for(var i=0;i<l.length;i++)if(inside(l[i]))await openFile(n(l[i]).slice(root().length),'editor');" +
+		"})([${join(list, ",")}],${_js(dir)})"
+}
+
+fn _js(s str) str { return replace(base.quote(s), "</", "<\\/") }
+
+// O Estúdio é outro processo, só com a janela, ligado a este núcleo.
+fn studio_open(h hub.Hub) bool {
+	p := json_decode[Proc](hub.get(h, "estudio") or "") or return false
+	return proc_wait(p, 0) == none
+}
+
+test "lugar guardado" {
+	m := make(map[str]Json)
+	assert place_for(m, "ide", false) == Place{w: 1500, h: 920}
+	remember(m, "ide", false, nativo.Rect{x: -1200, y: 30, w: 1000, h: 700}, true)
+	remember(m, "doc", false, nativo.Rect{x: 5, y: 5, w: 800, h: 500}, false)
+	assert place_for(m, "ide", false) == Place{x: -1200, y: 30, w: 1000, h: 700, max: true, known: true}
+	assert place_for(m, "ide", true) == Place{w: WELCOME_W, h: WELCOME_H}
+	assert place_for(m, "doc", false) == Place{w: 800, h: 500} && place_for(m, "studio", false).w == 1320
+	remember(m, "ide", true, nativo.Rect{x: 1, y: 1, w: 920, h: 620}, false)
+	assert place_for(m, "ide", false).w == 1000
+	odd := json_parse("{\"w\":1e300,\"h\":\"x\",\"x\":1e99,\"y\":3,\"max\":1}")?
+	match odd {
+		JObj(o) { assert place_for(o, "ide", false) == Place{w: 1500, h: 920} }
+		else { }
+	}
+}
+
+test "soltar arquivos" {
+	assert contains(dropped(["C:\\Windows"]), "openProject(\"C:\\\\Windows\")")
+	assert contains(dropped(["C:\\Windows\\win.ini"]), "openFile") && contains(dropped(["\\\\srv\\x", "nada"]), "toast")
+}

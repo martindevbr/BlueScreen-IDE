@@ -1,13 +1,21 @@
 // BlueScreen com o núcleo em Lychee.
-//   bluescreen [pasta]        abre o servidor em 127.0.0.1, na porta BLUESCREEN_PORT (4790)
+//   bluescreen [pasta] [--web] [--no-open] [--devtools]     a IDE na janela dela, na porta BLUESCREEN_PORT (4790)
+//   bluescreen --doc <arquivo>     só o documento, numa janela leve (o "Abrir com" do Windows)
+//   bluescreen --studio [plugin]   a janela do Estúdio, ligada à IDE já aberta
+//   bluescreen --quit              pede à IDE aberta que saia
 // Os dados ficam em BLUESCREEN_HOME ou, sem ela, em ~/.bluescreen-lychee: nunca na pasta da versão em Rust.
 
 import "std/crypto"
 import "std/encoding"
 import "std/http"
+import "std/json"
+import "std/proc"
+import "std/url"
 import "base"
 import "hub"
+import "janela"
 import "kits"
+import "nativo"
 import "srv"
 import "tasks"
 import "watch"
@@ -41,7 +49,7 @@ fn _take_over(home str) {
 		if (env("BLUESCREEN_HOME") or "") != "" { return }
 		from = "${env("USERPROFILE") or ""}\\.bluescreen"
 	}
-	for f in ["settings.json", "plugins.json"] {
+	for f in ["settings.json", "plugins.json", "window.json", "vault.json"] {
 		if win.exists("${home}\\${f}") || !win.regular("${from}\\${f}") { continue }
 		data := win.read_all_of("${from}\\${f}") or continue
 		win.save("${home}\\${f}", data) catch e { continue }
@@ -49,36 +57,154 @@ fn _take_over(home str) {
 	}
 }
 
-fn main() {
-	started := time_ms()
-	here := win.current_dir()
-	dir := _app_dir() or ""
-	if dir == "" {
-		eprintln("Não achei a pasta wwwroot ao lado do programa.")
-		exit(1)
+// Sem console, um erro que impede de abrir só se vê numa caixa.
+fn _fatal(home str, text str) {
+	base.note(home, text)
+	if (env("BLUESCREEN_JANELA") or "") == "" { nativo.error_box(text) }
+	exit(1)
+}
+
+fn _serve(port int, app srv.App, out chan str) {
+	http_serve(port, srv.handle, app) catch e { send(out, e) }
+	close(out)
+}
+
+struct Running { pid int  desktop bool  engine str  home str }
+
+fn _running(port int) ?Running {
+	http_timeout(3000)
+	r := http_get("http://127.0.0.1:${port}/api/config") or return none
+	c := json_decode[Running](r.body) or return none
+	return c
+}
+
+// Outra instância deste mesmo programa, com a mesma pasta de dados. A nenhuma outra este programa manda nada: na porta
+// pode estar o BlueScreen em Rust, com trabalho aberto.
+fn _twin(port int, home str) ?Running {
+	c := _running(port) or return none
+	if c.engine == "lychee" && base.same(c.home, home) { return c }
+	return none
+}
+
+// Começa a atender. "" quando deu certo; senão, por que não.
+fn _start(port int, app srv.App) str {
+	out := make(chan str, 1)
+	spawn(_serve, port, app, out)
+	for i in 0..400 {
+		e := recv(out, 5) or ""
+		if e != "" { return e }
+		if c := _running(port) {
+			if c.pid == proc_id() { return "" }
+		}
 	}
-	root := base.parent(dir)
-	folders := filter(args(), a => !starts_with(a, "--"))
-	if len(folders) > 0 { root = base.absolute(folders[0], here) }
-	port := parse_int(env("BLUESCREEN_PORT") or "4790") or 4790
-	home := _home(here)
-	win.make_dirs("${home}\\tmp") catch e {
-		eprintln("Não deu para criar ${home}: ${e}")
-		exit(1)
-	}
-	_take_over(home)
-	// a biblioteca guarda o que chega por upload na pasta corrente
-	win.enter("${home}\\tmp")
-	win.set_env("LYCHEE_HOST", "127.0.0.1")
+	return "o servidor não respondeu"
+}
+
+fn _post(port int, name str) bool {
+	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover"}, "") or return false
+	return r.status == 200
+}
+
+fn _app(dir str, root str, home str, port int) srv.App {
 	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start()}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, home, false)
+	return app
+}
+
+struct Start { home str  dir str  root str  port int  devtools bool }
+
+fn _window(x Start, h hub.Hub, mode str, title str, query str) janela.Options {
+	return janela.Options{url: "http://127.0.0.1:${x.port}/${query}", home: x.home, loader: base.parent(base.absolute(exe_path(), x.dir)) + "\\WebView2Loader.dll", data: x.home + "\\WebView2", devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
+}
+
+// Um documento aberto pelo Windows: um processo à parte, numa porta livre qualquer, sem mexer na IDE que estiver aberta.
+fn _document(x Start, file str) {
+	if !win.regular(file) { _fatal(x.home, "Arquivo não encontrado: ${file}") }
+	x.root = base.parent(file)
+	for i in 0..20 {
+		b := random_bytes(2)
+		x.port = 49152 + (int(b[0]) * 256 + int(b[1])) % 16000
+		app := _app(x.dir, x.root, x.home, x.port)
+		if _start(x.port, app) != "" { continue }
+		o := _window(x, app.hub, "doc", "${base.file_name(file)} - BlueScreen", "?doc=${url_encode(file)}")
+		why := janela.run(o)
+		if why != "" { janela.run_browser(o, why) }
+		exit(0)
+	}
+	_fatal(x.home, "Não foi possível abrir o documento: nenhuma porta livre.")
+}
+
+// O BlueScreen já está aberto. Nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
+// programa vira só a janela dele.
+fn _join(x Start, h hub.Hub, c Running, window bool, web bool) {
+	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
+	o := _window(x, h, "ide", "BlueScreen", "")
+	if window && c.desktop {
+		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
+		nativo.let_front(c.pid)
+		_post(x.port, "activate")
+	} else if window {
+		o.guest = true
+		if janela.run(o) != "" { win.open_with_shell(o.url, "") }
+	} else if web { win.open_with_shell(o.url, "") }
+	exit(0)
+}
+
+fn _ide(x Start, window bool, web bool) {
+	started := time_ms()
+	app := _app(x.dir, x.root, x.home, x.port)
+	why := _start(x.port, app)
+	if why != "" {
+		if c := _twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
+	}
+	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
+	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
+	base.note(x.home, "pasta: ${x.root}")
+	o := _window(x, app.hub, "ide", "BlueScreen", "")
+	if window {
+		problem := janela.run(o)
+		if problem != "" { janela.run_browser(o, problem) }
+		exit(0)
+	}
+	if web { win.open_with_shell(o.url, "") }
+	while !stopping() { sleep(500) }
+}
+
+fn main() {
+	nativo.console()
+	nativo.dpi_aware()
+	here := win.current_dir()
+	a := args()
+	x := Start{home: _home(here), dir: _app_dir() or "", port: parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, devtools: contains(a, "--devtools")}
+	if x.dir == "" { _fatal(x.home, "Não achei a pasta wwwroot ao lado do programa.") }
+	if contains(a, "--quit") {
+		if _twin(x.port, x.home) == none || !_post(x.port, "quit") { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
+		return
+	}
+	win.make_dirs("${x.home}\\tmp") catch e { _fatal(x.home, "Não deu para criar ${x.home}: ${e}") }
+	_take_over(x.home)
+	// a biblioteca guarda o que chega por upload na pasta corrente
+	win.enter("${x.home}\\tmp")
+	win.set_env("LYCHEE_HOST", "127.0.0.1")
 	http_max_body("/api", 268435456)
 	http_max_conns(1000)
-	base.note(home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${port}  (${time_ms() - started} ms)")
-	base.note(home, "pasta: ${root}")
-	http_serve(port, srv.handle, app) catch e {
-		base.note(home, "Não foi possível iniciar na porta ${port}: ${e}. Use BLUESCREEN_PORT para escolher outra.")
-		exit(1)
+	words := filter(a, w => !starts_with(w, "--"))
+	first := ""
+	if len(words) > 0 { first = words[0] }
+	if contains(a, "--studio") {
+		if !all(bytes(first), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) || first == "" { first = "1" }
+		o := _window(x, hub.hub_start(), "studio", "Estúdio - BlueScreen", "?studio=${first}")
+		why := janela.run(o)
+		if why != "" { _fatal(x.home, "O Estúdio não abriu: ${why}") }
+		exit(0)
 	}
+	x.root = base.parent(x.dir)
+	if first != "" {
+		x.root = base.absolute(first, here)
+		if contains(a, "--doc") || win.regular(x.root) { _document(x, x.root) }
+	}
+	quiet := contains(a, "--no-open") || (env("BLUESCREEN_NO_OPEN") or "") != ""
+	web := contains(a, "--web")
+	_ide(x, !quiet && !web, web && !quiet)
 }

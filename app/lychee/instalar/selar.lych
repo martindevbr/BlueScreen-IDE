@@ -1,0 +1,9 @@
+// Põe ícone, versão e manifesto num programa pronto:   lychee run selar.lych <programa.exe> <ícone.ico> <versão> <descrição>
+
+import "../nativo"
+
+fn main() ! {
+	a := args()
+	nativo.stamp_program(a[0], a[1], nativo.About{name: "BlueScreen", description: a[3], company: "Martin Hartfelder", copyright: "© Martin Hartfelder. Todos os direitos reservados.", version: a[2], file: "BlueScreen.exe"}, true)?
+	println("${a[0]}: ${a[3]} ${a[2]}")
+}

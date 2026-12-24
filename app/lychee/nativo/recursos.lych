@@ -1,0 +1,116 @@
+// O que o Explorer mostra de um programa: ícone, versão, descrição e o manifesto. O compilador não os põe; aqui eles
+// entram no executável pronto, pela função do próprio Windows para isso.
+
+import "../win"
+
+extern "kernel32.dll" "BeginUpdateResourceW" fn _res_begin(path ptr, clean int) int
+extern "kernel32.dll" "UpdateResourceW" fn _res_put(h int, kind int, name int, lang int, data ptr, n int) i32
+extern "kernel32.dll" "EndUpdateResourceW" fn _res_end(h int, drop int) i32
+
+// asInvoker: nunca pede administrador, nem o Windows adivinha que é um instalador pelo nome. Sem limite de 260 letras.
+const _MANIFEST = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo><compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"><application><supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/></application></compatibility><application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings><dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware><dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness><longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware></windowsSettings></application><dependency><dependentAssembly><assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/></dependentAssembly></dependency></assembly>"
+
+struct About { name str  description str  company str  copyright str  version str  file str }
+
+fn _put16(b []byte, v int) {
+	append(b, byte(v & 255))
+	append(b, byte(v >> 8 & 255))
+}
+
+// Um bloco da informação de versão: tamanho, tamanho do valor, tipo, nome, valor e o que vai dentro, em múltiplos de 4.
+fn _block(name str, value []byte, letters bool, inside [][]byte) []byte {
+	b := make([]byte, 0)
+	n := len(value)
+	kind := 0
+	if letters {
+		n = len(value) / 2
+		kind = 1
+	}
+	_put16(b, 0)
+	_put16(b, n)
+	_put16(b, kind)
+	push(b, str(win.wide(name)))
+	_pad(b)
+	push(b, str(value))
+	for x in inside {
+		_pad(b)
+		push(b, str(x))
+	}
+	b[0] = byte(len(b) & 255)
+	b[1] = byte(len(b) >> 8)
+	return b
+}
+
+fn _pad(b []byte) {
+	while len(b) % 4 != 0 { append(b, byte(0)) }
+}
+
+fn _numbers(version str) []int {
+	out := make([]int, 0)
+	for p in split(replace(split(version, "-")[0], "v", ""), ".") { append(out, min(65535, max(0, parse_int(p) or 0))) }
+	while len(out) < 4 { append(out, 0) }
+	return out
+}
+
+fn version_info(a About) []byte {
+	v := _numbers(a.version)
+	fixed := make([]byte, 52, 0)
+	win.put32(fixed, 0, 0xfeef04bd)
+	win.put32(fixed, 4, 0x10000)
+	for at in [8, 16] {
+		win.put32(fixed, at, v[0] << 16 | v[1])
+		win.put32(fixed, at + 4, v[2] << 16 | v[3])
+	}
+	win.put32(fixed, 24, 0x3f)
+	win.put32(fixed, 32, 0x40004)
+	win.put32(fixed, 36, 1)
+	texts := make([][]byte, 0)
+	for p in [["CompanyName", a.company], ["FileDescription", a.description], ["FileVersion", a.version], ["InternalName", a.name], ["LegalCopyright", a.copyright], ["OriginalFilename", a.file], ["ProductName", a.name], ["ProductVersion", a.version]] { append(texts, _block(p[0], win.wide(p[1]), true, [])) }
+	none_ := make([]byte, 0)
+	table := _block("StringFileInfo", none_, true, [_block("041604b0", none_, true, texts)])
+	lang := make([]byte, 0)
+	_put16(lang, 0x416)
+	_put16(lang, 1200)
+	return _block("VS_VERSION_INFO", fixed, false, [table, _block("VarFileInfo", none_, true, [_block("Translation", lang, false, [])])])
+}
+
+// `windowed`: sem abrir um console junto. O programa não pode estar rodando.
+fn stamp_program(path str, icon str, a About, windowed bool) ! {
+	if windowed { _no_console(path)? }
+	ico := win.read_all_of(icon)?
+	n := win.get32(bytes(ico[..8]), 4) & 0xffff
+	if len(ico) < 6 + 16 * n || n == 0 { fail "não é um ícone: ${icon}" }
+	h := _res_begin(win.wide_path(path), 0)
+	if h == 0 { fail "${path}: ${win.why(win.error_code())}" }
+	b := bytes(ico)
+	group := b[..6]
+	ok := true
+	for i in 0..n {
+		e := b[6 + 16 * i..22 + 16 * i]
+		size := win.get32(e, 8)
+		at := win.get32(e, 12)
+		if at + size > len(b) { fail "ícone cortado: ${icon}" }
+		ok = ok && _res_put(h, 3, i + 1, 0, b[at..at + size], size) != 0
+		push(group, str(e[..12]))
+		_put16(group, i + 1)
+	}
+	v := version_info(a)
+	m := bytes(_MANIFEST)
+	ok = ok && _res_put(h, 14, 1, 0, group, len(group)) != 0 && _res_put(h, 16, 1, 0x416, v, len(v)) != 0 && _res_put(h, 24, 1, 0, m, len(m)) != 0
+	if _res_end(h, 0) == 0 || !ok { fail "${path}: o Windows não gravou os recursos (${win.why(win.error_code())})" }
+}
+
+fn _no_console(path str) ! {
+	b := bytes(win.read_all_of(path)?)
+	if len(b) < 256 || b[0] != 'M' { fail "não é um programa: ${path}" }
+	pe := win.get32(b, 60)
+	if pe + 96 > len(b) || b[pe] != 'P' || b[pe + 92] != 3 && b[pe + 92] != 2 { fail "não é um programa: ${path}" }
+	b[pe + 92] = byte(2)
+	win.save(path, str(b))?
+}
+
+test "versão" {
+	assert _numbers("v3.0.12-lychee.1") == [3, 0, 12, 0] && _numbers("x") == [0, 0, 0, 0]
+	v := version_info(About{name: "Nome", version: "1.2.3"})
+	assert win.get32(v, 0) & 0xffff == len(v) && contains(str(v), str(win.wide("ProductVersion")))
+}

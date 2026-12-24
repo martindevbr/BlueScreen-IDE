@@ -1,0 +1,224 @@
+// Trocar os arquivos do programa pelos de uma versão nova, sem nunca ficar sem nenhuma.
+//
+// Tudo acontece dentro da pasta do programa, em .bs-update\ (mesmo disco: cada troca é um renomear):
+//   novo\        a versão nova inteira, antes de se mexer em qualquer arquivo
+//   antes\       os arquivos retirados: a versão anterior, guardada até a próxima atualização
+//   plano.json   o que a troca faz e em que pé está; escrito antes do primeiro arquivo sair do lugar
+// Quem cai no meio é desfeito no próximo início só com o plano e o que está no disco. O programa em si é o último e
+// entra por cima do antigo num passo só: a qualquer instante há um BlueScreen.exe que abre.
+
+import "std/fs"
+import "std/json"
+import "../base"
+import "../nativo"
+import "../win"
+
+const FOLDER = ".bs-update"
+const EXE = "BlueScreen.exe"
+
+// A lista do que é do programa. Tem outro nome que a da versão em Rust: uma nunca mexe na pasta da outra.
+const LIST = ".bluescreen-lychee"
+
+const SWAPPING = "trocando"
+const TRIAL = "em prova"
+const GOOD = "boa"
+
+// `fresh`: entram e não existiam; `replaced`: entram no lugar de outro; `gone`: saem.
+struct Plan { state str  from str  to str  tries int  fresh []str  replaced []str  gone []str }
+
+fn work_dir(dir str) str { return "${dir}\\${FOLDER}" }
+
+fn _plan_file(dir str) str { return "${work_dir(dir)}\\plano.json" }
+
+// Um caminho de lista ou plano: relativo, com "/", e nunca para fora nem para a pasta da própria troca.
+fn safe_rel(r str) bool {
+	if r == "" || len(r) > 400 || contains(r, ":") || contains(r, "\\") || !all(bytes(r), c => (c >= 32 && c != '*' && c != '?' && c != '"' && c != '<' && c != '>' && c != '|')) { return false }
+	for p in split(r, "/") {
+		if p == "" || ends_with(p, ".") || ends_with(p, " ") { return false }
+	}
+	return lower(split(r, "/")[0]) != FOLDER
+}
+
+fn files_below(dir str) []str {
+	out := make([]str, 0)
+	_walk(dir, "", out, 0)
+	sort_strs(out)
+	return out
+}
+
+fn _walk(dir str, at str, out []str, depth int) {
+	if depth > 40 { return }
+	for e in win.list(dir) {
+		rel := at + e.name
+		// um atalho para outra pasta não é nosso: seguir por ele apagaria arquivos de outro lugar
+		if e.dir && !e.link { _walk("${dir}\\${e.name}", rel + "/", out, depth + 1) } else if !e.dir { append(out, rel) }
+	}
+}
+
+fn _at(dir str, rel str) str { return "${dir}\\${replace(rel, "/", "\\")}" }
+
+fn read_plan(dir str) !?Plan {
+	if !win.exists(_plan_file(dir)) { return none }
+	text := win.read_all_of(_plan_file(dir))?
+	p := json_decode[Plan](text) catch e { fail "plano da atualização estragado (${e}); nada foi mexido" }
+	for l in [p.fresh, p.replaced, p.gone] {
+		if !all(l, r => safe_rel(r)) { fail "plano da atualização com caminhos inválidos; nada foi mexido" }
+	}
+	return p
+}
+
+fn _write_plan(dir str, p Plan) ! { win.save(_plan_file(dir), json_encode(p))? }
+
+fn _move(from str, to str) ! {
+	win.make_dirs(base.parent(to))?
+	// um antivírus ou o indexador segura um arquivo novo por instantes
+	for i in 0..20 {
+		nativo.move_over(from, to) catch e {
+			if i == 19 || !win.exists(from) { fail "${to}: ${e}" }
+			sleep(100)
+			continue
+		}
+		return
+	}
+}
+
+// Os arquivos do programa que está em `dir`, pela lista dele; vazio quando não é uma instalação nossa.
+fn installed(dir str) []str {
+	text := win.read_all_of("${dir}\\${LIST}") or return []
+	return filter(map(lines(text), l => trim(l)), l => safe_rel(l))
+}
+
+// Troca `dir` pelo que está em .bs-update\novo. Um erro no meio desfaz o que já foi trocado.
+fn swap(dir str, from str, to str) ! {
+	stage := "${work_dir(dir)}\\novo"
+	names := filter(files_below(stage), r => r != LIST)
+	if !contains(names, EXE) { fail "a versão nova não tem o ${EXE}" }
+	if !all(names, r => safe_rel(r)) { fail "a versão nova tem um nome de arquivo inválido" }
+	win.save("${stage}\\${LIST}", join(names, "\n") + "\n")?
+	old := installed(dir)
+	p := Plan{state: SWAPPING, from: from, to: to}
+	here := make(map[str]bool)
+	for n in names { here[lower(n)] = true }
+	for n in names {
+		if n == EXE { continue }
+		if win.exists(_at(dir, n)) { append(p.replaced, n) } else { append(p.fresh, n) }
+	}
+	for n in old {
+		if !has(here, lower(n)) && win.regular(_at(dir, n)) { append(p.gone, n) }
+	}
+	// a lista e, por último, o programa
+	for n in [LIST, EXE] {
+		if win.exists(_at(dir, n)) { append(p.replaced, n) } else { append(p.fresh, n) }
+	}
+	before := "${work_dir(dir)}\\antes"
+	if win.exists(before) { delete_tree(before)? }
+	win.make_dirs(before)?
+	_write_plan(dir, p)?
+	_do(dir, p, stage, before) catch e {
+		undo(dir) catch worse { fail "${e}; e não deu para desfazer (${worse}): o próximo início tenta de novo" }
+		fail e
+	}
+	p.state = TRIAL
+	_write_plan(dir, p)?
+	delete_tree(stage) catch e { }
+	_prune(dir, p.gone)
+}
+
+fn _do(dir str, p Plan, stage str, before str) ! {
+	for r in p.gone { _move(_at(dir, r), _at(before, r))? }
+	for r in p.replaced {
+		if r == EXE {
+			// o antigo é copiado, não retirado: entre um passo e outro ele ainda abre
+			copy_file(_at(dir, r), _at(before, r) + ".parte")?
+			_move(_at(before, r) + ".parte", _at(before, r))?
+		} else { _move(_at(dir, r), _at(before, r))? }
+		_move(_at(stage, r), _at(dir, r))?
+	}
+	for r in p.fresh { _move(_at(stage, r), _at(dir, r))? }
+}
+
+// Volta à versão anterior a partir do plano. Pode ser chamado de novo se cair no meio: o que já voltou fica.
+fn undo(dir str) ! {
+	p := read_plan(dir)? or fail "não há versão anterior guardada"
+	before := "${work_dir(dir)}\\antes"
+	if p.state != SWAPPING {
+		if !win.regular(_at(before, EXE)) { fail "a versão anterior não está mais guardada" }
+		// daqui em diante uma queda é tratada como a de uma troca: o próximo início termina de desfazer
+		p.state = SWAPPING
+		_write_plan(dir, p)?
+	}
+	for r in p.fresh {
+		if win.exists(_at(dir, r)) && !win.erase(_at(dir, r)) { fail "${r} está preso por outro programa" }
+	}
+	list := p.gone[..]
+	for r in p.replaced { append(list, r) }
+	for r in list {
+		if !win.exists(_at(before, r)) { continue }
+		if r == EXE { _exe_back(dir, _at(before, r))? } else { _move(_at(before, r), _at(dir, r))? }
+	}
+	if !win.erase(_plan_file(dir)) { fail "o plano da atualização está preso por outro programa" }
+	_prune(dir, p.fresh)
+	delete_tree(before) catch e { }
+}
+
+// O programa pode ser este mesmo, rodando: aí o Windows não deixa trocar por cima, mas deixa mudar de nome.
+fn _exe_back(dir str, old str) ! {
+	at := _at(dir, EXE)
+	if (win.read_all_of(at) or "") == win.read_all_of(old)? { return }
+	nativo.move_over(old, at) catch e {
+		_move(at, "${work_dir(dir)}\\saiu-${win.unique()}.exe")?
+		_move(old, at)?
+	}
+}
+
+// Pastas que ficaram vazias depois de sair um arquivo; nunca a do programa.
+fn _prune(dir str, rels []str) {
+	for r in rels {
+		at := base.parent(_at(dir, r))
+		while len(at) > len(dir) && len(win.list(at)) == 0 {
+			delete_dir(at) catch e { break }
+			at = base.parent(at)
+		}
+	}
+}
+
+fn lock(dir str) !int {
+	win.make_dirs(work_dir(dir))?
+	return lock_file("${work_dir(dir)}\\trava", 2000) catch e { fail "outra janela está atualizando o BlueScreen" }
+}
+
+// No início do programa. "": nada a fazer; senão, o que foi feito.
+fn recover(dir str) str {
+	p := read_plan(dir) catch e { return e }
+	x := p or return ""
+	if x.state == GOOD { return "" }
+	l := lock(dir) catch e { return "" }
+	done := ""
+	if x.state == SWAPPING {
+		done = "a atualização para ${x.to} parou no meio; a versão ${x.from} voltou"
+		undo(dir) catch e { done = "a atualização parou no meio e ainda não deu para desfazer: ${e}" }
+	} else {
+		x.tries += 1
+		if x.tries >= 3 {
+			done = "a versão ${x.to} não abriu ${x.tries - 1} vezes; a ${x.from} voltou"
+			undo(dir) catch e { done = "não deu para voltar à versão ${x.from}: ${e}" }
+			refuse_version(dir, x.to)
+		} else { _write_plan(dir, x) catch e { } }
+	}
+	unlock_file(l)
+	return done
+}
+
+// A versão nova abriu e a página dela falou com o núcleo: ela fica, e a anterior continua guardada.
+fn confirm(dir str) bool {
+	p := read_plan(dir) or return false
+	x := p or return false
+	if x.state != TRIAL { return false }
+	x.state = GOOD
+	_write_plan(dir, x) catch e { return false }
+	return true
+}
+
+fn refuse_version(dir str, version str) { win.save("${work_dir(dir)}\\recusada.txt", version) catch e { } }
+
+fn refused(dir str) str { return trim(win.read_all_of("${work_dir(dir)}\\recusada.txt") or "") }

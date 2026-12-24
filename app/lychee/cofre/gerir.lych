@@ -1,0 +1,351 @@
+// As ações da tela do cofre. As que ampliam o acesso passam pela caixa do Windows; restringir ou apagar, não.
+//   enter     { name, label, note, hosts, programs, fields | kind }   abre a caixa de digitar e grava
+//   paste     { name, label, note, hosts, programs, clear }           grava o texto da área de transferência
+//   edit      { name, label, note, hosts, programs }
+//   grant     { name, plugin, as, use, reveal }
+//   grantMany { name, grants: [{ plugin, as, use, reveal }] }
+//   delete    { name }
+
+import "std/json"
+import "../base"
+import "../nativo"
+
+const _BAD_NAME = "nome inválido: use letras, números, _ . - (até 64)"
+
+fn manage(v Vault, b Json) ! {
+	name := trim(base.text_at(b, "name"))
+	if !valid_name(name) { fail base.oops(400, _BAD_NAME) }
+	action := base.text_at(b, "action")
+	if action == "delete" {
+		_change(v, fn(s Store) ! { s.entries = filter(s.entries, e => e.name != name) })?
+		base.note(v.home, "cofre: \"${name}\" apagado")
+		return
+	}
+	if action == "paste" {
+		_boxed(v, fn() ! { _paste(v, b, name)? })?
+	} else if action == "enter" {
+		_boxed(v, fn() ! { _enter(v, b, name)? })?
+	} else if action == "edit" { _edit(v, b, name)? } else if action == "grant" { _grant(v, b, name)? } else if action == "grantMany" { _grant_many(v, b, name)? } else { fail base.oops(400, "ação desconhecida: ${plain_line(action, 40)}") }
+}
+
+fn _known(v Vault, name str) !Entry { return entry_of(_read(v)?, name) or fail base.oops(404, "\"${name}\" não está no cofre") }
+
+fn _given(b Json, key str) bool { return (json_get(b, key) or JNull) != JNull }
+
+struct _Reach { hosts []str  programs []str }
+
+// Para onde o segredo vai poder ir: o que o pedido diz ou, sem dizer, o que já era. Só o que é novo é conferido: um
+// cofre antigo com um site esquisito continua editável.
+fn _reach(b Json, cur ?Entry) !_Reach {
+	r := _Reach{}
+	old := _Reach{}
+	if e := cur { old = _Reach{hosts: e.hosts, programs: e.programs} }
+	if _given(b, "hosts") { r.hosts = names_of(json_get(b, "hosts") or JNull) } else { r.hosts = old.hosts }
+	if _given(b, "programs") { r.programs = names_of(json_get(b, "programs") or JNull) } else { r.programs = old.programs }
+	check_hosts(filter(r.hosts, h => !contains(old.hosts, h)))?
+	check_programs(filter(r.programs, p => !contains(old.programs, p)))?
+	return r
+}
+
+fn _describe(e Entry, b Json) {
+	if _given(b, "label") { e.label = trim(base.text_at(b, "label")) }
+	if _given(b, "note") { e.note = trim(base.text_at(b, "note")) }
+	e.updated = time_ms()
+}
+
+// O texto da pergunta quando o segredo ganha destinos; "" quando nada foi acrescentado.
+fn _wider(v Vault, cur Entry, r _Reach) str {
+	hosts := filter(r.hosts, h => !contains(cur.hosts, h))
+	programs := filter(r.programs, p => !contains(cur.programs, p))
+	if len(hosts) == 0 && len(programs) == 0 { return "" }
+	t := ""
+	if len(hosts) > 0 { t += "Sites novos: ${join(hosts, ", ")}\n\n" }
+	if len(programs) > 0 { t += "Programas novos: ${join(programs, ", ")}\n\n" }
+	users := map(filter(keys(cur.grants), p => cur.grants[p].use_), p => _plugin_name(v, p))
+	return t + "Plugins que usam este segredo: ${_list_or(users, "nenhum")}"
+}
+
+fn _edit(v Vault, b Json, name str) ! {
+	cur := _known(v, name)?
+	r := _reach(b, cur)?
+	t := _wider(v, cur, r)
+	save := fn() ! {
+		_change(v, fn(s Store) ! {
+			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
+			e.hosts = r.hosts
+			e.programs = r.programs
+			_describe(e, b)
+		})?
+	}
+	if t == "" {
+		save()?
+		return
+	}
+	_boxed(v, fn() ! {
+		_confirm(v, "Liberar \"${name}\" para mais destinos?", t, "Liberar")?
+		save()?
+	})?
+}
+
+// Troca ou cria o segredo com o valor já cifrado.
+fn _store(v Vault, b Json, name str, r _Reach, sealed str, fields []Field, hint str, letters int) ! {
+	_change(v, fn(s Store) ! {
+		e := entry_of(s, name) or Entry{name: name, created: time_ms()}
+		if entry_of(s, name) == none { append(s.entries, e) }
+		e.value = sealed
+		e.fields = fields
+		e.hint = hint
+		e.length = letters
+		e.hosts = r.hosts
+		e.programs = r.programs
+		_describe(e, b)
+	})?
+	base.note(v.home, "cofre: \"${name}\" gravado")
+}
+
+// O começo de um token ("ghp_"), para reconhecer qual é. Fica legível no arquivo, então só quando é um prefixo de
+// fábrica: as quatro primeiras letras de uma senha já são parte dela.
+fn _hint(w []byte, m Wide) str {
+	if m.letters < 16 { return "" }
+	o := out_new(24)
+	end := m.from
+	for i in 0..4 {
+		pair := int(w[2 * end + 1]) & 0xfc == 0xd8 && end + 1 < m.to
+		end += 1
+		if pair { end += 1 }
+	}
+	put_wide(o, w, Wide{from: m.from, to: end}, false)
+	t := str(o.b[..o.n])
+	nativo.wipe(o.b)
+	maker := contains(["AKIA", "ASIA", "eyJh"], t) || (is_letter(t[0]) && contains(["_", "-"], t[len(t) - 1..]) && all(bytes(t), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')))
+	if maker { return t }
+	return ""
+}
+
+fn _paste(v Vault, b Json, name str) ! {
+	cur := entry_of(_read(v)?, name)
+	r := _reach(b, cur)?
+	number := nativo.clipboard_number()
+	w := nativo.clipboard_wide()
+	_paste_text(v, b, name, cur != none, r, w, number) catch e {
+		nativo.wipe(w)
+		fail e
+	}
+	nativo.wipe(w)
+}
+
+fn _paste_text(v Vault, b Json, name str, exists bool, r _Reach, w []byte, number int) ! {
+	m := measure(w)
+	if m.from == m.to { fail base.oops(400, "a área de transferência está vazia (copie o token antes)") }
+	if m.letters > LONGEST { fail base.oops(400, "texto grande demais para um segredo") }
+	hint := _hint(w, m)
+	clear := json_get(b, "clear") != JBool(false)
+	size := "${m.letters} caracteres"
+	if hint != "" { size += ", começa com \"${plain_line(hint, 8)}\"" }
+	verb := "Guardar \"${name}\" no cofre?"
+	if exists { verb = "Trocar o valor de \"${name}\"?" }
+	t := "O valor é o texto da área de transferência (${size}).\n\nPode ir para: ${_list_or(r.hosts, "nenhum site ainda")}\n\nProgramas: ${_list_or(r.programs, "nenhum")}"
+	if clear { t += "\n\nA área de transferência será limpa." }
+	_confirm(v, verb, t, "Guardar")?
+	o := out_new(3 * (m.to - m.from) + 1)
+	put_wide(o, w, m, false)
+	_store(v, b, name, r, seal_out(o)?, [], hint, m.letters)?
+	// se a pessoa copiou outra coisa enquanto a caixa estava aberta, a cópia nova é dela
+	if clear && nativo.clipboard_number() == number { nativo.clipboard_clear() }
+}
+
+fn _enter(v Vault, b Json, name str) ! {
+	cur := entry_of(_read(v)?, name)
+	r := _reach(b, cur)?
+	fields := fields_for(b)
+	old := make([]byte, 0)
+	was := make([]Field, 0)
+	if e := cur {
+		was = e.fields
+		if len(fields) == 0 { fields = e.fields }
+		t := _wider(v, e, r)
+		if t != "" { _confirm(v, "Liberar \"${name}\" para mais destinos?", t, "Liberar")? }
+		// um valor que não se decifra mais (cofre de outro PC) só pode ser trocado inteiro
+		old = open_value(e) or []
+	}
+	if len(fields) == 0 { fields = preset("token") }
+	_type(v, b, name, cur, r, fields, was, old) catch e {
+		nativo.wipe(old)
+		fail e
+	}
+	nativo.wipe(old)
+}
+
+fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, was []Field, old []byte) ! {
+	at := make(map[str]Span)
+	if len(was) > 0 { at = spans(old) or at } else if len(old) > 0 {
+		// um valor só que ganha campos vale como o campo principal
+		at[main_field(fields)] = Span{to: len(old)}
+	}
+	asks := map(fields, f => {
+		a := Ask{label: f.label, secret: f.secret, optional: f.optional, kind: f.kind}
+		if s := at[f.key] {
+			a.keep = s.to > s.from
+			// o que já foi secreto não aparece, mesmo que o pedido novo diga que o campo é aberto
+			if !f.secret && !any(was, w => (w.key == f.key && w.secret)) && len(was) > 0 { a.prefill = _field_text(old, s) }
+		}
+		return a
+	})
+	verb := "Guardar"
+	if cur != none { verb = "Trocar" }
+	text := "Pode ir para: ${_list_or(r.hosts, "nenhum site ainda")}\n\nProgramas: ${_list_or(r.programs, "nenhum")}\n\nO que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen."
+	typed := type_box("${verb} \"${name}\" no cofre", text, asks, v.look) or fail base.oops(409, "cancelado")
+	_typed(v, b, name, cur, r, fields, at, old, len(was) > 0, typed) catch e {
+		wipe_all(typed)
+		fail e
+	}
+	_forget_copy(typed, fields)
+	wipe_all(typed)
+}
+
+fn _typed(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, at map[str]Span, old []byte, escaped bool, typed [][]byte) ! {
+	size := 2 + 6 * len(old)
+	for w in typed { size += 3 * len(w) + 80 }
+	o := out_new(size)
+	hint := ""
+	letters := 0
+	some := false
+	order := range_of(len(fields))
+	sort_by(order, i => fields[i].key)
+	_plain_text(o, "{")
+	for n, i in order {
+		f := fields[i]
+		m := measure(typed[i])
+		if n > 0 { _plain_text(o, ",") }
+		_plain_text(o, "\"${f.key}\":\"")
+		main_ := f.key == main_field(fields)
+		if m.to > m.from {
+			some = true
+			put_wide(o, typed[i], m, true)
+			if main_ {
+				hint = _hint(typed[i], m)
+				letters = m.letters
+			}
+		} else if s := at[f.key] {
+			some = some || s.to > s.from
+			put_old(o, old, s.from, s.to, escaped)
+			if main_ {
+				if e := cur {
+					hint = e.hint
+					letters = e.length
+				}
+			}
+		}
+		_plain_text(o, "\"")
+	}
+	_plain_text(o, "}")
+	if !some {
+		nativo.wipe(o.b)
+		fail base.oops(400, "nada digitado")
+	}
+	_store(v, b, name, r, seal_out(o)?, fields, hint, letters)?
+}
+
+// O que foi colado na caixa e ainda está na área de transferência sai de lá.
+fn _forget_copy(typed [][]byte, fields []Field) {
+	c := nativo.clipboard_wide()
+	m := measure(c)
+	for i, w in typed {
+		k := measure(w)
+		if !fields[i].secret || k.to == k.from || k.to - k.from != m.to - m.from { continue }
+		same := true
+		for j in 0..2 * (k.to - k.from) { same = same && w[2 * k.from + j] == c[2 * m.from + j] }
+		if same {
+			nativo.clipboard_clear()
+			break
+		}
+	}
+	nativo.wipe(c)
+}
+
+fn _alias(j Json, name str, old str) str {
+	if !_given(j, "as") { return old }
+	a := trim(base.text_at(j, "as"))
+	if a == name || !valid_name(a) { return "" }
+	return a
+}
+
+fn _choice(j Json, key str, other bool) bool {
+	x := json_get(j, key) or return other
+	match x {
+		JBool(v) { return v }
+		else { return other }
+	}
+}
+
+fn _grant(v Vault, b Json, name str) ! {
+	cur := _known(v, name)?
+	plugin := base.text_at(b, "plugin")
+	if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
+	old := cur.grants[plugin] or Grant{}
+	g := Grant{use_: _choice(b, "use", old.use_), reveal: _choice(b, "reveal", old.reveal), alias: _alias(b, name, old.alias)}
+	save := fn() ! {
+		_change(v, fn(s Store) ! {
+			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
+			if g.use_ || g.reveal { e.grants[plugin] = g } else { delete(e.grants, plugin) }
+		})?
+		base.note(v.home, "cofre: \"${name}\" para ${plugin}: usar=${g.use_} ver=${g.reveal}")
+	}
+	who := _plugin_name(v, plugin)
+	if g.reveal && !old.reveal {
+		_boxed(v, fn() ! {
+			_confirm(v, "Deixar um plugin VER \"${name}\"?", "Plugin: ${who}\n\nEle vai poder copiar o valor e mandá-lo para qualquer lugar. Só permita a plugins em que você confia.", "Deixar ver")?
+			save()?
+		})?
+	} else if g.use_ && !old.use_ {
+		_boxed(v, fn() ! {
+			_confirm(v, "Permitir o uso de \"${name}\"?", "Plugin: ${who}\n\nEle não vê o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}\n\nProgramas: ${_list_or(cur.programs, "nenhum")}", "Permitir")?
+			save()?
+		})?
+	} else { save()? }
+}
+
+struct _Given { plugin str  old Grant  new Grant }
+
+// Vários plugins de uma vez, com uma pergunta só.
+fn _grant_many(v Vault, b Json, name str) ! {
+	cur := _known(v, name)?
+	list := make([]_Given, 0)
+	for g in _items(json_get(b, "grants") or JNull) {
+		plugin := base.text_at(g, "plugin")
+		if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
+		old := cur.grants[plugin] or Grant{}
+		append(list, _Given{plugin: plugin, old: old, new: Grant{use_: _choice(g, "use", true) || old.use_, reveal: base.flag_at(g, "reveal") || old.reveal, alias: _alias(g, name, old.alias)}})
+	}
+	if len(list) == 0 { fail base.oops(400, "nenhum plugin") }
+	if len(list) > 12 { fail base.oops(400, "plugins demais de uma vez: até 12") }
+	wider := make([]str, 0)
+	reveal := false
+	for x in list {
+		if !((x.new.use_ && !x.old.use_) || (x.new.reveal && !x.old.reveal)) { continue }
+		t := "• ${_plugin_name(v, x.plugin)}"
+		if x.new.alias != "" { t += ", que o chama de \"${x.new.alias}\"" }
+		if x.new.reveal {
+			t += " — também VÊ o valor"
+			reveal = true
+		}
+		append(wider, t)
+	}
+	save := fn() ! {
+		_change(v, fn(s Store) ! {
+			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
+			for x in list { e.grants[x.plugin] = x.new }
+		})?
+		base.note(v.home, "cofre: \"${name}\" liberado para vários plugins")
+	}
+	if len(wider) == 0 {
+		save()?
+		return
+	}
+	how := "Os plugins não veem o valor: o BlueScreen o coloca nos pedidos."
+	if reveal { how = "Quem VÊ o valor pode copiá-lo e mandá-lo para qualquer lugar. Só permita a plugins em que você confia." }
+	_boxed(v, fn() ! {
+		_confirm(v, "Permitir o uso de \"${name}\"?", "${join(wider, "\n")}\n\n${how}\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}", "Permitir")?
+		save()?
+	})?
+}

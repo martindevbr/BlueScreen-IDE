@@ -1,0 +1,96 @@
+// O que o Windows conta a uma janela vira um acontecimento numa fila, e quem decide é o laço da janela, em Lychee comum.
+// Por isso as funções que o Windows chama ficam mínimas: um erro dentro delas encerraria o programa. A fila e o pouco
+// que elas precisam responder na hora moram fora do heap, num bloco que a janela guarda (GWLP_USERDATA). Tudo na mesma
+// thread, então não há trava.
+
+import "../win"
+
+struct Event { kind int  a int  b int  text str }
+
+// Acontecimentos.
+const EV_CLOSE = 1
+const EV_CHANGED = 2
+const EV_READY = 3
+const EV_FAILED = 4
+const EV_MESSAGE = 5
+const EV_TITLE = 6
+const EV_OUTSIDE = 7
+const EV_CRASHED = 8
+const EV_TIMER = 9
+const EV_POSTED = 10
+const EV_TRAY = 11
+const EV_DROPPED = 12
+const EV_COMMAND = 13
+const EV_LEAVING = 14
+
+// Lugares do bloco.
+const AT_WINDOW = 0
+const AT_FIRST = 8
+const AT_LAST = 16
+const AT_CONTROLLER = 24
+const AT_VIEW = 32
+const AT_LEAST_W = 48
+const AT_LEAST_H = 56
+const AT_FRAMELESS = 64
+const AT_FULL = 72
+const AT_ORIGIN = 80
+const AT_OTHER = 88
+const AT_BRUSH = 96
+const AT_TASKBAR = 104
+const AT_ENVIRONMENT = 112
+const AT_COLORS = 120
+const AT_TEXT_COLOR = 128
+const AT_FIELD_BRUSH = 136
+const AT_DIM_COLOR = 144
+const AT_BLOCK = 256
+
+fn block_new() int { return win.reserve(AT_BLOCK) }
+
+fn cell(s int, at int) int { return read64(s + at) }
+
+fn set_cell(s int, at int, v int) { win.poke64(s + at, v) }
+
+// Um texto guardado no bloco, para as respostas imediatas.
+fn set_text(s int, at int, text str) {
+	win.release(cell(s, at))
+	set_cell(s, at, held(text))
+}
+
+fn push_event(s int, kind int, a int, b int, text str) {
+	n := win.reserve(40 + len(text))
+	h := make([]byte, 40, 0)
+	win.put64(h, 8, kind)
+	win.put64(h, 16, a)
+	win.put64(h, 24, b)
+	win.put64(h, 32, len(text))
+	win.poke(n, h)
+	if len(text) > 0 { win.poke(n + 40, bytes(text)) }
+	last := cell(s, AT_LAST)
+	if last == 0 { set_cell(s, AT_FIRST, n) } else { win.poke64(last, n) }
+	set_cell(s, AT_LAST, n)
+}
+
+fn take_event(s int) ?Event {
+	n := cell(s, AT_FIRST)
+	if n == 0 { return none }
+	h := win.peek(n, 40)
+	e := Event{kind: win.get64(h, 8), a: win.get64(h, 16), b: win.get64(h, 24), text: str(win.peek(n + 40, win.get64(h, 32)))}
+	next := win.get64(h, 0)
+	set_cell(s, AT_FIRST, next)
+	if next == 0 { set_cell(s, AT_LAST, 0) }
+	win.release(n)
+	return e
+}
+
+test "fila de acontecimentos" {
+	s := block_new()
+	assert take_event(s) == none
+	push_event(s, 1, 2, -3, "ação")
+	push_event(s, 4, 0, 0, "")
+	assert take_event(s) == Event{kind: 1, a: 2, b: -3, text: "ação"}
+	push_event(s, 5, 0, 0, "x")
+	assert (take_event(s) or Event{}).kind == 4 && (take_event(s) or Event{}).text == "x" && take_event(s) == none
+	set_text(s, AT_ORIGIN, "a")
+	set_text(s, AT_ORIGIN, "bc")
+	assert text_at(cell(s, AT_ORIGIN)) == "bc"
+}
