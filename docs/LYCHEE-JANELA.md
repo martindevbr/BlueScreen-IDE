@@ -51,17 +51,9 @@ O pedido e a resposta são os do GitHub Releases. Onde procurar e a chave públi
 
 Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave <arquivo>`) e assinar cada zip (`... pacote <zip> <versão> <arquivo>`). Quem perde a chave não atualiza mais as instalações existentes: guarde uma cópia fora do PC.
 
-## Um segredo por início (planejado, com `srv/`)
+## Um segredo por início
 
-O porteiro vai pedir um segredo que só o programa que o iniciou conhece: um cookie, posto por um endereço que vale uma vez. Há três quem-abre, e os três passam por um lugar só, `_window` em `main.lych`:
-
-| Quem | Como recebe o endereço |
-|---|---|
-| A janela da IDE e a de documento | é o mesmo processo que atende: `srv` devolve o endereço de uso único, e `_window` o abre no lugar de `/` |
-| O navegador, sem WebView2 | `janela.run_browser` pede um novo a cada clique no ícone, porque o anterior já foi gasto |
-| O Estúdio, o segundo início e o `--quit` | outro processo: lê o segredo de um arquivo na pasta de dados, que só o usuário abre, e o manda no cabeçalho a `_twin`, `_post` e ao pedido do endereço |
-
-`janela/` não muda: recebe um endereço pronto em `Options.url`. Ao voltar de uma queda da página ela o abre de novo, então o endereço terá de vir de uma função, e não de um texto. O `/api/config` responde ao segundo início antes do segredo; ele precisa dizer só o programa, a pasta de dados e o número do processo.
+Feito em `entry/`, `srv/gate.lych` e `wwwroot/door.js`: veja Segurança em [LYCHEE.md](LYCHEE.md). `janela/` recebe em `Options.url` um endereço que vale uma vez. Ao voltar de uma queda da página ela abre o mesmo endereço, e a página usa o segredo que tinha guardado.
 
 ## O que um atacante tentaria
 

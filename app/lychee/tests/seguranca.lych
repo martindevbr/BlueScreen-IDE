@@ -7,20 +7,20 @@ import "../base"
 import "../win"
 import "chave.lych"
 
-// `bare`: sem o cookie da página. Os outros vão com ele, para provar que a segunda cerca segura sozinha.
+// `bare`: sem o segredo da página. Os outros vão com ele, para provar que a segunda cerca segura sozinha.
 struct Try { what str  method str  path str  headers []str  body str  want int  bare bool }
 
 struct Seen { status int  headers str }
 
-fn _ask(port int, cookie str, t Try) !int { return _look(port, cookie, t)?.status }
+fn _ask(port int, key str, t Try) !int { return _look(port, key, t)?.status }
 
-fn _look(port int, cookie str, t Try) !Seen {
+fn _look(port int, key str, t Try) !Seen {
 	c := net_connect("127.0.0.1", port)?
 	b := make([]byte, 0)
 	push(b, "${t.method} ${t.path} HTTP/1.1\r\n")
 	if !any(t.headers, h => starts_with(lower(h), "host:")) { push(b, "Host: 127.0.0.1:${port}\r\n") }
 	for h in t.headers { push(b, "${replace(h, "{PORT}", "${port}")}\r\n") }
-	if !t.bare && cookie != "" { push(b, "Cookie: ${cookie}\r\n") }
+	if !t.bare && key != "" { push(b, "${H_PAGE}: ${key}\r\n") }
 	push(b, "Content-Length: ${len(t.body)}\r\nConnection: close\r\n\r\n${t.body}")
 	net_write(c, b)?
 	line := net_read_line(c)?
@@ -36,7 +36,9 @@ fn _look(port int, cookie str, t Try) !Seen {
 
 fn main() ! {
 	port := parse_int(args()[0])?
-	cookie := enter("http://127.0.0.1:${port}")?
+	keys := split(enter("http://127.0.0.1:${port}")?, ".")
+	key := keys[0]
+	own := "Origin: http://127.0.0.1:{PORT}"
 	d := "${args()[1]}\\seguranca-${unix_time()}"
 	win.make_dirs(d + "\\p")?
 	win.save(d + "\\p\\a.txt", "original")?
@@ -55,10 +57,15 @@ fn main() ! {
 		Try{what: "sem segredo, o script de um plugin", method: "GET", path: "/plugins/so-ui.js", bare: true, want: 401},
 		Try{what: "sem segredo, pede uma entrada", method: "POST", path: "/api/entrada", bare: true, want: 401},
 		Try{what: "a página pede uma entrada para outro", method: "POST", path: "/api/entrada", want: 403},
-		Try{what: "sem segredo, a página não abre", method: "GET", path: "/", bare: true, want: 401},
-		Try{what: "entrada inventada", method: "GET", path: "/?entrar=${repeat("a", 64)}", bare: true, want: 401},
-		Try{what: "cookie de outra porta", method: "GET", path: "/api/config", headers: ["Cookie: bs_entrada_1=${split(cookie, "=")[1]}"], bare: true, want: 401},
-		Try{what: "cookie inventado", method: "GET", path: "/api/config", headers: ["Cookie: ${split(cookie, "=")[0]}=${repeat("0", 64)}"], bare: true, want: 401},
+		Try{what: "o segredo num cookie não vale", method: "GET", path: "/api/config", headers: ["Cookie: bs_entrada_{PORT}=${key}; chave=${key}"], bare: true, want: 401},
+		Try{what: "segredo inventado", method: "GET", path: "/api/config", headers: ["${H_PAGE}: ${repeat("0", 64)}"], bare: true, want: 401},
+		Try{what: "o segredo no endereço de uma rota comum", method: "GET", path: "/api/config?chave=${key}", bare: true, want: 401},
+		Try{what: "a chave dos arquivos noutra rota", method: "GET", path: "/api/config?chave=${keys[1]}", bare: true, want: 401},
+		Try{what: "a chave dos arquivos no cabeçalho", method: "GET", path: "/api/config", headers: ["${H_PAGE}: ${keys[1]}"], bare: true, want: 401},
+		Try{what: "a chave dos arquivos no terminal", method: "GET", path: "/api/terminal/ws?shell=cmd&chave=${keys[1]}", headers: [own, ws[0], ws[1], ws[2], ws[3]], bare: true, want: 401},
+		Try{what: "a chave dos arquivos grava", method: "POST", path: "/api/plugin/files?plugin=so-ui&path=x&chave=${keys[1]}", body: "x", bare: true, want: 401},
+		Try{what: "imagem do projeto com a chave dela", method: "GET", path: "/api/raw?project=${p}&file=a.txt&chave=${keys[1]}", bare: true, want: 200},
+		Try{what: "com a chave dela, fora do projeto não", method: "GET", path: "/api/raw?project=${p}&file=../segredo.txt&chave=${keys[1]}", bare: true, want: 400},
 		Try{what: "pasta sem resposta: commit", method: "POST", path: "/api/vcs/commit?project=${p}", body: "{}", want: 403},
 		Try{what: "pasta sem resposta: tarefa", method: "POST", path: "/api/build/run", body: "{\"project\":\"${p}\",\"custom\":\"x\"}", want: 403},
 		Try{what: "pasta sem resposta: servidor de linguagem", method: "GET", path: "/api/rpc/ws?tool=falso-lsp&root=${p}", headers: ["Origin: http://127.0.0.1:{PORT}", ws[0], ws[1], ws[2], ws[3]], want: 403},
@@ -111,7 +118,7 @@ fn main() ! {
 		Try{what: "opção no lugar da versão", method: "GET", path: "/api/changes?project=${p}&mode=last&rev=--output=x", want: 200}]
 	bad := 0
 	for t in list {
-		got := _ask(port, cookie, t) catch e {
+		got := _ask(port, key, t) catch e {
 			println("  (${e})")
 			0
 		}
@@ -124,7 +131,7 @@ fn main() ! {
 	for f in [["/", "DENY", "frame-ancestors 'none'"], ["/api/config", "DENY", "frame-ancestors 'none'"], [file[1..] + "a.txt", "DENY", "'none'"], ["/api/raw?project=${p}&file=a.txt", "SAMEORIGIN", "frame-ancestors 'self'"]] {
 		path := f[0]
 		if path[0] != '/' { path = "/" + path }
-		h := _look(port, cookie, Try{method: "GET", path: path})?.headers
+		h := _look(port, key, Try{method: "GET", path: path})?.headers
 		if contains(h, "X-Frame-Options: ${f[1]}") && contains(h, f[2]) { println("ok     moldura ${path[..min(24, len(path))]}") } else {
 			bad += 1
 			println("FALHOU moldura ${path}: ${h}")
