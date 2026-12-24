@@ -10,6 +10,10 @@ Os plugins da sua pasta também podem ser **removidos**: a lixeira no cartão (o
 
 Para criar ou alterar plugins conversando com uma IA, sem escrever o código, use o plugin [IAMaker](https://github.com/martindevbr/BlueScreen-Plugins/tree/main/plugins/iamaker) (`Alt+0`), instalado pela loja de plugins.
 
+## O que um plugin pode
+
+Tudo o que a IDE pode. O `ui.js` roda na página da IDE, com o mesmo acesso dela: arquivos dos projetos, terminal, programas, dados dos outros plugins. O servidor de um plugin é um programa comum, com os poderes de quem o abriu. As permissões do [cofre](#cofre) organizam o uso entre plugins honestos e deixam registro; não seguram um plugin mal-intencionado. Por isso a loja avisa na primeira instalação: instale só de quem você confia, e leia o código do que não conhece.
+
 ## Onde ficam
 
 - `app/plugins/<id>/`: os que vêm com o BlueScreen.
