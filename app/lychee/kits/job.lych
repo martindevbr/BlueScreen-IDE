@@ -1,6 +1,8 @@
 // Um trabalho demorado (baixar um SDK, instalar uma ferramenta): anda numa thread e a página pergunta como vai.
 
 import "std/json"
+import "std/proc"
+import "../base"
 import "../hub"
 import "../win"
 
@@ -69,27 +71,22 @@ fn job_end(w Work, failed str) {
 fn job_run(w Work, program str, args []str) ! {
 	say_line(w, "> ${program} ${join(args, " ")}")
 	vars := {"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONIOENCODING": "utf-8", "npm_config_fund": "false", "npm_config_audit": "false"}
-	c := win.child_start(program, args, win.ChildOptions{dir: _home(), vars: vars, joined: true, no_input: true})?
-	out := make(chan str, 64)
-	spawn(win.child_pump, c.output, out)
+	path := win.which(program)
+	if path == "" { fail "${program} não encontrado: instale ou adicione ao PATH" }
+	c := proc_open(base.joined([path], args), RunOptions{dir: _home(), env: vars, joined: true, lines: true})?
+	close(c.input)
 	until := time_ms() + 900000
-	s := win.Lines{}
 	late := false
 	while true {
-		part := recv(out, 1000) catch e {
-			if e != "timeout" { break }
-			if time_ms() > until && !late {
-				late = true
-				win.child_stop(c)
-			}
-			if win.child_wait(c, 0) != none { win.child_cut(c.output) }
-			continue
+		said := recv(c.out, max(0, until - time_ms())) catch e {
+			late = e == "timeout"
+			break
 		}
-		for l in win.lines_of(s, part) { say_line(w, l) }
+		// uma barra de progresso volta ao começo da linha
+		for l in split(said, "\r") { say_line(w, win.console_text(l)) }
 	}
-	for l in win.lines_end(s) { say_line(w, l) }
-	code := win.child_wait(c, -1) or -1
-	win.child_free(c, false)
+	if late { proc_stop(c.proc, 0) }
+	code := proc_wait(c.proc, -1) or -1
 	if late { fail "demorou demais (15 min)" }
 	if code != 0 { fail "${program} terminou com erro (código ${code})" }
 }
