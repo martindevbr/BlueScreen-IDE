@@ -5,9 +5,9 @@ import { spawn } from 'node:child_process'; import fs from 'node:fs';
 export const LAB=(process.env.LAB||'').replaceAll('\\','/'); if(!LAB){console.error('defina LAB');process.exit(2);}
 const [,, port, width='1280', pre='x', mode='full'] = process.argv; const W=+width, H=W<500?800:800;
 const dir=`${LAB}/edge-${port}-${W}-${process.pid}`; const dbg=9300+(process.pid%500);
-const e=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',`--remote-debugging-port=${dbg}`,`--user-data-dir=${dir}`,`--window-size=${W},${H}`,'--no-first-run','--disable-gpu','about:blank'],{stdio:'ignore'});
+const e=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',`--remote-debugging-port=${dbg}`,`--user-data-dir=${dir}`,`--window-size=${W},${H}`,'--no-first-run','--inprivate','--disable-sync','--disable-features=msImplicitSignin','--disable-gpu','about:blank'],{stdio:'ignore'});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let t; for(let i=0;i<60;i++){ try{ t=(await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x=>x.type==='page'); if(t)break;}catch{} await sleep(200);}
+let t; for(let i=0;i<60;i++){ try{ t=(await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x=>x.type==='page'&&x.url==='about:blank'); if(t)break;}catch{} await sleep(200);}
 const ws=new WebSocket(t.webSocketDebuggerUrl); await new Promise(r=>ws.onopen=r);
 let id=0; const wait=new Map(); const errs=[], net=new Map(), failed=[];
 ws.onmessage=m=>{const d=JSON.parse(m.data); if(d.id){wait.get(d.id)?.(d);wait.delete(d.id);return;}
