@@ -15,6 +15,8 @@ extern "kernel32.dll" "FlushFileBuffers" fn _flush(h int) i32
 extern "kernel32.dll" "MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
 extern "kernel32.dll" "ReplaceFileW" fn _replace(to ptr, from ptr, backup int, flags int, a int, b int) i32
 extern "kernel32.dll" "DeleteFileW" fn _delete(path ptr) i32
+extern "kernel32.dll" "RemoveDirectoryW" fn _remove_dir(path ptr) i32
+extern "kernel32.dll" "SetFileAttributesW" fn _set_attributes(path ptr, a int) i32
 extern "kernel32.dll" "CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
 extern "kernel32.dll" "SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
 extern "kernel32.dll" "QueryPerformanceCounter" fn _ticks(out ptr) i32
@@ -207,6 +209,34 @@ fn erase(path str) bool {
 	return true
 }
 
+// Apaga uma pasta com tudo dentro. Junções e atalhos são tirados sem tocar no destino deles. `false` se sobrou algo.
+fn delete_all(dir str) bool {
+	data := make([]byte, 64, 0)
+	if _attributes(wide_path(dir), 0, data) == 0 { return true }
+	attrs := get32(data, 0)
+	if attrs & _DIR == 0 { return _erase_any(dir) }
+	if attrs & _REPARSE == 0 {
+		for e in list(dir) {
+			p := "${dir}\\${e.name}"
+			if e.dir { delete_all(p) } else { _erase_any(p) }
+		}
+	}
+	wait := 1
+	while _remove_dir(wide_path(dir)) == 0 {
+		if wait > 200 { return !exists(dir) }
+		sleep(wait)
+		wait *= 2
+	}
+	return true
+}
+
+// Também os marcados como só leitura, como os objetos do Git.
+fn _erase_any(path str) bool {
+	if _delete(wide_path(path)) != 0 { return true }
+	_set_attributes(wide_path(path), 0x80)
+	return erase(path)
+}
+
 fn move(from str, to str) ! {
 	if _move(wide_path(from), wide_path(to), 0) == 0 { fail why(error_code()) }
 }
@@ -306,4 +336,5 @@ test "arquivos" {
 	assert read_all_of("${long}\\f.txt")? == "longe"
 	assert list(long)[0].name == "f.txt"
 	assert erase("${long}\\f.txt")
+	assert delete_all(import_dir) && !exists(import_dir) && delete_all(import_dir)
 }

@@ -1,0 +1,222 @@
+// O histórico das execuções, num arquivo só dele ao lado do automation.json: é a parte grande, e nenhum pedido sobre os
+// fluxos precisa abri-lo. Cada execução passa como texto. Quem grava é sempre a mesma conexão (ver _scribe), para a
+// memória de um histórico grande não ficar presa em cada pedido.
+
+import "std/fs"
+import "../base"
+import "../hub"
+import "../win"
+
+struct RunRow { id str  flow str  status str  at int  text str }
+
+fn history_file(d Desk) str { return "${base.parent(d.file)}\\automation-historico.json" }
+
+fn run_row(text str) !RunRow {
+	f := top_fields(text)?
+	return RunRow{id: _plain(f, "id"), flow: _plain(f, "flow_id"), status: _plain(f, "status"), at: parse_int(f["started_at"] or "") or 0, text: text}
+}
+
+fn _rows_of(text str) ![]RunRow {
+	out := make([]RunRow, 0)
+	for t in top_items(text)? { append(out, run_row(t)?) }
+	return out
+}
+
+fn _read_history(d Desk) str {
+	t := win.read_all_of(history_file(d)) or return "[]"
+	if trim(t) == "" { return "[]" }
+	return t
+}
+
+// Espera quem está gravando: no meio da troca o arquivo pode aparecer vazio.
+fn history_text(d Desk) str {
+	ticket := hub.claim(d.hub, "automator-historico", 20000)
+	t := _read_history(d)
+	hub.free(d.hub, "automator-historico", ticket)
+	return t
+}
+
+fn history(d Desk) ![]RunRow { return _rows_of(history_text(d))? }
+
+// As primeiras `limit` do histórico (de um fluxo, ou de todos), sem as que ainda estão na memória. Como a mais nova vem
+// primeiro, quase sempre basta o começo do arquivo.
+fn stored_runs(d Desk, flow str, limit int, going map[str]bool) ![]RunRow {
+	// sem esperar quem grava: a troca do arquivo é de uma vez só. Se mesmo assim ele aparecer pela metade, espera a vez
+	if limit > 0 && limit <= 5 {
+		got := _first_rows(_history_head(d), flow, limit, going) or []
+		if len(got) == limit { return got }
+	}
+	if all := _maybe_rows(win.read_all_of(history_file(d)) or "", flow, limit, going) { return all }
+	return _first_rows(history_text(d), flow, limit, going)?
+}
+
+fn _maybe_rows(text str, flow str, limit int, going map[str]bool) ?[]RunRow { return _first_rows(text, flow, limit, going) or return none }
+
+fn _history_head(d Desk) str {
+	h := win.open_read(history_file(d)) or return ""
+	t := win.read_at(h, 0, _HEAD_BYTES)
+	win.close_handle(h)
+	return t
+}
+
+const _HEAD_BYTES = 65536
+
+fn _first_rows(text str, flow str, limit int, going map[str]bool) ![]RunRow {
+	out := make([]RunRow, 0)
+	r := _Scan{s: text}
+	_blank(r)
+	if r.i >= len(text) || text[r.i] != '[' { fail "o histórico não é uma lista" }
+	if _open(r, ']') { return out }
+	while len(out) < limit {
+		x := run_row(_slice(r)?)?
+		if !has(going, x.id) && (flow == "" || x.flow == flow) { append(out, x) }
+		if len(out) == limit || _more(r, ']')? { break }
+	}
+	return out
+}
+
+fn edit_history(d Desk, change fn([]RunRow) ![]RunRow) ! {
+	ticket := hub.claim(d.hub, "automator-historico", 20000)
+	_edit_history(d, change) catch e {
+		hub.free(d.hub, "automator-historico", ticket)
+		fail e
+	}
+	hub.free(d.hub, "automator-historico", ticket)
+}
+
+fn _edit_history(d Desk, change fn([]RunRow) ![]RunRow) ! {
+	was := _read_history(d)
+	rows := _rows_of(was) catch e { fail base.oops(500, "${history_file(d)} não pôde ser lido: ${e}. Nada foi gravado por cima.") }
+	now := _rows(map(change(rows)?, r => r.text))
+	if now != was {
+		win.make_dirs(base.parent(d.file))?
+		win.save(history_file(d), now)?
+	}
+}
+
+// Corta no limite. O que está rodando fica sempre.
+fn trim_runs(rows []RunRow, keep int) []RunRow {
+	left := keep
+	out := make([]RunRow, 0)
+	for r in rows {
+		if r.status != "running" {
+			left -= 1
+			if left < 0 { continue }
+		}
+		append(out, r)
+	}
+	return out
+}
+
+// A execução no lugar dela, pela hora em que começou, a mais nova primeiro.
+fn put_run(rows []RunRow, r RunRow) []RunRow {
+	out := make([]RunRow, 0)
+	placed := false
+	for x in rows {
+		if !placed && x.at <= r.at {
+			append(out, r)
+			placed = true
+		}
+		if x.id != r.id { append(out, x) }
+	}
+	if !placed { append(out, r) }
+	return out
+}
+
+// ---------- quem grava ----------
+
+// A campainha toca quando há o que gravar; o que se juntou vai de uma vez.
+fn _scribe(bell chan int, port int, secret str) {
+	for _ in bell {
+		while (recv(bell, 20) or 0) != 0 { }
+		if !_tell(port, secret, "save") {
+			sleep(300)
+			_tell(port, secret, "save")
+		}
+	}
+}
+
+fn row_of(l Live) RunRow {
+	status := "running"
+	if l.over != "" { status = l.status }
+	return RunRow{id: l.run, flow: l.flow, status: status, at: l.began, text: live_text(l)}
+}
+
+// Grava as que terminaram e o andamento das demoradas: uma queda de energia não apaga o que já se sabia.
+fn save_history(d Desk) ! {
+	now := win.now_ms()
+	due := filter(all_live(d), l => (l.over != "" || (l.parent == "" && now - l.saved > 5000)))
+	if len(due) == 0 { return }
+	keep := keep_runs(load(d)?)
+	edit_history(d, rows => trim_runs(fold(due, rows, (acc, l) => put_run(acc, row_of(l))), keep))?
+	for l in due {
+		if l.over != "" { send(d.keep, Leave(l.run)) } else { send(d.keep, Saved(l.run, now)) }
+	}
+	close_journal(d)
+}
+
+// ---------- as que começaram ----------
+
+// Uma linha por execução que começou: se a IDE cair antes de ela ir para o histórico, a próxima vez a acha aqui. Assim
+// começar um fluxo não espera o histórico inteiro ser gravado.
+fn journal(d Desk) str { return d.file + ".rodando" }
+
+fn note_start(d Desk, record str) {
+	ticket := hub.claim(d.hub, "automator-rodando", 5000)
+	append_file(journal(d), record + "\n") catch e { }
+	hub.free(d.hub, "automator-rodando", ticket)
+}
+
+// Sem nada rodando, a lista recomeça.
+fn close_journal(d Desk) {
+	ticket := hub.claim(d.hub, "automator-rodando", 5000)
+	if len(all_live(d)) == 0 { win.erase(journal(d)) }
+	hub.free(d.hub, "automator-rodando", ticket)
+}
+
+// Ao abrir: o histórico que vinha dentro do automation.json passa para cá, e o que estava no meio quando o programa
+// fechou fica como interrompido.
+fn open_history(d Desk) ! {
+	old := _rows_of(load(d)?.old_runs)?
+	began := map(filter(split(win.read_all_of(journal(d)) or "", "\n"), l => l != ""), l => run_row(l) or RunRow{})
+	live := map(all_live(d), l => l.run)
+	edit_history(d, rows => _interrupted(rows, old, began, live))?
+	if len(old) > 0 { edit(d, b => _forget_runs(b))? }
+	close_journal(d)
+}
+
+fn _forget_runs(b Book) !bool {
+	b.old_runs = "[]"
+	return true
+}
+
+fn _interrupted(rows []RunRow, old []RunRow, began []RunRow, live []str) ![]RunRow {
+	out := rows
+	known := make(map[str]bool)
+	for r in rows { known[r.id] = true }
+	for list in [old, began] {
+		for r in list {
+			if r.id != "" && !has(known, r.id) { out = put_run(out, r) }
+		}
+	}
+	for r in out {
+		if r.status != "running" || contains(live, r.id) { continue }
+		v := val_parse(r.text)?
+		put(v, "status", Txt("interrupted"))
+		put(v, "finished_at", Int(win.now_ms()))
+		r.status = "interrupted"
+		r.text = val_text(v)
+	}
+	return out
+}
+
+test "histórico" {
+	rows := make([]RunRow, 0)
+	for i in 0..8 { rows = put_run(rows, RunRow{id: "r${i}", at: 10 * i, status: "completed", text: "{}"}) }
+	rows = put_run(rows, RunRow{id: "velha", at: 5, status: "running", text: "{}"})
+	assert rows[0].id == "r7" && rows[7].id == "velha" && len(trim_runs(rows, 5)) == 6
+	rows = put_run(rows, RunRow{id: "r3", at: 30, status: "failed", text: "{}"})
+	assert len(rows) == 9 && rows[4].status == "failed"
+	r := _interrupted([RunRow{id: "a", at: 9, status: "running", text: "{\"id\":\"a\"}"}], [RunRow{id: "a"}, RunRow{id: "b", at: 1, status: "failed"}], [RunRow{id: "c", at: 20, status: "running", text: "{\"id\":\"c\"}"}], ["c"])?
+	assert map(r, x => "${x.id} ${x.status}") == ["c running", "a interrupted", "b failed"]
+}

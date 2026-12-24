@@ -1,0 +1,127 @@
+// Baixar um pacote, conferir a soma publicada e pôr no lugar de uma vez: a versão antiga continua valendo se algo falhar.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../win"
+
+struct Sum { kind str  hex str }
+
+// Nos testes, os endereços são atendidos por um servidor desta máquina (http://127.0.0.1:porta/<host>/<caminho>).
+fn _where(url str) str {
+	m := env("BLUESCREEN_MIRROR") or ""
+	if starts_with(m, "http://127.0.0.1:") && starts_with(url, "https://") { return "${m}/${url[8..]}" }
+	return url
+}
+
+fn host_of(url str) str {
+	p := split(url, "/")
+	if len(p) < 3 { return url }
+	return p[2]
+}
+
+fn get_text(url str) !str {
+	if !starts_with(url, "https://") { fail "endereço sem https: ${url}" }
+	http_timeout(40000)
+	r := http_fetch("GET", _where(url), {"User-Agent": "BlueScreen-IDE", "Accept": "application/json, text/*;q=0.9, */*;q=0.8"}, "") catch e { fail "${host_of(url)}: ${e}" }
+	if r.status != 200 { fail "${host_of(url)}: respondeu ${r.status}" }
+	return r.body
+}
+
+fn get_json(url str) !Json { return json_parse(get_text(url)?) catch e { fail "${host_of(url)}: ${e}" } }
+
+// Baixa para um arquivo, com o andamento no trabalho e a soma feita enquanto chega.
+fn _download(w Work, url str, name str, size int, sum ?Sum, to str) ! {
+	if !starts_with(url, "https://") { fail "endereço sem https: ${url}" }
+	http_timeout(60000)
+	s := http_stream("GET", _where(url), {"User-Agent": "BlueScreen-IDE"}, "") catch e { fail "download: ${e}" }
+	if s.status != 200 {
+		http_stop(s)
+		fail "download: ${host_of(url)} respondeu ${s.status}"
+	}
+	told := parse_int(s.headers["content-length"] or "") or 0
+	kind := "SHA256"
+	if x := sum { kind = x.kind }
+	d := win.digest_new(kind)?
+	win.erase(to)
+	f := win.create_new(to)?
+	_receive(w, s, f, d, name, told, max(told, size)) catch e {
+		http_stop(s)
+		win.close_handle(f)
+		win.digest_end(d)
+		win.erase(to)
+		fail "download: ${e}"
+	}
+	win.close_handle(f)
+	have := win.digest_end(d)
+	w.job.progress = none
+	x := sum or return
+	if lower(trim(x.hex)) != have {
+		win.erase(to)
+		fail "o arquivo baixado não confere com a soma publicada (esperado ${trim(x.hex)}, veio ${have})"
+	}
+	say_line(w, "Soma conferida")
+}
+
+fn _receive(w Work, s HttpStream, f int, d win.Digest, name str, told int, total int) ! {
+	got := 0
+	while p := http_piece(s)? {
+		win.write_all(f, p)?
+		win.digest_add(d, p)
+		got += len(p)
+		say_progress(w, name, got, total)
+	}
+	if got < told { fail "chegou pela metade (${got} de ${told} bytes)" }
+}
+
+// Baixa url (zip ou tar.gz) e extrai em `dest`. `flatten`: o pacote tem uma pasta só por fora, e vale o que há nela.
+fn fetch_package(w Work, url str, name str, size int, sum ?Sum, dest str, flatten bool) ! {
+	win.make_dirs(base.parent(dest))?
+	pack := dest + ".download"
+	_download(w, url, name, size, sum, pack)?
+	say_step(w, "Extraindo…")
+	tmp := dest + ".new"
+	win.delete_all(tmp)
+	win.make_dirs(tmp)?
+	// o tar do Windows lê zip e tar.gz
+	r := run(["${env("SystemRoot") or "C:\\Windows"}\\System32\\tar.exe", "-xf", pack, "-C", tmp], RunOptions{timeout: 900000}) catch e { RunResult{code: -1, err: e} }
+	win.erase(pack)
+	if r.code != 0 {
+		win.delete_all(tmp)
+		fail "não deu para extrair: ${trim(win.console_text(r.err))}"
+	}
+	src := tmp
+	inside := win.list(tmp)
+	if flatten && len(inside) == 1 && inside[0].dir { src = "${tmp}\\${inside[0].name}" }
+	_swap(src, dest) catch e {
+		win.delete_all(tmp)
+		fail "não deu para trocar a pasta (algum programa dela está aberto?): ${e}"
+	}
+	win.delete_all(tmp)
+	say_line(w, "Instalado em ${dest}")
+}
+
+fn _swap(src str, dest str) ! {
+	old := dest + ".old"
+	had := win.exists(dest)
+	if had {
+		win.delete_all(old)
+		win.move(dest, old)?
+	}
+	win.move(src, dest) catch e {
+		if had { win.move(old, dest) catch again { fail "${e}; a versão anterior ficou em ${old}" } }
+		fail e
+	}
+	if had { win.delete_all(old) }
+}
+
+// Um arquivo só, guardado como veio.
+fn fetch_file(w Work, url str, dir str) ! {
+	name := base.file_name(url)
+	win.make_dirs(dir)?
+	say_step(w, "Baixando ${name}…")
+	tmp := "${dir}\\${name}.download"
+	_download(w, url, name, 0, none, tmp)?
+	win.put_in_place(tmp, "${dir}\\${name}")?
+	say_line(w, "Instalado em ${dir}\\${name}")
+}

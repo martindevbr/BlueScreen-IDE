@@ -1,0 +1,200 @@
+// O relógio: a cada cinco segundos olha o que está na hora (Agenda dos fluxos, arquivos vigiados, compromissos) e começa
+// o que está na fila. A thread só bate o relógio; a conta é feita num pedido, onde um erro não derruba nada.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+fn _metronome(port int, secret str) {
+	while !_tell(port, secret, "boot") { sleep(100) }
+	first := "?first=1"
+	while true {
+		sleep(5000)
+		if _tell(port, secret, "tick${first}") { first = "" }
+	}
+}
+
+struct _Sight { path str  size int  time float }
+
+struct _Watch { path str  done []_Sight  last []_Sight }
+
+// O próprio arquivo, ou o primeiro nível da pasta.
+fn _snapshot(path str) []_Sight {
+	e := win.stat(path) or return []
+	if !e.dir { return [_Sight{path: path, size: e.size, time: e.mtime}] }
+	out := make([]_Sight, 0)
+	for x in win.list(path) {
+		if x.dir { continue }
+		append(out, _Sight{path: base.join(path, x.name), size: x.size, time: x.mtime})
+		if len(out) == 5000 { break }
+	}
+	sort_by(out, s => s.path)
+	return out
+}
+
+fn bare_path(s str) str {
+	t := clean(s)
+	while starts_with(t, "\"") { t = t[1..] }
+	while ends_with(t, "\"") { t = t[..len(t) - 1] }
+	return t
+}
+
+// O que foi criado ou alterado desde a última olhada (a primeira só anota). Um arquivo só conta quando parou de mudar:
+// igual em duas olhadas seguidas. Assim uma cópia grande não dispara o fluxo com o arquivo pela metade.
+fn _settled(w _Watch, now []_Sight) []str {
+	done := make(map[str]_Sight)
+	for s in w.done { done[s.path] = s }
+	last := make(map[str]_Sight)
+	for s in w.last { last[s.path] = s }
+	ready := make([]str, 0)
+	next := make([]_Sight, 0)
+	for s in now {
+		known := false
+		if x := done[s.path] { known = x == s }
+		still := false
+		if x := last[s.path] { still = x == s }
+		if !known && still { append(ready, s.path) }
+		// o que ainda está mudando volta a ser visto na próxima olhada
+		if known || still { append(next, s) }
+	}
+	w.done = next
+	w.last = now
+	return ready
+}
+
+fn _file_changes(d Desk, f Flow) ?Val {
+	files := make([]str, 0)
+	for n in f.nodes {
+		if n.kind != "trigger.file" || n.off { continue }
+		path := bare_path(txt(get(n.params, "path")))
+		if path == "" { continue }
+		key := "automator:vigia:${f.id}/${n.id}"
+		now := _snapshot(path)
+		w := json_decode[_Watch](hub.get(d.hub, key) or "") or _Watch{}
+		if w.path != path { w = _Watch{path: path, done: now, last: now} } else {
+			for p in _settled(w, now) {
+				if !contains(files, p) { append(files, p) }
+			}
+		}
+		hub.put(d.hub, key, json_encode(w), 86400000)
+	}
+	if len(files) == 0 { return none }
+	return Obj({"path": Txt(files[0]), "name": Txt(base.file_name(files[0])), "files": strs(files)})
+}
+
+struct _Due { flow Flow  via str  payload Val }
+
+struct _Work { due []_Due  told []Event }
+
+// Nada mudou no arquivo e nada venceu: não há o que fazer.
+fn _quiet(d Desk) bool {
+	known := split(hub.get(d.hub, "automator:quieto") or "", " ")
+	e := win.stat(d.file) or return true
+	return len(known) == 3 && known[0] == str(e.size) && known[1] == str(e.mtime) && win.now_ms() < (parse_int(known[2]) or 0)
+}
+
+fn _note_quiet(d Desk, b Book) {
+	next := win.now_ms() + 3600000
+	for f in b.flows {
+		if !f.active { continue }
+		if t := f.next_run { next = min(next, t) }
+		if any(f.nodes, n => (n.kind == "trigger.file" && !n.off)) { next = 0 }
+	}
+	for e in b.events {
+		if !e.done && !e.notified { next = min(next, due(e)) }
+	}
+	if len(b.pending) > 0 { next = 0 }
+	if e := win.stat(d.file) { hub.put(d.hub, "automator:quieto", "${e.size} ${e.mtime} ${next}", 3700000) }
+}
+
+fn tick(d Desk, plugins []Plugin, first bool) !str {
+	if !first && _quiet(d) { return "{}" }
+	flows := enabled(plugins, "automator")
+	agenda := enabled(plugins, "agenda")
+	w := edit(d, b => _collect(d, b, flows, agenda, first))?
+	for e in w.told { show_notice(d, e.title, notice(e)) }
+	if flows {
+		for p in load(d)?.pending { _begin(d, p, plugins)? }
+	}
+	_note_quiet(d, load(d)?)
+	return "{}"
+}
+
+fn _collect(d Desk, b Book, flows bool, agenda bool, first bool) !_Work {
+	w := _Work{}
+	now := win.now_ms()
+	if flows {
+		for f in b.flows {
+			if !f.active { continue }
+			if t := f.next_run {
+				if t <= now {
+					f.next_run = next_fire(f, now)
+					if f.next_run != none { append(w.due, _Due{flow: f, via: "trigger.schedule", payload: Nil}) }
+				}
+			}
+			if first && any(f.nodes, n => (n.kind == "trigger.startup" && !n.off)) { append(w.due, _Due{flow: f, via: "trigger.startup", payload: Obj({"at": Int(now)})}) }
+			if hit := _file_changes(d, f) { append(w.due, _Due{flow: f, via: "trigger.file", payload: hit}) }
+		}
+	}
+	if agenda {
+		for e in b.events {
+			if e.done || e.notified || due(e) > now { continue }
+			append(w.told, json_decode[Event](json_encode(e))?)
+			if id := e.flow {
+				if f := flow_at(b, id) { append(w.due, _Due{flow: f, via: "", payload: Nil}) }
+			}
+			told_event(e, now)
+		}
+	}
+	for x in w.due { _queue(b, x, now) }
+	return w
+}
+
+// O fluxo que já espera a vez não entra de novo; os arquivos novos dele entram no mesmo disparo, em vez de se perderem.
+fn _queue(b Book, x _Due, now int) {
+	for p in b.pending {
+		if p.flow != x.flow.id { continue }
+		if x.via == "trigger.file" && p.via == x.via {
+			all := items(get(p.payload, "files"))
+			for f in items(get(x.payload, "files")) {
+				if !contains(all, f) { append(all, f) }
+			}
+		}
+		return
+	}
+	append(b.pending, Pending{flow: x.flow.id, scheduled: x.via != "", at: now, via: x.via, payload: x.payload})
+}
+
+// Começa um da fila. Sem vaga, continua nela.
+fn _begin(d Desk, p Pending, plugins []Plugin) ! {
+	b := load(d)?
+	if f := flow_at(b, p.flow) {
+		if !p.scheduled || f.active {
+			via := p.via
+			// fila gravada por uma versão antiga: só dizia "agendado"
+			if via == "" && p.scheduled { via = "trigger.schedule" }
+			start(d, b, f, via, p.payload, plugins) catch e {
+				o := base.oops_of(e)
+				if o.status == 409 { return }
+				run := new_id()
+				text := val_text(Obj({"id": Txt(run), "flow_id": Txt(p.flow), "name": Txt(f.name), "started_at": Int(p.at), "finished_at": Int(win.now_ms()), "status": Txt("failed"), "error": Txt(o.text), "nodes": Arr([])}))
+				edit_history(d, rows => trim_runs(put_run(rows, RunRow{id: run, flow: p.flow, status: "failed", at: p.at, text: text}), keep_runs(b)))?
+				base.note(d.home, "automator: ${o.text}")
+				edit(d, x => _unqueue(x, p.flow))?
+				return
+			}
+		}
+	}
+	edit(d, x => _unqueue(x, p.flow))?
+}
+
+test "arquivo só conta quando para de mudar" {
+	a := _Sight{path: "a", size: 1}
+	w := _Watch{path: "x", done: [a], last: [a]}
+	b1 := _Sight{path: "b", size: 1}
+	b2 := _Sight{path: "b", size: 2}
+	assert _settled(w, [a, b1]) == [] && _settled(w, [a, b2]) == [] && _settled(w, [a, b2]) == ["b"] && _settled(w, [a, b2]) == []
+	assert _settled(w, [_Sight{path: "a", size: 9}]) == [] && _settled(w, [_Sight{path: "a", size: 9}]) == ["a"]
+	assert bare_path(" \"C:\\x y\" ") == "C:\\x y"
+}

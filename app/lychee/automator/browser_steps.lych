@@ -1,0 +1,301 @@
+// Os passos de um roteiro no navegador: clicar, digitar, esperar, ler, conferir.
+
+import "../base"
+import "../win"
+
+// O navegador de uma execução. `clean`: a pasta de um perfil que só vale desta vez.
+struct Session { port int  hidden bool  clean str  tab Tab  target str  keep bool }
+
+// `tolerance`, `refs` e `evidence` são do passo Comparar com a referência. `note` e `shot`: o que o último passo deixou a
+// mais, um recado ("referência criada") ou a imagem que mostra a falha.
+struct Script { s Session  w Worker  wait int  values map[str]Val  tolerance float  refs str  evidence str  dir str  note str  shot str }
+
+fn action_name(k str) str {
+	return {"goto": "Ir para", "click": "Clicar", "type": "Digitar", "wait": "Esperar aparecer", "read": "Ler campo", "list": "Ler todos", "key": "Apertar tecla", "sleep": "Esperar", "shot": "Capturar tela", "table": "Ler tabela", "page": "Ler o texto da página", "idle": "Esperar a página carregar", "ask": "Pedir para você digitar", "pause": "Esperar você continuar", "select": "Escolher opção", "check": "Marcar ou desmarcar", "hover": "Passar o mouse", "upload": "Enviar arquivo", "scroll": "Rolar a página", "back": "Voltar", "tab": "Ir para a aba que abriu", "js": "Rodar JavaScript", "see": "Conferir que aparece", "gone": "Esperar sumir", "text": "Conferir texto", "url": "Conferir endereço", "title": "Conferir título", "count": "Conferir quantidade", "look": "Comparar com a referência", "a11y": "Checar acessibilidade"}[k] or "Passo"
+}
+
+struct Key { key str  code int  text str }
+
+fn key_of(name str) ?Key {
+	k := base.fold_case(clean(name))
+	if k == "enter" { return Key{key: "Enter", code: 13, text: "\r"} }
+	if k == "espaco" || k == "espaço" || k == "space" { return Key{key: " ", code: 32, text: " "} }
+	if k == "tab" { return Key{key: "Tab", code: 9} }
+	if k == "escape" || k == "esc" { return Key{key: "Escape", code: 27} }
+	if k == "backspace" { return Key{key: "Backspace", code: 8} }
+	if k == "delete" { return Key{key: "Delete", code: 46} }
+	if k == "arrowdown" || k == "baixo" { return Key{key: "ArrowDown", code: 40} }
+	if k == "arrowup" || k == "cima" { return Key{key: "ArrowUp", code: 38} }
+	if k == "arrowleft" || k == "esquerda" { return Key{key: "ArrowLeft", code: 37} }
+	if k == "arrowright" || k == "direita" { return Key{key: "ArrowRight", code: 39} }
+	if k == "pagedown" { return Key{key: "PageDown", code: 34} }
+	if k == "pageup" { return Key{key: "PageUp", code: 33} }
+	if k == "home" { return Key{key: "Home", code: 36} }
+	if k == "end" { return Key{key: "End", code: 35} }
+	return none
+}
+
+fn _bad_step(text str) str { return base.oops(422, text) }
+
+// Espera o elemento aparecer. A página pode trocar no meio (um clique que navega): erro ali é só "ainda não".
+fn _appear(x Script, sel str) ! {
+	if sel == "" { fail base.oops(400, "diga onde (um seletor, ou texto=...)") }
+	until := time_ms() + x.wait
+	while true {
+		r := on_element(x.s.tab, sel, "const b = el.getBoundingClientRect(); return { ok: b.width > 0 && b.height > 0 };") or Nil
+		if flag(r, "ok") { return }
+		if !x.s.tab.open { fail closed_text() }
+		if time_ms() > until { fail base.oops(408, "não apareceu em ${x.wait / 1000} s") }
+		pause(x.s.tab, 80)
+	}
+}
+
+struct _Found { v Val  ok bool }
+
+// Repete a leitura até `good` valer ou o tempo acabar; o que viu por último e se valeu.
+fn _watch_for(x Script, code str, good fn(Val) bool) !_Found {
+	until := time_ms() + x.wait
+	last := Nil
+	while true {
+		why := ""
+		v := js_deep(x.s.tab, code) catch e {
+			why = e
+			Nil
+		}
+		if why == "" {
+			if good(v) { return _Found{v: v, ok: true} }
+			last = v
+		} else if !x.s.tab.open { fail closed_text() }
+		if time_ms() > until { return _Found{v: last} }
+		pause(x.s.tab, 100)
+	}
+	return _Found{v: last}
+}
+
+fn _one_space(s str) str { return base.fold_case(join(filter(split(replace(replace(replace(replace(s, "\n", " "), "\r", " "), "\t", " "), "\xC2\xA0", " "), " "), w => w != ""), " ")) }
+
+fn words_in(hay str, needle str) bool { return contains(_one_space(hay), _one_space(needle)) }
+
+// Limpa o campo pelo setter nativo (React e afins percebem) e digita como o teclado faria.
+fn _type_into(x Script, on str, value str) ! {
+	on_element(x.s.tab, on, embed("scripts/limpar.js"))?
+	cdp(x.s.tab, "Input.insertText", Obj({"text": Txt(value)}))?
+}
+
+// Para o fluxo e espera a pessoa: com `field` ela digita um valor; sem, só clica em Continuar. Até dez minutos.
+fn _ask_person(x Script, text str, field bool) !str {
+	if x.s.hidden { fail base.oops(400, "este passo precisa de você na frente do navegador: em Janela do navegador, escolha Mostrar") }
+	t := x.s.tab
+	try_js(t, "delete window.__bsAsk")
+	try_cdp(t, "Page.bringToFront", nothing())
+	ask_core(x.w, Obj({"what": Txt("notice"), "title": Txt("O fluxo está esperando você"), "text": Txt(text)})) catch e { Nil }
+	until := time_ms() + 600000
+	while true {
+		// a página pode trocar enquanto a pessoa age: a caixa volta na próxima olhada
+		v := try_js(t, "(${embed("scripts/pedir.js")})(${quoted(text)}, ${field})")
+		if flag(v, "done") {
+			try_js(t, "delete window.__bsAsk")
+			return txt(get(v, "value"))
+		}
+		if !t.open { fail closed_text() }
+		if time_ms() > until {
+			try_js(t, "document.getElementById('bs-ask')?.remove()")
+			fail base.oops(408, "ninguém respondeu em dez minutos")
+		}
+		pause(t, 250)
+	}
+	return ""
+}
+
+fn _by_text(on str) bool {
+	low := base.fold_case(on)
+	return starts_with(low, "texto") || starts_with(low, "rotulo") || starts_with(low, "rótulo")
+}
+
+fn _look_at(sel str) str { return "(() => { const el = (${find_js()})(${quoted(sel)}); return el ? { text: ${TEXT_OF}, there: (() => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; })() } : { missing: true }; })()" }
+
+fn _named(value str, other str) str {
+	if clean(value) == "" { return other }
+	return clean(value)
+}
+
+fn save_file(path str, data str) ! {
+	win.make_dirs(base.parent(path))?
+	win.save(path, data)?
+}
+
+// Um passo. Os que precisam de um elemento à vista estão em _on_step.
+fn step(x Script, s Val, n int) ! {
+	on := clean(text_of(s, "on"))
+	value := text_of(s, "value")
+	either := _named(value, on)
+	what := txt(get(s, "do"))
+	t := x.s.tab
+	if what == "goto" { go_to(t, either)? } else if what == "back" {
+		js(t, "history.back()")?
+		settle(t)
+	} else if what == "sleep" { pause(t, int(_between(br_num(either) or 1.0, 0.0, 600.0) * 1000.0)) } else if what == "key" { _press(x, either)? } else if what == "shot" {
+		if either == "" { fail base.oops(400, "diga em que arquivo gravar a imagem") }
+		file := full(bare_path(either))
+		save_file(file, picture(t)?)?
+		x.values["imagem${n}"] = Txt(file)
+	} else if what == "url" || what == "title" { _check_place(x, what, either)? } else if what == "gone" {
+		if on == "" { fail base.oops(400, "diga o que deve sumir (um seletor, ou texto=...)") }
+		r := _watch_for(x, _look_at(on), v => (flag(v, "missing") || get(v, "there") == Yes(false)))?
+		if !r.ok { fail _bad_step("continua na tela depois de ${x.wait / 1000} s") }
+	} else if what == "count" { _check_count(x, on, value)? } else if what == "list" { _read_list(x, on, _named(value, "lista${n}"))? } else if what == "table" { _read_table(x, on, _named(value, "tabela"))? } else if what == "page" { _read_page(x, on, _named(value, "pagina"))? } else if what == "pause" {
+		_ask_person(x, _named(value, "Faça o que o site pede e clique em Continuar."), false)?
+		settle(t)
+	} else if what == "idle" { try_js(t, replace(embed("scripts/parar_de_mudar.js"), "__MAX__", str(min(50000, x.wait)))) } else if what == "js" {
+		if clean(value) == "" { fail base.oops(400, "escreva o JavaScript no valor (use return para devolver algo)") }
+		v := js(t, "(async () => { ${value}\n })()")?
+		if v != Nil { x.values[_named(on, "js${n}")] = v }
+		settle(t)
+	} else if what == "look" { compare_look(x, either, n)? } else if what == "a11y" {
+		found := js(t, embed("scripts/acessibilidade.js"))?
+		x.values["acessibilidade${n}"] = found
+		if len(items(found)) > 0 { fail base.oops(417, join(map(items(found), i => shown(i)), "; ")) }
+	} else if what == "scroll" && on == "" {
+		where := "document.documentElement.scrollHeight"
+		if starts_with(base.fold_case(clean(value)), "topo") { where = "0" }
+		js(t, "window.scrollTo(0, ${where})")?
+		pause(t, 300)
+	} else if what == "tab" { _other_tab(x)? } else {
+		_appear(x, on)?
+		_on_step(x, what, on, value, n)?
+	}
+}
+
+fn _press(x Script, name str) ! {
+	k := key_of(name) or fail base.oops(400, "tecla desconhecida: ${name} (use Enter, Tab, Escape, Espaço, setas...)")
+	code := k.key
+	if code == " " { code = "Space" }
+	e := Obj({"key": Txt(k.key), "code": Txt(code), "windowsVirtualKeyCode": Int(k.code), "nativeVirtualKeyCode": Int(k.code), "type": Txt("rawKeyDown")})
+	if k.text != "" {
+		put(e, "text", Txt(k.text))
+		put(e, "type", Txt("keyDown"))
+	}
+	cdp(x.s.tab, "Input.dispatchKeyEvent", e)?
+	put(e, "type", Txt("keyUp"))
+	cdp(x.s.tab, "Input.dispatchKeyEvent", e)?
+	settle(x.s.tab)
+}
+
+fn _check_place(x Script, what str, want str) ! {
+	if want == "" { fail base.oops(400, "diga o trecho que deve aparecer") }
+	code := "location.href"
+	subject := "o endereço é"
+	if what == "title" {
+		code = "document.title"
+		subject = "o título é"
+	}
+	r := _watch_for(x, code, v => words_in(shown(v), want))?
+	if !r.ok { fail _bad_step("esperava \"${want}\", mas ${subject} \"${shown(r.v)}\"") }
+}
+
+fn _check_count(x Script, on str, value str) ! {
+	if _by_text(on) { fail base.oops(400, "para contar, use um seletor CSS (ex.: .item, table tr)") }
+	want := _whole_text(clean(value)) or fail base.oops(400, "diga quantos devem existir (um número)")
+	r := _watch_for(x, "(${all_js()})(${quoted(on)}).length", v => v == Int(want))?
+	if !r.ok { fail _bad_step("esperava ${want}, mas há ${whole(r.v) or 0}") }
+}
+
+// Um painel que ainda monta a lista ganha uns segundos; lista vazia de verdade segue vazia.
+fn _read_list(x Script, on str, name str) ! {
+	if on == "" || _by_text(on) { fail base.oops(400, "para ler todos, use um seletor CSS (ex.: .item, table tr)") }
+	code := "(${all_js()})(${quoted(on)}).map(el => ${TEXT_OF}.replace(/\\s+/g, ' '))"
+	until := time_ms() + min(4000, x.wait)
+	while time_ms() < until && len(items(js_deep(x.s.tab, code) or Nil)) == 0 { pause(x.s.tab, 120) }
+	x.values[name] = js_deep(x.s.tab, code)?
+}
+
+fn _read_table(x Script, on str, name str) ! {
+	if on != "" { _appear(x, on)? }
+	table := embed("scripts/tabela.js")
+	code := "(${table})(null, ${all_js()})"
+	if on != "" { code = "(() => { const el = (${find_js()})(${quoted(on)}); return el ? (${table})(el, ${all_js()}) : null; })()" }
+	// a tabela aparece antes das linhas: espera até ter pelo menos uma
+	r := _watch_for(x, code, v => len(items(get(v, "rows"))) > 0)?
+	if r.v == Nil || flag(r.v, "missing") {
+		if on == "" { fail _bad_step("não achei nenhuma tabela nesta página") }
+		fail _bad_step("não há uma tabela nesse lugar da página")
+	}
+	x.values[name] = get(r.v, "rows")
+}
+
+fn _read_page(x Script, on str, name str) ! {
+	code := embed("scripts/texto.js")
+	if on != "" {
+		_appear(x, on)?
+		code = "(() => { const el = (${find_js()})(${quoted(on)}); return el ? String(el.innerText || el.textContent || '').trim().slice(0, 200000) : ''; })()"
+	}
+	r := _watch_for(x, code, v => clean(txt(v)) != "")?
+	text := txt(r.v)
+	if on == "" { text += frames_text(x.s.tab) }
+	x.values[name] = Txt(_cut(clean(text), 200000))
+}
+
+// A aba mais nova que não é a atual: um link que abre em outra aba, a janela de login de outro site.
+fn _other_tab(x Script) ! {
+	until := time_ms() + x.wait
+	while true {
+		for p in pages(x.s.port) {
+			if get(p, "id") == Txt(x.s.target) || contains(["about:blank", ""], txt(get(p, "url"))) { continue }
+			x.s.tab = tab_open(txt(get(p, "webSocketDebuggerUrl")))?
+			try_cdp(x.s.tab, "Page.bringToFront", nothing())
+			x.s.target = txt(get(p, "id"))
+			return
+		}
+		if time_ms() > until { fail _bad_step("não há outra aba aberta") }
+		pause(x.s.tab, 250)
+	}
+}
+
+// ---------- passos num elemento que já apareceu ----------
+
+fn _on_step(x Script, what str, on str, value str, n int) ! {
+	t := x.s.tab
+	if what == "wait" || what == "see" { return }
+	if what == "click" {
+		on_element(t, on, embed("scripts/clicar.js"))?
+		settle(t)
+	} else if what == "scroll" { on_element(t, on, "el.scrollIntoView({ block: 'center' }); return {};")? } else if what == "hover" {
+		r := on_element(t, on, embed("scripts/passar.js"))?
+		cdp(t, "Input.dispatchMouseEvent", Obj({"type": Txt("mouseMoved"), "x": get(r, "x"), "y": get(r, "y")}))?
+		pause(t, 250)
+	} else if what == "type" { _type_into(x, on, value)? } else if what == "ask" { _type_into(x, on, _ask_person(x, _named(value, "Digite o valor para continuar:"), true)?)? } else if what == "select" {
+		r := on_element(t, on, "const want = ${quoted(base.fold_case(clean(value)))}; const o = [...(el.options || [])].find(o => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want); if (!o) return { none: true }; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return {};")?
+		if flag(r, "none") { fail _bad_step("a lista não tem a opção \"${value}\"") }
+	} else if what == "check" {
+		want := !contains(["não", "nao", "no", "false", "0", "desmarcar"], base.fold_case(clean(value)))
+		on_element(t, on, "el.scrollIntoView({ block: 'center' }); if (!!el.checked !== ${want}) el.click(); return {};")?
+	} else if what == "upload" { _upload(x, on, value)? } else if what == "read" { _read_one(x, on, _named(value, "texto${n}"))? } else if what == "text" {
+		if clean(value) == "" { fail base.oops(400, "diga o texto que deve aparecer ali") }
+		r := _watch_for(x, _look_at(on), v => words_in(txt(get(v, "text")), value))?
+		if !r.ok { fail _bad_step("esperava \"${value}\", mas está \"${_cut(txt(get(r.v, "text")), 200)}\"") }
+	} else { fail base.oops(400, "ação desconhecida: ${what}") }
+}
+
+fn _upload(x Script, on str, value str) ! {
+	file := bare_path(value)
+	if file == "" || !win.regular(full(file)) { fail base.oops(400, "não achei o arquivo ${file}") }
+	r := cdp(x.s.tab, "Runtime.evaluate", Obj({"expression": Txt("(${find_js()})(${quoted(on)})")}))?
+	id := txt(get(get(r, "result"), "objectId"))
+	if id == "" { fail _bad_step("não achei o campo de arquivo") }
+	cdp(x.s.tab, "DOM.setFileInputFiles", Obj({"files": strs([full(file)]), "objectId": Txt(id)})) catch e { fail _bad_step("esse elemento não é um campo de arquivo (${base.oops_of(e).text})") }
+}
+
+// Um painel que ainda busca o número mostra um traço ou "carregando".
+fn still_loading(s str) bool {
+	t := base.fold_case(clean(s))
+	bare := t
+	for mark in ["—", "–", "-", ".", "…", "·", " "] { bare = replace(bare, mark, "") }
+	return bare == "" || starts_with(t, "carregando") || starts_with(t, "loading") || t == "n/a"
+}
+
+fn _read_one(x Script, on str, name str) ! {
+	until := time_ms() + min(5000, x.wait)
+	code := "return { text: ${TEXT_OF} };"
+	while time_ms() < until && still_loading(txt(get(on_element(x.s.tab, on, code) or Nil, "text"))) { pause(x.s.tab, 120) }
+	x.values[name] = get(on_element(x.s.tab, on, code)?, "text")
+}

@@ -1,0 +1,175 @@
+// O mesmo que git.lych, perguntado ao SVN. Aqui cada consulta ao histórico vai ao servidor, por isso o que não muda
+// (uma revisão pelo número) fica guardado.
+
+import "std/time"
+import "../base"
+import "../hub"
+import "../win"
+import "../work"
+
+fn _unescape(s str) str {
+	t := s
+	for p in [["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&apos;", "'"], ["&#39;", "'"], ["&#10;", "\n"], ["&#13;", ""], ["&amp;", "&"]] { t = replace(t, p[0], p[1]) }
+	return t
+}
+
+fn _tag(x str, name str) str {
+	t := work.between(x, name)
+	if len(t) == 0 { return "" }
+	return _unescape(t[0])
+}
+
+fn _attribute(tag str, name str) str {
+	at := find(tag, "${name}=\"")
+	if at < 0 { return "" }
+	from := at + len(name) + 2
+	end := find_from(tag, "\"", from)
+	if end < 0 { return "" }
+	return _unescape(tag[from..end])
+}
+
+// Os blocos <logentry ...>...</logentry> de `svn log --xml`.
+fn _entries(xml str) []str {
+	out := make([]str, 0)
+	for p in split(xml, "<logentry")[1..] { append(out, split(p, "</logentry>")[0]) }
+	return out
+}
+
+// `hash` é só o número; quem mostra põe o r.
+fn _svn_commit(entry str) Commit {
+	c := Commit{hash: _attribute(entry[..max(0, find(entry, ">"))], "revision"), author: _tag(entry, "author")}
+	date := _tag(entry, "date")
+	if date != "" { c.ts = iso_to_unix(trim(date)) or 0 }
+	text := lines(_tag(entry, "msg"))
+	if len(text) > 0 { c.subject = text[0] }
+	return c
+}
+
+fn _named(c Commit) Commit {
+	c.id = c.hash
+	c.hash = "r${c.hash}"
+	return c
+}
+
+fn _last_changed(dir str) str { return trim(svn(dir, ["info", "--show-item", "last-changed-revision"]).out) }
+
+fn _svn_summary(dir str) str {
+	dirty := len(filter(lines(svn(dir, ["status", "-q"]).out), l => trim(l) != ""))
+	last := "null"
+	rev := _last_changed(dir)
+	if rev != "" {
+		e := _entries(svn(dir, ["log", "-r", rev, "--xml"]).out)
+		if len(e) > 0 {
+			c := _svn_commit(e[0])
+			c.hash = "r${c.hash}"
+			last = _commit_json(c)
+		}
+	}
+	return base.object(["vcs", "\"svn\"", "dirty", "${dirty}", "branch", "\"\"", "last", last])
+}
+
+// Uma linha de arquivo de `svn status`: sete colunas de estado, um espaço e o caminho. As outras são avisos.
+fn _file_line(l str) bool { return len(l) > 8 && l[7] == ' ' && contains("ACDIMRX?!~ ", chr(l[0])) && !starts_with(l, "Status against") && trim(l[8..]) != "" && base.is_ascii(l[..8]) }
+
+fn _status_files(dir str, out str) []Changed {
+	files := make([]Changed, 0)
+	for l in lines(out) {
+		if !_file_line(l) { continue }
+		p := base.slashes(trim(l[8..]))
+		if base.is_absolute(p) { p = base.relative(dir, base.absolute(p, dir)) }
+		append(files, Changed{path: p, code: chr(l[0])})
+	}
+	return files
+}
+
+fn _svn_changes(h hub.Hub, dir str, mode str, rev str, from str) str {
+	if mode == "working" { return _changes_json("svn", filter(_status_files(dir, svn(dir, ["status"]).out), f => !_noise(f)), "") }
+	target := rev
+	args := ["diff", "--summarize"]
+	keep := _fixed_svn(rev)
+	if mode == "range" {
+		start := from
+		if start == "" { start = "BASE" }
+		keep = keep && _fixed_svn(start)
+		if rev != "" { start = "${start}:${rev}" }
+		args = _with(args, ["-r", start])
+	} else {
+		if target == "" { target = _last_changed(dir) }
+		keep = _fixed_svn(target)
+		args = _with(args, ["-c", target])
+	}
+	key := "mudancas:${dir}|${join(args, " ")}"
+	if keep {
+		if t := hub.get(h, key) { return t }
+	}
+	r := svn(dir, args)
+	t := _changes_json("svn", _status_files(dir, r.out), target)
+	if keep && r.code == 0 { hub.put(h, key, t, 3600000) }
+	return t
+}
+
+fn _svn_log(dir str, n int, file str) str {
+	args := ["log", "-l", "${min(5000, max(1, n))}", "--xml"]
+	if file != "" { args = _with(args, ["--", _peg(file)]) }
+	return base.list_of(map(_entries(svn(dir, args).out), e => _commit_json(_named(_svn_commit(e)))))
+}
+
+// Um @ no nome seria lido como "nesta revisão"; outro no fim diz que não é.
+fn _peg(file str) str {
+	if contains(file, "@") { return file + "@" }
+	return file
+}
+
+fn _svn_cat(dir str, file str, rev str) _Side {
+	r := svn(dir, ["cat", "-r", rev, "--", _peg(file)])
+	if r.code != 0 { return _Side{} }
+	return _Side{text: base.decode_text(r.out).text}
+}
+
+fn _svn_diff(h hub.Hub, dir str, path str, file str, mode str, rev str, from str) str {
+	if mode == "working" { return _pair(_svn_cat(dir, file, "BASE"), _disk(path)) }
+	if mode == "range" {
+		start := from
+		if start == "" { start = "BASE" }
+		if rev == "" { return _pair(_svn_cat(dir, file, start), _disk(path)) }
+		return _kept_diff(h, dir, file, start, rev)
+	}
+	target := rev
+	if target == "" { target = _last_changed(dir) }
+	return _kept_diff(h, dir, file, "${(parse_int(target) or 0) - 1}", target)
+}
+
+fn _kept_diff(h hub.Hub, dir str, file str, a str, b str) str {
+	key := "diff:${dir}|${a}|${b}|${file}"
+	if t := hub.get(h, key) { return t }
+	x := _svn_cat(dir, file, a)
+	y := _svn_cat(dir, file, b)
+	t := _pair(x, y)
+	// vazio dos dois lados pode ser o servidor que não respondeu
+	if _fixed_svn(a) && _fixed_svn(b) && (x.text != "" || y.text != "") && len(t) < 8388608 { hub.put(h, key, t, 3600000) }
+	return t
+}
+
+fn _svn_blame(dir str, file str, line int) str {
+	nobody := "{\"commit\":null,\"line\":${line}}"
+	for e in split(svn(dir, ["blame", "--xml", "--", _peg(file)]).out, "<entry")[1..] {
+		if _attribute(e, "line-number") != "${line}" { continue }
+		rev := _attribute(split(e, "</entry>")[0], "revision")
+		if rev == "" { return nobody }
+		c := _entries(svn(dir, ["log", "-r", rev, "--xml"]).out)
+		if len(c) == 0 { return nobody }
+		return "{\"commit\":${_commit_json(_named(_svn_commit(c[0])))},\"line\":${line}}"
+	}
+	return nobody
+}
+
+test "respostas do SVN" {
+	xml := "<?xml version=\"1.0\"?>\n<log>\n<logentry\n   revision=\"42\">\n<author>ana</author>\n<date>2026-01-02T03:04:05.123456Z</date>\n<msg>corrige &lt;b&gt; &amp;amp; ação\nsegunda</msg>\n</logentry>\n<logentry revision=\"41\"><msg></msg></logentry></log>"
+	e := _entries(xml)
+	assert len(e) == 2
+	c := _svn_commit(e[0])
+	assert c.hash == "42" && c.author == "ana" && c.subject == "corrige <b> &amp; ação" && c.ts == 1767323045
+	assert _svn_commit(e[1]) == Commit{hash: "41"}
+	f := _status_files("C:\\p", "M       src\\a.txt\n?       novo ação.txt\nA  +    b.txt\n        > moved from x\nSummary of conflicts:\nM       C:\\P\\c.txt\n")
+	assert map(f, x => "${x.code}:${x.path}") == ["M:src/a.txt", "?:novo ação.txt", "A:b.txt", " :> moved from x", "M:c.txt"]
+}

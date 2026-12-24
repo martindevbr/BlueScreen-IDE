@@ -1,0 +1,124 @@
+// O que só o próprio Automator chama: o processo de um fluxo contando o que fez, e o relógio da agenda. Cada processo tem
+// uma senha que só vale para a execução dele, e nenhuma página nem projeto a vê.
+
+import "../base"
+import "../win"
+import "../hub"
+
+fn _secret_ok(a str, b str) bool {
+	if len(a) != len(b) || a == "" { return false }
+	diff := 0
+	for i in 0..len(a) { diff = diff | (int(a[i]) ^ int(b[i])) }
+	return diff == 0
+}
+
+fn _inner(d Desk, a Ask, plugins []Plugin) !str {
+	what := a.name[16..]
+	key := a.headers[H_KEY] or ""
+	if a.method != "POST" { fail base.oops(405, "use POST") }
+	if _secret_ok(key, d.secret) {
+		if what == "boot" { 
+			open_history(d)?
+			return "{}"
+		}
+		if what == "save" {
+			save_history(d)?
+			return "{}"
+		}
+		if what == "tick" { return tick(d, plugins, (a.q["first"] or "") == "1")? }
+		if what == "gone" {
+			gone(d, a.q["run"] or "", parse_int(a.q["code"] or "") or -1)
+			return "{}"
+		}
+	}
+	l := look(d, a.q["run"] or "") or fail base.oops(403, "rota interna")
+	if !_secret_ok(key, l.key) { fail base.oops(403, "rota interna") }
+	if what == "take" { return l.job }
+	if what == "log" { return _log(d, l, a.body)? }
+	if what == "ask" { return val_text(_help(d, l, val_parse(a.body)?, plugins)?) }
+	fail base.oops(404, "rota desconhecida")
+}
+
+// Uma linha por aviso: "n <execução> <posição> <nó>", "o <execução> <registro>" (fluxo chamado por outro) e
+// "e <execução> <fim>".
+fn _log(d Desk, l Live, body str) !str {
+	for line in split(body, "\n") {
+		if len(line) < 4 { continue }
+		p := split(line[..min(len(line), 80)], " ")
+		if len(p) < 3 { continue }
+		run := p[1]
+		rest := line[len(p[0]) + len(run) + 2..]
+		if p[0] == "o" {
+			v := val_parse(rest)?
+			send(d.keep, Nested(Live{run: run, flow: txt(get(v, "flow_id")), head: rest, parent: l.run, began: win.now_ms(), saved: win.now_ms()}))
+			continue
+		}
+		x := look(d, run) or continue
+		if x.over != "" { continue }
+		if run != l.run && x.parent != l.run { continue }
+		if p[0] == "n" { send(d.keep, Entry(run, parse_int(p[2]) or continue, rest[len(p[2]) + 1..])) }
+		if p[0] == "r" { hub.put(d.hub, "automator:resposta:${run}", rest, 600000) }
+		if p[0] == "e" {
+			v := val_parse(rest)?
+			finish(d, x, txt(get(v, "status")), get(v, "error"))
+		}
+	}
+	// de tempos em tempos o andamento vai para o disco
+	if win.now_ms() - l.saved > 5000 { send(d.bell, 1) }
+	return "{}"
+}
+
+// O que o processo do fluxo pede ao núcleo no meio do caminho.
+fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
+	what := txt(get(v, "what"))
+	if what == "flow" {
+		want := txt(get(v, "want"))
+		for f in load(d)?.flows {
+			if f.id == want || f.name == want { return val_parse(flow_text(f))? }
+		}
+		return Nil
+	}
+	if what == "count" { return Int(count_call(d, "${l.flow}/${txt(get(v, "key"))}", whole(get(v, "window")) or 60000, whole(get(v, "limit")) or 1)) }
+	if what == "notice" {
+		show_notice(d, txt(get(v, "title")), txt(get(v, "text")))
+		return Nil
+	}
+	if what == "open" {
+		target := txt(get(v, "target"))
+		if !win.open_with_shell(target, "") { fail base.oops(422, "o Windows não abriu ${target}: confira o endereço ou o caminho") }
+		return Nil
+	}
+	if what == "alarm" {
+		launch_alarm(d, get(v, "setup")) catch e { fail base.oops(500, "o alarme não abriu: ${e}") }
+		return Nil
+	}
+	if what == "browser" {
+		open_browser(d, v)?
+		return Nil
+	}
+	if what == "browser_page" {
+		// de quem é a janela aberta, para fechá-la se o fluxo for parado
+		key := "automator:navegador:${l.run}"
+		if (whole(get(v, "port")) or 0) > 0 { hub.put(d.hub, key, val_text(v), DAY) } else {
+			hub.drop(d.hub, key)
+			spawn(sweep_profile, txt(get(v, "clean")))
+		}
+		return Nil
+	}
+	if what == "used" {
+		cred_used(d, v)
+		return Nil
+	}
+	fail base.oops(400, "pedido desconhecido")
+}
+
+// Um aviso para a pessoa. Quem o mostra é a janela (etapa 6); até lá fica no registro da IDE.
+fn show_notice(d Desk, title str, text str) { base.note(d.home, "${title}: ${replace(text, "\n", " · ")}") }
+
+// O que o nó Responder ao endpoint definiu nesta execução.
+fn take_answer(d Desk, run str) ?Val {
+	key := "automator:resposta:${run}"
+	t := hub.get(d.hub, key) or return none
+	hub.drop(d.hub, key)
+	return val_parse(t) or return none
+}

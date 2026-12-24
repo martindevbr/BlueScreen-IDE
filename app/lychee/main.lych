@@ -12,12 +12,15 @@ import "std/json"
 import "std/proc"
 import "std/url"
 import "atualizar"
+import "automator"
 import "base"
 import "hub"
 import "instalar"
 import "janela"
+import "kits"
 import "nativo"
 import "srv"
+import "tasks"
 import "watch"
 import "win"
 
@@ -105,8 +108,9 @@ fn _post(port int, name str) bool {
 	return r.status == 200
 }
 
-fn _app(dir str, root str, home str, port int) srv.App {
-	return srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start()}
+// `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
+fn _app(dir str, root str, home str, port int, flows str) srv.App {
+	return srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), desk: automator.open_desk(flows, port)}
 }
 
 struct Start { home str  dir str  root str  port int  devtools bool }
@@ -122,7 +126,7 @@ fn _document(x Start, file str) {
 	for i in 0..20 {
 		b := random_bytes(2)
 		x.port = 49152 + (int(b[0]) * 256 + int(b[1])) % 16000
-		app := _app(x.dir, x.root, x.home, x.port)
+		app := _app(x.dir, x.root, x.home, x.port, x.home + "\\tmp\\documento")
 		if _start(x.port, app) != "" { continue }
 		o := _window(x, app.hub, "doc", "${base.file_name(file)} - BlueScreen", "?doc=${url_encode(file)}")
 		why := janela.run(o)
@@ -150,7 +154,9 @@ fn _join(x Start, h hub.Hub, c Running, window bool, web bool) {
 
 fn _ide(x Start, window bool, web bool) {
 	started := time_ms()
-	app := _app(x.dir, x.root, x.home, x.port)
+	app := _app(x.dir, x.root, x.home, x.port, x.home)
+	// os SDKs baixados pela IDE valem para tudo o que ela abrir
+	kits.apply_path(app.hub, x.home, false)
 	why := _start(x.port, app)
 	if why != "" {
 		if c := _twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
@@ -209,6 +215,7 @@ fn _settle(home str, a []str) {
 
 fn main() {
 	nativo.system_dlls_only()
+	if automator.helper() { return }
 	nativo.console()
 	nativo.dpi_aware()
 	here := win.current_dir()

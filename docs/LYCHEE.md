@@ -66,7 +66,7 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, zip, SHA-256, registro do Windows | `http_stream`, `std/zip`, `std/hash`; registro por `extern` | falta |
 | Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP de um lado para o outro | repassar resposta em pedaços: falta | falta |
 | Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | ok | pronto; falta quem o use (`plugin/fetch`, etapa 4) e uma segunda revisão antes de guardar segredos de verdade |
-| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som por `extern` | falta |
+| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós, a agenda, o histórico e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
 | Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | ok | pronto |
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
 | Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
@@ -96,14 +96,24 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `rx/` | expressões regulares para o que a biblioteca não faz |
 | `work/` | modelo do projeto, árvore, índice, busca, visão geral, lint geral |
 | `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git |
+| `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `srv/` | porteiro e rotas |
-| `tests/` | `comparar.lych` (os dois núcleos, pedido a pedido) e `seguranca.lych` |
+| `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |
 | `provas/` | provas de coisas difíceis para as próximas etapas |
 
 Duas regras que a linguagem impõe:
 
 - **Conta se faz no pedido, não nas threads de apoio.** Um erro dentro de um pedido vira um 500; numa thread solta, encerra o programa inteiro. Por isso `hub/` e `watch/` são pequenos e só guardam.
 - **Threads não dividem memória.** O que passa de uma para outra é copiado. Valor grande vai como um texto só, já pronto.
+
+## Testes
+
+- **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
+- **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
+- **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
+- **A página de verdade:** `node app/lychee/tests/uso.mjs`, com o Edge escondido.
+
+**Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só pelo `comparar.py` ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
 ## Medidas
 
@@ -137,7 +147,7 @@ Comparação de respostas (`tests/comparar.lych`): 233 pedidos, 215 iguais, 18 d
 2. **O contador de memória.** Cada thread do servidor guarda a memória que usou. Em uso no navegador ficou em 64 MB contra 35 MB do Rust; com cem conexões novas passou de 110 MB e não volta.
 3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
 4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
-5. **Tamanho do Automator.** É um terço do núcleo e tem estado próprio; é a etapa mais longa.
+5. **Automator.** Cada fluxo roda num processo próprio, então o risco 1 não vale para ele. O que ainda não foi rodado de verdade está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md).
 
 ## Melhorias
 

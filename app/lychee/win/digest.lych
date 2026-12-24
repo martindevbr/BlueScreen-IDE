@@ -1,0 +1,49 @@
+// Soma de verificação feita aos pedaços, para um arquivo grande não passar inteiro pela memória.
+
+extern "bcrypt.dll" "BCryptOpenAlgorithmProvider" fn _alg_open(out ptr, name ptr, maker int, flags int) i32
+extern "bcrypt.dll" "BCryptCloseAlgorithmProvider" fn _alg_close(h int, flags int) i32
+extern "bcrypt.dll" "BCryptCreateHash" fn _hash_new(alg int, out ptr, obj int, size int, key int, keysize int, flags int) i32
+extern "bcrypt.dll" "BCryptHashData" fn _hash_add(h int, data ptr, n int, flags int) i32
+extern "bcrypt.dll" "BCryptFinishHash" fn _hash_end(h int, out ptr, n int, flags int) i32
+extern "bcrypt.dll" "BCryptDestroyHash" fn _hash_free(h int) i32
+
+struct Digest { alg int  hash int  size int }
+
+// `name`: SHA256 ou SHA512.
+fn digest_new(name str) !Digest {
+	d := Digest{size: 32}
+	if name == "SHA512" { d.size = 64 }
+	out := make([]byte, 8, 0)
+	if _alg_open(out, wide(name), 0, 0) != 0 { fail "o Windows não tem ${name}" }
+	d.alg = get64(out, 0)
+	if _hash_new(d.alg, out, 0, 0, 0, 0, 0) != 0 {
+		_alg_close(d.alg, 0)
+		fail "não deu para começar a soma"
+	}
+	d.hash = get64(out, 0)
+	return d
+}
+
+fn digest_add(d Digest, data str) { _hash_add(d.hash, data, len(data), 0) }
+
+// A soma em hexadecimal. Chamar uma vez, no fim: libera tudo.
+fn digest_end(d Digest) str {
+	b := make([]byte, d.size, 0)
+	_hash_end(d.hash, b, d.size, 0)
+	_hash_free(d.hash)
+	_alg_close(d.alg, 0)
+	out := make([]byte, 0)
+	for x in b {
+		append(out, "0123456789abcdef"[int(x) >> 4])
+		append(out, "0123456789abcdef"[int(x) & 15])
+	}
+	return str(out)
+}
+
+test "soma aos pedaços" {
+	d := digest_new("SHA256")?
+	digest_add(d, "a")
+	digest_add(d, "bc")
+	assert digest_end(d) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	assert starts_with(digest_end(digest_new("SHA512")?), "cf83e1357eefb8bd")
+}

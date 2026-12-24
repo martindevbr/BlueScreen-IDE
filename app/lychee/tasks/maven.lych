@@ -1,0 +1,113 @@
+// O Maven da raiz do checkout: qual pom comanda, as tarefas e a chamada direta pela JVM, sem shell.
+
+import "../base"
+import "../kits"
+import "../win"
+import "../work"
+
+struct Poms { all_ []str  main str }
+
+fn _poms_below(root str, rel str, depth int, out []str) {
+	list := win.list(base.join(root, replace(rel, "/", "\\")))
+	if any(list, e => e.name == "pom.xml") { append(out, work.under(rel, "pom.xml")) }
+	if depth >= 2 { return }
+	for e in list {
+		if e.dir && !e.link && e.name[0] != '.' && !contains(["target", "node_modules", "src", "web", "WebContent"], e.name) { _poms_below(root, work.under(rel, e.name), depth + 1, out) }
+	}
+}
+
+// O agregador: empacotamento pom com <modules>; sem ele, o da raiz. O <modules> de dentro do <build> é de um plugin.
+fn poms_of(root str) Poms {
+	p := Poms{}
+	_poms_below(root, "", 0, p.all_)
+	for f in p.all_ {
+		x := work.no_comments(win.read_all_of(base.join(root, replace(f, "/", "\\"))) or "")
+		a := find(x, "<build>")
+		b := find_last(x, "</build>")
+		if a >= 0 && b > a { x = x[..a] + x[b..] }
+		if any(work.between(x, "packaging"), t => trim(t) == "pom") && any(work.between(x, "modules"), t => starts_with(trim(t), "<module>")) {
+			p.main = f
+			return p
+		}
+	}
+	if contains(p.all_, "pom.xml") { p.main = "pom.xml" } else if len(p.all_) > 0 { p.main = p.all_[0] }
+	return p
+}
+
+fn _maven_tasks(pom str) []Task {
+	return map([["Compilar", "compila todos os módulos", "compile"], ["Empacotar", "gera ear/war/jar sem rodar testes", "clean install -DskipTests"], ["Testes", "roda os testes unitários", "test"], ["Dependências", "árvore de dependências", "dependency:tree"], ["Limpar", "apaga target/", "clean"]], t => {
+		goals := split(t[2], " ")
+		return Task{id: replace(join(goals, "-"), ":", ""), label: t[0], desc: t[1], system: "maven", steps: [_maven_step("mvn ${t[2]}", with_all(["-f", pom], goals))]}
+	})
+}
+
+fn with_all(a []str, b []str) []str {
+	out := a[..]
+	for x in b { append(out, x) }
+	return out
+}
+
+fn _maven_step(label str, args []str) Step { return Step{kind: "maven", label: label, args: args, java: true} }
+
+// A versão que um plugin pede: exata, depois a mesma menor, depois a mesma maior; sem pedido, a mais nova.
+fn pick_maven(all_ []kits.Maven, want str) ?kits.Maven {
+	if want != "" {
+		w := split(want, ".")
+		for n in [9, 2, 1] {
+			for m in all_ {
+				v := split(m.version, ".")
+				if v[..min(n, len(v))] == w[..min(n, len(w))] { return m }
+			}
+		}
+	}
+	if len(all_) == 0 { return none }
+	return all_[0]
+}
+
+fn pick_jdk(all_ []kits.Jdk, want str) ?kits.Jdk {
+	for j in all_ {
+		if want != "" && base.same(j.home, want) { return j }
+	}
+	if want != "" && win.regular(want + "\\bin\\javac.exe") { return kits.Jdk{home: want, name: base.file_name(want)} }
+	if len(all_) == 0 { return none }
+	return all_[0]
+}
+
+// O passo do Maven vira a chamada da JVM que o próprio mvn faria.
+fn _through_jvm(s Step, m kits.Maven, j kits.Jdk, root str) {
+	args := ["-classpath", m.classworlds, "-Dclassworlds.conf=${m.home}\\bin\\m2.conf", "-Dmaven.home=${m.home}", "-Dmaven.multiModuleProjectDirectory=${root}", "-Dfile.encoding=UTF-8", "-Djavax.net.ssl.trustStoreType=Windows-ROOT", "org.codehaus.plexus.classworlds.launcher.Launcher"]
+	s.shown = "mvn ${join(s.args, " ")}"
+	s.args = with_all(args, s.args)
+	s.program = j.home + "\\bin\\java.exe"
+	s.cwd = root
+	for p in [["JAVA_HOME", j.home], ["M2_HOME", m.home], ["MAVEN_HOME", m.home]] {
+		if !has(s.env, p[0]) { s.env[p[0]] = p[1] }
+	}
+}
+
+// Sem perguntas nem barra de progresso, com o settings.xml pedido e, se for o caso, sem rede.
+fn _maven_flags(s Step, offline bool, settings str) {
+	args := s.args
+	if offline { args = filter(args, a => a != "-U") }
+	if !contains(args, "-B") { args = with_all(["-B"], args) }
+	if offline && !contains(args, "-o") { args = with_all(["-o"], args) }
+	if settings != "" && !contains(args, "-s") { args = with_all(["-s", settings], args) }
+	s.args = args
+}
+
+test "Maven" {
+	d := "${env("TEMP") or "."}\\bs-pom-${win.unique()}"
+	win.make_dirs(d + "\\pai\\filho")?
+	win.save(d + "\\pom.xml", "<project><packaging>ear</packaging><build><modules><module>x</module></modules></build></project>")?
+	win.save(d + "\\pai\\pom.xml", "<project><packaging> pom </packaging><!-- <modules/> --><modules>\n<module>filho</module></modules></project>")?
+	win.save(d + "\\pai\\filho\\pom.xml", "<project/>")?
+	p := poms_of(d)
+	assert p.main == "pai/pom.xml" && len(p.all_) == 3
+	assert map(_maven_tasks("pom.xml"), t => t.id) == ["compile", "clean-install--DskipTests", "test", "dependencytree", "clean"]
+	all_ := [kits.Maven{version: "3.9.9"}, kits.Maven{version: "3.8.1"}, kits.Maven{version: "3.6.3"}]
+	m := pick_maven(all_, "3.8.7") or kits.Maven{}
+	assert m.version == "3.8.1"
+	s := _maven_step("mvn x", ["-U", "x"])
+	_maven_flags(s, true, "C:\\s.xml")
+	assert s.args == ["-s", "C:\\s.xml", "-o", "-B", "x"]
+}

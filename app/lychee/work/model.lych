@@ -88,7 +88,7 @@ fn _read_small(path str) str {
 	return win.read_all_of(path) or ""
 }
 
-fn _no_comments(x str) str {
+fn no_comments(x str) str {
 	out := make([]byte, 0)
 	at := 0
 	while true {
@@ -122,7 +122,7 @@ fn between(x str, tag str) []str {
 fn _module_roots(project str, m Model, rel str, names map[str]bool) {
 	here := base.join(project, rel)
 	if has(names, "pom.xml") {
-		x := _no_comments(_read_small(here + "\\pom.xml"))
+		x := no_comments(_read_small(here + "\\pom.xml"))
 		for p in between(x, "sourceDirectory") { _add_root(project, m, rel, p, "src") }
 		for p in between(x, "testSourceDirectory") { _add_root(project, m, rel, p, "test") }
 		for p in between(x, "warSourceDirectory") { _add_root(project, m, rel, p, "web") }

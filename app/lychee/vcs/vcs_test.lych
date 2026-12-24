@@ -1,0 +1,72 @@
+// Commit, branches e remoto num repositório de verdade. O remoto é outra pasta: nada sai desta máquina.
+
+import "../hub"
+import "../win"
+
+fn _new_repo() !str {
+	d := "${env("TEMP") or "."}\\bs-vcs-${win.unique()}"
+	win.make_dirs(d + "\\um")?
+	assert git(d, ["init", "-q", "--bare", "-b", "main", "remoto.git"]).code == 0
+	_mine(d + "\\um")
+	return d
+}
+
+fn _mine(d str) {
+	if !win.folder(d + "\\.git") { assert git(d, ["init", "-q", "-b", "main"]).code == 0 }
+	for c in [["user.name", "Teste"], ["user.email", "teste@exemplo.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]] { git(d, ["config", c[0], c[1]]) }
+}
+
+fn _why(e ?str) str { return e or "" }
+
+test "commit parcial, branches, emenda e remoto" {
+	h := hub.hub_start()
+	top := _new_repo()?
+	d := top + "\\um"
+	win.save(d + "\\a.txt", "um\n")?
+	win.save(d + "\\b [1].txt", "dois\n")?
+	assert contains(commit(h, d, [Pick{path: "a.txt", code: "?"}], "primeiro: ação \"x\"", false, false)?, "\"subject\":\"primeiro: ação \\\"x\\\"\"")
+	left := changes(h, d, "working", "", "")
+	assert contains(left, "b [1].txt") && !contains(left, "a.txt")
+	assert contains(_why(error_of(commit(h, d, [Pick{path: "a.txt"}], "nada", false, false))), "não há nada")
+	assert error_of(commit(h, d, [], "x", false, false)) != none
+	assert error_of(commit(h, d, [Pick{path: "../fora", code: "M"}], "x", false, false)) != none
+	assert error_of(commit(h, d, [Pick{path: "b [1].txt", code: "?"}], "  ", false, false)) != none
+	assert checkout(h, d, "feature/teste", true)? == "{\"branch\":\"feature/teste\"}"
+	assert contains(_why(error_of(checkout(h, d, "feature/teste", true))), "já existe")
+	commit(h, d, [Pick{path: "b [1].txt", code: "?"}], "segundo", false, true)?
+	win.save(d + "\\c.txt", "tres\n")?
+	assert contains(commit(h, d, [Pick{path: "c.txt", code: "?"}], "segundo, com o c", true, false)?, "segundo, com o c")
+	assert trim(git(d, ["rev-list", "--count", "HEAD"]).out) == "2"
+	assert contains(branches(h, d)?, "\"current\":\"feature/teste\"")
+	checkout(h, d, "main", false)?
+	assert !win.exists(d + "\\c.txt")
+	assert error_of(checkout(h, d, "--orphan", false)) != none
+	// sem remoto, o envio diz o que falta
+	assert contains(_why(error_of(sync(h, d, "push"))), "remoto")
+	assert contains(_why(error_of(remote(h, d))), "sem remoto")
+	git(d, ["remote", "add", "origin", top + "\\remoto.git"])
+	assert contains(sync(h, d, "push")?, "\"ok\":true")
+	assert contains(sync(h, d, "push")?, "\"upToDate\":true")
+	// outra cópia envia; esta só vê depois de perguntar ao remoto
+	assert git(top, ["clone", "-q", "remoto.git", "dois"]).code == 0
+	e := top + "\\dois"
+	_mine(e)
+	win.save(e + "\\a.txt", "um\nmais\n")?
+	commit(h, e, [Pick{path: "a.txt", code: "M"}], "da outra cópia", false, false)?
+	sync(h, e, "push")?
+	u := remote(h, d)?
+	assert contains(u, "\"upstream\":\"origin/main\"") && contains(u, "\"behind\":1") && contains(u, "da outra cópia") && contains(u, "\"fetched\":")
+	t := timeline(h, d, 1, 0, 50)
+	assert contains(t, "\"place\":\"remote\"") && contains(t, "\"refs\":[\"main\"]")
+	// os dois lados mudaram: nem envia nem traz sozinho
+	win.save(d + "\\d.txt", "x")?
+	commit(h, d, [Pick{path: "d.txt", code: "?"}], "deste lado", false, false)?
+	assert contains(_why(error_of(sync(h, d, "push"))), "traga primeiro")
+	assert contains(_why(error_of(sync(h, d, "pull"))), "em paralelo")
+	git(d, ["reset", "-q", "--hard", "HEAD~1"])
+	sync(h, d, "pull")?
+	assert win.read_all_of(d + "\\a.txt")? == "um\nmais\n"
+	r := repos(h, top, 2)
+	assert contains(r, "\"rel\":\"um\"") && contains(r, "\"rel\":\"dois\"") && contains(r, "\"behind\":0")
+	close(h.ask)
+}

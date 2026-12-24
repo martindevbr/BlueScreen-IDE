@@ -1,0 +1,256 @@
+// As expressões dos campos ({{input.x}}, {{nodes.ID.out}}, {{vars.nome}}) e as comparações, com os números como se
+// escrevem aqui.
+
+import "../base"
+
+// Os espaços que aparecem em textos copiados de páginas (o de "R$ 10,50" costuma ser o que não quebra linha).
+const _BLANKS = ["\xC2\xA0", "\xE2\x80\x87", "\xE2\x80\xAF", "\xE2\x80\x89", "\xE3\x80\x80", "\xE2\x80\xA8", "\xE2\x80\xA9", "\xC2\x85", "\xE2\x80\x82", "\xE2\x80\x83"]
+
+fn clean(s str) str {
+	t := trim(s)
+	while t != "" && (t[0] >= 128 || t[len(t) - 1] >= 128) {
+		before := len(t)
+		for b in _BLANKS {
+			if starts_with(t, b) { t = t[len(b)..] }
+			if ends_with(t, b) { t = t[..len(t) - len(b)] }
+		}
+		t = trim(t)
+		if len(t) == before { break }
+	}
+	return t
+}
+
+// `a.b.0.c` dentro de um valor: campos de objeto e posições de lista. Texto que é JSON é lido como JSON.
+fn dig(v Val, path str) ?Val {
+	cur := v
+	for k in split(path, ".") {
+		if k == "" { continue }
+		match cur {
+			Txt(s) { cur = val_parse(s) or return none }
+			else { }
+		}
+		match cur {
+			Obj(m) { cur = m[k] or return none }
+			Arr(xs) {
+				if !is_digits(k) { return none }
+				i := parse_int(k) or return none
+				if i >= len(xs) { return none }
+				cur = xs[i]
+			}
+			else { return none }
+		}
+	}
+	return cur
+}
+
+fn _part_of_path(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c == '.' || c == '-' || c >= 128 }
+
+struct Mark { start int  end int  key str }
+
+// A próxima expressão a partir de `from`. {{cred:..}}, {{vault:..}} e o que não é expressão ficam como estão.
+fn next_mark(s str, from int) ?Mark {
+	at := find_from(s, "{{", from)
+	while at >= 0 {
+		i := at + 2
+		while i < len(s) && is_space(s[i]) { i += 1 }
+		start := i
+		while i < len(s) && _part_of_path(s[i]) { i += 1 }
+		key := s[start..i]
+		while i < len(s) && is_space(s[i]) { i += 1 }
+		if i + 1 < len(s) && s[i] == '}' && s[i + 1] == '}' {
+			if key == "input" || (starts_with(key, "input.") && len(key) > 6) || (starts_with(key, "nodes.") && len(key) > 6) || (starts_with(key, "vars.") && len(key) > 5) { return Mark{start: at, end: i + 2, key: key} }
+		}
+		at = find_from(s, "{{", at + 1)
+	}
+	return none
+}
+
+// O que já foi entregue: `out` guarda a saída de cada nó (porta: valor) e `vars` as variáveis.
+struct Seen { input Val  out map[str]Val  vars Val }
+
+fn _resolve(key str, x Seen) !Val {
+	if key == "input" { return x.input }
+	if starts_with(key, "input.") {
+		return dig(x.input, key[6..]) or fail base.oops(400, "a entrada não tem o campo pedido em {{${key}}}")
+	}
+	if starts_with(key, "nodes.") {
+		path := key[6..]
+		node := path
+		rest := "out"
+		dot := find(path, ".")
+		if dot >= 0 {
+			node = path[..dot]
+			rest = path[dot + 1..]
+		}
+		got := x.out[node] or fail base.oops(400, "{{${key}}}: esse nó ainda não rodou neste caminho")
+		return dig(got, rest) or fail base.oops(400, "{{${key}}}: saída ou campo não existe")
+	}
+	// variável que ainda não foi definida vale vazio (um contador começa do nada)
+	return dig(x.vars, key[5..]) or Txt("")
+}
+
+// O parâmetro com as expressões resolvidas. Uma expressão sozinha mantém o tipo; no meio de um texto, vira texto.
+fn fill(v Val, x Seen) !Val {
+	match v {
+		Txt(s) {
+			m := next_mark(s, 0) or return v
+			t := clean(s)
+			if m.end - m.start == len(t) && s[m.start..m.end] == t { return _resolve(m.key, x)? }
+			b := make([]byte, 0)
+			at := 0
+			while true {
+				push(b, s[at..m.start])
+				push(b, shown(_resolve(m.key, x)?))
+				at = m.end
+				m = next_mark(s, at) or break
+			}
+			push(b, s[at..])
+			return Txt(str(b))
+		}
+		Arr(xs) {
+			out := make([]Val, 0)
+			for y in xs { append(out, fill(y, x)?) }
+			return Arr(out)
+		}
+		Obj(m) {
+			out := make(map[str]Val)
+			for k in names(v) { out[k] = fill(m[k], x)? }
+			return Obj(out)
+		}
+		else { return v }
+	}
+}
+
+// "Sim" ou "não", para quem lê.
+fn truthy(v Val) bool {
+	match v {
+		Nil { return false }
+		Yes(b) { return b }
+		Int(n) { return n != 0 }
+		Num(x) { return x != 0.0 }
+		Txt(s) { return !contains(["", "false", "0", "não", "nao", "no", "falso", "f", "n", "off", "null", "nenhum", "desligado"], base.fold_case(clean(s))) }
+		Arr(xs) { return len(xs) > 0 }
+		Obj(m) { return len(m) > 0 }
+	}
+}
+
+fn _thousands(t str) bool {
+	s := t
+	if starts_with(s, "-") { s = s[1..] }
+	p := split(s, ".")
+	if len(p) < 2 || !is_digits(p[0]) || len(p[0]) > 3 || p[0][0] == '0' { return false }
+	for x in p[1..] {
+		if len(x) != 3 || !is_digits(x) { return false }
+	}
+	return true
+}
+
+// "1.234,56", "R\$ 10,50", "12%". Sem vírgula, o ponto é o decimal ("1.5"), a não ser que tenha cara de milhar ("1.500").
+fn br_num(s str) ?float {
+	t := clean(s)
+	while starts_with(t, "R\$") { t = t[2..] }
+	while ends_with(t, "%") { t = t[..len(t) - 1] }
+	t = clean(t)
+	if !any(bytes(t), c => is_digit(c)) { return none }
+	if contains(t, ",") { t = replace(replace(t, ".", ""), ",", ".") } else if _thousands(t) { t = replace(t, ".", "") }
+	return parse_float(t) or return none
+}
+
+fn number_of(v Val) ?float {
+	match v {
+		Txt(s) { return br_num(s) }
+		else { return real(v) }
+	}
+}
+
+// Lista de um parâmetro: lista de verdade, texto em JSON, um texto de várias linhas, ou um valor só.
+fn list_of(v Val) []Val {
+	match v {
+		Arr(xs) { return xs }
+		Nil { return [] }
+		Txt(s) {
+			t := clean(s)
+			if t == "" { return [] }
+			if t[0] == '[' {
+				match val_parse(s) or Nil {
+					Arr(xs) { return xs }
+					else { }
+				}
+			}
+			if contains(t, "\n") { return map(filter(map(lines(s), l => clean(l)), l => l != ""), l => Txt(l)) }
+			return [v]
+		}
+		else { return [v] }
+	}
+}
+
+// Código com zero na frente ("0123") não é comparado como número.
+fn _code(s str) bool {
+	t := clean(s)
+	return len(t) > 1 && t[0] == '0' && is_digit(t[1])
+}
+
+fn _same(a Val, b Val, sa str, sb str) bool {
+	if a == b || base.fold_case(clean(sa)) == base.fold_case(clean(sb)) { return true }
+	if _code(sa) || _code(sb) { return false }
+	x := br_num(sa) or return false
+	y := br_num(sb) or return false
+	return x == y
+}
+
+fn _empty(a Val, sa str) bool {
+	match a {
+		Nil { return true }
+		Arr(xs) { return len(xs) == 0 }
+		Obj(m) { return len(m) == 0 }
+		else { return clean(sa) == "" }
+	}
+}
+
+// A comparação do nó Condição. Texto e número se comparam pelo valor ("5" é igual a 5); "contém" ignora maiúsculas.
+fn condition(p Val) !bool {
+	a := get(p, "value")
+	b := get(p, "equals")
+	sa := shown(a)
+	sb := shown(b)
+	op := "eq"
+	if is_txt(get(p, "op")) { op = txt(get(p, "op")) }
+	if op == "eq" { return _same(a, b, sa, sb) }
+	if op == "ne" { return !_same(a, b, sa, sb) }
+	if op == "contains" { return contains(base.fold_case(sa), base.fold_case(sb)) }
+	if op == "not_contains" { return !contains(base.fold_case(sa), base.fold_case(sb)) }
+	if op == "gt" || op == "lt" {
+		why := base.oops(400, "a condição compara números, mas recebeu \"${sa}\" e \"${sb}\"")
+		x := br_num(sa) or fail why
+		y := br_num(sb) or fail why
+		if op == "gt" { return x > y }
+		return x < y
+	}
+	if op == "empty" { return _empty(a, sa) }
+	if op == "not_empty" { return !_empty(a, sa) }
+	if op == "true" { return truthy(a) }
+	fail base.oops(400, "comparação desconhecida: ${op}")
+}
+
+fn _j(s str) Val { return val_parse(s) or Nil }
+
+test "expressões guardam o tipo e alcançam dentro dos valores" {
+	x := Seen{input: _j("{\"n\":5,\"itens\":[{\"nome\":\"Ana\"}],\"t\":\"{\\\"a\\\":1}\"}"), out: {"a": _j("{\"out\":{\"x\":[1,2]},\"true\":7}")}, vars: _j("{\"c\":3}")}
+	for c in [["{{input.n}}", "5"], [" {{ input.n }} ", "5"], ["n={{input.n}}!", "\"n=5!\""], ["{{input.itens.0.nome}}", "\"Ana\""], ["{{input.t.a}}", "1"], ["{{nodes.a.out.x}}", "[1,2]"], ["{{nodes.a.true}}", "7"], ["{{vars.c}}{{vars.nada}}", "\"3\""], ["{{cred:x}} {{outra}}", "\"{{cred:x}} {{outra}}\""], ["{{{{input.n}}", "\"{{5\""]] { assert val_text(fill(Txt(c[0]), x)?) == c[1] }
+	assert base.oops_of(error_of(fill(Txt("{{input.z}}"), x)) or "") == base.Oops{status: 400, text: "a entrada não tem o campo pedido em {{input.z}}"}
+	assert contains(error_of(fill(Txt("{{nodes.b}}"), x)) or "", "ainda não rodou")
+}
+
+test "números como se escreve aqui" {
+	for c in [["1.234,56", "1234.56"], ["R\$ 10,50", "10.5"], ["R\$\xC2\xA010,50", "10.5"], ["12%", "12.0"], ["1.500", "1500.0"], ["1.5", "1.5"], ["0.500", "0.5"], ["-2.000", "-2000.0"], ["1e3", "1000.0"]] { assert str(br_num(c[0]) or -1.0) == c[1] }
+	assert br_num("abc") == none && br_num("") == none && br_num("12 a") == none
+	assert !truthy(Txt(" Não ")) && truthy(Txt("sim")) && !truthy(Arr([]))
+}
+
+test "condição" {
+	for c in [["5", "eq", "\"5\"", "s"], ["\"Sim\"", "eq", "\"sim \"", "s"], ["\"0123\"", "eq", "\"123\"", "n"], ["\"1.500\"", "eq", "1500", "s"], ["\"R\$ 10,50\"", "gt", "10", "s"], ["\"AÇÃO boa\"", "contains", "\"ação\"", "s"], ["[]", "empty", "null", "s"], ["1.0", "eq", "1", "s"]] {
+		assert condition(Obj({"value": _j(c[0]), "op": Txt(c[1]), "equals": _j(c[2])}))? == (c[3] == "s")
+	}
+	assert contains(error_of(condition(Obj({"value": Txt("a"), "op": Txt("gt"), "equals": Txt("1")}))) or "", "compara números")
+	assert list_of(Txt("a\n\n b ")) == [Txt("a"), Txt("b")] && list_of(Txt("[1]")) == [Int(1)] && list_of(Txt("a b")) == [Txt("a b")]
+}

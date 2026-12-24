@@ -65,6 +65,31 @@ fn number_at(j Json, key str) ?float {
 	return none
 }
 
+// Os nomes dos campos do objeto que está em `key`, em ordem alfabética.
+fn names_at(j Json, key str) []str {
+	out := make([]str, 0)
+	if v := json_get(j, key) {
+		match v {
+			JObj(m) {
+				out = keys(m)
+				sort_strs(out)
+			}
+			else { }
+		}
+	}
+	return out
+}
+
+fn items_at(j Json, key str) []Json {
+	if v := json_get(j, key) {
+		match v {
+			JList(xs) { return xs }
+			else { }
+		}
+	}
+	return []
+}
+
 fn texts_at(j Json, key str) []str {
 	out := make([]str, 0)
 	if v := json_get(j, key) {

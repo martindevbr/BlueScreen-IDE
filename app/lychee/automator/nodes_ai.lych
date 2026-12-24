@@ -1,0 +1,76 @@
+// IA: um agente de linha de comando numa pasta, ou um modelo do OpenRouter.
+
+import "../base"
+
+fn ai_nodes(t map[str]fn(Job) !Val) {
+	t["agent.cli"] = _agent
+	t["ai.openrouter"] = _openrouter
+}
+
+// Pergunta a um agente. `over`: o que o nó pediu (model, effort, access, timeout_min) no lugar do que é do agente.
+fn ask_agent(list []Cli, id str, prompt str, dir str, over Val) !Ran {
+	c := Cli{}
+	for x in list {
+		if x.id == id { c = x }
+	}
+	if c.id == "" { fail base.oops(400, "agente de IA não encontrado: ${id}. Confira em Agentes de IA.") }
+	model := clean(txt(get(over, "model")))
+	if model == "" { model = c.model }
+	effort := clean(txt(get(over, "effort")))
+	if effort == "" { effort = c.effort }
+	x := cli_command(c, model, effort, prompt, txt(get(over, "access")))?
+	ms := 180000
+	if n := whole(get(over, "timeout_min")) { ms = min(60, max(1, n)) * 60000 }
+	input := ""
+	if x.stdin { input = prompt }
+	return execute(x.program, x.args, Exec{dir: dir, input: input, ms: ms})?
+}
+
+fn _end_of(s str, n int) str {
+	i := len(s)
+	left := n
+	while i > 0 && left > 0 {
+		i -= 1
+		while i > 0 && int(s[i]) & 0xC0 == 0x80 { i -= 1 }
+		left -= 1
+	}
+	return s[i..]
+}
+
+fn _agent(j Job) !Val {
+	id := txt(get(j.p, "provider"))
+	if id == "" { id = "codex" }
+	// o pedido pode ser só {{input}} com um objeto chegando: vai como texto
+	r := ask_agent(j.w.clis, id, text_of(j.p, "prompt"), txt(get(j.p, "cwd")), j.p)?
+	if r.code == 0 && !r.late { return out(Txt(trim_end(r.out))) }
+	why := _end_of(clean(r.err), 1500)
+	if r.late { why = "passou do tempo limite" } else if why == "" { why = "saiu com código ${r.code}" }
+	fail base.oops(422, "o agente falhou: ${why}")
+}
+
+fn ask_openrouter(w Worker, model str, prompt Val, secret str, most int) !str {
+	if clean(model) == "" { fail base.oops(400, "informe o modelo do OpenRouter") }
+	token := named_secret(w, secret)?
+	body := Obj({"model": Txt(model), "messages": Arr([Obj({"role": Txt("user"), "content": prompt})]), "max_tokens": Int(min(32768, max(1, most)))})
+	return hide_text(_openrouter_call(token, body) catch e { fail hide_text(e, [token]) }, [token])
+}
+
+fn _openrouter_call(token str, body Val) !str {
+	r := send_json("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer ${token}"}, body, 120000)?
+	if !is_good(r) { fail base.oops(502, "OpenRouter ${r.status}: ${_cut(body_text(r), 2000)}") }
+	said := dig(val_parse(body_text(r)) or Nil, "choices.0.message.content") or Nil
+	if !is_txt(said) { fail base.oops(502, "OpenRouter respondeu sem conteúdo") }
+	return txt(said)
+}
+
+fn _openrouter(j Job) !Val {
+	secret := txt(get(j.p, "secret"))
+	if secret == "" { secret = "openrouter" }
+	return out(Txt(ask_openrouter(j.w, txt(get(j.p, "model")), get(j.p, "prompt"), secret, whole(get(j.p, "max_tokens")) or 2048)?))
+}
+
+test "agentes" {
+	list := [Cli{id: "eco", name: "Eco", kind: "custom", program: "findstr", args: ["^"]}]
+	assert trim(ask_agent(list, "eco", "olá mundo", "", Nil)?.out) == "olá mundo"
+	assert contains(error_of(ask_agent(list, "nada", "", "", Nil)) or "", "não encontrado") && _end_of("ação", 3) == "ção" && _end_of("a", 9) == "a"
+}

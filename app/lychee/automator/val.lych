@@ -1,0 +1,488 @@
+// O dado que passa de um nó para o outro. É o JSON de sempre, com duas diferenças para o da biblioteca: número inteiro
+// não vira decimal (um código de 19 algarismos chega inteiro ao fim do fluxo) e os campos de um objeto saem sempre em
+// ordem alfabética, que é como os fluxos de hoje os veem.
+
+import "../base"
+
+enum Val { Nil, Yes(bool), Int(int), Num(float), Txt(str), Arr([]Val), Obj(map[str]Val) }
+
+const DEPTH_MAX = 128
+
+fn nothing() Val { return Obj(make(map[str]Val)) }
+
+fn strs(xs []str) Val { return Arr(map(xs, x => Txt(x))) }
+
+// O campo de um objeto; Nil quando falta ou quando não é objeto.
+fn get(v Val, key str) Val {
+	match v {
+		Obj(m) { return m[key] or Nil }
+		else { return Nil }
+	}
+}
+
+fn has_key(v Val, key str) bool {
+	match v {
+		Obj(m) { return has(m, key) }
+		else { return false }
+	}
+}
+
+// Muda o objeto no lugar; em outro tipo de valor não faz nada.
+fn put(v Val, key str, x Val) {
+	match v {
+		Obj(m) { m[key] = x }
+		else { }
+	}
+}
+
+fn is_nil(v Val) bool { return v == Nil }
+
+fn is_txt(v Val) bool {
+	match v {
+		Txt(_) { return true }
+		else { return false }
+	}
+}
+
+fn is_arr(v Val) bool {
+	match v {
+		Arr(_) { return true }
+		else { return false }
+	}
+}
+
+fn is_obj(v Val) bool {
+	match v {
+		Obj(_) { return true }
+		else { return false }
+	}
+}
+
+fn is_num(v Val) bool {
+	match v {
+		Int(_) | Num(_) { return true }
+		else { return false }
+	}
+}
+
+// O texto, só quando é texto.
+fn txt(v Val) str {
+	match v {
+		Txt(s) { return s }
+		else { return "" }
+	}
+}
+
+fn yes(v Val) bool { return v == Yes(true) }
+
+fn items(v Val) []Val {
+	match v {
+		Arr(xs) { return xs }
+		else { return [] }
+	}
+}
+
+fn fields(v Val) map[str]Val {
+	match v {
+		Obj(m) { return m }
+		else { return make(map[str]Val) }
+	}
+}
+
+// Os nomes dos campos em ordem alfabética.
+fn names(v Val) []str { return _sorted(fields(v)) }
+
+fn _sorted(m map[str]Val) []str {
+	ks := keys(m)
+	for i in 1..len(ks) {
+		if ks[i] < ks[i - 1] {
+			sort_strs(ks)
+			return ks
+		}
+	}
+	return ks
+}
+
+fn whole(v Val) ?int {
+	match v {
+		Int(n) { return n }
+		else { return none }
+	}
+}
+
+fn real(v Val) ?float {
+	match v {
+		Int(n) { return float(n) }
+		Num(x) { return x }
+		else { return none }
+	}
+}
+
+// Uma cópia que se pode mudar sem mexer na original.
+fn copy(v Val) Val {
+	match v {
+		Arr(xs) { return Arr(map(xs, x => copy(x))) }
+		Obj(m) {
+			out := make(map[str]Val)
+			for k, x in m { out[k] = copy(x) }
+			return Obj(out)
+		}
+		else { return v }
+	}
+}
+
+// Como aparece no meio de um texto: o próprio texto, ou o JSON do resto.
+fn shown(v Val) str {
+	match v {
+		Txt(s) { return s }
+		else { return val_text(v) }
+	}
+}
+
+// Um parâmetro como texto; o que falta é "".
+fn text_of(p Val, key str) str {
+	v := get(p, key)
+	if v == Nil { return "" }
+	return shown(v)
+}
+
+fn flag(p Val, key str) bool { return yes(get(p, key)) }
+
+// ---------- escrever ----------
+
+fn val_text(v Val) str {
+	b := make([]byte, 0)
+	put_val(b, v)
+	return str(b)
+}
+
+fn put_val(b []byte, v Val) {
+	match v {
+		Nil { push(b, "null") }
+		Yes(x) { push(b, str(x)) }
+		Int(n) { push(b, str(n)) }
+		Num(x) { push(b, num_text(x)) }
+		Txt(s) { put_quoted(b, s) }
+		Arr(xs) {
+			append(b, '[')
+			for i, x in xs {
+				if i > 0 { append(b, ',') }
+				put_val(b, x)
+			}
+			append(b, ']')
+		}
+		Obj(m) {
+			append(b, '{')
+			for i, k in _sorted(m) {
+				if i > 0 { append(b, ',') }
+				put_quoted(b, k)
+				append(b, ':')
+				put_val(b, m[k])
+			}
+			append(b, '}')
+		}
+	}
+}
+
+// Com recuo de dois espaços, um item por linha.
+fn val_pretty(v Val) str {
+	b := make([]byte, 0)
+	_pretty(b, v, 0)
+	return str(b)
+}
+
+fn _line(b []byte, depth int) {
+	append(b, '\n')
+	for i in 0..depth { push(b, "  ") }
+}
+
+fn _pretty(b []byte, v Val, depth int) {
+	match v {
+		Arr(xs) {
+			if len(xs) == 0 {
+				push(b, "[]")
+				return
+			}
+			append(b, '[')
+			for i, x in xs {
+				if i > 0 { append(b, ',') }
+				_line(b, depth + 1)
+				_pretty(b, x, depth + 1)
+			}
+			_line(b, depth)
+			append(b, ']')
+		}
+		Obj(m) {
+			if len(m) == 0 {
+				push(b, "{}")
+				return
+			}
+			append(b, '{')
+			for i, k in _sorted(m) {
+				if i > 0 { append(b, ',') }
+				_line(b, depth + 1)
+				put_quoted(b, k)
+				push(b, ": ")
+				_pretty(b, m[k], depth + 1)
+			}
+			_line(b, depth)
+			append(b, '}')
+		}
+		else { put_val(b, v) }
+	}
+}
+
+fn quoted(s str) str {
+	b := make([]byte, 0)
+	put_quoted(b, s)
+	return str(b)
+}
+
+fn put_quoted(b []byte, s str) {
+	append(b, '"')
+	from := 0
+	for i, c in bytes(s) {
+		if c >= 32 && c != '"' && c != '\\' { continue }
+		push(b, s[from..i])
+		from = i + 1
+		if c == '"' { push(b, "\\\"") } else if c == '\\' { push(b, "\\\\") } else if c == '\n' { push(b, "\\n") } else if c == '\r' { push(b, "\\r") } else if c == '\t' { push(b, "\\t") } else if c == 8 { push(b, "\\b") } else if c == 12 { push(b, "\\f") } else {
+			h := "0123456789abcdef"
+			push(b, "\\u00${chr(h[int(c) >> 4])}${chr(h[int(c) & 15])}")
+		}
+	}
+	push(b, s[from..])
+	append(b, '"')
+}
+
+// Um decimal como o núcleo sempre escreveu: 2.0, 0.1, 1e+21. O que não é número vira null.
+fn num_text(x float) str {
+	s := str(x)
+	if x != x || ends_with(s, "inf") { return "null" }
+	e := find(s, "e")
+	if e < 0 {
+		// 0.0001 para cima e até 10^15 os dois escrevem igual
+		return s
+	}
+	exp := parse_int(s[e + 1..]) or 0
+	head := s[..e]
+	sign := ""
+	if head[0] == '-' {
+		sign = "-"
+		head = head[1..]
+	}
+	digits := replace(head, ".", "")
+	while len(digits) > 1 && ends_with(digits, "0") { digits = digits[..len(digits) - 1] }
+	if exp >= 0 && exp < 16 {
+		if len(digits) <= exp + 1 { return "${sign}${digits}${repeat("0", exp + 1 - len(digits))}.0" }
+		return "${sign}${digits[..exp + 1]}.${digits[exp + 1..]}"
+	}
+	if exp < 0 && exp > -6 { return "${sign}0.${repeat("0", -exp - 1)}${digits}" }
+	plus := ""
+	if exp > 0 { plus = "+" }
+	if len(digits) == 1 { return "${sign}${digits}e${plus}${exp}" }
+	return "${sign}${digits[..1]}.${digits[1..]}e${plus}${exp}"
+}
+
+// Um número de conta: inteiro quando não sobra nada depois da vírgula.
+fn number_val(x float) Val {
+	if abs(x) < 9.0e15 && float(int(x)) == x { return Int(int(x)) }
+	return Num(x)
+}
+
+// ---------- ler ----------
+
+struct _Scan { s str  i int }
+
+fn val_parse(s str) !Val {
+	r := _Scan{s: s}
+	v := _value(r, 0)?
+	_blank(r)
+	if r.i < len(s) { fail _where(r, "sobrou texto depois do JSON") }
+	return v
+}
+
+fn _where(r _Scan, what str) str {
+	line := 1
+	start := 0
+	for i in 0..min(r.i, len(r.s)) {
+		if r.s[i] == '\n' {
+			line += 1
+			start = i + 1
+		}
+	}
+	return "${what} (linha ${line}, coluna ${min(r.i, len(r.s)) - start + 1})"
+}
+
+fn _blank(r _Scan) {
+	while r.i < len(r.s) && (r.s[r.i] == ' ' || r.s[r.i] == '\n' || r.s[r.i] == '\r' || r.s[r.i] == '\t') { r.i += 1 }
+}
+
+fn _word(r _Scan, w str, v Val) !Val {
+	if !starts_with(r.s[r.i..min(len(r.s), r.i + len(w))], w) { fail _where(r, "não é um valor JSON") }
+	r.i += len(w)
+	return v
+}
+
+fn _value(r _Scan, depth int) !Val {
+	_blank(r)
+	if r.i >= len(r.s) { fail _where(r, "o JSON acabou antes da hora") }
+	c := r.s[r.i]
+	if c == '"' { return Txt(_string(r)?) }
+	if c == '-' || is_digit(c) { return _number(r)? }
+	if c == 't' { return _word(r, "true", Yes(true))? }
+	if c == 'f' { return _word(r, "false", Yes(false))? }
+	if c == 'n' { return _word(r, "null", Nil)? }
+	if depth >= DEPTH_MAX { fail _where(r, "o JSON tem níveis demais") }
+	if c == '[' {
+		out := make([]Val, 0)
+		if _open(r, ']') { return Arr(out) }
+		while true {
+			append(out, _value(r, depth + 1)?)
+			if _more(r, ']')? { return Arr(out) }
+		}
+	}
+	if c == '{' {
+		m := make(map[str]Val)
+		if _open(r, '}') { return Obj(m) }
+		while true {
+			_blank(r)
+			if r.i >= len(r.s) || r.s[r.i] != '"' { fail _where(r, "falta o nome do campo entre aspas") }
+			k := _string(r)?
+			_blank(r)
+			if r.i >= len(r.s) || r.s[r.i] != ':' { fail _where(r, "faltam os dois pontos depois do nome do campo") }
+			r.i += 1
+			m[k] = _value(r, depth + 1)?
+			if _more(r, '}')? { return Obj(m) }
+		}
+	}
+	fail _where(r, "não é um valor JSON")
+}
+
+// Passa do [ ou {; true quando já fecha.
+fn _open(r _Scan, end byte) bool {
+	r.i += 1
+	_blank(r)
+	if r.i < len(r.s) && r.s[r.i] == end {
+		r.i += 1
+		return true
+	}
+	return false
+}
+
+// Depois de um item: vírgula (false) ou o fim (true).
+fn _more(r _Scan, end byte) !bool {
+	_blank(r)
+	if r.i >= len(r.s) { fail _where(r, "o JSON acabou antes da hora") }
+	c := r.s[r.i]
+	if c != ',' && c != end { fail _where(r, "falta uma vírgula ou o fim da lista") }
+	r.i += 1
+	return c == end
+}
+
+fn _number(r _Scan) !Val {
+	s := r.s
+	from := r.i
+	i := from
+	if s[i] == '-' { i += 1 }
+	first := i
+	while i < len(s) && is_digit(s[i]) { i += 1 }
+	r.i = i
+	if i == first || (s[first] == '0' && i > first + 1) { fail _where(r, "número inválido") }
+	exact := true
+	if i < len(s) && s[i] == '.' {
+		exact = false
+		i += 1
+		dot := i
+		while i < len(s) && is_digit(s[i]) { i += 1 }
+		r.i = i
+		if i == dot { fail _where(r, "número inválido") }
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		exact = false
+		i += 1
+		if i < len(s) && (s[i] == '+' || s[i] == '-') { i += 1 }
+		mark := i
+		while i < len(s) && is_digit(s[i]) { i += 1 }
+		r.i = i
+		if i == mark { fail _where(r, "número inválido") }
+	}
+	r.i = i
+	t := s[from..i]
+	if exact && t != "-0" {
+		if n := _int(t) { return Int(n) }
+	}
+	x := parse_float(t) or fail _where(r, "número inválido")
+	if abs(x) > 1.7976931348623157e308 { fail _where(r, "número grande demais") }
+	return Num(x)
+}
+
+fn _int(t str) ?int { return parse_int(t) or return none }
+
+fn _string(r _Scan) !str {
+	s := r.s
+	r.i += 1
+	from := r.i
+	i := from
+	while i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 32 { i += 1 }
+	r.i = i
+	if i < len(s) && s[i] == '"' {
+		r.i = i + 1
+		return s[from..i]
+	}
+	b := bytes(s[from..i])
+	while r.i < len(s) {
+		c := s[r.i]
+		if c == '"' {
+			r.i += 1
+			return str(b)
+		}
+		if c < 32 { fail _where(r, "quebra de linha ou tabulação dentro de um texto entre aspas") }
+		if c != '\\' {
+			at := r.i
+			while r.i < len(s) && s[r.i] != '"' && s[r.i] != '\\' && s[r.i] >= 32 { r.i += 1 }
+			push(b, s[at..r.i])
+			continue
+		}
+		_unescape(r, b)?
+	}
+	fail _where(r, "texto sem as aspas do fim")
+}
+
+fn _unescape(r _Scan, b []byte) ! {
+	if r.i + 1 >= len(r.s) { fail _where(r, "texto sem as aspas do fim") }
+	c := r.s[r.i + 1]
+	r.i += 2
+	if c == '"' || c == '\\' || c == '/' { append(b, c) } else if c == 'n' { append(b, '\n') } else if c == 't' { append(b, '\t') } else if c == 'r' { append(b, '\r') } else if c == 'b' { append(b, byte(8)) } else if c == 'f' { append(b, byte(12)) } else if c == 'u' {
+		n := _hex4(r)?
+		if n >= 0xDC00 && n <= 0xDFFF { fail _where(r, "letra \\u inválida") }
+		if n >= 0xD800 && n <= 0xDBFF {
+			if r.i + 1 >= len(r.s) || r.s[r.i] != '\\' || r.s[r.i + 1] != 'u' { fail _where(r, "letra \\u inválida") }
+			r.i += 2
+			low := _hex4(r)?
+			if low < 0xDC00 || low > 0xDFFF { fail _where(r, "letra \\u inválida") }
+			n = 0x10000 + ((n - 0xD800) << 10) + low - 0xDC00
+		}
+		base.put_rune(b, n)
+	} else { fail _where(r, "barra invertida seguida de letra desconhecida") }
+}
+
+fn _hex4(r _Scan) !int {
+	if r.i + 4 > len(r.s) { fail _where(r, "letra \\u inválida") }
+	n := 0
+	for c in r.s[r.i..r.i + 4] {
+		d := find("0123456789abcdef", lower(chr(c)))
+		if d < 0 { fail _where(r, "letra \\u inválida") }
+		n = n * 16 + d
+	}
+	r.i += 4
+	return n
+}
+
+test "ida e volta" {
+	for s in ["null", "true", "[1,-2,3.5,1.0,\"a\"]", "{\"a\":{\"b\":[]},\"c\":{}}", "9007199254740993", "1e+21", "1e-7", "0.00001", "\"\\b\\f\\u0001\\\"\\\\é😀\"", "-0.0", "1000000000000000.0", "1e+16", "1.2345678901234568e+17"] { assert val_text(val_parse(s)?) == s }
+	assert val_text(val_parse(" { \"b\" : 1 , \"a\" : \"\\u00e9\\ud83d\\ude00\\/\" } ")?) == "{\"a\":\"é😀/\",\"b\":1}"
+	assert val_text(val_parse("1e2")?) == "100.0" && val_text(val_parse("-0")?) == "-0.0"
+	for s in ["", "{", "[1,]", "{\"a\"}", "01", "1.", "tru", "\"a", "\"\\x\"", "\"\\ud800\"", "[1] 2", "\"a\nb\"", "{a:1}", repeat("[", 200)] { assert error_of(val_parse(s)) != none }
+	assert val_pretty(val_parse("{\"a\":[1,{}],\"b\":[]}")?) == "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": []\n}"
+	assert number_val(3.0) == Int(3) && number_val(2.5) == Num(2.5)
+}

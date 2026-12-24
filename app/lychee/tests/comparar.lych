@@ -1,5 +1,5 @@
 // Compara dois núcleos pedido a pedido. Cada um recebe uma cópia igual do projeto de exemplo.
-//   lychee run comparar.lych http://127.0.0.1:4781 http://127.0.0.1:4791 <pasta de trabalho> [--tudo]
+// Quem abre os dois e chama este programa é o comparar.py.
 // Sai com código 1 quando há diferença que não está na lista das esperadas (cada uma com o motivo).
 
 import "std/fs"
@@ -8,6 +8,7 @@ import "std/json"
 import "../base"
 import "../win"
 import "amostra.lych"
+import "amostra_build.lych"
 import "comparar_base.lych"
 import "comparar_janela.lych"
 
@@ -23,17 +24,22 @@ fn encode(s str) str {
 }
 
 fn ask(s Side, c Case) !Response {
-	path := replace(c.path, "{P}", encode(base.slashes(s.dir)))
-	body := replace(c.body, "{P}", base.slashes(s.dir))
+	top := base.slashes(base.parent(s.dir))
+	path := replace(replace(c.path, "{P}", encode(base.slashes(s.dir))), "{T}", encode(top))
+	body := replace(replace(c.body, "{P}", base.slashes(s.dir)), "{T}", top)
 	h := {"content-type": "text/plain;charset=UTF-8"}
 	for k, v in c.headers { h[k] = v }
 	return http_fetch(c.method, s.url + path, h, body)?
 }
 
-// A resposta sem o que é de cada lado: a pasta do projeto e o endereço.
+// A resposta sem o que é de cada lado: a pasta do projeto e o endereço. As barras viram todas normais, porque um dos
+// núcleos mistura as do pedido com as do Windows.
 fn neutral(s Side, t str) str {
-	a := replace(t, replace(s.dir, "\\", "\\\\"), "<P>")
-	return replace(replace(a, s.dir, "<P>"), base.slashes(s.dir), "<P>")
+	top := base.slashes(base.parent(s.dir))
+	short_top := join(split(top, "/")[len(split(top, "/")) - 2..], "/")
+	out := replace(t, "\\\\", "/")
+	out = replace(replace(out, "/home-rust", "/home"), "/home-lychee", "/home")
+	return replace(replace(replace(out, base.slashes(s.dir), "<P>"), top, "<T>"), short_top, "<T>")
 }
 
 fn differences(a Json, b Json, at str, skip []str, out []str) {
@@ -140,7 +146,7 @@ fn cases() []Case {
 	}
 	append(c, get("/api/index${p}&fresh=1"))
 	append(c, get("/api/index${p}&meta=1"))
-	append(c, on(get("/api/overview${p}"), "os sistemas de build entram na etapa 3"))
+	append(c, get("/api/overview${p}"))
 	for q in ["procurado", "PROCURADO", "ação", "AÇÃO", "nada disso", "valor=77 ", "a", "", "foo", "."] {
 		x := get("/api/search${p}&q=${encode(q)}")
 		if contains(["procurado", "PROCURADO", "ação", "AÇÃO", "a", "."], q) { x = on(x, utf) }
@@ -226,6 +232,110 @@ fn writes() []Case {
 	return c
 }
 
+fn history_cases() []Case {
+	p := "?project={P}"
+	slash := "o caminho sai todo com barras do Windows, sem misturar as do pedido"
+	c := [on(get("/api/repos?project={T}"), slash), get("/api/repos?project={T}&depth=0"), get("/api/repos${p}"), get("/api/timeline${p}"), get("/api/timeline${p}&since=1&until=100"), get("/api/timeline${p}&n=1"), get("/api/timeline${p}/web"), get("/api/vcs/branches${p}"), get("/api/vcs/branches?project={T}/svn")]
+	append(c, get("/api/vcs/commit${p}"))
+	for b in ["{\"files\":[],\"message\":\"x\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\" \"}", "{\"files\":[{\"path\":\"../x\"}],\"message\":\"x\"}", "{\"files\":[{\"path\":\"nada.txt\"}],\"message\":\"x\"}", "{\"files\":[{\"path\":\"textos/windows.txt\",\"code\":\"M\"}],\"message\":\"ação \\\"entre aspas\\\" & 100%\\n\\ncorpo\"}", "{\"files\":[{\"path\":\"novo não versionado.txt\",\"code\":\"?\"}],\"message\":\"\",\"amend\":true}", "{\"files\":[{\"path\":\"textos/misto.txt\"}],\"message\":\"tudo\",\"all\":true}"] { append(c, post("/api/vcs/commit${p}", b)) }
+	append(c, on(post("/api/vcs/commit${p}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"nada mudou\"}"), "\"nothing added\" também vira a frase em português"))
+	append(c, get("/api/log${p}"))
+	append(c, get("/api/changes${p}"))
+	for b in ["{\"name\":\"nova\",\"create\":true}", "{\"name\":\"nova\",\"create\":true}", "{\"name\":\"main\"}", "{\"name\":\"-x\"}", "{\"name\":\"nao-existe\"}"] { append(c, post("/api/vcs/checkout${p}", b)) }
+	for b in ["{\"action\":\"push\"}", "{\"action\":\"fetch\"}", "{\"action\":\"pull\"}", "{\"action\":\"push\"}", "{\"action\":\"apagar\"}"] { append(c, post("/api/vcs/sync${p}", b)) }
+	append(c, without(post("/api/vcs/remote${p}", ""), ["fetched"]))
+	append(c, post("/api/vcs/checkout${p}", "{\"name\":\"origin/outra/branch\"}"))
+	append(c, get("/api/vcs/branches${p}"))
+	append(c, on(without(get("/api/repos?project={T}"), ["fetched"]), slash))
+	append(c, get("/api/timeline${p}"))
+	s := "?project={T}/svn"
+	for x in ["summary${s}", "changes${s}", "changes${s}&mode=last", "changes${s}&mode=last&rev=9", "changes${s}&mode=range&base=3&rev=9", "changes${s}&mode=range", "log${s}", "log${s}&file=README.md", "diff${s}&file=README.md", "diff${s}&file=README.md&mode=last&rev=9", "diff${s}&file=README.md&mode=last", "diff${s}&file=nada.txt&mode=range&base=2&rev=3", "diff${s}&file=README.md&mode=range&base=2", "blame${s}&file=README.md&line=1", "blame${s}&file=README.md&line=2", "blame${s}&file=README.md&line=7", "timeline${s}&since=1", "timeline${s}&since=1767500000", "timeline${s}&since=1&until=1767500000"] { append(c, get("/api/${x}")) }
+	for b in ["{\"files\":[{\"path\":\"README.md\",\"code\":\"M\"},{\"path\":\"web/novo.js\",\"code\":\"?\"},{\"path\":\"sumiu.txt\",\"code\":\"!\"}],\"message\":\"certo\\nmais\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"falha\"}", "{\"files\":[{\"path\":\"README.md\"}],\"message\":\"tudo\",\"all\":true}"] { append(c, post("/api/vcs/commit${s}", b)) }
+	append(c, without(post("/api/vcs/remote${s}", ""), ["fetched"]))
+	append(c, post("/api/vcs/sync${s}", "{\"action\":\"push\"}"))
+	return c
+}
+
+fn build_cases() []Case {
+	p := "?project={T}/builds"
+	c := [on(get("/api/build/info${p}"), "a tarefa \"deploy: [...]\" do Rakefile se chama deploy, sem os dois-pontos"), get("/api/build/info?project={P}"), get("/api/build/info?project={T}/builds/maven"), get("/api/build/info?project={T}/svn"), get("/api/overview${p}"), get("/api/deps/check${p}"), get("/api/deps/check?project={P}"), get("/api/build/runs"), get("/api/build/read?id=99"), get("/api/build/run"), post("/api/build/stop?id=99", ""), post("/api/build/input", "{\"id\":\"99\",\"text\":\"x\"}")]
+	for x in ["sdk/list", "sdk/jdks", "sdk/mavens", "sdk/install?job=nada", "sdk/versions?kind=rust", "sdk/versions?kind=nada", "sdk/remove", "sdk/outra"] { append(c, get("/api/${x}")) }
+	append(c, post("/api/sdk/which", "{\"progs\":[\"node\",\"cmd\",\"nao-existe-isto\",\"C:/Windows/System32/cmd.exe\"]}"))
+	for x in ["sdk/remove?kind=node&path=C:/Windows", "sdk/remove?kind=nada&path=x", "sdk/default?kind=node&path=C:/nao/existe", "sdk/path?name=node&path=C:/Windows", "sdk/path?name=ruby&path={T}/builds/ruby", "sdk/path?name=ruby&path=", "sdk/default?kind=zig&path={T}/builds/zig", "sdk/list", "sdk/default?kind=zig&path=", "sdk/install?kind=nada&id=1", "sdk/forget"] {
+		if x == "sdk/list" { append(c, get("/api/sdk/list")) } else { append(c, post("/api/${x}", "")) }
+	}
+	for b in ["{\"dir\":\"yarn\"}", "{\"dir\":\"/py/\"}", "{\"dir\":\"yarn\",\"ignore\":false}", "{\"dir\":\"../x\"}"] { append(c, post("/api/deps/ignore${p}", b)) }
+	append(c, get("/api/deps/check${p}"))
+	append(c, post("/api/deps/ignore${p}", "{\"clear\":true}"))
+	append(c, post("/api/build/exists", "{\"root\":\"{P}\",\"paths\":[\"README.md\",\"nada\",\"../svn\",\"src/main\"]}"))
+	for b in ["{\"project\":\"{T}/builds\",\"task\":\"nada\"}", "{\"project\":\"{T}/builds\",\"custom\":\"mvn\"}", "{\"project\":\"{T}/builds\",\"file\":\"rodar/nada.sql\"}"] { append(c, post("/api/build/run", b)) }
+	return c
+}
+
+// O que se manda rodar, o que se digita e o que se espera: a saída inteira dos dois é comparada.
+fn runs() [][]str {
+	t := "{\"project\":\"{T}/builds\","
+	return [["{\"project\":\"{T}/builds\",\"file\":\"rodar/oi.py\"}", "", "o acento de um programa em Windows-1252 sai certo"], ["${t}\"file\":\"rodar/pergunta.py\"}", "Ana"], ["${t}\"file\":\"rodar/oi.js\"}", ""], ["${t}\"file\":\"rodar/lote com espaço.cmd\"}", ""], ["${t}\"file\":\"rodar/Oi.java\"}", ""], ["${t}\"file\":\"rodar/longo.py\"}", "<parar>"], ["${t}\"title\":\"Dois passos\",\"steps\":[{\"kind\":\"cmd\",\"label\":\"node a\",\"program\":\"node\",\"args\":[\"-e\",\"console.log(process.env.X)\"],\"env\":{\"X\":\"é\"}},{\"kind\":\"cmd\",\"label\":\"falta\",\"program\":\"nao-existe-isto\"}]}", ""], ["${t}\"steps\":[{\"kind\":\"cmd\",\"label\":\"ruim\",\"program\":\"node\",\"args\":[\"-e\",\"process.exit(5)\"]},{\"kind\":\"cmd\",\"label\":\"nunca\",\"program\":\"node\"}]}", ""]]
+}
+
+fn _run_on(s Side, what []str) !str {
+	id := base.text_at(json_parse(ask(s, post("/api/build/run", what[0]))?.body)?, "id")
+	if id == "" { fail "não começou" }
+	told := false
+	for i in 0..300 {
+		r := http_get("${s.url}/api/build/read?id=${id}&from=0")?.body
+		j := json_parse(r)?
+		if !told && what[1] == "<parar>" && contains(r, "comecou") {
+			http_post("${s.url}/api/build/stop?id=${id}", "text/plain", "")?
+			told = true
+		}
+		if !told && what[1] != "" && what[1] != "<parar>" && contains(base.text_at(j, "prompt"), "Nome:") {
+			http_post("${s.url}/api/build/input", "text/plain", "{\"id\":\"${id}\",\"text\":\"${what[1]}\"}")?
+			told = true
+		}
+		if base.text_at(j, "status") != "running" { return r }
+		sleep(100)
+	}
+	fail "não terminou"
+}
+
+fn compare_runs(sides []Side, t Tally) {
+	for w in runs() {
+		a := _run_on(sides[0], w) catch e { "\"${e}\"" }
+		b := _run_on(sides[1], w) catch e { "\"${e}\"" }
+		out := make([]str, 0)
+		x := json_parse(neutral(sides[0], a)) or JStr(a)
+		y := json_parse(neutral(sides[1], b)) or JStr(b)
+		differences(_timeless(x), _timeless(y), "", ["started", "ended", "id"], out)
+		if len(out) == 0 {
+			t.same += 1
+			continue
+		}
+		if len(w) > 2 {
+			t.wanted += 1
+			println("de propósito  execução ${w[0]}\n    motivo: ${w[2]}")
+		} else {
+			t.bad += 1
+			println("DIFERENTE execução ${w[0]}")
+		}
+		for d in out { println("    ${d}") }
+	}
+}
+
+// Sem os segundos do fim, e com as linhas em ordem: a saída e os erros chegam por canos separados.
+fn _timeless(j Json) Json {
+	l := map(base.texts_at(j, "lines"), t => split(t, " em ")[0])
+	sort_strs(l)
+	match j {
+		JObj(m) {
+			m["lines"] = JList(map(l, t => JStr(t)))
+			return JObj(m)
+		}
+		else { }
+	}
+	return j
+}
+
 fn big_cases() []Case {
 	q := "?project={P}&file=dados/grande.log"
 	c := [get("/api/big/info${q}"), get("/api/big/lines${q}&from=0&count=3"), get("/api/big/lines${q}&from=39998&count=10"), get("/api/big/lines${q}&from=99999&count=10"), get("/api/big/search${q}&q=valor%3D77%20"), get("/api/big/search${q}&q=LINHA&case=1"), get("/api/big/search${q}&q=9%5Cd%2B7%20linha&regex=1"), get("/api/big/search${q}&q=(&regex=1")]
@@ -262,13 +372,17 @@ fn main() ! {
 	work := "${a[2]}\\comparar-${unix_time()}"
 	sides := [Side{url: a[0], dir: work + "\\um\\exemplo"}, Side{url: a[1], dir: work + "\\dois\\exemplo"}]
 	make_sample(sides[0].dir)?
+	make_builds(base.join(base.parent(sides[0].dir), "builds"))?
 	// a segunda pasta é cópia da primeira, com as mesmas datas
-	r := run(["robocopy", sides[0].dir, sides[1].dir, "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
+	r := run(["robocopy", base.parent(sides[0].dir), base.parent(sides[1].dir), "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
 	if r.code > 7 { fail "robocopy: ${r.out}" }
 	t := Tally{}
 	for c in cases() { compare(sides[0], sides[1], c, t, all_) }
 	for s in sides { wait_index(s) }
 	for c in big_cases() { compare(sides[0], sides[1], c, t, all_) }
+	for c in build_cases() { compare(sides[0], sides[1], c, t, all_) }
+	compare_runs(sides, t)
+	for c in history_cases() { compare(sides[0], sides[1], c, t, all_) }
 	for c in writes() { compare(sides[0], sides[1], c, t, all_) }
 	secrets := made_up_vault()
 	for s in sides { seed_vault(s.url, secrets)? }

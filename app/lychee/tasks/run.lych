@@ -1,0 +1,350 @@
+// As execuções: cada uma tem a sua thread, que roda os passos e conta tudo a uma thread só (`_keep`), dona da lista. A
+// página lê a saída aos poucos, para uma execução ou manda o que se digita no console para o programa.
+
+import "../base"
+import "../win"
+
+const MAX_LINES = 30000
+const KEPT = 12
+const PIECE = 5000
+
+struct Order { dir str  title str  root str  head str  steps []Step  interactive bool }
+
+struct _Run { id int  dir str  title str  steps []str  lines []str  first int  tail str  status str  started float  ended float  exit int  step int  child ?win.Child  stopped bool  interactive bool  input ?chan str }
+
+enum Msg {
+	Begin(Order, chan int)
+	Said(int, str)
+	AtStep(int, int, chan bool)
+	Running(int, win.Child, chan str)
+	Ended(int, chan bool)
+	Over(int, int)
+	Read(int, int, chan str)
+	List(str, chan str)
+	Halt(int, chan bool)
+	Type(int, str, chan bool)
+}
+
+struct Runs { inbox chan Msg }
+
+struct _All { list []_Run  last int }
+
+fn runs_start() Runs {
+	r := Runs{inbox: make(chan Msg)}
+	spawn(_keep, r.inbox)
+	return r
+}
+
+// Começa a rodar e devolve o número da execução.
+fn run_order(r Runs, o Order) int {
+	reply := make(chan int)
+	send(r.inbox, Begin(o, reply))
+	id := recv(reply) or 0
+	spawn(_work, r.inbox, id, o)
+	return id
+}
+
+fn run_read(r Runs, id int, from int) ?str {
+	reply := make(chan str)
+	send(r.inbox, Read(id, from, reply))
+	t := recv(reply) or return none
+	if t == "" { return none }
+	return t
+}
+
+fn run_list(r Runs, dir str) str {
+	reply := make(chan str)
+	send(r.inbox, List(dir, reply))
+	return recv(reply) or "[]"
+}
+
+fn run_stop(r Runs, id int) bool {
+	reply := make(chan bool)
+	send(r.inbox, Halt(id, reply))
+	return recv(reply) or false
+}
+
+fn run_input(r Runs, id int, text str) bool {
+	reply := make(chan bool)
+	send(r.inbox, Type(id, text, reply))
+	return recv(reply) or false
+}
+
+fn _find(a _All, id int) ?_Run {
+	for r in a.list {
+		if r.id == id { return r }
+	}
+	return none
+}
+
+fn _now() float { return float(unix_time()) * 1000.0 }
+
+fn _keep(inbox chan Msg) {
+	a := _All{}
+	for m in inbox {
+		match m {
+			Begin(o, reply) {
+				a.last += 1
+				append(a.list, _Run{id: a.last, dir: o.dir, title: o.title, steps: map(o.steps, s => s.label), status: "running", started: _now(), interactive: o.interactive})
+				_forget_old(a)
+				send(reply, a.last)
+			}
+			Said(id, text) {
+				if r := _find(a, id) { _say(r, text) }
+			}
+			AtStep(id, n, reply) {
+				go_on := false
+				if r := _find(a, id) {
+					go_on = !r.stopped
+					if go_on { r.step = n }
+				}
+				send(reply, go_on)
+			}
+			Running(id, c, input) {
+				if r := _find(a, id) {
+					r.child = c
+					if c.input != 0 { r.input = input }
+					// parada pedida entre um passo e outro
+					if r.stopped { win.child_stop(c) }
+				}
+			}
+			Ended(id, reply) {
+				if r := _find(a, id) {
+					r.child = none
+					if i := r.input { close(i) }
+					r.input = none
+					_flush(r)
+				}
+				send(reply, true)
+			}
+			Over(id, code) {
+				if r := _find(a, id) { _finish(r, code) }
+			}
+			Read(id, from, reply) {
+				out := ""
+				if r := _find(a, id) { out = _page(r, from) }
+				send(reply, out)
+			}
+			List(dir, reply) { send(reply, _summary(a, dir)) }
+			Halt(id, reply) {
+				found := false
+				if r := _find(a, id) {
+					found = true
+					r.stopped = true
+					if c := r.child { win.child_stop(c) }
+				}
+				send(reply, found)
+			}
+			Type(id, text, reply) {
+				took := false
+				if r := _find(a, id) {
+					if i := r.input {
+						t := text
+						while ends_with(t, "\n") || ends_with(t, "\r") { t = t[..len(t) - 1] }
+						send(i, t + "\r\n")
+						_say(r, t + "\n")
+						took = true
+					}
+				}
+				send(reply, took)
+			}
+		}
+	}
+}
+
+// Guarda as mais recentes, mas nunca tira uma que ainda roda: a página perderia a saída e o botão de parar.
+fn _forget_old(a _All) {
+	i := 0
+	while len(a.list) > KEPT && i < len(a.list) - 1 {
+		if a.list[i].status != "running" { remove(a.list, i) } else { i += 1 }
+	}
+}
+
+// Sem as cores e os movimentos de cursor do terminal.
+fn plain(s str) str {
+	at := find(s, "\x1b[")
+	if at < 0 { return s }
+	b := make([]byte, 0)
+	i := 0
+	while at >= 0 {
+		push(b, s[i..at])
+		i = at + 2
+		while i < len(s) && !(s[i] >= '@' && s[i] <= '~') { i += 1 }
+		i = min(len(s), i + 1)
+		at = find_from(s, "\x1b[", i)
+	}
+	push(b, s[i..])
+	return str(b)
+}
+
+fn _say(r _Run, text str) {
+	parts := split(r.tail + text, "\n")
+	r.tail = pop(parts)
+	for p in parts {
+		l := p
+		if ends_with(l, "\r") { l = l[..len(l) - 1] }
+		append(r.lines, plain(l))
+	}
+	// corta em levas, para não mover a lista a cada linha; os números das linhas continuam valendo
+	if len(r.lines) > MAX_LINES + 2000 {
+		n := len(r.lines) - MAX_LINES
+		r.lines = r.lines[n..]
+		r.first += n
+	}
+}
+
+fn _flush(r _Run) {
+	if r.tail != "" { append(r.lines, plain(r.tail)) }
+	r.tail = ""
+}
+
+fn _finish(r _Run, code int) {
+	r.ended = _now()
+	r.exit = code
+	what := "Falhou (código ${code})"
+	if r.stopped {
+		r.exit = -1
+		r.status = "stopped"
+		what = "Interrompido"
+	} else if code == 0 {
+		r.status = "ok"
+		what = "Concluído com sucesso"
+	} else { r.status = "failed" }
+	_say(r, "\n[BlueScreen] ${what} em ${round((r.ended - r.started) / 1000.0)} s\n")
+	_flush(r)
+}
+
+fn _when(r _Run, v str) str {
+	if r.status == "running" { return "null" }
+	return v
+}
+
+fn _page(r _Run, from int) str {
+	start := min(max(from, r.first) - r.first, len(r.lines))
+	end := min(len(r.lines), start + PIECE)
+	return base.object(["id", "\"${r.id}\"", "title", base.quote(r.title), "status", "\"${r.status}\"", "step", "${r.step}", "steps", _strs(r.steps), "started", "${r.started}", "ended", _when(r, "${r.ended}"), "exit", _when(r, "${r.exit}"), "from", "${max(from, r.first)}", "lines", _strs(r.lines[start..end]), "total", "${r.first + len(r.lines)}", "interactive", "${r.interactive}", "input", "${r.input != none}", "prompt", base.quote(plain(r.tail))])
+}
+
+fn _summary(a _All, dir str) str {
+	out := make([]str, 0)
+	for i in 0..len(a.list) {
+		r := a.list[len(a.list) - 1 - i]
+		if dir == "" || base.same(r.dir, dir) { append(out, base.object(["id", "\"${r.id}\"", "title", base.quote(r.title), "status", "\"${r.status}\"", "started", "${r.started}", "ended", _when(r, "${r.ended}")])) }
+	}
+	return base.list_of(out)
+}
+
+fn _work(inbox chan Msg, id int, o Order) {
+	send(inbox, Said(id, o.head))
+	code := 0
+	for i, s in o.steps {
+		reply := make(chan bool)
+		send(inbox, AtStep(id, i + 1, reply))
+		if !(recv(reply) or false) { break }
+		shown := s.shown
+		if shown == "" { shown = s.label }
+		send(inbox, Said(id, "\n[BlueScreen] ===== passo ${i + 1}/${len(o.steps)}: ${s.label} =====\n[BlueScreen] \$ ${shown}\n"))
+		code = _step(inbox, id, o, s)
+		if code != 0 { break }
+	}
+	send(inbox, Over(id, code))
+}
+
+fn _step(inbox chan Msg, id int, o Order, s Step) int {
+	if win.which(s.program) == "" {
+		send(inbox, Said(id, "[BlueScreen] ${s.program} não encontrado. Instale ou adicione ao PATH.\n"))
+		return -1
+	}
+	dir := s.cwd
+	if dir == "" { dir = o.root }
+	c := win.child_start(s.program, s.args, win.ChildOptions{dir: dir, vars: s.env, no_input: !o.interactive}) catch e {
+		send(inbox, Said(id, "[BlueScreen] Falha ao iniciar: ${e}\n"))
+		return -1
+	}
+	input := make(chan str)
+	typed := make(chan int, 1)
+	spawn(_feed, c, input, typed)
+	send(inbox, Running(id, c, input))
+	_listen(inbox, id, c, o.interactive)
+	code := win.child_wait(c, -1) or -1
+	// ninguém mais escreve nem manda parar depois desta resposta
+	reply := make(chan bool)
+	send(inbox, Ended(id, reply))
+	recv(reply) or false
+	if c.input == 0 { close(input) }
+	recv(typed) or 0
+	win.child_free(c, true)
+	return code
+}
+
+fn _feed(c win.Child, input chan str, done chan int) {
+	for t in input { win.child_write(c, t) }
+	send(done, 1)
+}
+
+fn _wait_end(c win.Child, done chan int) { send(done, win.child_wait(c, -1) or -1) }
+
+// Passa a saída adiante até ela acabar. Um neto que ficou vivo segura os canos do programa que já saiu: passado um
+// segundo sem novidade, a leitura é solta.
+fn _listen(inbox chan Msg, id int, c win.Child, live bool) {
+	out := make(chan str, 64)
+	err := make(chan str, 64)
+	done := make(chan int, 1)
+	spawn(win.child_pump, c.output, out)
+	spawn(win.child_pump, c.errors, err)
+	spawn(_wait_end, c, done)
+	a := win.Lines{}
+	b := win.Lines{}
+	open := 2
+	gone := false
+	never := make(chan str)
+	ended := done
+	x := out
+	y := err
+	while open > 0 {
+		ms := 60000
+		if gone { ms = 1000 }
+		i := select(x, y, ended, ms)
+		if i == 0 {
+			if part := _next(x) { _pass(inbox, id, a, part, live) } else {
+				_rest(inbox, id, a)
+				x = never
+				open -= 1
+			}
+		} else if i == 1 {
+			if part := _next(y) { _pass(inbox, id, b, part, live) } else {
+				_rest(inbox, id, b)
+				y = never
+				open -= 1
+			}
+		} else if i == 2 {
+			recv(ended) or 0
+			gone = true
+			ended = make(chan int)
+		} else if gone {
+			win.child_cut(c.output)
+			win.child_cut(c.errors)
+		}
+	}
+	// a espera pelo fim ainda usa o processo
+	if !gone { recv(done) or 0 }
+}
+
+fn _next(c chan str) ?str { return recv(c) or return none }
+
+fn _pass(inbox chan Msg, id int, s win.Lines, part str, live bool) {
+	if live {
+		// o que chega aparece na hora, também sem quebra de linha ("Digite seu nome: ")
+		t := s.rest + part
+		whole := win.whole_letters(t)
+		s.rest = t[len(whole)..]
+		if whole != "" { send(inbox, Said(id, win.console_text(whole))) }
+		return
+	}
+	l := win.lines_of(s, part)
+	if len(l) > 0 { send(inbox, Said(id, join(l, "\n") + "\n")) }
+}
+
+fn _rest(inbox chan Msg, id int, s win.Lines) {
+	for l in win.lines_end(s) { send(inbox, Said(id, l)) }
+}

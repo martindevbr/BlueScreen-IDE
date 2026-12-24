@@ -1,0 +1,195 @@
+// O que muda o repositório: commit (Git e SVN), branches e a conversa com o remoto (Git).
+
+import "../base"
+import "../hub"
+import "../win"
+import "../work"
+
+struct Pick { path str  code str }
+
+// Um caminho da página: a partir da pasta do projeto, sem subir e sem parecer uma opção.
+fn _safe_path(p str) bool {
+	if p == "" || p[0] == '-' || p[0] == '/' || p[0] == '\\' || contains(p, "\x00") || (len(p) > 1 && p[1] == ':') { return false }
+	return !contains(split(base.slashes(p), "/"), "..")
+}
+
+fn safe_branch(b str) bool {
+	if b == "" || len(b) > 200 || b[0] == '-' || b[0] == '/' { return false }
+	for bad in ["/", ".", ".lock"] {
+		if ends_with(b, bad) { return false }
+	}
+	for bad in ["..", "//", "@{"] {
+		if contains(b, bad) { return false }
+	}
+	return all(bytes(b), c => (is_letter(c) || is_digit(c) || c >= 128 || contains("-_./+#@", chr(c))))
+}
+
+fn _need_git(h hub.Hub, dir str, why str) ! {
+	if work.vcs_of(h, dir) != "git" { fail why }
+}
+
+// Só os arquivos escolhidos entram: o que já estava preparado fora da lista fica para depois. `amend` refaz o último
+// commit; `everything` é a pasta toda, sem lista.
+fn commit(h hub.Hub, dir str, files []Pick, message str, amend bool, everything bool) !str {
+	text := trim(message)
+	if text == "" && !amend { fail "escreva a mensagem do commit" }
+	if len(files) == 0 && !amend { fail "escolha pelo menos um arquivo" }
+	for f in files {
+		if !_safe_path(f.path) { fail "caminho inválido: ${f.path}" }
+	}
+	kind := work.vcs_of(h, dir)
+	if kind == "git" { return _git_commit(dir, map(files, f => f.path), text, amend, everything)? }
+	if kind == "svn" { return _svn_commit_files(dir, files, text, everything)? }
+	fail "esta pasta não é um repositório Git nem SVN"
+}
+
+const TOO_MANY = "são arquivos demais para um commit parcial: marque todos, ou faça em partes"
+
+fn _git_commit(dir str, paths []str, text str, amend bool, everything bool) !str {
+	lots := _batches(paths)
+	if len(lots) > 1 && !everything { fail TOO_MANY }
+	for l in lots {
+		r := git_write(dir, _with(["add", "-A", "--"], l), 60000)
+		if r.code != 0 { fail _complaint(r, "Git") }
+	}
+	args := ["commit"]
+	if amend { append(args, "--amend") }
+	if text == "" { append(args, "--no-edit") } else { args = _with(args, ["-m", text]) }
+	if everything { args = _with(args, ["--", "."]) } else if len(lots) > 0 { args = _with(_with(args, ["--"]), lots[0]) }
+	r := git_write(dir, args, 120000)
+	if r.code != 0 {
+		why := _complaint(r, "Git")
+		if contains(why, "nothing to commit") || contains(why, "no changes added") || contains(why, "nothing added") { fail "não há nada para commitar nesses arquivos" }
+		fail why
+	}
+	now := _together(dir, [["rev-parse", "--short", "HEAD"], ["log", "-1", "--format=%s"]])
+	return base.object(["vcs", "\"git\"", "hash", base.quote(trim(now[0].out)), "subject", base.quote(trim(now[1].out)), "files", "${len(paths)}"])
+}
+
+fn _svn_step(dir str, args []str, ms int) ! {
+	r := svn_long(dir, args, ms)
+	if r.code != 0 { fail _complaint(r, "SVN") }
+}
+
+fn _svn_commit_files(dir str, files []Pick, text str, everything bool) !str {
+	for l in _batches(map(filter(files, f => f.code == "?"), f => _peg(f.path))) { _svn_step(dir, _with(["add", "--force", "--parents", "--depth", "empty", "--"], l), 60000)? }
+	for l in _batches(map(filter(files, f => f.code == "!"), f => _peg(f.path))) { _svn_step(dir, _with(["delete", "--force", "--"], l), 60000)? }
+	// a pasta nova acima de um arquivo escolhido tem de ir no mesmo commit
+	targets := map(files, f => base.slashes(f.path))
+	for f in _status_files(dir, svn(dir, ["status", "--depth", "infinity"]).out) {
+		if f.code == "A" && any(files, x => starts_with(base.slashes(x.path), f.path + "/")) && !contains(targets, f.path) && win.folder(base.absolute(f.path, dir)) { append(targets, f.path) }
+	}
+	lots := _batches(map(targets, _peg))
+	if len(lots) > 1 && !everything { fail TOO_MANY }
+	args := ["commit", "-m", text]
+	if everything { append(args, ".") } else { args = _with(_with(args, ["--depth", "empty", "--"]), lots[0]) }
+	r := svn_long(dir, args, 300000)
+	if r.code != 0 { fail _complaint(r, "SVN") }
+	rev := _revision_said(r.out)
+	if rev != "" { rev = "r${rev}" }
+	return base.object(["vcs", "\"svn\"", "hash", base.quote(rev), "subject", base.quote(split(text, "\n")[0]), "files", "${len(files)}"])
+}
+
+// "Committed revision 12." ou "Revisão 12 enviada": o último número depois de "revis".
+fn _revision_said(out str) str {
+	at := find_last(lower(out), "revis")
+	if at < 0 { return "" }
+	for w in split(replace(out[at..], ".", " "), " ") {
+		if is_digits(trim(w)) { return trim(w) }
+	}
+	return ""
+}
+
+fn _tracking(t str, what str) int {
+	at := find(t, what + " ")
+	if at < 0 { return 0 }
+	n := ""
+	for c in t[at + len(what) + 1..] {
+		if !is_digit(c) { break }
+		n += chr(c)
+	}
+	return parse_int(n) or 0
+}
+
+fn branches(h hub.Hub, dir str) !str {
+	_need_git(h, dir, "branches só existem em repositórios Git")?
+	r := _together(dir, [["symbolic-ref", "--short", "-q", "HEAD"], ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:unix)%09%(subject)", "refs/heads", "refs/remotes"], ["remote"]])
+	if r[1].code != 0 { fail _complaint(r[1], "Git") }
+	current := trim(r[0].out)
+	here := make([]str, 0)
+	there := make([]str, 0)
+	for l in lines(r[1].out) {
+		f := split(l, "\t")
+		if len(f) < 5 { continue }
+		tail := ["ts", "${parse_int(f[3]) or 0}", "subject", base.quote(join(f[4..], "\t"))]
+		if starts_with(f[0], "refs/heads/") {
+			name := f[0][11..]
+			append(here, base.object(_with(["name", base.quote(name), "current", "${name == current}", "upstream", base.quote(f[1]), "ahead", "${_tracking(f[2], "ahead")}", "behind", "${_tracking(f[2], "behind")}", "gone", "${contains(f[2], "gone")}"], tail)))
+		} else if starts_with(f[0], "refs/remotes/") && !ends_with(f[0], "/HEAD") { append(there, base.object(_with(["name", base.quote(f[0][13..])], tail))) }
+	}
+	detached := ""
+	if current == "" { detached = trim(git(dir, ["rev-parse", "--short", "HEAD"]).out) }
+	remotes := map(filter(map(lines(r[2].out), l => trim(l)), l => l != ""), base.quote)
+	return base.object(["current", base.quote(current), "detached", base.quote(detached), "local", base.list_of(here), "remote", base.list_of(there), "remotes", base.list_of(remotes)])
+}
+
+fn _exists_ref(dir str, ref str) bool { return git(dir, ["show-ref", "--verify", "--quiet", ref]).code == 0 }
+
+// Troca de branch, ou cria uma a partir de onde se está. Uma remota ("origin/x") vira a local "x" que a acompanha.
+fn checkout(h hub.Hub, dir str, name str, create bool) !str {
+	_need_git(h, dir, "branches só existem em repositórios Git")?
+	b := trim(name)
+	if !safe_branch(b) { fail "nome de branch inválido: ${b}" }
+	args := ["switch", b]
+	if create { args = ["switch", "-c", b] } else if !_exists_ref(dir, "refs/heads/${b}") && _exists_ref(dir, "refs/remotes/${b}") {
+		short := b[find(b, "/") + 1..]
+		if _exists_ref(dir, "refs/heads/${short}") { args = ["switch", short] } else { args = ["switch", "--track", b] }
+	}
+	r := git_write(dir, args, 60000)
+	if r.code != 0 {
+		why := _complaint(r, "Git")
+		if contains(why, "would be overwritten") { fail "há alterações locais que essa troca apagaria. Faça o commit delas (ou descarte) antes de trocar de branch." }
+		if contains(why, "already exists") { fail "já existe uma branch chamada ${b}" }
+		fail why
+	}
+	return "{\"branch\":${base.quote(trim(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]).out))}}"
+}
+
+fn _push(dir str) !RunResult {
+	if git(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).code == 0 { return git_write(dir, ["push"], 180000) }
+	current := trim(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]).out)
+	if current == "" { fail "você não está numa branch (HEAD solto): crie uma branch antes de enviar" }
+	remotes := filter(map(lines(git(dir, ["remote"]).out), l => trim(l)), l => l != "")
+	if len(remotes) == 0 { fail "este repositório não tem um remoto configurado (git remote add origin <endereço>)" }
+	to := remotes[0]
+	if contains(remotes, "origin") { to = "origin" }
+	return git_write(dir, ["push", "-u", to, current], 180000)
+}
+
+// push, pull ou fetch. O pull só avança: se os dois lados mudaram, avisa, em vez de criar um merge sozinho.
+fn sync(h hub.Hub, dir str, action str) !str {
+	_need_git(h, dir, "só para repositórios Git (no SVN, o commit já envia)")?
+	r := RunResult{}
+	if action == "fetch" { r = git_write(dir, ["fetch", "--prune"], 120000) } else if action == "pull" { r = git_write(dir, ["pull", "--ff-only"], 180000) } else if action == "push" { r = _push(dir)? } else { fail "ação desconhecida: ${action}" }
+	if r.code != 0 {
+		why := _complaint(r, "Git")
+		if contains(why, "Not possible to fast-forward") || contains(why, "divergent") { fail "a sua branch e a do remoto mudaram em paralelo: resolva pelo terminal (git pull --rebase ou git merge)" }
+		if (contains(why, "rejected") && contains(why, "fetch first")) || contains(why, "non-fast-forward") { fail "o remoto tem commits que você ainda não tem: traga primeiro (Trazer) e envie de novo" }
+		if contains(why, "could not read Username") || contains(why, "Authentication failed") || contains(why, "terminal prompts disabled") { fail "o remoto pediu login: faça um git push pelo terminal uma vez para guardar a credencial" }
+		fail why
+	}
+	text := trim(r.err)
+	if text == "" { text = trim(r.out) }
+	said := lines(text)
+	same := contains(text, "up-to-date") || contains(text, "up to date")
+	return "{\"ok\":true,\"upToDate\":${same},\"text\":${base.quote(join(said[max(0, len(said) - 4)..], "\n"))}}"
+}
+
+test "nomes" {
+	for ok in ["main", "feature/login", "fix-123", "release/2.1.0", "joao/ajuste_no_pom", "v1.0+hotfix", "ação"] { assert safe_branch(ok) }
+	for bad in ["", "-f", "--force", "a..b", "a b", "x/", "/x", "x.lock", "a//b", "main@{1}", "a;rm", "x.", "a~1", "a^", "a:b"] { assert !safe_branch(bad) }
+	for ok in ["a.txt", "src/main/App.java", "com espaço/arquivo [1].md"] { assert _safe_path(ok) }
+	for bad in ["", "-rf", "../fora.txt", "a/../../b", "C:\\Windows\\x", "/etc/passwd"] { assert !_safe_path(bad) }
+	assert _revision_said("Sending a\nCommitted revision 12.\n") == "12" && _revision_said("nada") == ""
+	assert _tracking("[ahead 2, behind 13]", "behind") == 13 && _tracking("[gone]", "ahead") == 0
+}

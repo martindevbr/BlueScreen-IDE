@@ -1,0 +1,45 @@
+// Rotas dos SDKs. As que baixam, apagam ou mudam o PATH só respondem a POST.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../kits"
+import "../win"
+
+fn sdks(r Req) !?Response {
+	if !starts_with(r.name, "sdk/") { return none }
+	h := r.app.hub
+	home := r.app.home
+	n := r.name[4..]
+	kind := arg(r, "kind")
+	if n == "list" { return ok(kits.list_json(home)) }
+	if n == "versions" {
+		list := kits.versions(h, kind, flag(r, "fresh")) catch e { fail base.oops(502, base.oops_of(e).text) }
+		return ok("{\"pkgs\":${base.list_of(map(list, kits.pkg_json))}}")
+	}
+	if n == "install" {
+		if !is_post(r) { return ok(kits.job_status(h, arg(r, "job"))) }
+		return ok(kits.install_sdk(h, home, kind, arg(r, "id"))?)
+	}
+	if n == "which" {
+		names := base.texts_at(body_json(r)?, "progs")
+		pairs := make([]str, 0)
+		for p in names[..min(200, len(names))] {
+			append(pairs, p)
+			at := win.which(p)
+			if at == "" { append(pairs, "null") } else { append(pairs, base.quote(at)) }
+		}
+		return ok(base.object(pairs))
+	}
+	if n == "jdks" { return ok(json_encode(kits.jdks(kits.chosen(home, "jdk")))) }
+	if n == "mavens" { return ok(json_encode(kits.mavens(kits.chosen(home, "maven"), kits.root_of_kind(home, "maven")))) }
+	if n == "forget" {
+		// algo foi instalado por fora: relê o PATH do Windows
+		kits.apply_path(h, home, true)
+		return ok("{\"ok\":true}")
+	}
+	if !contains(["remove", "default", "path"], n) { return none }
+	need_post(r)?
+	if n == "remove" { kits.remove_sdk(h, home, kind, arg(r, "path"))? } else if n == "default" { kits.set_default(h, home, kind, arg(r, "path"))? } else { kits.set_path(h, home, arg(r, "name"), arg(r, "path"))? }
+	return ok("{\"ok\":true}")
+}

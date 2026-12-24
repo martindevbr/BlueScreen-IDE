@@ -1,0 +1,76 @@
+// Pastas com os arquivos que marcam cada sistema de build e cada gerenciador de dependências.
+
+import "../base"
+import "../win"
+
+fn _file(d str, rel str, data str) ! {
+	f := base.join(d, replace(rel, "/", "\\"))
+	win.make_dirs(base.parent(f))?
+	win.save(f, data)?
+}
+
+fn make_builds(d str) ! {
+	for f in [
+		["package.json", "{\"name\":\"raiz\",\"scripts\":{\"test\":\"jest\",\"build\":\"tsc\",\"dev:web\":\"vite\",\"start\":\"node .\"},\"dependencies\":{\"react\":\"1\",\"@a/b\":\"2\"},\"devDependencies\":{\"zod\":\"3\"}}"],
+		["tsconfig.json", "{}"],
+		["Makefile", "VERSAO := 1\nall: a b\n\techo\na-b.c: x\nlib.o: y\nteste ::\nserve:\nall:\n.PHONY: all\n"],
+		["Dockerfile", "FROM x\n"],
+		["Gemfile", "source 'x'\n"],
+		["compose.yaml", "services: {}\n"],
+		["DESCRIPTION", "sem pacote\n"],
+		["gradle/build.gradle", "plugins { id 'application'\n id 'com.android.application' }\n"],
+		["gradle/gradlew.bat", "@echo %*\r\n"],
+		["kts/build.gradle.kts", "plugins { id(\"org.springframework.boot\") }"],
+		["kts/settings.gradle", ""],
+		["pnpm/package.json", "{\"packageManager\":\"pnpm@9.1.0\",\"scripts\":{\"typecheck\":\"x\",\"watch\":\"y\"}}"],
+		["pnpm/tsconfig.json", "{}"],
+		["pnpm/nx.json", "{}"],
+		["pnpm/turbo.json", "{}"],
+		["yarn/package.json", "{\"name\":\"@org/yarn\",\"dependencies\":{\"x\":\"1\"}}"],
+		["yarn/yarn.lock", ""],
+		["deno/deno.jsonc", "{\n // nota\n \"tasks\": {\"dev\":\"x\",\"b\":\"y\"}}"],
+		["rust/Cargo.toml", "[package]\nname='x'\n"],
+		["go/go.mod", "module x\nrequire y v1\n"],
+		["net/App.csproj", "<Project/>"],
+		["net/b/Tudo.sln", ""],
+		["net/b/Lib.fsproj", ""],
+		["py/requirements-dev.txt", "x\n"],
+		["py/requirements.txt", "x\n"],
+		["py/manage.py", ""],
+		["py/setup.py", ""],
+		["py/tests/x.py", ""],
+		["uv/pyproject.toml", "[tool.uv]\n[project]\nname = 'a'\n"],
+		["poetry/pyproject.toml", "[tool.poetry]\nname = \"nao-ha-ambiente-assim\"\npytest = 1\n"],
+		["poetry/poetry.lock", ""],
+		["conda/environment.yml", "name: nao-ha-ambiente-assim\n"],
+		["conda/tox.ini", ""],
+		["pipenv/Pipfile", ""],
+		["cmake/CMakeLists.txt", ""],
+		["cmake/CMakePresets.json", "{\"configurePresets\":[{\"name\":\"base\",\"hidden\":true},{\"name\":\"rel\"}],\"buildPresets\":[{\"name\":\"rel-b\"}]}"],
+		["cmake2/CMakeLists.txt", ""],
+		["ant/build.xml", "<project><target name=\"limpar\"/><target depends=\"a\" name=\"montar\"></target></project>"],
+		["ruby/Rakefile", "task :build do\nend\n  task 'x:y' => []\ntask deploy: [:build]\n"],
+		["php/composer.json", "{\"scripts\":{\"testar\":\"x\"}}"],
+		["php/artisan", ""],
+		["just/justfile", "x := 'a'\n@padrao:\n  echo\nmontar alvo='x': padrao\n  echo\n_oculta:\n"],
+		["task/Taskfile.yml", "version: 3\nvars:\n  A: 1\ntasks:\n  build:\n    cmds: [x]\n  docs:serve:\n    cmds: [y]\n"],
+		["tf/main.tf", ""],
+		["tex/doc.tex", "\\documentclass{article}"],
+		["tex/parte.tex", "nada"],
+		["zig/build.zig", ""],
+		["sbt/build.sbt", ""],
+		["mix/mix.exs", ""],
+		["julia/Project.toml", ""],
+		["r/DESCRIPTION", "Package: x\n"],
+		["dart/pubspec.yaml", "dependencies:\n  flutter:\n    sdk: flutter\n"],
+		["maven/sub/pom.xml", "<project><packaging>pom</packaging><modules><module>x</module></modules></project>"],
+		["maven/mvnw/pom.xml", "<project/>"],
+		["maven/mvnw/mvnw.cmd", "@echo %*\r\n"],
+		["rodar/oi.py", "import sys\nprint('ação', sys.argv[1:])\nprint('erro', file=sys.stderr)\n"],
+		["rodar/pergunta.py", "n = input('Nome: ')\nprint('oi ' + n)\nraise SystemExit(3)\n"],
+		["rodar/oi.js", "console.log('\\x1b[32mverde\\x1b[0m', process.cwd().split(/[\\\\/]/).pop())\n"],
+		["rodar/lote com espaço.cmd", "@echo off\r\necho lote %1\r\nexit /b 4\r\n"],
+		["rodar/Oi.java", "void main() { System.out.println(\"compacto\"); }\n"],
+		["rodar/longo.py", "import time\nprint('comecou', flush=True)\ntime.sleep(60)\n"],
+		["rodar/nada.sql", ""]] { _file(d, f[0], f[1])? }
+}

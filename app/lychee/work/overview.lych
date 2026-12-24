@@ -1,4 +1,5 @@
 // A tela do projeto sem abas abertas: README, linguagens por tamanho e total de arquivos.
+// `systems` são os sistemas de build, já em JSON.
 
 import "../base"
 import "../hub"
@@ -19,7 +20,7 @@ fn _third_party(path str) bool {
 	return ends_with(p, ".min.js") || ends_with(p, ".min.css") || ends_with(p, ".bundle.js")
 }
 
-fn overview(h hub.Hub, project str) str {
+fn overview(h hub.Hub, project str, systems str) str {
 	ix := index_of(h, project, false)
 	by_ext := make(map[str]str)
 	for l in LANGUAGES {
@@ -50,7 +51,7 @@ fn overview(h hub.Hub, project str) str {
 		readme = base.object(["file", base.quote(n), "text", base.quote(text)])
 		break
 	}
-	return base.object(["readme", readme, "files", "${len(ix.files)}", "bytes", "${total}", "languages", base.list_of(names), "systems", "[]"])
+	return base.object(["readme", readme, "files", "${len(ix.files)}", "bytes", "${total}", "languages", base.list_of(names), "systems", systems])
 }
 
 fn _last_part(p str) str { return p[find_last(p, ".") + 1..] }
