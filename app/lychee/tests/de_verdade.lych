@@ -172,7 +172,7 @@ fn main() ! {
 	ready := lines(win.read_all_of(dir + "\\pronto.txt") or "")
 	if len(ready) == 2 {
 		// o ssh recusa uma chave que outros possam ler
-		run(["icacls", dir + "\\cliente", "/inheritance:r", "/grant:r", "${env("USERNAME") or ""}:F"])?
+		run(["icacls", dir + "\\cliente", "/inheritance:r", "/grant:r", "${trim(run(["whoami"])?.out)}:F"])?
 		database(a, t)
 		ssh(a, t, dir, ready[0], ready[1])
 	} else { check(t, "servidores no WSL", false, win.read_all_of(dir + "\\wsl.log") or "") }
