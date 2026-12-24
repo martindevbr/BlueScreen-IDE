@@ -1,5 +1,7 @@
 // Os programas git e svn, sempre com listas de argumentos (sem shell) e com prazo.
 
+import "std/regex"
+import "../base"
 import "../win"
 
 const QUERY = 20000
@@ -31,9 +33,7 @@ fn _tool(name str, first []str, dir str, args []str, ms int) RunResult { return 
 fn _tool_in(name str, first []str, dir str, args []str, ms int, more map[str]str) RunResult {
 	exe := win.which(name)
 	if exe == "" { return RunResult{code: -2} }
-	cmd := [exe]
-	for a in first { append(cmd, a) }
-	for a in args { append(cmd, a) }
+	cmd := base.joined(base.joined([exe], first), args)
 	vars := {"LC_ALL": "C.UTF-8", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}
 	for k, v in more { vars[k] = v }
 	r := run(cmd, RunOptions{dir: dir, timeout: ms, env: vars}) or RunResult{code: -1}
@@ -43,26 +43,38 @@ fn _tool_in(name str, first []str, dir str, args []str, ms int, more map[str]str
 
 fn _ask(dir str, args []str, vars map[str]str, out chan RunResult) { send(out, _tool_in("git", _ALWAYS, dir, args, QUERY, vars)) }
 
-// Várias perguntas ao Git ao mesmo tempo; as respostas na ordem em que foram feitas.
-fn _together(dir str, asks [][]str) []RunResult {
+// Várias perguntas ao Git ao mesmo tempo, cada uma numa linha (só palavras fixas: nada que venha da página); as respostas na ordem em que foram feitas.
+fn _together(dir str, asks []str) []RunResult {
 	outs := map(asks, _ => make(chan RunResult))
 	vars := _quiet_env(dir, false)
-	for i, a in asks { spawn(_ask, dir, a, vars, outs[i]) }
+	for i, a in asks { spawn(_ask, dir, split(a, " "), vars, outs[i]) }
 	return map(outs, c => (recv(c) or RunResult{code: -1}))
 }
+
+// As linhas com algo escrito, sem os espaços das pontas.
+fn _said(out str) []str { return filter(map(lines(out), l => trim(l)), l => l != "") }
 
 // O que o programa disse, enxuto, para mostrar na tela.
 fn _complaint(r RunResult, name str) str {
 	if r.code == -2 { return "o ${name} não está instalado (ou não está no PATH)" }
-	text := trim(r.err)
-	if text == "" { text = trim(r.out) }
-	text = win.console_text(text)
-	if contains(text, "Please tell me who you are") || (contains(text, "user.email") && contains(text, "user.name")) {
+	text := win.console_text(base.opt(trim(r.err)) or trim(r.out))
+	if regex_match(base.re("(?s)Please tell me who you are|user\\.email.*user\\.name|user\\.name.*user\\.email"), text) {
 		return "o Git ainda não sabe quem você é. No terminal: git config --global user.name \"Seu Nome\" e git config --global user.email \"voce@empresa.com\""
 	}
-	said := filter(map(lines(text), l => trim(l)), l => l != "" && !starts_with(l, "hint:"))
+	said := filter(_said(text), l => !starts_with(l, "hint:"))
 	if len(said) == 0 { return "o ${name} terminou com erro (código ${r.code})" }
 	return join(said[max(0, len(said) - 6)..], "\n")
+}
+
+// Se não deu certo, falha com o que o programa disse, ou com a explicação de `known`: a expressão que acha a queixa e o
+// que dizer no lugar dela, uma depois da outra.
+fn _must(r RunResult, name str, known []str) ! {
+	if r.code == 0 { return }
+	why := _complaint(r, name)
+	for i in 0..len(known) / 2 {
+		if regex_match(base.re(known[2 * i]), why) { fail known[2 * i + 1] }
+	}
+	fail why
 }
 
 // Os caminhos em lotes que cabem na linha de comando do Windows.
@@ -80,12 +92,6 @@ fn _batches(files []str) [][]str {
 		append(cur, f)
 	}
 	if len(cur) > 0 { append(out, cur) }
-	return out
-}
-
-fn _with(a []str, b []str) []str {
-	out := a[..]
-	for x in b { append(out, x) }
 	return out
 }
 

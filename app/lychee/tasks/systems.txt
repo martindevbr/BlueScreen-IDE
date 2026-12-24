@@ -1,0 +1,301 @@
+# Os sistemas de build: como cada um se reconhece e o que dá para rodar.
+#
+# [nome] arquivos que o marcam | programa | java | o que dizer quando o programa falta
+# rótulo | descrição | argumentos | quando
+#
+# Arquivos: separados por ", ", com * para qualquer trecho ("*.a|.b": um dos dois fins); "arquivo~expressão" pede que ele tenha isso dentro.
+# Programa: o primeiro da lista que existe; um .bat ou .cmd é do próprio projeto. "@programa" nos argumentos troca só ali.
+# Rótulo: * no começo é o que fica rodando. {campo} vira uma tarefa para cada nome desse campo do JSON que marca o
+# sistema, e /expressão/ uma para cada nome achado no arquivo; {} é o nome, {m} o arquivo, ␣ um espaço dentro de um argumento.
+# Quando: as mesmas condições dos arquivos; "&" junta e "!" nega. Para {campo} e /expressão/, o máximo de tarefas.
+# [+nome]: entra num grupo só, com os outros que têm +. [=nome]: só usado pelo código, pelo nome.
+
+[Gradle] build.gradle.kts, build.gradle, settings.gradle.kts, settings.gradle | gradlew.bat, gradle | java | Gradle não encontrado (nem gradlew no projeto)
+Build | compila, testa e empacota | build
+Compilar | só compila | classes
+Testes | roda os testes | test
+Empacotar | gera os artefatos sem testar | assemble
+Verificar | testes e checagens | check
+Limpar | apaga build/ | clean
+Dependências | árvore de dependências | dependencies
+Listar tarefas | todas as tarefas do Gradle | tasks
+*Spring Boot | sobe a aplicação | bootRun | build.gradle~org\.springframework\.boot, build.gradle.kts~org\.springframework\.boot
+*Executar | plugin application | run | !build.gradle~org\.springframework\.boot, build.gradle.kts~org\.springframework\.boot & build.gradle~(?m)^\s*application[\s(]*\{|id[\s(]*["']application["']|apply[\s(]*plugin[\s(]*:[\s(]*["']application["'], build.gradle.kts~(?m)^\s*application[\s(]*\{|id[\s(]*["']application["']
+APK debug | gera o APK | assembleDebug | build.gradle~com\.android, build.gradle.kts~com\.android
+
+[Node] package.json | npm
+Instalar dependências | {pm} install | install
+*{scripts} | script do package.json | {run} | 40
+Nx: build de tudo | nx run-many -t build | @npx nx run-many -t build | nx.json
+Turbo: build | turbo run build | @npx turbo run build | turbo.json
+Checar tipos | tsc --noEmit | @npx tsc --noEmit | tsconfig.json & !package.json~"typecheck"\s*:
+
+[Deno] deno.json, deno.jsonc | deno
+*{tasks} | tarefa do deno.json | task {} | 1000
+Checar tipos | deno check | check .
+Testes | deno test | test
+Lint | deno lint | lint
+
+[Cargo (Rust)] Cargo.toml | cargo
+Build | cargo build | build
+Build release | otimizado | build --release
+Testes | cargo test | test
+Checar | cargo check | check
+Clippy | lint do Rust | clippy
+Formatar | cargo fmt | fmt
+Limpar | apaga target/ | clean
+*Executar | cargo run | run
+
+[Go] go.mod | go
+Build | go build ./... | build ./...
+Testes | go test ./... | test ./...
+Vet | análise estática | vet ./...
+Arrumar módulos | go mod tidy | mod tidy
+*Executar | go run . | run .
+
+[.NET · {m}] *.slnx|.sln, *.csproj|.fsproj|.vbproj | dotnet
+Build | dotnet build | build {m}
+Testes | dotnet test | test {m}
+Restaurar | pacotes NuGet | restore {m}
+Limpar | dotnet clean | clean {m}
+Publicar | Release | publish {m} -c Release
+*Executar | dotnet run | run --project {m} | !*.slnx|.sln
+
+[Python] pyproject.toml, setup.py, setup.cfg, requirements.txt, Pipfile, tox.ini, environment.yml, requirements*.txt | py, python, python3
+
+[=uv] uv.lock, pyproject.toml~\[tool\.uv\] | uv
+Sincronizar | uv sync | sync
+Testes | pytest | run pytest | pytest.ini, pyproject.toml~pytest, tests, test
+Build | uv build | build
+
+[=Poetry] poetry.lock, pyproject.toml~\[tool\.poetry | poetry
+Instalar | poetry install | install
+Testes | pytest | run pytest | pytest.ini, pyproject.toml~pytest, tests, test
+Build | poetry build | build
+
+[=PDM] pdm.lock, pyproject.toml~\[tool\.pdm | pdm
+Instalar | pdm install | install
+Testes | pytest | run pytest | pytest.ini, pyproject.toml~pytest, tests, test
+Build | pdm build | build
+
+[=Hatch] pyproject.toml~\[tool\.hatch | hatch
+Testes | hatch test | test
+Build | hatch build | build
+
+[=Pipenv] Pipfile | pipenv
+Instalar | pipenv install | install --dev
+Testes | pytest | run pytest | pytest.ini, pyproject.toml~pytest, tests, test
+
+[=Conda] environment.yml | conda
+Criar ambiente | conda env create | env create -f environment.yml
+
+[=pip] * | py, python, python3
+Instalar o projeto | pip install -e . | -m pip install -e . | pyproject.toml, setup.py
+Build | python -m build | -m build | pyproject.toml, setup.py
+Testes | pytest | -m pytest | pytest.ini, pyproject.toml~pytest, tests, test
+
+[=qualquer Python] * | py, python, python3
+Tox | testes em vários ambientes | @tox | tox.ini
+*Django: servidor | runserver | manage.py runserver | manage.py
+Django: testes | manage.py test | manage.py test | manage.py
+
+[CMake] CMakeLists.txt | cmake
+Configurar | cmake -B build | -S . -B build
+Build | cmake --build build | --build build
+Testes | ctest | @ctest --test-dir build --output-on-failure
+Limpar | alvo clean | --build build --target clean
+
+[Make] GNUmakefile, Makefile, makefile | make, mingw32-make, gmake | - | make não encontrado (instale via MSYS2, Git Bash ou Chocolatey)
+make | alvo padrão |
+*/^([A-Za-z0-9][\w-]*|[A-Za-z0-9][\w.-]*-[\w.-]*)\s*:(?:[^=]|$)/ | alvo do Makefile | {} | 30
+
+[Meson] meson.build | meson
+Configurar | Meson | setup builddir
+Build | Meson | compile -C builddir
+Testes | Meson | test -C builddir
+
+[Ninja] build.ninja | ninja
+Build | Ninja |
+Limpar | Ninja | -t clean
+
+[Bazel] MODULE.bazel, WORKSPACE, WORKSPACE.bazel | bazel
+Build | Bazel | build //...
+Testes | Bazel | test //...
+Alvos | Bazel | query //...
+
+[Buck2] .buckconfig | buck2
+Build | Buck2 | build //...
+Testes | Buck2 | test //...
+
+[Pants] pants.toml | pants
+Testes | Pants | test ::
+Empacotar | Pants | package ::
+Lint | Pants | lint ::
+
+[sbt (Scala)] build.sbt | sbt | java
+Compilar | sbt (Scala) | compile
+Testes | sbt (Scala) | test
+Empacotar | sbt (Scala) | package
+Limpar | sbt (Scala) | clean
+*Executar | sbt (Scala) | run
+
+[Mill] build.mill, build.sc | mill | java
+Compilar | Mill | __.compile
+Testes | Mill | __.test
+
+[Leiningen (Clojure)] project.clj | lein | java
+Compilar | Leiningen (Clojure) | compile
+Testes | Leiningen (Clojure) | test
+Uberjar | Leiningen (Clojure) | uberjar
+*Executar | Leiningen (Clojure) | run
+
+[Clojure CLI] deps.edn | clojure | java
+Baixar dependências | Clojure CLI | -P
+Testes | Clojure CLI | -X:test
+
+[Mix (Elixir)] mix.exs | mix
+Dependências | Mix (Elixir) | deps.get
+Compilar | Mix (Elixir) | compile
+Testes | Mix (Elixir) | test
+Formatar | Mix (Elixir) | format
+*Phoenix: servidor | Mix (Elixir) | phx.server
+
+[rebar3 (Erlang)] rebar.config | rebar3
+Compilar | rebar3 (Erlang) | compile
+EUnit | rebar3 (Erlang) | eunit
+Common Test | rebar3 (Erlang) | ct
+Release | rebar3 (Erlang) | release
+
+[SwiftPM] Package.swift | swift
+Build | SwiftPM | build
+Testes | SwiftPM | test
+*Executar | SwiftPM | run
+
+[Stack (Haskell)] stack.yaml | stack
+Build | Stack (Haskell) | build
+Testes | Stack (Haskell) | test
+*Executar | Stack (Haskell) | run
+
+[Cabal (Haskell)] cabal.project | cabal
+Build | Cabal (Haskell) | build all
+Testes | Cabal (Haskell) | test all
+
+[Dune (OCaml)] dune-project | dune
+Build | Dune (OCaml) | build
+Testes | Dune (OCaml) | test
+Limpar | Dune (OCaml) | clean
+
+[Zig] build.zig | zig
+Build | Zig | build
+Testes | Zig | build test
+*Executar | Zig | build run
+
+[Crystal] shard.yml | shards
+Instalar | Crystal | install
+Build | Crystal | build
+
+[Bundler (Ruby)] Gemfile | bundle
+Instalar | Bundler (Ruby) | install
+RSpec | Bundler (Ruby) | exec rspec
+
+[xmake] xmake.lua | xmake
+Build | xmake |
+*Executar | xmake | run
+Testes | xmake | test
+
+[SCons] SConstruct | scons
+Build | SCons |
+Limpar | SCons | -c
+
+[Premake] premake5.lua | premake5
+Gerar VS 2022 | Premake | vs2022
+Gerar Makefiles | Premake | gmake2
+
+[vcpkg] vcpkg.json | vcpkg
+Instalar dependências | vcpkg | install
+
+[Conan] conanfile.txt, conanfile.py | conan
+Instalar dependências | Conan | install . --build=missing
+
+[Helm] Chart.yaml | helm
+Lint | Helm | lint .
+Template | Helm | template .
+
+[MkDocs] mkdocs.yml | mkdocs
+Build | MkDocs | build
+*Servidor | MkDocs | serve
+
+[Hugo] hugo.toml, hugo.yaml | hugo
+Build | Hugo |
+*Servidor | Hugo | server
+
+[Perl (MakeMaker)] Makefile.PL | perl
+Configurar | Perl (MakeMaker) | Makefile.PL
+
+[Perl (cpanm)] cpanfile | cpanm
+Instalar dependências | Perl (cpanm) | --installdeps .
+
+[Godot] project.godot | godot
+*Abrir no editor | Godot | --editor --path .
+
+[Julia] Project.toml | julia
+Instanciar | Julia | --project -e using␣Pkg;␣Pkg.instantiate()
+Testes | Julia | --project -e using␣Pkg;␣Pkg.test()
+
+[R (pacote)] DESCRIPTION~Package: | R
+Build | R (pacote) | CMD build .
+Check | R (pacote) | CMD check .
+
+[Elm] elm.json | elm
+Build | Elm | make src/Main.elm --output=main.js
+
+[Docker Compose] compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml | docker
+Subir | Docker Compose | compose up -d --build
+Derrubar | Docker Compose | compose down
+Status | Docker Compose | compose ps
+*Logs | Docker Compose | compose logs -f
+
+[+Ant] build.xml~<project | ant | java
+/<target [^>]*?name="([^">]+)"/ | alvo do Ant | {} | 30
+
+[+Rake] Rakefile, rakefile, Rakefile.rb | rake
+rake | tarefa padrão |
+/^\s*task\s+[:"']*([\w:-]*[\w-])/ | tarefa do Rake | {} | 25
+
+[+Composer] composer.json | composer
+Instalar | composer install | install
+{scripts} | script do composer.json | run-script {} | 25
+Laravel: testes | php artisan test | @php artisan test | artisan
+*Laravel: servidor | php artisan serve | @php artisan serve | artisan
+
+[+just] justfile, Justfile, .justfile | just
+/^@?(\w[\w-]*)(?: [^:=]*)?:(?:[^=]|$)/ | receita do justfile | {} | 30
+
+[+Task] Taskfile.yml, Taskfile.yaml, taskfile.yml | task
+/^  ([\w:-]*[\w-]):(?: |$)/ | tarefa do Taskfile | {} | 30
+
+[+Docker] Dockerfile | docker
+Docker: imagem | docker build | build -t {dir} .
+
+[+Terraform] *.tf | terraform
+Init | Terraform | init
+Validar | Terraform | validate
+Plan | Terraform | plan
+Formatar | Terraform | fmt -recursive
+
+[+LaTeX] *.tex~\\documentclass | latexmk
+PDF de {m} | latexmk | -pdf {m}
+
+[=Maven] pom.xml | mvnw.cmd, mvn | java | Maven não encontrado no PATH
+Compilar | mvn compile | -B compile
+Empacotar | sem testes | -B package -DskipTests
+Testes | mvn test | -B test
+Instalar | no ~/.m2 | -B install
+Limpar | apaga target/ | -B clean
+
+[=Maven da raiz] pom.xml | mvn | java
+Compilar | compila todos os módulos | compile
+Empacotar | gera ear/war/jar sem rodar testes | clean install -DskipTests
+Testes | roda os testes unitários | test
+Dependências | árvore de dependências | dependency:tree
+Limpar | apaga target/ | clean

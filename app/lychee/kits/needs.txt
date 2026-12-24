@@ -1,0 +1,15 @@
+# O que diz que as dependências de um projeto não foram baixadas:
+# tipo | rótulo | quando | o que dizer | programa | comandos, separados por " && "
+# As condições são as de work/folder.lych. Do mesmo tipo vale a primeira linha; do programa, o primeiro que existe ou o
+# último, que é o {} dos comandos. As de Python valem quando nenhum ambiente foi achado.
+python | Python · uv | pyproject.toml, requirements.txt, Pipfile & uv.lock, pyproject.toml~\[tool\.uv\] | | uv | uv sync
+python | Python · Poetry | pyproject.toml, requirements.txt, Pipfile & poetry.lock | | poetry | poetry install
+python | Python · Pipenv | Pipfile | | pipenv | pipenv install --dev
+python | Python · pip | requirements.txt | | py, python | {} -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt
+python | Python · pip | pyproject.toml | | py, python | {} -m venv .venv && .venv\Scripts\python -m pip install -e .
+php | PHP · Composer | composer.json & !vendor\autoload.php | vendor/ não existe: as dependências do composer.json não foram baixadas | composer | composer install
+dotnet | .NET · NuGet | *.csproj|.fsproj|.vbproj & !obj\project.assets.json | os pacotes NuGet não foram restaurados (falta obj/project.assets.json) | dotnet | dotnet restore
+dart | Flutter · pub | pubspec.yaml~sdk: flutter & !.dart_tool\package_config.json | os pacotes do pubspec.yaml não foram baixados | flutter | flutter pub get
+dart | Dart · pub | pubspec.yaml & !.dart_tool\package_config.json | os pacotes do pubspec.yaml não foram baixados | dart | dart pub get
+ruby | Ruby · Bundler | Gemfile & !Gemfile.lock | as gems do Gemfile ainda não foram instaladas (sem Gemfile.lock) | bundle | bundle install
+go | Go · módulos | go.mod~require & !go.sum | go.sum não existe: os módulos do go.mod não foram baixados | go | go mod download

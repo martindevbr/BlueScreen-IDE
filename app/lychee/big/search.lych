@@ -7,40 +7,39 @@ import "../work"
 
 const MAX_HITS = 5000
 
-struct _Hit { line int  col int  json str }
+struct _Hit { line int  col int  len int  text str  tcol int }
 
-struct _Found { hits []_Hit  total int }
+struct _Found { hits []_Hit  total int  more bool }
 
 fn search(h hub.Hub, home str, path str, q work.Query) !str {
-	if q.text == "" { return "{\"hits\":[],\"total\":0}" }
+	if q.text == "" { return base.json(_Found{}) }
 	m := work.matcher(q)?
 	v := view(h, home, path)?
 	turn := "busca:${base.fold_case(path)}"
+	f := win.open_read(path)?
+	return _with(f, () => _search(h, f, m, v, turn))?
+}
+
+fn _search(h hub.Hub, f int, m work.Matcher, v View, turn str) !str {
 	mine := hub.bump(h, turn)
 	patches := _valid(v)
 	found := _Found{}
-	f := win.open_read(path)?
 	at := 0
 	line := 0
 	next := 0
 	moved := 0
 	size := CHUNK
 	while true {
-		if hub.count(h, turn) != mine {
-			win.close_handle(f)
-			return "{\"cancelled\":true}"
-		}
+		if hub.count(h, turn) != mine { return "{\"cancelled\":true}" }
 		block := win.read_at(f, at, size)
 		if block == "" { break }
 		// só linhas inteiras; o pedaço do fim é lido de novo com o próximo bloco. No fim do arquivo vai tudo
 		stop := len(block)
-		if len(block) == size {
-			stop = find_last(block, "\n") + 1
-			if stop == 0 {
-				// uma linha maior que o bloco
-				size *= 2
-				continue
-			}
+		if stop == size { stop = find_last(block, "\n") + 1 }
+		if stop == 0 {
+			// uma linha maior que o bloco
+			size *= 2
+			continue
 		}
 		at += stop
 		size = CHUNK
@@ -59,7 +58,6 @@ fn search(h hub.Hub, home str, path str, q work.Query) !str {
 		}
 		line += work.newlines(text, 0, len(text))
 	}
-	win.close_handle(f)
 	capped := len(found.hits) >= MAX_HITS
 	start := 0
 	for p in patches {
@@ -69,25 +67,19 @@ fn search(h hub.Hub, home str, path str, q work.Query) !str {
 		start += _grow(p)
 	}
 	sort_by(found.hits, x => [x.line, x.col])
-	hits := found.hits[..min(MAX_HITS, len(found.hits))]
-	return base.object(["hits", base.list_of(map(hits, x => x.json)), "total", "${found.total}", "more", "${found.total > len(hits) || capped}"])
+	found.hits = found.hits[..min(MAX_HITS, len(found.hits))]
+	found.more = capped || found.total > len(found.hits)
+	return base.json(found)
 }
 
 fn _note(found _Found, line int, x work.Spot) {
 	found.total += 1
 	if len(found.hits) >= 2 * MAX_HITS { return }
 	s := x.text
-	from := x.start
-	for i in 0..120 {
-		if from == 0 { break }
-		from -= 1
-		while from > 0 && int(s[from]) & 0xC0 == 0x80 { from -= 1 }
-	}
+	from := base.walk(s, x.start, -120)
+	before := s[from..x.start]
+	if from > 0 { before = "…" + before }
 	to := min(len(s), x.end + 200)
-	while to < len(s) && int(s[to]) & 0xC0 == 0x80 { to += 1 }
-	lead := ""
-	if from > 0 { lead = "…" }
-	col := base.rune_count(s[..x.start])
-	json := base.object(["line", "${line}", "col", "${col}", "len", "${base.rune_count(s[x.start..x.end])}", "text", base.quote(lead + s[from..to]), "tcol", "${base.rune_count(lead + s[from..x.start])}"])
-	append(found.hits, _Hit{line: line, col: col, json: json})
+	while base.inner(s, to) { to += 1 }
+	append(found.hits, _Hit{line: line, col: base.rune_count(s[..x.start]), len: base.rune_count(s[x.start..x.end]), text: before + s[x.start..to], tcol: base.rune_count(before)})
 }

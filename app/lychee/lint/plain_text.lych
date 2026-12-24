@@ -1,179 +1,131 @@
 // Formatos de texto menores: MANIFEST.MF, traduções (.po), diferenças (.diff) e legendas (.srt, .vtt).
 
+import "std/regex"
+import "../base"
+
 fn manifest(s str) []Problem {
-	out := make([]Problem, 0)
-	for i, l in rows(s) {
-		if len(l) > 72 { put(out, i + 1, 73, ERROR, "Linha com ${len(l)} bytes: o MANIFEST.MF aceita no máximo 72 (continue na linha seguinte começando com um espaço)", "manifest") }
-		if l == "" || l[0] == ' ' { continue }
-		e := word_end(l, 0, "-")
-		if e == 0 || l[0] == '-' || l[0] == '_' || e >= len(l) || l[e] != ':' || (e + 1 < len(l) && l[e + 1] != ' ') { put(out, i + 1, 1, ERROR, "Esperava \"Nome: valor\"", "manifest") }
+	c := Check{rule: "manifest"}
+	pair := base.re("^[^\\W_][${WORD}-]*:(?: |$)")
+	all_ := rows(s)
+	for i, l in all_ {
+		if len(l) > 72 { put(c.out, i + 1, 73, ERROR, "Linha com ${len(l)} bytes: o MANIFEST.MF aceita no máximo 72 (continue na linha seguinte começando com um espaço)", "manifest") }
+		if l != "" && l[0] != ' ' && !regex_match(pair, l) { bad(c, i + 1, "Esperava \"Nome: valor\"") }
 	}
-	if s != "" && !ends_with(s, "\n") { put(out, len(split(s, "\n")), 1, WARNING, "Última linha sem quebra: o Java ignora o último atributo", "manifest") }
-	return out
+	if s != "" && !ends_with(s, "\n") { warn(c, len(all_), "Última linha sem quebra: o Java ignora o último atributo") }
+	return c.out
 }
 
-struct _Po { out []Problem  seen map[str]int  line int  context str  id str  told bool }
-
-fn _po_end(p _Po) {
-	if p.line == 0 { return }
-	if !p.told { put(p.out, p.line, 1, ERROR, "msgid sem msgstr", "po") }
-	k := "${p.context}\x04${p.id}"
-	if k != "\x04" {
-		if at := p.seen[k] { put(p.out, p.line, 1, ERROR, "msgid repetido (também na linha ${at})", "po") } else { p.seen[k] = p.line }
-	}
-	p.line = 0
-}
-
-// "..." inteiro, com os escapes certos.
-fn _quoted(v str) bool {
-	if len(v) < 2 || v[0] != '"' { return false }
-	i := 1
-	while i < len(v) && v[i] != '"' {
-		if v[i] == '\\' { i += 1 }
-		i += 1
-	}
-	return i == len(v) - 1
-}
+// Uma tradução: onde começou (0 quando não há nenhuma), o contexto e o texto de origem; `told`: já tem msgstr.
+struct _Entry { line int  context str  id str  told bool }
 
 fn po(s str) []Problem {
-	p := _Po{}
+	c := Check{rule: "po"}
+	seen := make(map[str]int)
+	line := base.re("^(?:([^\\s\"]+)\\s+)?\"((?:[^\"\\\\]|\\\\.)*)\"$")
+	e := _Entry{}
+	finish := fn(e _Entry) {
+		if e.line == 0 { return }
+		if !e.told { bad(c, e.line, "msgid sem msgstr") }
+		if e.context + e.id == "" { return }
+		if at := again(seen, "${e.context}\x04${e.id}", e.line) { bad(c, e.line, "msgid repetido (também na linha ${at})") }
+	}
 	last := ""
 	context := ""
 	for i, l in rows(s) {
+		n := i + 1
 		t := trim(l)
 		if t == "" || t[0] == '#' { continue }
-		kw := ""
-		v := t
-		cut := find(t, " ")
-		if cut > 0 && t[0] != '"' {
-			kw = t[..cut]
-			v = trim(t[cut..])
-		}
-		if !_quoted(v) {
-			put(p.out, i + 1, 1, ERROR, "String mal formada (aspas ou escape)", "po")
+		m := regex_find(line, t) or Match{groups: []}
+		if len(m.groups) == 0 {
+			bad(c, n, "String mal formada (aspas ou escape)")
 			continue
 		}
-		v = v[1..len(v) - 1]
-		if kw == "" {
-			if last == "msgid" { p.id += v }
+		word := split(m.groups[0], "[")[0]
+		v := m.groups[1]
+		if word == "" {
+			if last == "msgid" { e.id += v }
 			if last == "msgctxt" { context += v }
 			continue
 		}
-		if kw == "msgctxt" {
-			_po_end(p)
-			context = v
-		} else if kw == "msgid" {
-			if last != "msgctxt" {
-				_po_end(p)
-				context = ""
-			}
-			p.line = i + 1
-			p.context = context
-			p.id = v
-			p.told = false
-		} else if kw == "msgstr" || starts_with(kw, "msgstr[") {
-			if p.line == 0 { put(p.out, i + 1, 1, ERROR, "msgstr sem msgid", "po") }
-			p.told = true
-			kw = "msgstr"
-		} else if kw != "msgid_plural" {
-			put(p.out, i + 1, 1, ERROR, "Palavra-chave desconhecida: ${kw}", "po")
+		if word == "msgctxt" || (word == "msgid" && last != "msgctxt") {
+			finish(e)
+			e = _Entry{}
+			context = ""
+		}
+		if word == "msgctxt" { context = v } else if word == "msgid" { e = _Entry{line: n, context: context, id: v} } else if word == "msgstr" {
+			if e.line == 0 { bad(c, n, "msgstr sem msgid") }
+			e.told = true
+		} else if word != "msgid_plural" {
+			bad(c, n, "Palavra-chave desconhecida: ${m.groups[0]}")
 			continue
 		}
-		last = kw
+		last = word
 	}
-	_po_end(p)
-	return p.out
+	finish(e)
+	return c.out
 }
 
+// Um trecho: quantas linhas ele anuncia e quantas tem.
 struct _Hunk { line int  less int  more int  seen_less int  seen_more int }
 
-// "-12,3" ou "+12": quantas linhas; -1 se não é isso.
-fn _lines_of(w str, sign byte) int {
-	if len(w) < 2 || w[0] != sign { return -1 }
-	p := split(w[1..], ",")
-	if len(p) > 2 || (parse_int(p[0]) or -1) < 0 { return -1 }
-	if len(p) == 1 { return 1 }
-	return parse_int(p[1]) or -1
-}
-
-fn _hunk_end(out []Problem, h _Hunk) {
-	if h.line > 0 && (h.less != h.seen_less || h.more != h.seen_more) { put(out, h.line, 1, ERROR, "Hunk anuncia -${h.less} +${h.more} linhas mas tem -${h.seen_less} +${h.seen_more}", "diff") }
+fn _hunk_end(c Check, h _Hunk) {
+	if h.line > 0 && (h.less != h.seen_less || h.more != h.seen_more) { bad(c, h.line, "Hunk anuncia -${h.less} +${h.more} linhas mas tem -${h.seen_less} +${h.seen_more}") }
 	h.line = 0
 }
 
 fn diff(s str) []Problem {
-	out := make([]Problem, 0)
+	c := Check{rule: "diff"}
+	header := base.re("^\\s*@@\\s+-(\\d+)(?:,(\\d+))?\\s+\\+(\\d+)(?:,(\\d+))?\\s+@@(?:\\s|$)")
 	h := _Hunk{}
 	for i, l in rows(s) {
-		w := words(l)
-		if len(w) >= 4 && w[0] == "@@" && w[3] == "@@" && _lines_of(w[1], '-') >= 0 && _lines_of(w[2], '+') >= 0 {
-			_hunk_end(out, h)
-			h = _Hunk{line: i + 1, less: _lines_of(w[1], '-'), more: _lines_of(w[2], '+')}
+		if m := regex_find(header, l) {
+			_hunk_end(c, h)
+			// sem número, é uma linha só
+			h = _Hunk{line: i + 1, less: parse_int(m.groups[1]) or 1, more: parse_int(m.groups[3]) or 1}
 			continue
 		}
 		if h.line == 0 { continue }
-		if h.seen_less >= h.less && h.seen_more >= h.more {
-			_hunk_end(out, h)
-			continue
-		}
-		c := byte(' ')
 		// uma linha de contexto vazia pode ter perdido o espaço
-		if l != "" { c = l[0] }
-		if c == ' ' || c == '-' { h.seen_less += 1 }
-		if c == ' ' || c == '+' { h.seen_more += 1 }
-		if !one_of(" -+\\", c) { _hunk_end(out, h) }
+		x := (l + " ")[0]
+		if l == "" { x = ' ' }
+		full := h.seen_less >= h.less && h.seen_more >= h.more
+		if !full && (x == ' ' || x == '-') { h.seen_less += 1 }
+		if !full && (x == ' ' || x == '+') { h.seen_more += 1 }
+		if full || !contains(" -+\\", chr(x)) { _hunk_end(c, h) }
 	}
-	_hunk_end(out, h)
-	return out
-}
-
-// "00:01:02,345" em ms; -1 se não é um tempo.
-fn _time(t str, sep str) int {
-	p := split(t, sep)
-	if len(p) != 2 || len(p[1]) != 3 { return -1 }
-	ms := _count(p[1])
-	c := split(p[0], ":")
-	if ms < 0 || len(c) < 2 || len(c) > 3 { return -1 }
-	n := 0
-	for i, x in c {
-		v := _count(x)
-		if v < 0 || (len(x) != 2 && !(i == 0 && len(c) == 3)) { return -1 }
-		n = n * 60 + v
-	}
-	return n * 1000 + ms
-}
-
-fn _count(s str) int {
-	if s == "" || len(s) > 9 || !all(bytes(s), c => is_digit(c)) { return -1 }
-	return parse_int(s) or -1
+	_hunk_end(c, h)
+	return c.out
 }
 
 fn subtitles(s str, vtt bool) []Problem {
-	out := make([]Problem, 0)
-	rule := "srt"
+	c := Check{rule: "srt"}
 	sep := ","
 	if vtt {
-		rule = "vtt"
+		c.rule = "vtt"
 		sep = "."
-		if !starts_with(s, "WEBVTT") { put(out, 1, 1, ERROR, "Arquivo WebVTT precisa começar com WEBVTT", rule) }
+		if !starts_with(s, "WEBVTT") { bad(c, 1, "Arquivo WebVTT precisa começar com WEBVTT") }
+	}
+	clock := base.re("^(?:(\\d+):)?(\\d\\d):(\\d\\d)[${sep}](\\d{3})$")
+	// "00:01:02,345" em ms; -1 se não é um tempo
+	time := fn(t str) int {
+		m := regex_find(clock, t) or return -1
+		return fold(m.groups[..3], 0, (n, x) => n * 60 + (parse_int(x) or 0)) * 1000 + (parse_int(m.groups[3]) or 0)
 	}
 	prev := -1
 	for i, l in rows(s) {
 		cut := find(l, "-->")
 		if cut >= 0 {
-			w := words(l[cut + 3..])
-			b := -1
-			if len(w) > 0 { b = _time(w[0], sep) }
-			a := _time(trim(l[..cut]), sep)
-			if a < 0 || b < 0 { put(out, i + 1, 1, ERROR, "Tempo inválido (use 00:00:01${sep}000 --> 00:00:02${sep}000)", rule) } else if b <= a { put(out, i + 1, 1, ERROR, "Tempo final antes do inicial", rule) }
+			from := time(trim(l[..cut]))
+			to := time(split(trim(l[cut + 3..]) + " ", " ")[0])
+			if from < 0 || to < 0 { bad(c, i + 1, "Tempo inválido (use 00:00:01${sep}000 --> 00:00:02${sep}000)") } else if to <= from { bad(c, i + 1, "Tempo final antes do inicial") }
 			continue
 		}
-		n := _count(trim(l))
-		if vtt || n < 0 { continue }
-		if prev >= 0 && n > prev + 1 { put(out, i + 1, 1, WARNING, "Numeração pulou de ${prev} para ${n}", rule) }
+		if vtt || !is_digits(trim(l)) { continue }
+		n := parse_int(trim(l)) or continue
+		if prev >= 0 && n > prev + 1 { warn(c, i + 1, "Numeração pulou de ${prev} para ${n}") }
 		prev = n
 	}
-	return out
+	return c.out
 }
 
 test "manifesto, traduções, diferenças e legendas" {
