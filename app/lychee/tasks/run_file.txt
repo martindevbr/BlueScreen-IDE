@@ -1,0 +1,39 @@
+# Como se roda um arquivo solto. extensões | comando; "&&" separa os passos e "||" as alternativas: vale a primeira cujo
+# programa existe, ou a última. {f} é o arquivo, {exe} e {jar} o que a compilação gera na pasta temporária.
+js mjs cjs | node {f}
+ts mts cts tsx | deno run -A {f} || bun run {f} || npx tsx {f}
+py pyw | py {f} || python {f} || py {f}
+java | java {f}
+kt | kotlinc {f} -include-runtime -d {jar} && java -jar {jar}
+kts | kotlin {f}
+groovy | groovy {f}
+scala sc | scala-cli run {f}
+rs | rustc {f} -o {exe} && {exe}
+c | gcc {f} -o {exe} && {exe} || clang {f} -o {exe} && {exe} || gcc {f} -o {exe} && {exe}
+cpp cc cxx | g++ {f} -std=c++20 -o {exe} && {exe} || clang++ {f} -std=c++20 -o {exe} && {exe} || g++ {f} -std=c++20 -o {exe} && {exe}
+go | go run {f}
+cs | dotnet run {f}
+fsx fs | dotnet fsi {f}
+zig | zig run {f}
+nim | nim r {f}
+cr | crystal run {f}
+d | rdmd {f}
+swift | swift {f}
+dart | dart run {f}
+rb | ruby {f}
+php | php {f}
+pl | perl {f}
+lua | lua {f} || luajit {f} || lua54 {f} || lua {f}
+r | Rscript {f}
+jl | julia {f}
+exs ex | elixir {f}
+erl | escript {f}
+hs | runghc {f}
+ml | ocaml {f}
+clj | clojure -M {f}
+ps1 | powershell -NoProfile -ExecutionPolicy Bypass -File {f}
+sh bash | bash {f}
+bat cmd | {f}
+vbs | cscript //nologo {f}
+tex | latexmk -pdf {f}
+lych | lychee run {f}

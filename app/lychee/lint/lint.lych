@@ -9,28 +9,17 @@ import "../win"
 struct Asker { ask fn(?str) ?Result }
 
 fn _generic(s str) []Problem {
-	out := make([]Problem, 0)
-	if contains(s, "\x00") { put(out, 1, 1, ERROR, "Arquivo contém bytes nulos (binário?)", "texto") }
-	crlf := 0
-	lf := 0
-	for i in 0..len(s) {
-		if s[i] == '\n' {
-			if i > 0 && s[i - 1] == '\r' { crlf += 1 } else { lf += 1 }
-		}
-	}
-	if crlf > 0 && lf > 0 { put(out, 1, 1, WARNING, "Quebras de linha misturadas (${crlf} CRLF e ${lf} LF)", "eol") }
+	c := Check{s: s, rule: "merge"}
+	if contains(s, "\x00") { put(c.out, 1, 1, ERROR, "Arquivo contém bytes nulos (binário?)", "texto") }
+	crlf := len(split(s, "\r\n")) - 1
+	lf := len(split(s, "\n")) - 1 - crlf
+	if crlf > 0 && lf > 0 { put(c.out, 1, 1, WARNING, "Quebras de linha misturadas (${crlf} CRLF e ${lf} LF)", "eol") }
 	// "=======" sozinho é título em Markdown e em RST: só os outros dois provam um conflito
-	at := -1
-	for mark in ["<<<<<<< ", ">>>>>>> "] {
-		k := find(s, mark)
-		while k > 0 && s[k - 1] != '\n' {
-			next := ahead(s, k + 1, mark)
-			if next < 0 { k = -1 } else { k += next + 1 }
-		}
-		if at < 0 { at = k }
+	for t in tokens("(?m)^(?:<<<<<<<|>>>>>>>) ", s) {
+		bad(c, t.start, "Marcador de conflito de merge")
+		break
 	}
-	if at >= 0 { put_at(out, s, at, ERROR, "Marcador de conflito de merge", "merge") }
-	return out
+	return c.out
 }
 
 // Pelas regras do formato, só olhando o texto; none quando este tipo precisa da ferramenta da linguagem.
@@ -44,42 +33,21 @@ fn _by_text(n Names, text str) ?Result {
 
 fn _rules(k str, ext str, s str) []Problem {
 	if starts_with(k, "code:") { return pairs(s, language(k[5..])) }
-	if starts_with(k, "csv") {
-		if len(k) == 3 { return csv(s, "") }
-		return csv(s, replace(k[4..], "tab", "\t"))
-	}
+	if starts_with(k, "csv") { return csv(s, replace(k[min(4, len(k))..], "tab", "\t")) }
 	if k == "html" { return html(s, ext) }
 	if k == "template" { return _both(html(s, ext), template_blocks(s)) }
-	if k == "gotpl" {
-		if contains(s, "</") { return _both(go_template(s), html(s, ext)) }
-		return go_template(s)
-	}
+	if k == "gotpl" && contains(s, "</") { return _both(go_template(s), html(s, ext)) }
 	if k == "xml" && ext != "dtd" { return markup(s, false) }
-	if k == "json" { return json(s) }
-	if k == "jsonc" { return jsonc(s) }
-	if k == "jsonl" { return jsonl(s) }
-	if k == "yaml" { return yaml(s) }
-	if k == "toml" { return toml(s) }
 	if k == "ini" || k == "ini+" { return ini(s, k == "ini+") }
-	if k == "env" { return dotenv(s) }
-	if k == "properties" { return properties(s) }
 	if k == "css" || k == "scss" || k == "less" { return css(s, k) }
-	if k == "sql" { return sql(s) }
-	if k == "md" { return markdown(s) }
-	if k == "docker" { return dockerfile(s) }
-	if k == "make" { return makefile(s) }
-	if k == "latex" { return latex(s) }
-	if k == "vb" { return vb(s) }
-	if k == "manifest" { return manifest(s) }
-	if k == "po" { return po(s) }
-	if k == "diff" { return diff(s) }
 	if k == "srt" || k == "vtt" { return subtitles(s, k == "vtt") }
-	if k == "gherkin" { return gherkin(s) }
-	return []
+	rules := {"gotpl": go_template, "json": json, "jsonc": jsonc, "jsonl": jsonl, "yaml": yaml, "toml": toml, "env": dotenv, "properties": properties, "sql": sql, "md": markdown, "docker": dockerfile, "make": makefile, "latex": latex, "vb": vb, "manifest": manifest, "po": po, "diff": diff, "gherkin": gherkin}
+	rule := rules[k] or return []
+	return rule(s)
 }
 
 fn _both(a []Problem, b []Problem) []Problem {
-	for x in b { append(a, x) }
+	base.add(a, b)
 	return a
 }
 
@@ -91,23 +59,16 @@ fn _utf16(data str) str {
 	if !little && !starts_with(data, "\xfe\xff") { return "" }
 	b := bytes(data[2..])
 	if !little {
-		for i in 0..len(b) / 2 {
-			x := b[2 * i]
-			b[2 * i] = b[2 * i + 1]
-			b[2 * i + 1] = x
-		}
+		for i in 0..len(b) / 2 { swap(b, 2 * i, 2 * i + 1) }
 	}
 	return win.narrow(b, len(b) / 2)
 }
 
 // O arquivo como está no disco.
 fn lint_file(p Place, rel str, data str, plugin Asker) Result {
-	if is_binary(names_of(rel, "").ext) { return Result{note: "Binário, sem lint"} }
 	text := _utf16(data)
-	if text == "" {
-		if base.looks_binary(data) { return Result{note: "Binário, sem lint"} }
-		text = base.decode_text(data).text
-	}
+	if is_binary(names_of(rel, "").ext) || (text == "" && base.looks_binary(data)) { return Result{note: "Binário, sem lint"} }
+	if text == "" { text = base.decode_text(data).text }
 	n := names_of(rel, text)
 	general := _generic(text)
 	ask := plugin.ask
@@ -115,7 +76,7 @@ fn lint_file(p Place, rel str, data str, plugin Asker) Result {
 		// num JSP, o plugin vê o Java dos trechos; as regras do HTML continuam nossas
 		if _jsp(n.ext) {
 			if own := _by_text(n, text) {
-				general = _both(general, own.problems)
+				base.add(general, own.problems)
 				r.tool = "html/jsp + ${r.tool}"
 			}
 		}
@@ -136,9 +97,8 @@ fn lint_live(rel str, text str, plugin Asker) Result {
 	ask := plugin.ask
 	if x := ask(text) {
 		r.tool = "${r.tool} + ${x.tool}"
-		r.problems = _both(r.problems, x.problems)
-		sort_by(r.problems, p => p.col)
-		sort_by(r.problems, p => p.line)
+		base.add(r.problems, x.problems)
+		sort_by(r.problems, p => [p.line, p.col])
 	}
 	return r
 }
@@ -156,5 +116,5 @@ test "conferência de um arquivo" {
 	assert lint_live("a.java", "x", no_plugin()).quiet && lint_live("a.json", "{", no_plugin()).problems[0].rule == "json"
 	eco := Asker{ask: fn(t ?str) ?Result { return Result{tool: "eco", problems: [Problem{line: 1, col: 1, sev: INFO, msg: t or "disco", rule: "r"}]} }}
 	assert lint_file(p, "a.json", "{", eco).tool == "eco" && len(lint_live("a.jsp", "<b>", eco).problems) == 2
-	assert result_json(lint_live("a.java", "x", no_plugin())) == "{\"tool\":null,\"problems\":[],\"note\":\"Sem lint ao vivo para este tipo\",\"live\":false}"
+	assert result_json(lint_live("a.java", "x", no_plugin())) == "{\"tool\":null,\"problems\":[],\"note\":\"Sem lint ao vivo para este tipo\",\"client\":null,\"live\":false}"
 }

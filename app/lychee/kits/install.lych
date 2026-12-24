@@ -15,23 +15,19 @@ fn _source(kind str, p Pkg) !Source {
 		r := base.items_at(get_json("${FOOJAY}/ids/${p.lazy}")?, "result")
 		if len(r) == 0 || base.text_at(r[0], "direct_download_uri") == "" { fail "o foojay não informou o endereço do pacote" }
 		s := Source{url: base.text_at(r[0], "direct_download_uri")}
-		if base.text_at(r[0], "checksum_type") == "sha256" && base.text_at(r[0], "checksum") != "" { s.sum = Sum{kind: "SHA256", hex: base.text_at(r[0], "checksum")} }
+		if base.text_at(r[0], "checksum_type") == "sha256" { s.sum = _sum256(base.text_at(r[0], "checksum")) }
 		return s
 	}
 	if kind == "dotnet" { return _dotnet_source(get_json(p.lazy)?, p.version)? }
 	if p.lazy == "" { return Source{url: p.url, sum: p.sum} }
 	text := get_text(p.lazy) catch e { fail "não deu para baixar a soma publicada (${e}); nada foi instalado" }
-	line := text
-	if kind == "node" {
-		file := base.file_name(p.url)
-		found := filter(lines(text), l => ends_with(trim_end(l), file))
-		if len(found) == 0 { fail "${file} não está na lista de somas publicada; nada foi instalado" }
-		line = found[0]
-	}
-	hex := lower(split(replace(trim(line), "\n", " "), " ")[0])
-	if !all(bytes(hex), c => (is_digit(c) || (c >= 'a' && c <= 'f'))) || (len(hex) != 64 && len(hex) != 128) { fail "a soma publicada veio num formato inesperado; nada foi instalado" }
-	if len(hex) == 128 { return Source{url: p.url, sum: Sum{kind: "SHA512", hex: hex}} }
-	return Source{url: p.url, sum: Sum{kind: "SHA256", hex: hex}}
+	file := ""
+	if kind == "node" { file = base.file_name(p.url) }
+	line := filter(lines(text), l => ends_with(trim_end(l), file) && trim(l) != "")
+	if len(line) == 0 && file != "" { fail "${file} não está na lista de somas publicada; nada foi instalado" }
+	hex := base.all_of("^\\s*([0-9a-f]{64}|[0-9a-f]{128})(?:\\s|$)", lower(join(line[..min(1, len(line))], "")))
+	if len(hex) == 0 { fail "a soma publicada veio num formato inesperado; nada foi instalado" }
+	return Source{url: p.url, sum: Sum{kind: {64: "SHA256", 128: "SHA512"}[len(hex[0])] or "", hex: hex[0]}}
 }
 
 fn _dotnet_source(j Json, version str) !Source {
@@ -56,24 +52,17 @@ fn _rustup() str {
 
 // O programa que prova que o SDK está ali.
 fn _proves(k Kind, d str) bool {
-	for b in k.bins {
-		at := d
-		if b != "" { at = "${d}\\${b}" }
-		if any(["exe", "cmd", "bat"], e => win.regular("${at}\\${k.probe}.${e}")) { return true }
-	}
-	return false
+	return any(k.bins, b => any(["exe", "cmd", "bat"], e => win.regular("${base.join(d, b)}\\${k.probe}.${e}")))
 }
 
 fn installed(home str, k Kind) []Installed {
 	now := default_of(home, k.id)
 	root := root_of_kind(home, k.id)
-	if k.id == "jdk" { return map(jdks(chosen(home, "jdk")), j => Installed{version: j.name, path: j.home, managed: base.within(root, j.home), default: now != "" && base.same(j.home, now)}) }
-	if k.id == "maven" { return map(mavens(chosen(home, "maven"), root), m => Installed{version: m.version, path: m.home, managed: base.within(root, m.home), default: now != "" && base.same(m.home, now)}) }
 	if k.id == "rust" { return _toolchains() }
-	out := make([]Installed, 0)
-	for d in managed(home, k.id) {
-		if _proves(k, d) { append(out, Installed{version: base.file_name(d), path: d, managed: true, default: now != "" && base.same(d, now)}) }
-	}
+	mine := fn(path str, version str) Installed { return Installed{version: version, path: path, managed: base.within(root, path), default: now != "" && base.same(path, now)} }
+	if k.id == "jdk" { return map(jdks(chosen(home, "jdk")), j => mine(j.home, j.name)) }
+	if k.id == "maven" { return map(mavens(chosen(home, "maven"), root), m => mine(m.home, m.version)) }
+	out := map(filter(managed(home, k.id), d => _proves(k, d)), d => mine(d, base.file_name(d)))
 	// o do sistema, que a pessoa instalou por fora: aparece, mas não dá para remover por aqui
 	p := win.which(k.probe)
 	if p != "" && !base.within(root, p) && !any(sdk_dirs(home), d => base.same(d, base.parent(p))) {
@@ -85,19 +74,21 @@ fn installed(home str, k Kind) []Installed {
 }
 
 fn _toolchains() []Installed {
-	out := make([]Installed, 0)
 	tool := _rustup()
-	if tool == "" { return out }
-	r := run([tool, "toolchain", "list"], RunOptions{timeout: 10000}) or return out
-	for l in lines(r.out) {
-		if trim(l) == "" || contains(l, "no installed toolchains") { continue }
+	if tool == "" { return [] }
+	r := run([tool, "toolchain", "list"], RunOptions{timeout: 10000}) or return []
+	named := filter(lines(r.out), l => trim(l) != "" && !contains(l, "no installed toolchains"))
+	return map(named, l => {
 		n := split(trim(l), " ")[0]
-		append(out, Installed{version: n, path: n, managed: true, default: contains(l, "default")})
-	}
-	return out
+		return Installed{version: n, path: n, managed: true, default: contains(l, "default")}
+	})
 }
 
-fn list_json(home str) str { return "{\"kinds\":${base.list_of(map(kinds(), k => base.object(["id", base.quote(k.id), "name", base.quote(k.name), "desc", base.quote(k.desc), "root", base.quote(root_of_kind(home, k.id)), "installed", json_encode(installed(home, k)), "explicit", "${chosen(home, k.id) != ""}"])))}}" }
+struct _Listed { id str  name str  desc str  root str  installed []Installed  explicit bool }
+
+struct _List { kinds []_Listed }
+
+fn list_json(home str) str { return base.json(_List{kinds: map(kinds(), k => _Listed{id: k.id, name: k.name, desc: k.desc, root: root_of_kind(home, k.id), installed: installed(home, k), explicit: chosen(home, k.id) != ""})}) }
 
 // Só o que a IDE baixou: uma pasta logo abaixo da do tipo, nunca a própria, nada mais fundo nem fora.
 fn _ours(home str, kind str, path str) bool {
@@ -189,8 +180,9 @@ fn _has_msvc() bool {
 
 // O SDK que falta para um gerenciador de pacotes existir (npm pede Node.js, pip pede Python...).
 fn sdk_for(program str) str {
-	for p in [["node", "npm,npx,node,yarn,pnpm"], ["python", "pip,pip3,python,py,uv"], ["go", "go"], ["dotnet", "dotnet"], ["rust", "rustup,cargo,rustc"], ["maven", "mvn"], ["gradle", "gradle"], ["jdk", "java,javac"], ["zig", "zig"], ["kotlin", "kotlinc,kotlin"]] {
-		if contains(split(p[1], ","), program) { return p[0] }
+	NEEDS := "node: npm npx node yarn pnpm; python: pip pip3 python py uv; go: go; dotnet: dotnet; rust: rustup cargo rustc; maven: mvn; gradle: gradle; jdk: java javac; zig: zig; kotlin: kotlinc kotlin"
+	for l in split(NEEDS, "; ") {
+		if contains(split(split(l, ": ")[1], " "), program) { return split(l, ":")[0] }
 	}
 	return ""
 }

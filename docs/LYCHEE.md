@@ -96,9 +96,9 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `rx/` | expressões regulares para o que a biblioteca não faz |
 | `work/` | modelo do projeto, árvore, índice, busca, visão geral |
 | `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git e SVN |
-| `tasks/`, `kits/` | build e execução; SDKs, dependências, downloads |
+| `tasks/`, `kits/` | build e execução (`systems.txt`, `run_file.txt`); SDKs, dependências (`needs.txt`), downloads |
 | `lang/` | servidores de linguagem e depuradores: achar, instalar, ligar à página |
-| `lint/` | conferência de arquivos: `table.lych` diz o formato de cada extensão, um arquivo por família de regras |
+| `lint/` | conferência de arquivos: `formats.txt` diz o formato de cada extensão, um arquivo por família de regras |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `equipe/` | o servidor de plugins da equipe, um programa à parte |

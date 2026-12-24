@@ -1,46 +1,49 @@
 // Conferência de pares ( [ { } ] ), textos e comentários, com as regras de cada linguagem: serve às centenas que não têm
 // uma conferência própria.
-
+//
+// As regras estão em languages.txt, um campo por coluna:
 // id | nome | comentário de linha | comentário de bloco (abre fecha) | opções | aspas | coluna 1 | pares
 // Opções: n blocos dentro de blocos; m texto atravessa linhas; t três aspas; e \ fora de texto escapa; p ' depois de um
-// nome é outra coisa (transposta); d aspas se escapam dobradas, não com \. As aspas: d = ", s = '.
-const _LANGUAGES = ["c_like¦c-like¦//¦/* */¦¦ds¦¦()[]{}", "c_nest¦c-like¦//¦/* */¦nmt¦ds¦¦()[]{}", "c_dq¦c-like¦//¦/* */¦nmt¦d¦¦()[]{}", "shader¦shader¦//¦/* */¦¦d¦¦()[]{}", "hash¦código¦#¦¦mt¦ds¦¦()[]{}", "hash_dq¦código¦#¦¦mt¦d¦¦()[]{}", "hcl¦hcl¦# //¦/* */¦¦d¦¦()[]{}", "conf¦conf¦#¦¦¦d¦¦{}", "cmake¦cmake¦#¦#[[ ]]¦m¦d¦¦()", "nix¦nix¦#¦/* */¦m¦d¦¦()[]{}", "jsonnet¦jsonnet¦// #¦/* */¦¦ds¦¦()[]{}", "json5¦json5¦//¦/* */¦¦ds¦¦()[]{}", "lisp¦lisp¦;¦#| |#¦nme¦d¦¦()[]{}", "haskell¦haskell¦--¦{- -}¦n¦d¦¦()[]{}", "ml¦ml¦¦(* *)¦nm¦d¦¦()[]{}", "fsharp¦f#¦//¦(* *)¦nmt¦d¦¦()[]{}", "erlang¦erlang¦%¦¦m¦d¦¦()[]{}", "prolog¦prolog¦%¦/* */¦¦ds¦¦()[]{}", "matlab¦matlab¦%¦%{ %}¦dp¦ds¦¦()[]{}", "julia¦julia¦#¦#= =#¦nmtp¦ds¦¦()[]{}", "dashdash¦código¦--¦¦d¦d¦¦()[]", "fortran¦fortran¦!¦¦d¦ds¦¦()[]", "fortran_fixed¦fortran¦!¦¦d¦ds¦cC*dD!¦()", "pascal¦pascal¦//¦{ } (* *)¦d¦s¦¦()[]", "nim¦nim¦#¦#[ ]#¦nmt¦d¦¦()[]{}", "coffee¦coffeescript¦#¦### ###¦mt¦ds¦¦()[]{}", "braces¦rtf¦¦¦de¦¦¦{}", "bib¦bibtex¦%¦¦de¦¦¦{}()"]
+// nome é outra coisa (transposta); d aspas se escapam dobradas, não com \. As aspas: d = ", s = '. Coluna 1: as letras que,
+// ali, fazem da linha um comentário.
 
-struct Language { name str  line []str  open []str  close []str  nest bool  multi bool  triple bool  escape_out bool  prime bool  doubled bool  quotes str  first str  pairs str }
-
-struct _Open { kind byte  at int }
+struct Language { name str  line []str  block []str  options str  quotes str  first str  pairs str }
 
 fn language(id str) Language {
-	for l in _LANGUAGES {
+	for l in lines(embed("languages.txt")) {
 		p := split(l, "¦")
-		if p[0] != id { continue }
-		x := Language{name: p[1], line: words(p[2]), nest: contains(p[4], "n"), multi: contains(p[4], "m"), triple: contains(p[4], "t"), escape_out: contains(p[4], "e"), prime: contains(p[4], "p"), doubled: contains(p[4], "d"), quotes: replace(replace(p[5], "d", "\""), "s", "'"), first: p[6], pairs: p[7]}
-		for i, w in words(p[3]) {
-			if i % 2 == 0 { append(x.open, w) } else { append(x.close, w) }
-		}
-		return x
+		if p[0] == id { return Language{name: p[1], line: words(p[2]), block: words(p[3]), options: p[4], quotes: replace(replace(p[5], "d", "\""), "s", "'"), first: p[6], pairs: p[7]} }
 	}
 	return Language{pairs: "()[]{}"}
 }
 
-fn _starts(s str, i int, marks []str) bool { return any(marks, m => has_at(s, i, m)) }
-
-fn _line_end(s str, i int) int {
-	k := i
-	while k < len(s) && s[k] != '\n' { k += 1 }
-	return k
+fn _has_at(s str, i int, what str) bool {
+	if i + len(what) > len(s) { return false }
+	for k in 0..len(what) {
+		if s[i + k] != what[k] { return false }
+	}
+	return true
 }
+
+fn _one_of(set str, c byte) bool {
+	for x in set {
+		if x == c { return true }
+	}
+	return false
+}
+
+fn _starts(s str, i int, marks []str) bool { return any(marks, m => _has_at(s, i, m)) }
 
 // Depois do comentário de bloco que abre em `i`; -1 se ele não fecha.
 fn _after_block(s str, i int, open str, close str, nest bool) int {
 	depth := 1
 	k := i + len(open)
 	while k < len(s) {
-		if has_at(s, k, close) {
+		if _has_at(s, k, close) {
 			depth -= 1
 			k += len(close)
 			if depth == 0 || !nest { return k }
-		} else if nest && has_at(s, k, open) {
+		} else if nest && _has_at(s, k, open) {
 			depth += 1
 			k += len(open)
 		} else { k += 1 }
@@ -49,95 +52,69 @@ fn _after_block(s str, i int, open str, close str, nest bool) int {
 }
 
 fn pairs(s str, l Language) []Problem {
-	out := make([]Problem, 0)
-	stack := make([]_Open, 0)
+	c := Check{s: s, rule: l.name}
+	on := fn(option str) bool { return contains(l.options, option) }
+	nest := on("n")
+	escape_out := on("e")
+	prime := on("p")
 	i := 0
-	while i < len(s) && len(out) <= 50 {
-		c := s[i]
-		block := -1
-		for k in 0..len(l.open) {
-			if block < 0 && c == l.open[k][0] && has_at(s, i, l.open[k]) { block = k }
+	while i < len(s) && len(c.out) <= 50 {
+		x := s[i]
+		next := 0
+		for k in 0..len(l.block) / 2 {
+			if next != 0 || x != l.block[2 * k][0] || !_has_at(s, i, l.block[2 * k]) { continue }
+			next = _after_block(s, i, l.block[2 * k], l.block[2 * k + 1], nest)
+			if next < 0 { bad(c, i, "Comentário ${l.block[2 * k]} não fechado") }
 		}
-		if block >= 0 {
-			next := _after_block(s, i, l.open[block], l.close[block], l.nest)
-			if next < 0 {
-				put_at(out, s, i, ERROR, "Comentário ${l.open[block]} não fechado", l.name)
-				break
-			}
+		if next == 0 && (_starts(s, i, l.line) || (l.first != "" && (i == 0 || s[i - 1] == '\n') && _one_of(l.first, x))) {
+			next = find_from(s, "\n", i)
+			if next < 0 { break }
+		}
+		if next == 0 && escape_out && x == '\\' { next = i + 2 }
+		if next == 0 && prime && x == '\'' && i > 0 && (is_letter(s[i - 1]) || is_digit(s[i - 1]) || _one_of("_)]}.'", s[i - 1])) { next = i + 1 }
+		if next == 0 && _one_of(l.quotes, x) { next = _after_text(c, i, l.options) }
+		if next < 0 { break }
+		if next > 0 {
 			i = next
 			continue
 		}
-		if _starts(s, i, l.line) || (l.first != "" && (i == 0 || s[i - 1] == '\n') && one_of(l.first, c)) {
-			i = _line_end(s, i)
-			continue
+		if _one_of(l.pairs, x) {
+			at := find(l.pairs, chr(x))
+			if at % 2 == 0 { opens(c, chr(x), i) } else {
+				want := l.pairs[at - 1..at]
+				closes(c, want, i, "'${chr(x)}' sem '${want}' correspondente", "'{}' não fechado (fechou '${chr(x)}' antes)")
+			}
 		}
-		if l.escape_out && c == '\\' {
-			i += 2
-			continue
-		}
-		if l.prime && c == '\'' && i > 0 && ((s[i - 1] < 128 && word_byte(s[i - 1])) || one_of(")]}.'", s[i - 1])) {
-			i += 1
-			continue
-		}
-		if one_of(l.quotes, c) {
-			i = _after_text(out, s, i, l)
-			if i < 0 { break }
-			continue
-		}
-		at := find(l.pairs, chr(c))
-		if at >= 0 && at % 2 == 0 { append(stack, _Open{kind: c, at: i}) }
-		if at >= 0 && at % 2 == 1 { _close(out, s, i, stack, l.pairs[at - 1], l.name) }
 		i += 1
 	}
-	for o in stack[..min(20, len(stack))] { put_at(out, s, o.at, ERROR, "'${chr(o.kind)}' não fechado", l.name) }
-	return out
-}
-
-fn _close(out []Problem, s str, i int, stack []_Open, want byte, rule str) {
-	at := len(stack) - 1
-	while at >= 0 && stack[at].kind != want { at -= 1 }
-	if at < 0 {
-		put_at(out, s, i, ERROR, "'${chr(s[i])}' sem '${chr(want)}' correspondente", rule)
-		return
-	}
-	while len(stack) > at + 1 {
-		o := stack[len(stack) - 1]
-		put_at(out, s, o.at, ERROR, "'${chr(o.kind)}' não fechado (fechou '${chr(s[i])}' antes)", rule)
-		remove(stack, len(stack) - 1)
-	}
-	remove(stack, at)
+	left_open(c, "'{}' não fechado")
+	return c.out
 }
 
 // Depois do texto entre aspas que abre em `i`; -1 quando o resto do arquivo está dentro dele.
-fn _after_text(out []Problem, s str, i int, l Language) int {
+fn _after_text(c Check, i int, options str) int {
+	s := c.s
 	q := s[i]
-	three := "${chr(q)}${chr(q)}${chr(q)}"
-	if l.triple && has_at(s, i, three) {
-		e := ahead(s, i + 3, three)
-		if e < 0 {
-			put_at(out, s, i, ERROR, "String de três aspas não fechada", l.name)
-			return -1
-		}
-		return i + 6 + e
+	three := repeat(chr(q), 3)
+	if contains(options, "t") && _has_at(s, i, three) {
+		e := find_from(s, three, i + 3)
+		if e >= 0 { return e + 3 }
+		bad(c, i, "String de três aspas não fechada")
+		return -1
 	}
+	doubled := contains(options, "d")
+	multi := contains(options, "m")
 	k := i + 1
 	while k < len(s) {
-		if !l.doubled && s[k] == '\\' {
-			k += 2
-			continue
-		}
-		if s[k] == q {
-			if !l.doubled || k + 1 >= len(s) || s[k + 1] != q { return k + 1 }
-			k += 2
-			continue
-		}
-		if s[k] == '\n' && !l.multi {
-			put_at(out, s, i, ERROR, "String não fechada nesta linha", l.name)
+		if s[k] == q && !(doubled && k + 1 < len(s) && s[k + 1] == q) { return k + 1 }
+		if s[k] == '\n' && !multi {
+			bad(c, i, "String não fechada nesta linha")
 			return k + 1
 		}
+		if s[k] == q || (s[k] == '\\' && !doubled) { k += 1 }
 		k += 1
 	}
-	put_at(out, s, i, ERROR, "String não fechada", l.name)
+	bad(c, i, "String não fechada")
 	return -1
 }
 
@@ -151,5 +128,5 @@ test "pares" {
 	assert n("s = \"\"\"a ( b\"\"\"\nf(1)", "c_nest") == 0
 	assert n("x = \"abc\ny = 1", "shader") == 1
 	assert n("a = b'; c = 'x)';", "matlab") == 0 && n("C ( comentário\n      x = (1)", "fortran_fixed") == 0
-	assert all(_LANGUAGES, l => len(split(l, "¦")) == 8)
+	assert all(lines(embed("languages.txt")), l => len(split(l, "¦")) == 8)
 }

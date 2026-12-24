@@ -1,0 +1,28 @@
+c_like¦c-like¦//¦/* */¦¦ds¦¦()[]{}
+c_nest¦c-like¦//¦/* */¦nmt¦ds¦¦()[]{}
+c_dq¦c-like¦//¦/* */¦nmt¦d¦¦()[]{}
+shader¦shader¦//¦/* */¦¦d¦¦()[]{}
+hash¦código¦#¦¦mt¦ds¦¦()[]{}
+hash_dq¦código¦#¦¦mt¦d¦¦()[]{}
+hcl¦hcl¦# //¦/* */¦¦d¦¦()[]{}
+conf¦conf¦#¦¦¦d¦¦{}
+cmake¦cmake¦#¦#[[ ]]¦m¦d¦¦()
+nix¦nix¦#¦/* */¦m¦d¦¦()[]{}
+jsonnet¦jsonnet¦// #¦/* */¦¦ds¦¦()[]{}
+json5¦json5¦//¦/* */¦¦ds¦¦()[]{}
+lisp¦lisp¦;¦#| |#¦nme¦d¦¦()[]{}
+haskell¦haskell¦--¦{- -}¦n¦d¦¦()[]{}
+ml¦ml¦¦(* *)¦nm¦d¦¦()[]{}
+fsharp¦f#¦//¦(* *)¦nmt¦d¦¦()[]{}
+erlang¦erlang¦%¦¦m¦d¦¦()[]{}
+prolog¦prolog¦%¦/* */¦¦ds¦¦()[]{}
+matlab¦matlab¦%¦%{ %}¦dp¦ds¦¦()[]{}
+julia¦julia¦#¦#= =#¦nmtp¦ds¦¦()[]{}
+dashdash¦código¦--¦¦d¦d¦¦()[]
+fortran¦fortran¦!¦¦d¦ds¦¦()[]
+fortran_fixed¦fortran¦!¦¦d¦ds¦cC*dD!¦()
+pascal¦pascal¦//¦{ } (* *)¦d¦s¦¦()[]
+nim¦nim¦#¦#[ ]#¦nmt¦d¦¦()[]{}
+coffee¦coffeescript¦#¦### ###¦mt¦ds¦¦()[]{}
+braces¦rtf¦¦¦de¦¦¦{}
+bib¦bibtex¦%¦¦de¦¦¦{}()
