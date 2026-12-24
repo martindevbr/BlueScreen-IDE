@@ -30,7 +30,7 @@ fn ask(s Side, c Case) !Response {
 	top := base.slashes(base.parent(s.dir))
 	path := replace(replace(c.path, "{P}", encode(base.slashes(s.dir))), "{T}", encode(top))
 	body := replace(replace(c.body, "{P}", base.slashes(s.dir)), "{T}", top)
-	h := {"content-type": "text/plain;charset=UTF-8", "cookie": s.cookie}
+	h := {"content-type": "text/plain;charset=UTF-8", H_PAGE: s.key}
 	for k, v in c.headers { h[k] = v }
 	return http_fetch(c.method, s.url + path, h, body)?
 }
@@ -472,7 +472,7 @@ fn main() ! {
 	r := run(["robocopy", base.parent(sides[0].dir), base.parent(sides[1].dir), "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
 	if r.code > 7 { fail "robocopy: ${r.out}" }
 	// o núcleo novo pergunta se a pasta é de confiança; o de antes não conhece a rota
-	for s in sides { s.cookie = enter(s.url)? }
+	for s in sides { s.key = split(enter(s.url)?, ".")[0] }
 	for s in sides { ask(s, post("/api/trust?project={T}", "{\"trust\":true}")) catch e { println(e) } }
 	for s in sides { s.app = base.slashes(base.parent(base.texts_at(json_parse(keyed_get(s.url + "/api/plugins")?.body)?, "dirs")[0])) }
 	t := Tally{}

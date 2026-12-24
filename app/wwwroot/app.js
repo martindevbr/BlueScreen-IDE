@@ -368,7 +368,7 @@ function docMode(file) {
 }
 // neste PC não há PIN: um 401 quer dizer que o BlueScreen foi aberto de novo e esta aba é a de antes
 function showLogin() {
-  if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>O BlueScreen foi aberto de novo</h3><p>Esta aba é a de antes e não fala mais com ele. Copie o que não salvou e abra a IDE pelo programa.</p></div></div>`); return; }
+  if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>Abra pelo BlueScreen</h3><p>O programa foi aberto de novo depois desta aba, ou ela não entrou por ele. Copie o que não salvou e abra a IDE pelo atalho.</p></div></div>`); return; }
   $('#login').hidden = false; $('#loginPin').focus();
 }
 $('#loginBtn').onclick = async () => {
@@ -2389,7 +2389,7 @@ const BS = window.BS = {
       const old = BS.plugins.dispose(id);
       let dash = !!(old.cards && old.cards.length);
       if (p && p.enabled && !p.error && p.ui) {
-        await new Promise((ok) => { const s = document.createElement('script'); s.src = '/plugins/' + encodeURIComponent(id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now(); s.onload = () => { s.remove(); ok(); }; s.onerror = () => { s.remove(); p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
+        await new Promise((ok) => { const s = document.createElement('script'); s.src = door.url('/plugins/' + encodeURIComponent(id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now()); s.onload = () => { s.remove(); ok(); }; s.onerror = () => { s.remove(); p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
         const fn = BS.plugins.defs.get(id);
         if (fn && !p.error) {
           Object.assign(p, pluginApi(id));
@@ -2411,7 +2411,7 @@ const BS = window.BS = {
       try { r = await api('plugins'); } catch (e) { if (!r) { toast('Plugins: ' + e.message); r = { plugins: [] }; } }
       BS.plugins.list = (r.plugins || []).map(n => entryOf(n)); BS.plugins.dirs = r.dirs || []; BS.plugins.config = r.config || '';
       for (const p of BS.plugins.list.filter(x => x.enabled && !x.error && x.ui)) {
-        await new Promise((ok) => { const s = document.createElement('script'); s.src = '/plugins/' + encodeURIComponent(p.id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now(); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
+        await new Promise((ok) => { const s = document.createElement('script'); s.src = door.url('/plugins/' + encodeURIComponent(p.id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now()); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
       }
       for (const p of BS.plugins.list) {
         const fn = BS.plugins.defs.get(p.id); if (!fn || !p.enabled || p.error) continue;
@@ -2434,7 +2434,7 @@ BS.footer = FOOTER;
 function pluginApi(id) {
   const q = (extra) => ({ plugin: id, ...extra });
   const post = (path, body, extra) => api(path, q(extra), { method: 'POST', body: JSON.stringify(body || {}) });
-  const fileUrl = (path) => '/api/plugin/files?plugin=' + encodeURIComponent(id) + '&path=' + encodeURIComponent(path);
+  const fileUrl = (path) => door.url('/api/plugin/files?plugin=' + encodeURIComponent(id) + '&path=' + encodeURIComponent(path));
   const data = {
     get: async (key, def) => { const v = (await api('plugin/data', q({ key }))).value; return v == null ? def : v; },
     all: async () => (await api('plugin/data', q())).values,
@@ -2742,7 +2742,7 @@ function renderReadme(el, o) {
 // HTML já renderizado de Markdown (el, dentro de scope): imagens e links relativos à pasta dir do projeto,
 // âncoras rolam dentro de scope e blocos de código ganham as cores do editor
 function mdBind(el, scope, dir, project) {
-  const raw = (rel) => '/api/raw?project=' + encodeURIComponent(project) + '&file=' + encodeURIComponent(rel);
+  const raw = (rel) => door.url('/api/raw?project=' + encodeURIComponent(project) + '&file=' + encodeURIComponent(rel));
   const isLocal = (u) => u && !/^([a-z]+:|\/\/|#|data:)/i.test(u);
   const dec = (u) => { try { return decodeURIComponent(u); } catch { return u; } }; // "100%.png" não derruba a tela
   const resolve = (u) => { const parts = (dir ? dir.split('/') : []); for (const seg of u.replace(/^\.\//, '').split(/[?#]/)[0].split('/')) { if (seg === '..') parts.pop(); else if (seg && seg !== '.') parts.push(seg); } return parts.join('/'); };

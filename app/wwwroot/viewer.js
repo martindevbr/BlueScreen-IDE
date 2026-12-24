@@ -20,7 +20,7 @@ const VW_KINDS = {
 const VW_LABEL = { image: 'imagem', pdf: 'PDF', audio: 'áudio', video: 'vídeo', font: 'fonte', hex: 'binário', big: 'texto grande' };
 const vwExt = (p) => (p.split('/').pop().split('.').pop() || '').toLowerCase();
 const vwKind = (path) => { if (VW.forceText.has(path)) return null; const e = vwExt(path); for (const [k, list] of Object.entries(VW_KINDS)) if (list.includes(e)) return k; return null; };
-const vwUrl = (t, extra = '') => `/api/raw?project=${encodeURIComponent(t.project)}&file=${encodeURIComponent(t.path)}&v=${t.ver || 0}${extra}`;
+const vwUrl = (t, extra = '') => door.url(`/api/raw?project=${encodeURIComponent(t.project)}&file=${encodeURIComponent(t.path)}&v=${t.ver || 0}${extra}`);
 const vwSize = (n) => n == null ? '' : n < 1024 ? n + ' B' : n < 1 << 20 ? (n / 1024).toFixed(1) + ' KB' : n < 1 << 30 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 
 function vwOpen(path, kind, line) {

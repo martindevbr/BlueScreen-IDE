@@ -1,5 +1,6 @@
 // Quem pode falar com o núcleo. A cada início nasce um segredo, e todo pedido à API precisa provar que o tem:
-//   - a página, por um cookie que ela mesma não lê. Ela o recebe ao abrir por um endereço que vale uma vez;
+//   - a página, que o recebe ao abrir por um endereço que vale uma vez e o guarda para si (wwwroot/door.js). Não é um
+//     cookie: os de 127.0.0.1 vão para todas as portas, e outro servidor aberto no mesmo navegador o receberia;
 //   - os servidores dos plugins e os testes, pelo cabeçalho do token que receberam ao nascer;
 //   - um segundo BlueScreen (--quit, "já está aberto", o Estúdio), pelo cano com nome, onde o Windows diz de que
 //     programa é cada ponta: só o próprio BlueScreen.exe recebe a resposta.
@@ -61,18 +62,11 @@ fn with_ticket(url str, t str) str {
 	return "${url}${sep}${PARAM}=${t}"
 }
 
-// O nome diz a porta: os cookies de 127.0.0.1 são os mesmos para todas.
-fn cookie_name(port int) str { return "bs_entrada_${port}" }
+// O segredo da página tem duas partes. A do cabeçalho vale para tudo. A dos arquivos vai no endereço de uma imagem, que
+// se copia e se cola: só serve para ler arquivos.
+fn files_key(key str) str { return sha256_hex("arquivos:" + key) }
 
-fn cookie_of(headers map[str]str, name str) str {
-	for p in split(headers["cookie"] or "", ";") {
-		x := split(trim(p), "=")
-		if len(x) == 2 && x[0] == name { return x[1] }
-	}
-	return ""
-}
-
-fn set_cookie(port int, key str) str { return "${cookie_name(port)}=${key}; Path=/; HttpOnly; SameSite=Strict" }
+fn for_page(key str) str { return "${key}.${files_key(key)}" }
 
 fn _pipe_of(port int, home str) str { return "bluescreen-${port}-${sha256_hex(base.fold_case(home))[..16]}" }
 
@@ -112,7 +106,7 @@ test "entrada" {
 	t := ticket(h)
 	assert len(t) == 64 && !redeem(h, "") && !redeem(h, new_secret()) && redeem(h, t) && !redeem(h, t)
 	assert with_ticket("http://a/", "x") == "http://a/?entrar=x" && with_ticket("http://a/?doc=b", "x") == "http://a/?doc=b&entrar=x"
-	assert cookie_of({"cookie": "a=1; bs_entrada_4790=k ; b=2"}, cookie_name(4790)) == "k" && cookie_of(make(map[str]str), "a") == ""
+	assert files_key("a") != files_key("b") && len(files_key("a")) == 64
 	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
 	home := "C:\\x-${win.unique()}"
 	assert twin(4826, home) == none && open_door(4826, home, "segredo") && !open_door(4826, home, "outro")

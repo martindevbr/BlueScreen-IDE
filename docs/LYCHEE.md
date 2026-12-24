@@ -115,18 +115,18 @@ Duas regras que a linguagem impõe:
 
 Três regras, cada uma num lugar só:
 
-- **Quem fala com o núcleo (`entry/`, `srv/gate.lych`).** A cada início nasce um segredo, e todo pedido à API e todo WebSocket precisa dele. A página o recebe num cookie que ela mesma não lê, ao abrir por um endereço que vale uma vez; os servidores de plugin e os testes, num cabeçalho; um segundo BlueScreen, por um cano com nome, onde o Windows diz que programa está do outro lado. Além do segredo, o endereço e a origem do pedido são conferidos como antes. Só o endpoint do Automator dispensa o segredo, porque existe para outros programas chamarem. Nenhum site põe a IDE numa moldura.
+- **Quem fala com o núcleo (`entry/`, `srv/gate.lych`).** A cada início nasce um segredo, e todo pedido à API e todo WebSocket precisa dele. A página o recebe ao abrir por um endereço que vale uma vez, guarda-o para a origem dela e o manda num cabeçalho (`wwwroot/door.js`); imagens e scripts levam no endereço uma chave que só lê arquivos; os servidores de plugin e os testes, num cabeçalho; um segundo BlueScreen, por um cano com nome, onde o Windows diz que programa está do outro lado. Além do segredo, o endereço e a origem do pedido são conferidos como antes. Só o endpoint do Automator dispensa o segredo, porque existe para outros programas chamarem. Nenhum site põe a IDE numa moldura.
 - **O que roda num projeto (`trust/`, `srv/trust.lych`).** Uma pasta nova abre só para edição, e a IDE pergunta se a pessoa confia nela. Até o sim, nada da pasta roda: nem Git, nem servidores de linguagem, ferramentas ou tarefas. A resposta vale para o repositório inteiro e fica na pasta da IDE (`pastas.json`). O que nasce na IDE já é de confiança.
 - **Git só com configuração conhecida (`vcs/tame.lych`).** As consultas que a IDE faz sozinha seguem a configuração da pessoa, não a do projeto. A do projeto inteira vale no que a pessoa manda fazer: commit, trocar de branch, enviar.
 
-O que isso não segura: um programa que já roda como a mesma pessoa pode ler a memória da IDE, e um [plugin](PLUGINS.md#o-que-um-plugin-pode) pode tudo o que ela pode. Os cookies de `127.0.0.1` valem para todas as portas: um servidor local aberto na mesma janela do navegador recebe o da IDE. Na janela própria só a IDE abre.
+O que isso não segura: um programa que já roda como a mesma pessoa pode ler a memória da IDE, e um [plugin](PLUGINS.md#o-que-um-plugin-pode) pode tudo o que ela pode. O segredo não é um cookie porque os de `127.0.0.1` vão para todas as portas: assim, outro servidor local aberto no mesmo navegador não recebe nada.
 
 ## Testes
 
 - **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
 - **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
 - **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
-- **A página de verdade:** `node app/lychee/tests/uso.mjs`, `uso_git_build.mjs`, `uso_plugins.mjs` e `uso_confianca.mjs`, com o Edge escondido e sem conta (`--inprivate`: um perfil novo entra sozinho na conta do Windows).
+- **A página de verdade:** `node app/lychee/tests/uso.mjs`, `uso_git_build.mjs`, `uso_plugins.mjs`, `uso_confianca.mjs` e `uso_entrada.mjs`, com o Edge escondido e sem conta (`--inprivate`: um perfil novo entra sozinho na conta do Windows).
 - **Memória e tempos com 10.000 arquivos:** `python app/lychee/tests/medir.py --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 
@@ -160,7 +160,7 @@ O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e i
 
 A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
 
-Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 575 iguais, 41 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 63 pedidos hostis, todos recusados.
+Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 575 iguais, 41 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 68 pedidos hostis, todos recusados.
 
 ## Riscos
 

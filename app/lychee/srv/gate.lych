@@ -7,6 +7,10 @@ import "../base"
 import "../entry"
 
 const H_TOKEN = "x-bluescreen-token"
+const H_KEY = "x-bluescreen-chave"
+
+// O segredo no endereço, para o que não leva cabeçalho: imagens, scripts, WebSocket e eventos.
+const P_KEY = "chave"
 
 fn host_ok(host str, port int) bool {
 	h := lower(trim(host))
@@ -27,12 +31,13 @@ fn origin_ok(headers map[str]str, host str) bool {
 // Portas que têm fechadura própria: a rota confere quem chama.
 const _OWN_LOCK = ["/api/automator/hook"]
 
+// O que a chave dos arquivos lê.
+const _FILES = ["/api/raw", "/api/plugin/files"]
+
 // 0 quando pode passar; senão, o status e o motivo.
 struct No { status int  why str }
 
 const _LOCKED = "esta página não entrou pelo BlueScreen: abra-o pelo programa"
-
-fn has_key(app App, req Request) bool { return _key_ok(Lock{port: app.port, key: app.key}, req) }
 
 fn has_token(app App, req Request) bool { return entry.same_secret(req.headers[H_TOKEN] or "", app.token) }
 
@@ -40,7 +45,13 @@ fn gate(app App, req Request) No { return admit(Lock{port: app.port, token: app.
 
 struct Lock { port int  token str  key str }
 
-fn _key_ok(l Lock, req Request) bool { return entry.same_secret(entry.cookie_of(req.headers, entry.cookie_name(l.port)), l.key) }
+fn _key_ok(l Lock, req Request) bool {
+	if entry.same_secret(req.headers[H_KEY] or "", l.key) { return true }
+	if req.method != "GET" { return false }
+	given := parse_query(req.query)[P_KEY] or ""
+	if ends_with(req.path, "/ws") || contains(req.headers["accept"] or "", "text/event-stream") { return entry.same_secret(given, l.key) }
+	return (contains(_FILES, req.path) || starts_with(req.path, "/plugins/")) && entry.same_secret(given, entry.files_key(l.key))
+}
 
 fn admit(l Lock, req Request) No {
 	host := req.headers["host"] or ""
@@ -66,18 +77,22 @@ fn paths_ok(q map[str]str) bool {
 }
 
 test "sem o segredo ninguém entra" {
-	app := Lock{port: 4747, key: repeat("k", 64), token: repeat("t", 64)}
-	ask := fn(app Lock, path str, h map[str]str) int {
+	l := Lock{port: 4747, key: repeat("k", 64), token: repeat("t", 64)}
+	ask := fn(l Lock, path str, h map[str]str) int {
 		h["host"] = "127.0.0.1:4747"
-		return admit(app, Request{method: "GET", path: path, headers: h}).status
+		cut := split(path + "?", "?")
+		return admit(l, Request{method: h["método"] or "GET", path: cut[0], query: cut[1], headers: h}).status
 	}
-	own := {"cookie": "bs_entrada_4747=${app.key}"}
-	assert ask(app, "/api/config", make(map[str]str)) == 401 && ask(app, "/api/terminal/ws", {"origin": "http://127.0.0.1:4747"}) == 401 && ask(app, "/plugins/x.js", make(map[str]str)) == 401
-	assert ask(app, "/api/config", own) == 0 && ask(app, "/api/config", {"x-bluescreen-token": app.token}) == 0
-	assert ask(app, "/api/config", {"cookie": "bs_entrada_4747=${app.token}"}) == 401 && ask(app, "/api/config", {"x-bluescreen-token": app.key}) == 401 && ask(app, "/api/config", {"cookie": "bs_entrada_4747="}) == 401
-	// com o cookie, a página de outro lugar continua de fora
-	assert ask(app, "/api/config", {"cookie": "bs_entrada_4747=${app.key}", "origin": "http://127.0.0.1:5173"}) == 403
-	assert ask(app, "/", make(map[str]str)) == 0 && ask(app, "/api/automator/hook", make(map[str]str)) == 0 && ask(app, "/api/automator/hook/../config", make(map[str]str)) == 401
+	none_ := fn() map[str]str { return make(map[str]str) }
+	files := "?chave=" + entry.files_key(l.key)
+	all := "?chave=" + l.key
+	for shut in ["/api/config", "/api/terminal/ws", "/plugins/x.js", "/api/raw", "/api/config" + all, "/api/raw" + all, "/api/config" + files, "/api/terminal/ws" + files, "/api/automator/hook/../config"] { assert ask(l, shut, none_()) == 401 }
+	for open in ["/", "/api/automator/hook", "/api/raw" + files, "/api/plugin/files" + files, "/plugins/x.js" + files, "/api/terminal/ws" + all] { assert ask(l, open, none_()) == 0 }
+	assert ask(l, "/api/config", {H_KEY: l.key}) == 0 && ask(l, "/api/config", {H_TOKEN: l.token}) == 0
+	assert ask(l, "/api/config", {H_KEY: l.token}) == 401 && ask(l, "/api/config", {H_TOKEN: l.key}) == 401 && ask(l, "/api/config", {H_KEY: ""}) == 401
+	assert ask(l, "/api/plugin/files" + files, {"método": "POST"}) == 401 && ask(l, "/api/x/eventos" + all, {"accept": "text/event-stream"}) == 0
+	// com o segredo, a página de outro lugar continua de fora
+	assert ask(l, "/api/config", {H_KEY: l.key, "origin": "http://127.0.0.1:5173"}) == 403
 }
 
 test "porteiro" {
