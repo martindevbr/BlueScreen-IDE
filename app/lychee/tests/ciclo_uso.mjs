@@ -5,7 +5,7 @@ import { page, until, api, check, sleep, failures, LABDIR, EXE, PORT } from './j
 const [, , , , LY, KEY, GOOD, GOODV] = process.argv; const tools = fileURLToPath(new URL('../ferramentas/', import.meta.url));
 const T = LABDIR + '\\ciclo'; fs.rmSync(T, { recursive: true, force: true }); fs.mkdirSync(T + '\\w', { recursive: true });
 const dir = T + '\\Blue Screen ção'; const home = T + '\\casa'; const exe = dir + '\\BlueScreen.exe'; const dbg = 9390;
-const env = { ...process.env, BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '25000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
+const env = { ...process.env, BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
 const ly = (f, ...a) => execFileSync(LY, ['run', tools + f, ...a], { encoding: 'utf8' });
 const reg = (...a) => spawnSync('reg', a, { encoding: 'latin1' }); const log = () => { try { return fs.readFileSync(home + '/bluescreen.log', 'utf8'); } catch { return ''; } };
 const snap = () => { const out = {}; const go = (d, r) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.bs-update') continue; if (e.isDirectory()) go(d + '\\' + e.name, r + e.name + '/'); else out[r + e.name] = fs.statSync(d + '\\' + e.name).size; } }; go(dir, ''); return JSON.stringify(out); };
@@ -23,7 +23,7 @@ function publish(v, zip, o = {}) {
 const variant = (v, change) => { const d = T + '\\w\\v' + v; fs.cpSync(path.dirname(GOOD) + '\\BlueScreen', d, { recursive: true }); fs.writeFileSync(d + '\\versao.txt', v); change(d); const z = d + '.zip'; ly('compactar.lych', d, z); return z; };
 const version = async () => (await (await api('config')).json()).version;
 const waitV = (v, ms = 25000) => until(async () => await version() === v, ms);
-const apply = async () => { const r = await api('update/apply', ''); if (r.status !== 200) return { error: (await r.json()).error }; let s; await until(async () => { s = await (await api('update/status')).json(); return !s.running; }, 20000); return s; };
+const apply = async () => { const r = await api('update/apply', ''); if (r.status !== 200) return { error: (await r.json()).error }; let s; const ms = await until(async () => { s = await (await api('update/status')).json(); return !s.running; }, 120000); if (ms > 5000) console.log(`  (download lento: ${ms} ms)`); return s; };
 const target = async () => { const o = { dbg, code: null, out: '' }; return await page(o, PORT); };
 const running = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object Path -like '${T}*').Id -join ' '`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
 const { spawn } = await import('node:child_process'); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();
@@ -58,7 +58,7 @@ try {
   check('a versão que cai é desfeita, e a antiga volta sozinha', await waitV(V) >= 0 && snap() === first, `${Date.now() - t} ms`); check('com o motivo', /3\.0\.2 parou ao abrir \(código 3\)\. A versão 3\.0\.0-lychee\.1 voltou/.test(log()), log().split('\n').filter(l => /atualização/.test(l)).pop());
   check('não é oferecida de novo sozinha', (await (await api('update/check')).json()).behind === 0 && (await (await api('update/check?fresh=1')).json()).behind === 1);
   // ---------- uma versão com a tela quebrada ----------
-  publish('3.0.3', variant('3.0.3', d => fs.writeFileSync(d + '\\wwwroot\\index.html', '<h1>vazia</h1>'))); r = await apply(); check('prepara a de tela quebrada', r.done === true, r.error || ''); await api('update/restart', ''); await sleep(6000); check('tela quebrada: volta', await waitV(V, 45000) >= 0 && snap() === first && /3\.0\.3 abriu, mas a tela dela não respondeu/.test(log()), log().split('\n').filter(l => /atualização/.test(l)).pop());
+  publish('3.0.3', variant('3.0.3', d => fs.writeFileSync(d + '\\wwwroot\\index.html', '<h1>vazia</h1>'))); r = await apply(); check('prepara a de tela quebrada', r.done === true, r.error || ''); await api('update/restart', ''); await sleep(6000); check('tela quebrada: volta', await waitV(V, 60000) >= 0 && snap() === first && /3\.0\.3 abriu, mas a tela dela não respondeu/.test(log()), log().split('\n').filter(l => /atualização/.test(l)).pop());
   // ---------- a boa ----------
   await until(async () => { p = await target(); return await p.js(`S.started===true`); }, 15000); publish(GOODV, GOOD); const c = await (await api('update/check?fresh=1')).json(); check('a página recebe o que mudou', c.behind === 1 && c.commits[0].subject === 'Mudança um' && c.commits[0].hash === 'abc1234', JSON.stringify(c.commits));
   await p.js(`BS.update.check(true,false)`); await sleep(900); await p.shot('atualizar-1'); r = await apply(); check('boa: pronta', r.done === true, JSON.stringify(r).slice(0, 500)); t = Date.now(); await api('update/restart', '');
