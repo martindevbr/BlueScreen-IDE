@@ -92,6 +92,19 @@ fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
 		launch_alarm(d, get(v, "setup")) catch e { fail base.oops(500, "o alarme não abriu: ${e}") }
 		return Nil
 	}
+	if what == "browser" {
+		open_browser(d, v)?
+		return Nil
+	}
+	if what == "browser_page" {
+		// de quem é a janela aberta, para fechá-la se o fluxo for parado
+		key := "automator:navegador:${l.run}"
+		if (whole(get(v, "port")) or 0) > 0 { hub.put(d.hub, key, val_text(v), DAY) } else {
+			hub.drop(d.hub, key)
+			spawn(sweep_profile, txt(get(v, "clean")))
+		}
+		return Nil
+	}
 	if what == "used" {
 		cred_used(d, v)
 		return Nil

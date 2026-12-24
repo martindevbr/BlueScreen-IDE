@@ -31,6 +31,9 @@ fn _fake(req Request, dir str) !Response {
 	if p == "/protegida" { return Response{status: 200, type: "text/html", body: "<p>oi</p>", headers: {"content-security-policy": "default-src 'self'; frame-ancestors 'none'", "x-content-type-options": "nosniff", "server": "mentira"}} }
 	if p == "/pagina" { return _reply(200, "text/html", "<title>T</title><a href=\"/texto\">a</a><a class=x href='/404'>b</a><a href=\"json#y\">c</a><a href=\"/500\">d</a><a href=\"mailto:a@b\">e</a>") }
 	if p == "/recebido" { return _reply(200, "text/plain; charset=utf-8", win.read_all_of("${dir}\\${query_get(req.query, "de") or "x"}.txt") or "(nada)") }
+	if p == "/tela" { return _reply(200, "text/html; charset=utf-8", embed("tela.html")) }
+	if p == "/tela2" { return _reply(200, "text/html; charset=utf-8", "<title>Segunda</title><h1>Chegou</h1>") }
+	if p == "/quadro" { return _reply(200, "text/html; charset=utf-8", "<p id=\"dq\">dentro do quadro</p>") }
 	if p == "/mcp" { return _mcp(req) }
 	return _reply(404, "text/plain", "?")
 }

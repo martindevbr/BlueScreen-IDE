@@ -1,6 +1,8 @@
 // Rodar um programa e esperar o que ele escreveu, com prazo. Sem janela de console, com os argumentos separados: não há
 // shell no meio.
 
+import "std/fs"
+import "std/proc"
 import "../base"
 import "../win"
 
@@ -64,6 +66,11 @@ fn _blame(r Ran) str {
 	if clean(r.err) == "" { return "saiu com código ${r.code}" }
 	return _cut(clean(r.err), 2000)
 }
+
+// Um programa que continua depois deste acabar.
+fn start_apart(cmd []str) ! { proc_start(cmd, RunOptions{detached: true}) catch e { fail base.oops(500, "não deu para abrir ${base.file_name(cmd[0])}: ${e}") } }
+
+fn erase_tree(dir str) bool { return error_of(delete_tree(dir)) == none }
 
 // O erro de um script sem o endereço do arquivo temporário e as setas: a mensagem e a linha.
 fn script_error(err str) str {

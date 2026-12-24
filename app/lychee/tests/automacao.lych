@@ -195,6 +195,26 @@ fn hostile(a App, t Tally) {
 	check(t, "o que chega não vira expressão", contains(v, "falhou") == false && contains(v, "\"failed\""), v)
 }
 
+// Parar um fluxo com o navegador aberto fecha a janela dele, e só ela.
+fn browser_stops(a App, t Tally) {
+	flow := save(a, "Com navegador", "${node("t", "trigger.manual", "{}")},${node("b", "browser.run", "{\"url\":\"about:blank\",\"show\":\"no\",\"profile\":\"clean\",\"steps\":[{\"do\":\"sleep\",\"on\":\"\",\"value\":\"40\"}]}")}", ["t:out>b"], false)
+	before := map(filter(win.processes(), p => lower(p.name) == "msedge.exe"), p => p.id)
+	api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	until := time_ms() + 20000
+	opened := make([]win.Process, 0)
+	while time_ms() < until && len(opened) < 3 {
+		sleep(300)
+		opened = filter(win.processes(), p => (lower(p.name) == "msedge.exe" && !contains(before, p.id)))
+	}
+	sleep(1500)
+	check(t, "abriu o navegador", len(opened) >= 3, "${len(opened)}")
+	api(a, "automator/run", "{\"action\":\"stop\",\"flow_id\":\"${flow}\"}")
+	sleep(4000)
+	left := filter(win.processes(), p => any(opened, o => o.id == p.id))
+	check(t, "parar fecha o navegador", len(left) == 0, "${len(left)}")
+	check(t, "o perfil de uma vez é apagado", len(filter(win.list(env("TEMP") or "."), e => starts_with(e.name, "bluescreen-navegador-"))) == 0, "sobrou")
+}
+
 // Uma credencial de verdade, usada num nó: entra no nó e não aparece em lugar nenhum.
 fn secrets(a App, t Tally) {
 	d := automator.test_desk(a.dir + "\\casa", a.dir + "\\casa\\automation.json")
@@ -233,6 +253,7 @@ fn main() ! {
 	hostile(a, t)
 	endpoint(a, t)
 	secrets(a, t)
+	browser_stops(a, t)
 	triggers(a, t)
 	queue_and_crash(a, t)
 	// a IDE cai com um fluxo no meio
