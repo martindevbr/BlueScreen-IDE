@@ -1,6 +1,7 @@
 // A janela de verdade, fora da tela, comandada pela porta de depuração do WebView2.
 //   LAB=<pasta de trabalho> node janela.mjs <bluescreen.exe> [porta]
 // Só encerra o que ele mesmo abriu, pelo número do processo.
+import { clean } from './ambiente.mjs';
 import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
 const LAB = (process.env.LAB || '').replaceAll('\\', '/'); if (!LAB) { console.error('defina LAB'); process.exit(2); }
 export const [,, EXE, PORT = '4830'] = process.argv;
@@ -15,7 +16,7 @@ fs.mkdirSync(LAB + '/prints', { recursive: true });
 let dbg = 9400 + process.pid % 400;
 export function open(args = [], env = {}, home = HOME) {
   dbg += 1;
-  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB.replaceAll('/', '\\'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
+  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: clean({ BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB.replaceAll('/', '\\'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env }) });
   const o = { p, dbg, out: '', code: null, t0: Date.now() };
   opened.push(o); p.stdout.on('data', d => o.out += d); p.stderr.on('data', d => o.out += d); p.on('exit', c => o.code = c);
   return o;
