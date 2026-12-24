@@ -79,6 +79,8 @@ fn _near(project str, rel str, depth int, skip fn(str) bool, out []str) {
 fn json_file(file str, code int) !map[str]Json {
 	if !win.regular(file) { return make(map[str]Json) }
 	text := win.read_all_of(file)?
+	// a marca do UTF-8, como o Bloco de Notas grava
+	if starts_with(text, "\xef\xbb\xbf") { text = text[3..] }
 	if trim(text) == "" { return make(map[str]Json) }
 	j := json_parse(text) catch e { fail base.oops(code, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
 	match j {
