@@ -15,7 +15,7 @@ struct _Peer { id int  ws Ws  g Guest }
 
 enum _Said {
 	In(int, Ws, Guest)
-	Expel([]str)
+	Expel([]str, chan bool)
 	Out(int)
 	Say(int, str, bool)
 }
@@ -28,8 +28,14 @@ fn room_new() Room {
 	return r
 }
 
-// Quem perdeu a sessão sai do espelho na hora.
-fn expel(r Room, sids []str) { send(r.inbox, Expel(sids)) }
+// Quem perdeu a sessão sai do espelho, e só então isto volta: o PC recebe a resposta com o espelho já fechado.
+fn expel(r Room, sids []str) {
+	done := make(chan bool, 1)
+	send(r.inbox, Expel(sids, done))
+	recv(done, 3000) catch e { false }
+}
+
+fn _may_stay(g Guest) bool { return g.sid == "" || known(g.hub, g.sid, g.ip) }
 
 fn _count(peers []_Peer) {
 	for p in peers { ws_send(p.ws, "{\"t\":\"peers\",\"n\":${len(peers)}}") catch e { } }
@@ -41,21 +47,28 @@ fn _host(inbox chan _Said) {
 	for m in inbox {
 		match m {
 			In(id, ws, g) {
-				append(peers, _Peer{id: id, ws: ws, g: g})
-				_count(peers)
+				// a sessão pode ter acabado enquanto ele chegava
+				if _may_stay(g) {
+					append(peers, _Peer{id: id, ws: ws, g: g})
+					_count(peers)
+				} else { ws_close(ws, 1008, "") }
 			}
 			Out(id) {
 				peers = filter(peers, p => p.id != id)
 				_count(peers)
 			}
-			Expel(sids) {
+			Expel(sids, done) {
 				for p in peers {
 					if contains(sids, p.g.sid) { ws_close(p.ws, 1008, "") }
 				}
+				peers = filter(peers, p => !contains(sids, p.g.sid))
+				send(done, true)
+				_count(peers)
 			}
 			Say(id, text, near_only) {
 				for p in peers {
-					if p.id != id && (p.g.sid == "" || (!near_only && known(p.g.hub, p.g.sid, p.g.ip))) { ws_send(p.ws, text) catch e { } }
+					if p.id == id || (near_only && p.g.sid != "") { continue }
+					if _may_stay(p.g) { ws_send(p.ws, text) catch e { } } else { ws_close(p.ws, 1008, "") }
 				}
 			}
 		}
