@@ -127,7 +127,7 @@ fn offer_json(o Offer, here str, dir str) str {
 	})
 	behind := 0
 	if o.newer { behind = 1 }
-	return base.object(["available", "true", "mode", "\"release\"", "behind", "${behind}", "ahead", "0", "commits", base.list_of(commits), "files", "0", "needsBuild", "true", "dirty", "false", "version", base.quote(here), "remoteVersion", base.quote(o.version), "remoteHead", base.quote(o.tag), "upstream", base.quote("GitHub · ${o.tag}"), "size", "${o.size}", "url", base.quote(o.url), "published", base.quote(o.published), "appDir", base.quote(dir)])
+	return base.object(["available", "true", "mode", "\"release\"", "behind", "${behind}", "commits", base.list_of(commits), "version", base.quote(here), "remoteVersion", base.quote(o.version), "remoteHead", base.quote(o.tag), "upstream", base.quote("GitHub · ${o.tag}"), "size", "${o.size}", "url", base.quote(o.url), "published", base.quote(o.published), "appDir", base.quote(dir)])
 }
 
 // O que é assinado.

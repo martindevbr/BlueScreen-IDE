@@ -4,7 +4,7 @@ Plano e estado da troca do BlueScreen inteiro (núcleo, página, plugins, janela
 
 ## Regras da troca
 
-1. **Primeiro o núcleo, atrás das mesmas rotas.** Os dois núcleos rodam lado a lado com a mesma página e são comparados pedido a pedido. É o que prova que nada se perdeu. O núcleo em Rust fica no ramo como referência até a última rota.
+1. **Primeiro o núcleo, atrás das mesmas rotas.** Os dois núcleos rodam lado a lado com a mesma página e são comparados pedido a pedido. É o que prova que nada se perdeu. O código em Rust saiu deste ramo em 24/12/2026: lê-se com `git show main:<caminho>`, e as comparações usam o programa já compilado.
 2. **O que é ruim não é levado.** Onde uma rota ou um formato é fraco, nasce o melhor, e o antigo fica só enquanto a página atual precisar dele.
 3. **Os dados do usuário são lidos, nunca mudados.** Configurações, sessões, cofre e automações da versão atual são importados por leitura para a pasta da versão nova. Os arquivos antigos ficam como estavam, então dá para voltar à versão em Rust a qualquer momento.
 4. **O que falta avisa.** Rota ainda não feita responde 501 com uma mensagem que a página mostra.
@@ -36,7 +36,7 @@ O que fica em JavaScript, com o motivo:
 
 ### Os plugins (etapas 4 e 10)
 
-O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. Depois o servidor do `unilint` passa a Lychee, como prova de que o contrato basta. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
+O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. O `unilint` saiu: era um servidor em Rust. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
 
 ## Inventário
 
@@ -71,8 +71,8 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, TLS, UDP | um servidor por programa: a segunda porta é outro processo (`rede/gate.lych`); UDP em `win/udp.lych` | pronto; só foi testado em 127.0.0.1, sem celular nem segundo PC |
 | Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
 | Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
-| Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
-| Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
+| Servidor de plugins da equipe | programa à parte | 219 | HTTP | ok | pronto: [equipe/](../app/lychee/equipe/README.md) |
+| Unilint | programa à parte | 2.100 | 16 gramáticas Tree-sitter (C) | não | removido: nessas linguagens o lint depende de um servidor de linguagem ou de ferramenta instalada |
 
 ### O que não vale portar
 
@@ -85,7 +85,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 ## Como o núcleo novo é feito
 
-`app/lychee/`, um pacote por responsabilidade. Compilar e testar: `app/lychee/montar.ps1 -Testes`.
+`app/lychee/`, um pacote por responsabilidade. Compilar: `app/lychee/montar.ps1`; testar: `-Testes`. O compilador é baixado na versão e com a soma que estão em `compilador.ps1`.
 
 | Pacote | O que é |
 |---|---|
@@ -101,6 +101,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `lint/` | conferência de arquivos: `table.lych` diz o formato de cada extensão, um arquivo por família de regras |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
+| `equipe/` | o servidor de plugins da equipe, um programa à parte |
 | `entry/`, `trust/` | quem pode falar com o núcleo; em que pastas a pessoa confia |
 | `srv/` | porteiro e rotas |
 | `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |

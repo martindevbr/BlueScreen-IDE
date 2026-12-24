@@ -71,7 +71,7 @@ Tudo roda na página, no `ui.js`, sem servidor próprio. O motor fica no fim do 
 | `R.select(tool, path)` | `{ ok, path, version, status }`: aponta uma instalação existente |
 | `R.forget()` | esquece o que já foi procurado (depois de instalar por fora) |
 
-As classes compiladas, os executáveis de C, C++ e Rust e o init script do Gradle ficam em `~/.bluescreen/plugin-data/runtimes/files/run` (**Apagar dados do plugin** limpa).
+As classes compiladas, os executáveis de C, C++ e Rust e o init script do Gradle ficam em `~/.bluescreen-lychee/plugin-data/runtimes/files/run` (**Apagar dados do plugin** limpa).
 
 Testes, sem a IDE: `node app/plugins/runtimes/tests/motor.test.js`.
 

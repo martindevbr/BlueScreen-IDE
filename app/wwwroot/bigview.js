@@ -1,6 +1,6 @@
 'use strict';
 // ===== Leitor e editor de arquivos grandes (logs, dumps, CSVs de GB) =====
-// O arquivo nunca vem inteiro: o núcleo monta um índice esparso de linhas (bigfile.rs) e entrega janelas de 512
+// O arquivo nunca vem inteiro: o núcleo monta um índice esparso de linhas (app/lychee/big) e entrega janelas de 512
 // linhas. Aqui só existem no DOM as linhas visíveis (rolagem virtual); as páginas lidas ficam num cache pequeno
 // (as menos usadas saem) e as vizinhas são buscadas antes de você chegar nelas.
 // - Rolagem: até ~400 mil linhas a barra é 1:1; acima disso ela vira proporcional (o navegador não aceita uma área de
@@ -393,7 +393,7 @@ async function bvHistory(t, a) {
   if (b.seg) await bvEdit(t, Math.min(line, Math.max(0, b.total - 1)), { top, col: pos && pos.column });
   else bvRender(t);
 }
-// salvar: entrega o trecho aberto e manda o núcleo gravar (ver bigfile.rs: patch, tail ou rewrite)
+// salvar: entrega o trecho aberto e manda o núcleo gravar (ver app/lychee/big: patch, tail ou rewrite)
 async function bvSave(t, auto) {
   const b = t.bv; if (!b || b.saving) return;
   if (auto === true && (b.stale || !t.dirty)) return;

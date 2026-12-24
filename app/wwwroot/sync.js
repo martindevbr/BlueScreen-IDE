@@ -1,6 +1,6 @@
 'use strict';
 // ===== Arquivos alterados fora da IDE =====
-// O núcleo vigia a pasta do projeto com a API do Windows (watch.rs) e avisa por /api/watch (long-poll). Aqui:
+// O núcleo vigia a pasta do projeto com a API do Windows (app/lychee/watch) e avisa por /api/watch (long-poll). Aqui:
 // - aba sem alteração em andamento: recarrega do disco sem perder cursor, rolagem e desfazer (só o trecho que mudou);
 // - aba com alteração em andamento: merge de três vias. Base = o que a aba leu do disco por último, a sua = o editor,
 //   a de fora = o disco agora. Trechos que não se sobrepõem entram sozinhos; trechos que se sobrepõem são conflito:

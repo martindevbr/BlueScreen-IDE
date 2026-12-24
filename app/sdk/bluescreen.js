@@ -1,5 +1,5 @@
 // BlueScreen: apoio para servidores de plugin em Node.js (18 ou mais novo), sem dependências.
-// O BlueScreen grava este arquivo em ~/.bluescreen/sdk e passa a pasta em BLUESCREEN_SDK:
+// O BlueScreen grava este arquivo em ~/.bluescreen-lychee/sdk e passa a pasta em BLUESCREEN_SDK:
 //
 //   const { Plugin } = require(process.env.BLUESCREEN_SDK + '/bluescreen.js');
 //   const p = new Plugin();
@@ -23,7 +23,7 @@ class Reply { constructor(status, body, headers) { this.status = status; this.bo
 
 // cliente do núcleo: GET/POST em /api/<rota> com o token (chamada interna)
 class Core {
-  constructor(url = env.BLUESCREEN_URL || 'http://127.0.0.1:4747', token = env.BLUESCREEN_TOKEN || '') { this.url = url.replace(/\/+$/, ''); this.token = token; }
+  constructor(url = env.BLUESCREEN_URL || 'http://127.0.0.1:4790', token = env.BLUESCREEN_TOKEN || '') { this.url = url.replace(/\/+$/, ''); this.token = token; }
   async request(method, route, query, body, raw) {
     const u = new URL(this.url + '/api/' + route.replace(/^\/+/, ''));
     for (const [k, v] of Object.entries(query || {})) if (v != null) u.searchParams.set(k, String(v));

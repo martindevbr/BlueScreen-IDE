@@ -2,7 +2,7 @@
 // ===== Agentes de IA (programas de linha de comando) =====
 // O Automator chama o Codex, o Claude Code e os programas que o usuário cadastrar aqui (um
 // OpenClaude, por exemplo). Cada agente tem programa, modelo, esforço e opções a mais; a lista fica no núcleo
-// (rota agents/clis, automation.rs). bs.aiClis.open(id) abre esta janela; ao gravar, roda o gancho 'aiclis:change'.
+// (rota agents/clis, app/lychee/automator). bs.aiClis.open(id) abre esta janela; ao gravar, roda o gancho 'aiclis:change'.
 (function () {
   const KIND = [['claude', 'Claude Code, ou programa com as mesmas opções'], ['codex', 'Codex, ou programa com as mesmas opções'], ['custom', 'Outro programa']];
   const EFFORT = [['', 'O padrão do programa'], ['minimal', 'Mínimo (Codex)'], ['low', 'Baixo'], ['medium', 'Médio'], ['high', 'Alto'], ['xhigh', 'Extra alto'], ['max', 'Máximo (Claude)']];
