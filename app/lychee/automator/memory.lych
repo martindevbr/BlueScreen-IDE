@@ -1,9 +1,6 @@
 // Duas coisas que passam de uma execução para outra: o último valor visto pelo nó "Mudou desde a última vez?" e a falha
 // de um fluxo, que chega aos fluxos com o gatilho "Quando um fluxo falhar".
-
 import "../base"
-import "../hub"
-import "../win"
 
 // ---------- mudou desde a última vez? ----------
 
@@ -12,127 +9,92 @@ const _MEMORY_VALUE = 200000
 
 fn memory_file(file str) str { return base.parent(file) + "\\automation-memoria.json" }
 
-fn load_memory(file str) !Val {
-	at := memory_file(file)
-	if !win.exists(at) { return nothing() }
-	return val_parse(win.read_all_of(at)?) catch e { fail base.oops(500, "${at} não pôde ser lido: ${e}. Apague o arquivo para começar do zero.") }
-}
+fn load_memory(file str) !Val { return read_json(memory_file(file), "a memória dos fluxos")? }
 
 // O nó só lê; o valor novo é guardado quando a execução (ou o evento de um serviço) termina bem. Assim um aviso que não
 // saiu é tentado de novo na próxima vez, em vez de a mudança se perder.
 fn _changed(r Run, n Node, p Val) !Val {
-	if contains(val_text(p), "{{cred:") { fail base.oops(400, "este nó guarda o valor no disco: não use uma credencial nele") }
-	key := "${r.f.id}/${n.id}/${_cut(clean(text_of(p, "key")), 200)}"
 	now := get(p, "value")
-	if len(val_text(now)) > _MEMORY_VALUE { fail base.oops(400, "o valor é grande demais para comparar (até 200 mil caracteres): escolha só o campo que interessa") }
+	if contains(val_text(p), "{{cred:") { fail wrong("este nó guarda o valor no disco: não use uma credencial nele") }
+	if len(val_text(now)) > _MEMORY_VALUE { fail wrong("o valor é grande demais para comparar (até 200 mil caracteres): escolha só o campo que interessa") }
+	key := "${r.f.id}/${n.id}/${_cut(trimmed(p, "key"), 200)}"
 	// em sequência, dentro da mesma execução, vale o que ela já viu
 	was := get(r.w.fresh, key)
 	if was == Nil { was = get(load_memory(r.w.file)?, key) }
 	first := was == Nil
-	different := first && get(p, "first") == Txt("yes")
-	if !first { different = get(was, "value") != now }
-	at := Int(win.now_ms())
-	if !different && !first { at = get(was, "at") }
-	put(r.w.fresh, key, Obj({"value": now, "at": at}))
+	different := pick(first, word(p, "first") == "yes", get(was, "value") != now)
+	put(r.w.fresh, key, Obj({"value": now, "at": pick(first || different, Int(now_ms()), get(was, "at"))}))
 	return way(different, Obj({"now": now, "before": get(was, "value"), "since": get(was, "at"), "first": Yes(first)}))
 }
 
 // Manda ao núcleo o que a execução viu, para a próxima.
 fn keep_memory(w Worker) {
-	if len(names(w.fresh)) == 0 { return }
-	ask_core(w, Obj({"what": Txt("remember"), "seen": hide(w.fresh, w.secrets)})) catch e { return }
-	for k in names(w.fresh) { delete(fields(w.fresh), k) }
+	if w.fresh == nothing() { return }
+	ask_core(w, "remember", {"seen": hide(w.fresh, w.secrets)}) catch e { return }
+	w.fresh = nothing()
 }
 
 fn remember(d Desk, seen Val) ! {
-	ticket := hub.claim(d.hub, "automator-memoria", 10000)
-	_remember(d, seen) catch e {
-		hub.free(d.hub, "automator-memoria", ticket)
-		fail e
-	}
-	hub.free(d.hub, "automator-memoria", ticket)
-}
-
-fn _remember(d Desk, seen Val) ! {
-	flows := make(map[str]bool)
-	for f in load(d)?.flows { flows[f.id] = true }
-	all := load_memory(d.file) or nothing()
-	for k, v in fields(seen) { put(all, k, v) }
-	// o que era de um fluxo que não existe mais sai; e há um teto
-	ks := filter(names(all), k => has(flows, split(k, "/")[0]))
-	sort_by(ks, k => -(whole(get(get(all, k), "at")) or 0))
-	rows := make([]str, 0)
-	for k in ks[..min(_MEMORY_MOST, len(ks))] { append(rows, "${quoted(k)}:${val_text(get(all, k))}") }
-	win.make_dirs(base.parent(d.file))?
-	win.save(memory_file(d.file), "{\n${join(rows, ",\n")}\n}\n")?
+	flows := map(load(d)?.flows, f => f.id)
+	locked(d, "memoria", fn() !bool {
+		all := load_memory(d.file) or nothing()
+		for k, v in fields(seen) { put(all, k, v) }
+		// o que era de um fluxo que não existe mais sai; e há um teto
+		ks := filter(names(all), k => contains(flows, split(k, "/")[0]))
+		sort_by(ks, k => -int_at(get(all, k), "at"))
+		kept := nothing()
+		for k in ks[..min(_MEMORY_MOST, len(ks))] { put(kept, k, get(all, k)) }
+		save_file(memory_file(d.file), val_pretty(kept))?
+		return true
+	})?
 }
 
 // ---------- quando um fluxo falhar ----------
 
 const FAILURE = "trigger.failure"
 
-fn _listens(f Flow) bool { return f.active && any(f.nodes, n => (n.kind == FAILURE && !n.off)) }
-
-// Quantas vezes seguidas este fluxo falhou, contando a de agora.
-fn _failed_in_a_row(d Desk, flow str) int {
-	n := 0
-	for x in items(val_parse(runs_text(d, flow, 200) or "[]") or Nil) {
-		s := txt(get(x, "status"))
-		if s == "completed" { break }
-		if s == "failed" { n += 1 }
-	}
-	return max(1, n)
-}
-
 fn _hears(n Node, flow Flow, via str, times int) bool {
-	if n.kind != FAILURE || n.off { return false }
-	want := clean(txt(get(n.params, "flow")))
-	if want != "" && want != flow.id && want != flow.name { return false }
-	if get(n.params, "which") != Txt("all") && via == "" { return false }
-	return times == 1 || get(n.params, "repeat") == Txt("every")
+	want := trimmed(n.params, "flow")
+	return (want == "" || want == flow.id || want == flow.name) && (word(n.params, "which") == "all" || via != "") && (times == 1 || word(n.params, "repeat") == "every")
 }
 
 // A falha entra na fila dos fluxos que a esperam. Um fluxo de aviso que falha não avisa ninguém: assim não há círculo.
-fn tell_failure(d Desk, flow_id str, via str, head Val, nodes []str, error str) ! {
-	if via == FAILURE { return }
-	b := load(d)?
-	if !any(b.flows, f => _listens(f)) { return }
-	flow := flow_at(b, flow_id) or return
-	times := _failed_in_a_row(d, flow_id)
-	cut := find(error, DETAIL)
-	text := error
-	detail := ""
-	if cut >= 0 {
-		text = error[..cut]
-		detail = error[cut + len(DETAIL)..]
-	}
-	where := ""
-	for t in nodes {
-		n := val_parse(t) or continue
-		if txt(get(n, "status")) != "failed" { continue }
-		for x in flow.nodes {
-			if x.id == txt(get(n, "id")) { where = node_title(specs_of([], []), x) }
-		}
-	}
-	due := Obj({"flow": Txt(flow.name), "flow_id": Txt(flow.id), "node": Txt(where), "error": Txt(text), "detail": Txt(detail), "times": Int(times), "via": Txt(via), "run_id": get(head, "id"), "started_at": get(head, "started_at"), "finished_at": Int(win.now_ms())})
-	edit(d, x => _queue_failure(x, flow, via, times, due))?
-}
+fn tell_failure(d Desk, id str, head Val, nodes []str) { _tell_failure(d, id, head, nodes) catch e { base.note(d.home, "automator: não avisou a falha: ${reason(e)}") } }
 
-fn _queue_failure(b Book, flow Flow, via str, times int, payload Val) !bool {
-	for f in b.flows {
-		if f.id == flow.id || !_listens(f) || !any(f.nodes, n => _hears(n, flow, via, times)) { continue }
-		// cada falha é um aviso; uma enxurrada para em 20
-		if len(filter(b.pending, p => p.flow == f.id)) >= 20 { continue }
-		append(b.pending, Pending{flow: f.id, scheduled: true, at: win.now_ms(), via: FAILURE, payload: payload})
+fn _tell_failure(d Desk, id str, head Val, nodes []str) ! {
+	via := word(head, "via")
+	b := load(d)?
+	flow := flow_at(b, id) or return
+	listeners := filter(b.flows, f => (f.id != id && active(f) && len(of_kind(f, FAILURE)) > 0))
+	if via == FAILURE || len(listeners) == 0 { return }
+	// quantas vezes seguidas, contando a de agora
+	times := 0
+	for x in items(val_parse(runs_text(d, id, 200)?)?) {
+		if word(x, "status") == "completed" { break }
+		times += int(word(x, "status") == "failed")
 	}
-	return true
+	times = max(1, times)
+	where := ""
+	for n in map(nodes, t => val_parse(t) or Nil) {
+		if word(n, "status") == "failed" { where = node_title(specs_of([], []), node_at(flow, word(n, "id")) or continue) }
+	}
+	error := cut_at(word(head, "error"), DETAIL)
+	due := Obj({"flow": Txt(flow.name), "flow_id": Txt(id), "node": Txt(where), "error": Txt(error.left), "detail": Txt(error.right), "times": Int(times), "via": Txt(via), "run_id": get(head, "id"), "started_at": get(head, "started_at"), "finished_at": Int(now_ms())})
+	edit(d, fn(x Book) !bool {
+		for f in listeners {
+			waits := len(filter(list_at(x.v, "pending"), p => word(p, "flow_id") == f.id))
+			// cada falha é um aviso; uma enxurrada para em 20
+			if waits < 20 && any(of_kind(f, FAILURE), n => _hears(n, flow, via, times)) { _wait_turn(x, f.id, FAILURE, due, now_ms()) }
+		}
+		return true
+	})?
 }
 
 test "mudou desde a última vez" {
 	w := _test_worker()
-	w.file = "${w.tmp}\\mem-${win.unique()}\\automation.json"
-	r := Run{w: w, f: Flow{id: "f1", ui: Nil}, payload: Nil, bodies: make(map[str][]int), seen: Seen{input: Nil, out: make(map[str]Val), vars: nothing()}, last: Nil}
-	n := Node{id: "n", kind: "logic.changed", params: Nil, place: Nil, size: Nil}
+	w.file = "${w.tmp}\\mem-${new_id()}\\automation.json"
+	r := Run{w: w, f: Flow{v: Nil, id: "f1"}, seen: Seen{input: Nil, vars: nothing()}, last: Nil, payload: Nil}
+	n := _test_node("logic.changed", "")
 	p := (v str, more str) => _j("{\"value\":${v}${more}}")
 	assert has_key(_changed(r, n, p("1", ""))?, "false") && has_key(_changed(r, n, p("1", ""))?, "false")
 	c := get(_changed(r, n, p("2", ""))?, "true")
@@ -140,8 +102,7 @@ test "mudou desde a última vez" {
 	assert has_key(_changed(r, n, p("1", ",\"key\":\"b\",\"first\":\"yes\""))?, "true") && has_key(_changed(r, n, p("{\"a\":[1]}", ",\"key\":\"c\""))?, "false") && has_key(_changed(r, n, p("{\"a\":[1]}", ",\"key\":\"c\""))?, "false")
 	assert error_of(_changed(r, n, p("\"{{cred:x}}\"", ""))) != none
 	d := test_desk(base.parent(w.file), w.file)
-	win.make_dirs(base.parent(w.file))?
-	win.save(w.file, "{\"flows\":[{\"id\":\"f1\",\"name\":\"x\",\"nodes\":[],\"edges\":[]}]}")?
+	save_file(w.file, "{\"flows\":[{\"id\":\"f1\",\"name\":\"x\",\"nodes\":[],\"edges\":[]}]}")?
 	remember(d, w.fresh)?
 	remember(d, _j("{\"outro/n/\":{\"value\":1,\"at\":1}}"))?
 	assert names(load_memory(w.file)?) == ["f1/n/", "f1/n/b", "f1/n/c"]
@@ -151,9 +112,9 @@ test "mudou desde a última vez" {
 }
 
 test "quem ouve uma falha" {
-	n := Node{id: "n", kind: FAILURE, params: _j("{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"}"), place: Nil, size: Nil}
-	f := Flow{id: "a", name: "A", ui: Nil}
+	n := _test_node("", "{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"}")
+	f := Flow{v: Nil, id: "a", name: "A"}
 	assert _hears(n, f, "trigger.file", 1) && !_hears(n, f, "", 1) && !_hears(n, f, "trigger.file", 2)
 	n.params = _j("{\"flow\":\"a\",\"which\":\"all\",\"repeat\":\"every\"}")
-	assert _hears(n, f, "", 5) && !_hears(n, Flow{id: "b", ui: Nil}, "", 1)
+	assert _hears(n, f, "", 5) && !_hears(n, Flow{v: Nil, id: "b"}, "", 1)
 }

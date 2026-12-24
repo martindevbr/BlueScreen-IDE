@@ -56,7 +56,7 @@ fn main() ! {
 	got := dir + "\\recebido.txt"
 	win.set_env("RECEBIDO", got)
 	win.save(dir + "\\casa\\vault.json", _vault())?
-	win.erase(dir + "\\casa\\automation-historico.json")
+	win.erase(dir + "\\casa\\automation-historico.txt")
 	a := App{url: "http://127.0.0.1:4896", dir: dir, port: 4896, exe: args()[0]}
 	spawn(_serve)
 	p := start_app(a)?
@@ -88,7 +88,7 @@ fn main() ! {
 	r = _one(a, "plugin.provador.eco", "{\"a\":\"{{vault:api}}\"}")
 	check(t, "e não o do Automator", starts_with(r, "ERRO"), r)
 	sleep(1500)
-	saved := (win.read_all_of(dir + "\\casa\\automation-historico.json") or "") + (win.read_all_of(dir + "\\casa\\bluescreen.log") or "") + (win.read_all_of(dir + "\\casa\\automation.json") or "")
+	saved := (win.read_all_of(dir + "\\casa\\automation-historico.txt") or "") + (win.read_all_of(dir + "\\casa\\bluescreen.log") or "") + (win.read_all_of(dir + "\\casa\\automation.json") or "")
 	check(t, "o valor não fica em disco", len(saved) > 1000 && !contains(saved, VALUE), "")
 	proc_stop(p, 0)
 	println("${t.good} certos, ${t.bad} errados")

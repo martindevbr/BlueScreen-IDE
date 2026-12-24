@@ -1,74 +1,46 @@
 // Banco de dados: PostgreSQL direto, sem driver nenhum; SQL Server e o que tiver driver ODBC, pelo .NET do Windows.
-
 import "std/postgres"
 import "std/url"
 import "../base"
 
-// Número que parece número vai como número; o resto, como texto.
-fn _sql_value(v Val) Val {
-	if !is_txt(v) { return v }
-	t := clean(txt(v))
-	if n := _whole_text(t) { return Int(n) }
-	if t == "" || !any(bytes(t), c => is_digit(c)) || !all(bytes(t), c => (is_digit(c) || contains("+-.eE", chr(c)))) { return v }
-	return Num(parse_float(t) or return v)
+fn _database(j Job) !Val {
+	sql := needed(j.p, "sql", "informe o SQL")?
+	kind := either(word(j.p, "kind"), "sqlserver")
+	secs := secs_of(j.p, 60)
+	most := int(_num(j.p, "max_rows", 1000.0, 1.0, 100000.0))
+	values := list_of(get(j.p, "values"))
+	if kind == "postgres" { return out(_postgres(j.p, sql, values, secs, most)?) }
+	vars := {"BS_KIND": kind, "BS_SQL": sql, "BS_TIMEOUT": str(secs), "BS_MAX": str(most)}
+	// número que parece número vai como número; o resto, como texto
+	if len(values) > 0 { vars["BS_VALUES"] = val_text(Arr(map(values, v => _sql_value(v)))) }
+	if kind == "sqlserver" {
+		vars["BS_SERVER"] = needed(j.p, "server", "informe o servidor do banco")?
+		vars["BS_TRUST"] = str(int(word(j.p, "trust") == "yes"))
+		for name, key in ({"BS_DB": "database", "BS_USER": "user", "BS_PASS": "password"}) { vars[name] = trimmed(j.p, key) }
+	} else { vars["BS_CONN"] = replace(replace(needed(j.p, "connection", "informe o texto de conexão ODBC")?, "\r", ""), "\n", "") }
+	r := powershell_or(j.w, embed("scripts/banco.ps1"), (secs + 30) * 1000, vars, "o banco recusou: ")?
+	return out(val_parse(clean(r)) or fail oops(422, "o banco respondeu algo que não entendi"))
 }
 
-fn _database(j Job) !Val {
-	sql := need_text(j.p, "sql", "o SQL")?
-	kind := txt(get(j.p, "kind"))
-	if kind == "" { kind = "sqlserver" }
-	secs := secs_of(j.p, 60)
-	most := int(_between(number_of(get(j.p, "max_rows")) or 1000.0, 1.0, 100000.0))
-	if kind == "postgres" { return out(_postgres(j.p, sql, secs, most)?) }
-	values := map(list_of(get(j.p, "values")), v => _sql_value(v))
-	vars := {"BS_KIND": kind, "BS_SQL": sql, "BS_TIMEOUT": str(secs), "BS_MAX": str(most)}
-	if len(values) > 0 { vars["BS_VALUES"] = val_text(Arr(values)) }
-	if kind == "sqlserver" {
-		vars["BS_SERVER"] = need_text(j.p, "server", "o servidor do banco")?
-		vars["BS_DB"] = clean(text_of(j.p, "database"))
-		vars["BS_USER"] = clean(text_of(j.p, "user"))
-		vars["BS_PASS"] = clean(text_of(j.p, "password"))
-		vars["BS_TRUST"] = "0"
-		if txt(get(j.p, "trust")) == "yes" { vars["BS_TRUST"] = "1" }
-	} else { vars["BS_CONN"] = replace(replace(need_text(j.p, "connection", "o texto de conexão ODBC")?, "\r", ""), "\n", "") }
-	r := powershell_or(j.w, embed("scripts/banco.ps1"), (secs + 30) * 1000, vars, "o banco recusou: ")?
-	return out(val_parse(clean(r)) or fail base.oops(422, "o banco respondeu algo que não entendi"))
+fn _sql_value(v Val) Val {
+	t := clean(txt(v))
+	if !any(bytes(t), c => is_digit(c)) || !all(bytes(t), c => (is_digit(c) || contains("+-.eE", chr(c)))) { return v }
+	if n := int_of(t) { return Int(n) }
+	return Num(parse_float(t) or return v)
 }
 
 // ---------- PostgreSQL ----------
 
 // Sem escolha, a conexão é cifrada e o certificado conferido; neste PC, direta.
 fn postgres_url(p Val) !str {
-	host := need_text(p, "server", "o servidor do banco")?
-	if !all(bytes(host), c => (is_letter(c) || is_digit(c) || contains(".-_:[]", chr(c)))) { fail base.oops(400, "servidor inválido: ${host}") }
-	user := need_text(p, "user", "o usuário do banco")?
+	host := server_of(p, "server")?
+	user := needed(p, "user", "informe o usuário do banco")?
 	pass := text_of(p, "password")
-	if pass != "" { pass = ":" + url_encode(pass) }
-	name := clean(text_of(p, "database"))
-	if name == "" { name = user }
-	how := ""
-	if txt(get(p, "tls")) == "no" { how = "&sslmode=disable" }
-	return "postgres://${url_encode(user)}${pass}@${host}/${url_encode(name)}?application_name=BlueScreen&connect_timeout=15&pool=1${how}"
+	return "postgres://${url_encode(user)}${pick(pass == "", "", ":" + url_encode(pass))}@${host}/${url_encode(either(trimmed(p, "database"), user))}?application_name=BlueScreen&connect_timeout=15&pool=1${pick(word(p, "tls") == "no", "&sslmode=disable", "")}"
 }
 
-// O SQL sem os comentários e os espaços da frente, para saber de que tipo ele é.
-fn _first_word(sql str) str {
-	i := 0
-	while i < len(sql) {
-		if is_space(sql[i]) || sql[i] == '(' { i += 1 } else if starts_with(sql[i..min(len(sql), i + 2)], "--") {
-			end := find_from(sql, "\n", i)
-			if end < 0 { return "" }
-			i = end + 1
-		} else if starts_with(sql[i..min(len(sql), i + 2)], "/*") {
-			end := find_from(sql, "*/", i)
-			if end < 0 { return "" }
-			i = end + 2
-		} else { break }
-	}
-	end := i
-	while end < len(sql) && is_letter(sql[end]) { end += 1 }
-	return lower(sql[i..end])
-}
+// A primeira palavra do SQL, depois dos comentários, para saber de que tipo ele é.
+fn _first_word(sql str) str { return lower((first(_all_matches("(?s)^(?:[\\s(]|--[^\\n]*(?:\\n|\$)|/\\*.*?\\*/)*([a-zA-Z]*)", sql)) or return "").groups[1]) }
 
 fn _bare_sql(sql str) str {
 	s := clean(sql)
@@ -76,71 +48,46 @@ fn _bare_sql(sql str) str {
 	return s
 }
 
-// Cada linha volta como JSON escrito pelo próprio banco: números, datas e nulos chegam com o tipo certo.
-fn _as_json(sql str, most int) str { return "select row_to_json(bs_linha)::text as j from (\n${sql}\n) bs_linha limit ${most + 1}" }
-
-fn _postgres(p Val, sql str, secs int, most int) !Val {
-	db := pg_open(postgres_url(p)?) catch e { fail _refusal(e) }
+fn _postgres(p Val, sql str, values []Val, secs int, most int) !Val {
+	db := pg_open(postgres_url(p)?) catch e { fail _sql_refusal(e) }
 	pg_timeout(db, secs * 1000)
-	v := _run_postgres(db, _bare_sql(sql), map(list_of(get(p, "values")), v => _pg_value(v)), most) catch e {
-		pg_close(db)
-		fail _refusal(e)
-	}
-	pg_close(db)
-	return v
+	return finally(() => pg_close(db), () => _run_postgres(db, _bare_sql(sql), map(values, v => pick(v == Nil, PG_NULL, shown(v))), most)?) catch e { fail _sql_refusal(e) }
 }
 
-fn _pg_value(v Val) str {
-	if v == Nil { return PG_NULL }
-	return shown(v)
-}
-
+// Cada linha volta como JSON escrito pelo próprio banco: números, datas e nulos chegam com o tipo certo.
 fn _run_postgres(db Pg, sql str, values []str, most int) !Val {
-	word := _first_word(sql)
-	reads := contains(["select", "with", "values", "table"], word)
+	reads := contains(["select", "with", "values", "table"], _first_word(sql))
 	if !reads && !contains(lower(sql), "returning") {
 		// sem valores valem vários comandos de uma vez, como um script
 		if len(values) == 0 && contains(sql, ";") {
 			pg_script(db, pg_raw(sql))?
-			return _answer_rows([], -1, false)
+			return _answer_rows([], -1, most)
 		}
-		return _answer_rows([], pg_exec(db, pg_raw(sql), values)?, false)
+		return _answer_rows([], pg_exec(db, pg_raw(sql), values)?, most)
 	}
 	if !reads {
 		// insert, update e delete com returning: o banco só os aceita na frente, num with
 		rows := pg_query(db, pg_raw("with bs_linha as (\n${sql}\n) select row_to_json(bs_linha)::text as j from bs_linha"), values)?
-		return _answer_rows(rows[..min(most, len(rows))], len(rows), len(rows) > most)
+		return _answer_rows(rows, len(rows), most)
 	}
-	rows := pg_query(db, pg_raw(_as_json(sql, most)), values) catch e {
+	rows := pg_query(db, pg_raw("select row_to_json(bs_linha)::text as j from (\n${sql}\n) bs_linha limit ${most + 1}"), values) catch e {
 		// um with que grava não pode ficar dentro de outro select
 		if pg_code(e) != "0A000" { fail e }
-		plain := pg_query(db, pg_raw(sql), values)?
-		list := map(plain[..min(most, len(plain))], r => _plain_row(r))
-		return Obj({"rows": Arr(list), "count": Int(len(list)), "affected": Int(-1), "more": Yes(len(plain) > most)})
+		map(pg_query(db, pg_raw(sql), values)?, r => ({"j": json_encode(r)}))
 	}
-	return _answer_rows(rows[..min(most, len(rows))], -1, len(rows) > most)
+	return _answer_rows(rows, -1, most)
 }
 
-fn _plain_row(r map[str]str) Val {
-	o := nothing()
-	for k, x in r { put(o, k, Txt(x)) }
-	return o
-}
-
-fn _answer_rows(rows []map[str]str, affected int, more bool) Val {
-	list := map(rows, r => (val_parse(r["j"] or "null") or Nil))
-	return Obj({"rows": Arr(list), "count": Int(len(list)), "affected": Int(affected), "more": Yes(more)})
+fn _answer_rows(rows []map[str]str, affected int, most int) Val {
+	list := map(rows[..min(most, len(rows))], r => val_parse(r["j"] or "") or Nil)
+	return Obj({"rows": Arr(list), "count": Int(len(list)), "affected": Int(affected), "more": Yes(len(rows) > most)})
 }
 
 // O erro do banco em português quando é dos comuns; o que ele disse segue junto.
-fn _refusal(e str) str {
-	o := base.oops_of(e)
-	if o.status != 500 { return e }
-	code := pg_code(e)
-	why := ""
-	if code == "28P01" || code == "28000" { why = "o usuário ou a senha estão errados, ou esse usuário não pode entrar daqui" } else if code == "3D000" { why = "esse banco não existe no servidor" } else if code == "42P01" { why = "a tabela não existe (confira o nome e o schema)" } else if code == "42703" { why = "há uma coluna que não existe" } else if code == "42601" { why = "o SQL tem um erro de escrita" } else if code == "42501" { why = "esse usuário não tem permissão para isso" } else if code == "57014" { why = "passou do tempo limite" } else if code == PG_UNIQUE { why = "já existe uma linha com esse valor" } else if code == "42P18" || code == "42P02" || contains(e, "bind message supplies") { why = "o SQL usa um valor (\$1, \$2…) que não veio em Valores, ou sobraram valores" }
-	if why == "" { return base.oops(422, "o banco recusou: ${e}") }
-	return base.oops(422, "o banco recusou: ${why} (${e})")
+fn _sql_refusal(e str) str {
+	if base.oops_of(e).status != 500 { return e }
+	why := word(table("postgres"), pick(contains(e, "bind message supplies"), "42P18", pg_code(e)))
+	return oops(422, "o banco recusou: ${pick(why == "", e, "${why} (${e})")}")
 }
 
 test "banco de dados" {
@@ -149,5 +96,5 @@ test "banco de dados" {
 	u := postgres_url(_j("{\"server\":\"db.x:5433\",\"user\":\"ana\",\"password\":\"a@b/c\",\"tls\":\"no\"}"))?
 	assert starts_with(u, "postgres://ana:a%40b%2Fc@db.x:5433/ana?") && ends_with(u, "&sslmode=disable")
 	assert error_of(postgres_url(_j("{\"server\":\"x/y?sslmode=disable\",\"user\":\"a\"}"))) != none
-	assert contains(_refusal("password authentication failed (28P01)"), "senha estão errados")
+	assert contains(_sql_refusal("password authentication failed (28P01)"), "senha estão errados")
 }

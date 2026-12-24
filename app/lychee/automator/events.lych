@@ -1,107 +1,80 @@
 // A agenda: compromissos daqui e cópias dos próximos de uma agenda de fora (o plugin lê o endereço ICS e manda para cá,
 // só para o aviso sair mesmo com a IDE minimizada).
 
-import "../base"
-
-struct Event { id str  title str  notes str  at int  repeat_minutes int  done bool  notified bool  flow ?str  alert_minutes int  end int  all_day bool  location str  link str  calendar str }
-
-fn _count(v Val, key str) !int {
-	x := get(v, key)
-	if x == Nil { return 0 }
-	return whole(x) or fail base.oops(400, "agenda: \"${key}\" tem que ser um número inteiro")
-}
-
-fn _positive(v Val, key str) !int {
-	n := _count(v, key)?
-	if n < 0 { fail base.oops(400, "agenda: \"${key}\" não pode ser negativo") }
-	return n
-}
-
-fn event_of(v Val) !Event {
-	if !is_obj(v) { fail base.oops(400, "agenda: o compromisso não é um objeto") }
-	e := Event{id: _maybe_text(v, "id")?, title: _maybe_text(v, "title")?, notes: _maybe_text(v, "notes")?, at: _count(v, "at")?, repeat_minutes: _positive(v, "repeat_minutes")?, done: _maybe_flag(v, "done")?, notified: _maybe_flag(v, "notified")?, alert_minutes: _positive(v, "alert_minutes")?, end: _count(v, "end")?, all_day: _maybe_flag(v, "all_day")?, location: _maybe_text(v, "location")?, link: _maybe_text(v, "link")?, calendar: _maybe_text(v, "calendar")?}
-	if get(v, "flow_id") != Nil { e.flow = _maybe_text(v, "flow_id")? }
+fn event_of(v Val) !Val {
+	e := shaped(v, "compromisso")?
+	if int_at(e, "repeat_minutes") < 0 || int_at(e, "alert_minutes") < 0 { fail wrong("agenda: os minutos não podem ser negativos") }
 	return e
 }
 
-fn event_text(e Event) str {
-	return "{\"id\":${quoted(e.id)},\"title\":${quoted(e.title)},\"notes\":${quoted(e.notes)},\"at\":${e.at},\"repeat_minutes\":${e.repeat_minutes},\"done\":${e.done},\"notified\":${e.notified},\"flow_id\":${_or_null(e.flow)},\"alert_minutes\":${e.alert_minutes},\"end\":${e.end},\"all_day\":${e.all_day},\"location\":${quoted(e.location)},\"link\":${quoted(e.link)},\"calendar\":${quoted(e.calendar)}}"
-}
+fn _usable(e Val) bool { return trimmed(e, "title") != "" && int_at(e, "at") > 0 }
 
 // A hora em que o aviso sai.
-fn due(e Event) int { return e.at - min(e.alert_minutes, 40320) * 60000 }
+fn due(e Val) int { return int_at(e, "at") - min(int_at(e, "alert_minutes"), 40320) * 60000 }
+
+fn waiting(e Val) bool { return !flag(e, "done") && !flag(e, "notified") }
 
 // O texto do aviso: a hora (quando avisa antes), o lugar e as notas.
-fn notice(e Event) str {
-	parts := make([]str, 0)
-	if e.alert_minutes > 0 && !e.all_day { append(parts, "Às ${day_text(e.at, "%H:%M")}") }
-	if e.all_day { append(parts, "Dia inteiro") }
-	if clean(e.location) != "" { append(parts, clean(e.location)) }
-	head := join(parts, " · ")
-	notes := clean(e.notes)
-	if head == "" { return notes }
-	if notes == "" { return head }
-	return "${head}\n${notes}"
+fn notice(e Val) str {
+	at := pick(int_at(e, "alert_minutes") > 0, "Às ${day_text(int_at(e, "at"), "%H:%M")}", "")
+	head := join(filter([pick(flag(e, "all_day"), "Dia inteiro", at), trimmed(e, "location")], s => s != ""), " · ")
+	return join(filter([head, trimmed(e, "notes")], s => s != ""), "\n")
 }
 
 // Os próximos compromissos de uma agenda de fora trocam os que estavam guardados dela (lista vazia: foi desligada). Quem
 // já avisou continua avisado.
 fn sync_calendar(b Book, name str, list []Val, now int) !int {
 	cal := clean(name)
-	if cal == "" || len(cal) > 80 { fail base.oops(400, "agenda: informe a agenda") }
-	told := make(map[str]bool)
-	for e in b.events {
-		if e.calendar == cal && e.notified { told[e.id] = true }
-	}
-	b.events = filter(b.events, e => e.calendar != cal)
-	n := 0
+	if cal == "" || len(cal) > 80 { fail wrong("agenda: informe a agenda") }
+	all := list_at(b.v, "events")
+	told := map(filter(all, e => (word(e, "calendar") == cal && flag(e, "notified"))), e => word(e, "id"))
+	kept := filter(all, e => word(e, "calendar") != cal)
+	others := len(kept)
 	for v in list[..min(500, len(list))] {
 		e := event_of(v) or continue
-		if e.id == "" || clean(e.title) == "" || e.at <= 0 { continue }
-		e.calendar = cal
-		e.flow = none
-		e.repeat_minutes = 0
-		e.done = false
+		if word(e, "id") == "" || !_usable(e) { continue }
+		put(e, "calendar", Txt(cal))
+		put(e, "flow_id", Nil)
+		put(e, "repeat_minutes", Int(0))
+		put(e, "done", Yes(false))
 		// o que já passou quando chegou não vira aviso atrasado
-		e.notified = has(told, e.id) || e.at < now - 60000
-		append(b.events, e)
-		n += 1
+		put(e, "notified", Yes(contains(told, word(e, "id")) || int_at(e, "at") < now - 60000))
+		append(kept, e)
 	}
-	return n
+	put(b.v, "events", Arr(kept))
+	return len(kept) - others
 }
 
-fn save_event(b Book, v Val) !Event {
+fn save_event(b Book, v Val) !Val {
 	e := event_of(v)?
-	e.calendar = ""
-	if clean(e.title) == "" || e.at <= 0 || e.repeat_minutes > 525600 { fail base.oops(400, "informe título, data válida e repetição de até um ano") }
-	if id := e.flow {
-		if flow_at(b, id) == none { fail base.oops(400, "fluxo vinculado não encontrado") }
-	}
-	if e.id == "" { e.id = new_id() }
-	b.events = filter(b.events, x => x.id != e.id)
-	append(b.events, e)
+	put(e, "calendar", Txt(""))
+	if !_usable(e) || int_at(e, "repeat_minutes") > 525600 { fail wrong("informe título, data válida e repetição de até um ano") }
+	if get(e, "flow_id") != Nil && flow_at(b, word(e, "flow_id")) == none { fail wrong("fluxo vinculado não encontrado") }
+	if word(e, "id") == "" { put(e, "id", Txt(new_id())) }
+	all := filter(list_at(b.v, "events"), x => get(x, "id") != get(e, "id"))
+	append(all, e)
+	put(b.v, "events", Arr(all))
 	return e
 }
 
 // O aviso saiu: repete no próximo horário que ainda não passou, ou fica marcado como avisado.
-fn told_event(e Event, now int) {
-	if e.repeat_minutes > 0 {
-		step := e.repeat_minutes * 60000
-		e.at += (max(0, now - e.at) / step + 1) * step
-	} else { e.notified = true }
+fn told_event(e Val, now int) {
+	step := int_at(e, "repeat_minutes") * 60000
+	at := int_at(e, "at")
+	if step > 0 { put(e, "at", Int(at + (max(0, now - at) / step + 1) * step)) } else { put(e, "notified", Yes(true)) }
 }
 
 test "agenda" {
-	b := Book{colors: make(map[str]str)}
+	b := book_of("{}")?
 	e := save_event(b, _j("{\"title\":\"Reunião\",\"at\":1000000,\"alert_minutes\":10,\"location\":\"Sala 2\",\"notes\":\"levar pauta\",\"calendar\":\"x\"}"))?
-	assert e.id != "" && e.calendar == "" && due(e) == 400000 && ends_with(notice(e), " · Sala 2\nlevar pauta") && starts_with(notice(e), "Às ")
-	for bad in ["{\"at\":5}", "{\"title\":\"a\",\"at\":0}", "{\"title\":\"a\",\"at\":5,\"flow_id\":\"nada\"}", "{\"title\":5,\"at\":5}"] { assert error_of(save_event(b, _j(bad))) != none }
-	r := Event{at: 100000, repeat_minutes: 1}
+	assert word(e, "id") != "" && word(e, "calendar") == "" && due(e) == 400000 && ends_with(notice(e), " · Sala 2\nlevar pauta") && starts_with(notice(e), "Às ")
+	for bad in ["{\"at\":5}", "{\"title\":\"a\",\"at\":0}", "{\"title\":\"a\",\"at\":5,\"flow_id\":\"nada\"}", "{\"title\":5,\"at\":5}", "{\"title\":\"a\",\"at\":5,\"alert_minutes\":-1}"] { assert error_of(save_event(b, _j(bad))) != none }
+	r := _j("{\"at\":100000,\"repeat_minutes\":1}")
 	told_event(r, 250000)
-	assert r.at == 280000 && !r.notified
+	assert int_at(r, "at") == 280000 && !flag(r, "notified")
 	now := 10000000
 	list := items(_j("[{\"id\":\"1\",\"title\":\"a\",\"at\":9000000},{\"id\":\"2\",\"title\":\"b\",\"at\":11000000},{\"id\":\"\",\"title\":\"c\",\"at\":5}]"))
-	assert sync_calendar(b, "g", list, now)? == 2 && len(b.events) == 3 && b.events[1].notified && !b.events[2].notified
-	b.events[2].notified = true
-	assert sync_calendar(b, "g", list, now)? == 2 && b.events[2].notified && sync_calendar(b, "g", [], now)? == 0 && len(b.events) == 1
+	assert sync_calendar(b, "g", list, now)? == 2 && map(list_at(b.v, "events"), x => flag(x, "notified")) == [false, true, false]
+	put(list_at(b.v, "events")[2], "notified", Yes(true))
+	assert sync_calendar(b, "g", list, now)? == 2 && flag(list_at(b.v, "events")[2], "notified") && sync_calendar(b, "g", [], now)? == 0 && len(list_at(b.v, "events")) == 1
 }

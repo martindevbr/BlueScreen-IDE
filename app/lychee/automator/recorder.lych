@@ -1,106 +1,83 @@
 // Gravar passos: a pessoa usa o site, e cada clique vira um passo do nó. A gravação vive no núcleo, numa thread só dela,
 // uma por vez; a página pergunta de tempos em tempos o que chegou. O gravador é o nosso (nó Navegador, scripts/gravador.js
 // dentro da página) ou o programa que um plugin traz (`record` no automator.json dele).
-
-import "../base"
 import "../hub"
 import "../win"
 
 const _MOST_STEPS = 2000
-
-const _REC_LIFE = 3600000
+const _RECORDING = "automator:gravando"
 
 // Uma gravação: guarda no quadro comum, que a página lê, o que chegou.
 struct Recording { h hub.Hub  id str  count int }
 
-fn _rec_key(id str, what str) str { return "automator:gravar:${id}:${what}" }
+fn _rec_put(x Recording, what str, text str) { hub.put(x.h, "automator:gravar:${x.id}:${what}", text, HOUR) }
+
+fn _rec_get(x Recording, what str) ?str { return hub.get(x.h, "automator:gravar:${x.id}:${what}") }
 
 fn _record_line(x Recording, v Val) {
-	if x.count >= _MOST_STEPS { return }
 	text := val_text(v)
-	if len(text) > 65536 { return }
-	hub.put(x.h, _rec_key(x.id, "${x.count}"), text, _REC_LIFE)
+	if x.count >= _MOST_STEPS || len(text) > 65536 { return }
+	_rec_put(x, "${x.count}", text)
 	x.count += 1
-	hub.put(x.h, _rec_key(x.id, "n"), "${x.count}", _REC_LIFE)
+	_rec_put(x, "n", "${x.count}")
 }
 
 // A página pediu para parar, ou outra gravação começou.
-fn _record_halted(x Recording) bool { return hub.get(x.h, _rec_key(x.id, "parar")) != none }
+fn _record_halted(x Recording) bool { return _rec_get(x, "parar") != none }
 
 fn _record_over(x Recording, why str) {
-	if why != "" { hub.put(x.h, _rec_key(x.id, "erro"), _cut(why, 600), _REC_LIFE) }
-	hub.put(x.h, _rec_key(x.id, "fim"), "1", _REC_LIFE)
+	_rec_put(x, "erro", _cut(why, 600))
+	_rec_put(x, "fim", "1")
 }
 
 fn _record_stop(h hub.Hub) {
-	if id := hub.get(h, "automator:gravando") { hub.put(h, _rec_key(id, "parar"), "1", 60000) }
-	hub.drop(h, "automator:gravando")
+	_rec_put(Recording{h: h, id: hub.get(h, _RECORDING) or ""}, "parar", "1")
+	hub.drop(h, _RECORDING)
 }
 
 fn record_route(d Desk, v Val, x Specs) !str {
-	what := txt(get(v, "action"))
-	if what == "start" { return _record_start(d, v, x)? }
-	id := txt(get(v, "id"))
-	if id == "" || (hub.get(d.hub, "automator:gravando") or "") != id { return "{\"lines\":[],\"done\":true,\"error\":\"\"}" }
-	n := parse_int(hub.get(d.hub, _rec_key(id, "n")) or "") or 0
+	if word(v, "action") == "start" { return _record_start(d, v, x)? }
+	r := Recording{h: d.hub, id: word(v, "id")}
+	if r.id == "" || (hub.get(d.hub, _RECORDING) or "") != r.id { return "{\"lines\":[],\"done\":true,\"error\":\"\"}" }
+	n := parse_int(_rec_get(r, "n") or "") or 0
 	// primeiro se acabou, depois as linhas: nada fica para trás
-	over := hub.get(d.hub, _rec_key(id, "fim")) != none
+	over := _rec_get(r, "fim") != none
 	rows := make([]str, 0)
-	for i in min(n, max(0, whole(get(v, "from")) or 0))..n {
-		if t := hub.get(d.hub, _rec_key(id, "${i}")) { append(rows, t) }
-	}
-	why := hub.get(d.hub, _rec_key(id, "erro")) or ""
-	if what == "stop" { _record_stop(d.hub) }
+	for i in int_in(v, "from", 0, 0, n)..n { append(rows, _rec_get(r, "${i}") or continue) }
+	why := _rec_get(r, "erro") or ""
+	if word(v, "action") == "stop" { _record_stop(d.hub) }
 	return "{\"lines\":[${join(rows, ",")}],\"done\":${over},\"error\":${quoted(why)}}"
 }
 
 fn _record_start(d Desk, v Val, x Specs) !str {
-	s := x.of[txt(get(v, "type"))] or fail base.oops(409, "o plugin deste nó está desligado ou foi removido")
+	s := x.of[word(v, "type")] or fail oops(409, "o plugin deste nó está desligado ou foi removido")
 	how := get(s, "record")
 	args := _word_list(get(how, "args"))
-	own := flag(how, "core")
-	if !own && len(args) == 0 { fail base.oops(400, "este nó não tem gravador") }
+	if !flag(how, "core") && len(args) == 0 { fail wrong("este nó não tem gravador") }
 	_record_stop(d.hub)
 	r := Recording{h: d.hub, id: new_id()}
-	hub.put(d.hub, "automator:gravando", r.id, _REC_LIFE)
-	if own { spawn(_record_site, d.file, r, clean(text_of(get(v, "params"), "url"))) } else {
-		c := win.child_start(_plugin_program(s), args, win.ChildOptions{dir: txt(get(s, "dir"))}) catch e { fail base.oops(500, "não deu para abrir o gravador (${_plugin_program(s)}): ${e}") }
+	hub.put(d.hub, _RECORDING, r.id, HOUR)
+	if flag(how, "core") { spawn(_record_site, d.file, r, trimmed(get(v, "params"), "url")) } else {
+		c := win.child_start(_plugin_program(s), args, win.ChildOptions{dir: word(s, "dir")}) catch e { fail oops(500, "não deu para abrir o gravador (${_plugin_program(s)}): ${e}") }
 		spawn(_record_program, c, r, val_text(Obj({"params": get(v, "params"), "data": get(s, "data")})) + "\n")
 	}
 	return "{\"id\":${quoted(r.id)}}"
 }
 
-// ---------- o gravador de um plugin ----------
-
-// O programa manda um JSON por linha. Fechar a entrada dele é o aviso para sair; se não sair em 4 segundos, é encerrado.
+// O programa de um plugin manda um JSON por linha. Fechar a entrada dele é o aviso para sair; se não sair em 4 segundos,
+// é encerrado.
 fn _record_program(c win.Child, r Recording, first str) {
-	lines_ := make(chan str)
 	err := make(chan str)
-	spawn(win.child_pump, c.output, lines_)
 	spawn(_drain, c.errors, err)
 	win.child_write(c, first)
-	b := make([]byte, 0)
-	leave := 0
-	while true {
-		piece := recv(lines_, 200) catch e {
-			if e != "timeout" { break }
-			""
-		}
-		push(b, piece)
-		if find(piece, "\n") >= 0 {
-			rows := split(str(b), "\n")
-			b = bytes(rows[len(rows) - 1])
-			for row in rows[..len(rows) - 1] {
-				v := val_parse(clean(base.lossy(row))) or continue
-				_record_line(r, v)
-			}
-		} else if len(b) > 1048576 { b = make([]byte, 0) }
-		if leave == 0 && _record_halted(r) {
+	leave := [0]
+	read_lines(c, fn() {
+		if leave[0] == 0 && _record_halted(r) {
 			win.child_close_input(c)
-			leave = time_ms() + 4000
+			leave[0] = time_ms() + 4000
 		}
-		if leave != 0 && time_ms() > leave { win.child_stop(c) }
-	}
+		if leave[0] != 0 && time_ms() > leave[0] { win.child_stop(c) }
+	}, l => _record_line(r, val_parse(l) or return))
 	why := clean(win.console_text(recv(err, 2000) or ""))
 	win.child_free(c, false)
 	_record_over(r, why)
@@ -108,54 +85,40 @@ fn _record_program(c win.Child, r Recording, first str) {
 
 // ---------- o do nó Navegador ----------
 
-fn _record_site(file str, r Recording, url str) {
-	why := error_of(_follow(file, r, url)) or ""
-	if why != "" { why = base.oops_of(why).text }
-	_record_over(r, why)
-}
+fn _record_site(file str, r Recording, url str) { _record_over(r, reason(error_of(_follow(file, r, url)) or "")) }
 
 fn _follow(file str, r Recording, url str) ! {
-	port := open_profile(browser_dir(file) + "\\perfil", false, Device{w: 1280, h: 900}, v => open_browser(file, v)?)?
+	port := open_profile(browser_dir(file) + "\\perfil", false, device(""), v => open_browser(file, v)?)?
 	n := new_tab(port)?
 	t := n.tab
 	source := "(${embed("scripts/gravador.js")})()"
-	cdp(t, "Runtime.addBinding", Obj({"name": Txt("bsRec")}))?
-	cdp(t, "Page.addScriptToEvaluateOnNewDocument", Obj({"source": Txt(source)}))?
-	try_cdp(t, "Page.bringToFront", nothing())
-	if url == "" { try_js(t, source) } else {
-		go_to(t, url) catch e { _record_line(r, Obj({"warn": Txt(base.oops_of(e).text)})) }
-	}
+	cdp(t, "Runtime.addBinding", {"name": Txt("bsRec")})?
+	cdp(t, "Page.addScriptToEvaluateOnNewDocument", {"source": Txt(source)})?
+	try_cdp(t, "Page.bringToFront")
+	if url == "" { try_js(t, source) } else { go_to(t, url) catch e { _record_line(r, Obj({"warn": Txt(reason(e))})) } }
 	_record_line(r, Obj({"ready": Yes(true)}))
 	// sem endereço no nó: o primeiro site que a pessoa abrir vira o endereço
 	asking := url == ""
 	count := 0
-	at := 0
 	recount := 0
 	leaving := false
 	while !leaving && t.open && !_record_halted(r) {
 		listen(t, 500)
-		while at < len(t.calls) {
-			v := t.calls[at]
-			at += 1
-			if get(v, "opened") != Nil {
-				address := txt(get(v, "opened"))
-				if asking && (starts_with(address, "http://") || starts_with(address, "https://")) {
-					asking = false
-					_record_line(r, Obj({"url": Txt(address)}))
-				}
-				recount = time_ms() + 400
-				continue
-			}
-			if get(v, "done") == Yes(true) {
-				leaving = true
-				break
-			}
-			count += 1
-			_record_line(r, v)
-			recount = time_ms()
-		}
+		calls := t.calls
 		t.calls = []
-		at = 0
+		for v in calls {
+			leaving = leaving || flag(v, "done")
+			if leaving { break }
+			address := word(v, "opened")
+			recount = time_ms() + pick(address != "", 400, 0)
+			if address == "" {
+				count += 1
+				_record_line(r, v)
+			} else if asking && starts_with(address, "http") {
+				asking = false
+				_record_line(r, Obj({"url": Txt(address)}))
+			}
+		}
 		// a barra da página mostra quantos passos já há; numa página nova ela demora um pouco para existir
 		if recount != 0 && time_ms() >= recount && !leaving {
 			recount = 0

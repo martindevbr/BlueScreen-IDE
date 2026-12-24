@@ -178,7 +178,7 @@ fn main() ! {
 	} else { check(t, "servidores no WSL", false, win.read_all_of(dir + "\\wsl.log") or "") }
 	https(a, t, dir)
 	person(a, t)?
-	saved := (win.read_all_of(a.dir + "\\casa\\automation-historico.json") or "") + (win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "")
+	saved := (win.read_all_of(a.dir + "\\casa\\automation-historico.txt") or "") + (win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "")
 	for secret in ["s3nha @/b", "s3nha%20", "frase secreta", "token-dyna-123", "chave-ia-456"] { check(t, "segredo fora do histórico e do registro", len(saved) > 100 && !contains(saved, secret), secret) }
 	proc_stop(p, 0)
 	win.save(dir + "\\fim.txt", "") catch e { }

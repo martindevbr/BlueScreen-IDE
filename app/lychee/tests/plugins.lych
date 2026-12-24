@@ -126,7 +126,7 @@ fn _serve() { http_serve(4898, _site) catch e { eprintln(e) } }
 
 fn _click(tab automator.Tab, sel str) ! {
 	at := automator.js(tab, "(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")?
-	for what in ["mousePressed", "mouseReleased"] { automator.cdp(tab, "Input.dispatchMouseEvent", automator.Obj({"type": automator.Txt(what), "x": automator.get(at, "x"), "y": automator.get(at, "y"), "button": automator.Txt("left"), "clickCount": automator.Int(1)}))? }
+	for what in ["mousePressed", "mouseReleased"] { automator.cdp(tab, "Input.dispatchMouseEvent", {"type": automator.Txt(what), "x": automator.get(at, "x"), "y": automator.get(at, "y"), "button": automator.Txt("left"), "clickCount": automator.Int(1)})? }
 }
 
 fn _page_of(port int) !automator.Tab {
@@ -143,7 +143,7 @@ fn site_recorder(a App, t Tally) ! {
 	port := parse_int(trim(split(win.read_all_of(a.dir + "\\casa\\automator-navegador\\perfil\\DevToolsActivePort")?, "\n")[0]))?
 	tab := _page_of(port)?
 	_click(tab, "#nome")?
-	automator.cdp(tab, "Input.insertText", automator.Obj({"text": automator.Txt("Ana")}))?
+	automator.cdp(tab, "Input.insertText", {"text": automator.Txt("Ana")})?
 	_click(tab, "#ok")?
 	text = _until(a, id, "#ok", 5000)
 	check(t, "digitar e clicar viram passos", contains(text, "#nome") && contains(text, "Ana") && contains(text, "#ok"), text)

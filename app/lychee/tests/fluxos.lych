@@ -95,6 +95,8 @@ fn one(s Side, c automator.Val, name str, server Fake) !Got {
 	// cada lado parte da mesma pasta
 	delete_tree(s.dir) catch e { }
 	win.make_dirs(s.dir)?
+	// comando só roda em pasta de confiança; o núcleo de hoje não tem essa pergunta
+	http_fetch("POST", "${s.url}/api/trust?project=${s.dir}", {H_KEY: test_key()}, "{\"trust\":true}") or Response{}
 	for f, t in automator.fields(automator.get(c, "files")) {
 		win.make_dirs(base.parent("${s.dir}\\${f}"))?
 		win.save("${s.dir}\\${f}", automator.txt(t))?

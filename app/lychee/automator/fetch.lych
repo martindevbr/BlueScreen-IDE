@@ -1,122 +1,46 @@
 // Chamadas HTTP dos nós. `fetch` é a de todo dia; `visit` segue os redirecionamentos passo a passo e diz onde parou,
 // para os nós que examinam um site.
-
 import "std/http"
-import "std/net"
-import "../base"
+import "std/url"
+import "../plugins"
 import "../win"
 
 const AGENT = "BlueScreen/3.0.0"
-const _BODY_MAX = 67108864
 
 struct Reply { status int  body str  headers map[str]str  url str }
 
-// O endereço pronto para ir pela rede: espaços e acentos viram %XX.
-fn _wire(s str) str {
-	b := make([]byte, 0)
-	h := "0123456789ABCDEF"
-	for c in clean(s) {
-		if c <= 32 || c >= 127 || c == '"' || c == '<' || c == '>' || c == '`' { push(b, "%${chr(h[int(c) >> 4])}${chr(h[int(c) & 15])}") } else { append(b, c) }
+// O endereço na forma de sempre (espaços e acentos como %XX, sem a porta de costume, sem "..") ou none, se não é http.
+fn web_url(s str) ?str {
+	u := url_parse(plugins.clean_url(split(clean(s), "#")[0])) or return none
+	if u.scheme != "http" && u.scheme != "https" { return none }
+	path := make([]str, 0)
+	parts := split(u.path, "/")
+	for i, x in parts {
+		if x == ".." && len(path) > 1 { pop(path) }
+		if x != "." && x != ".." { append(path, x) } else if i == len(parts) - 1 { append(path, "") }
 	}
-	return str(b)
-}
-
-struct Place { https bool  host str  port int  path str }
-
-fn _digits_or(s str, other int) int {
-	if s == "" { return other }
-	n := parse_int(s) or return -1
-	if n < 1 || n > 65535 { return -1 }
-	return n
-}
-
-fn place_of(url str) ?Place {
-	s := _wire(url)
-	cut := find(s, "://")
-	if cut < 0 { return none }
-	scheme := lower(s[..cut])
-	if scheme != "http" && scheme != "https" { return none }
-	rest := s[cut + 3..]
-	if find(rest, "#") >= 0 { rest = rest[..find(rest, "#")] }
-	end := len(rest)
-	for i, c in bytes(rest) {
-		if c == '/' || c == '?' {
-			end = i
-			break
-		}
-	}
-	host := rest[..end]
-	path := rest[end..]
-	if !starts_with(path, "/") { path = "/" + path }
-	if find_last(host, "@") >= 0 { host = host[find_last(host, "@") + 1..] }
-	usual := 80
-	if scheme == "https" { usual = 443 }
-	p := Place{https: scheme == "https", host: lower(host), port: usual, path: path}
-	colon := find_last(host, ":")
-	if colon >= 0 && !ends_with(host, "]") {
-		p.host = lower(host[..colon])
-		p.port = _digits_or(host[colon + 1..], usual)
-	}
-	if p.host == "" || p.port < 0 { return none }
-	return p
-}
-
-fn _authority(p Place) str {
-	if (p.https && p.port == 443) || (!p.https && p.port == 80) { return p.host }
-	return "${p.host}:${p.port}"
-}
-
-fn place_text(p Place) str {
-	if p.https { return "https://${_authority(p)}${p.path}" }
-	return "http://${_authority(p)}${p.path}"
+	at := pick(u.port == 0 || u.port == pick(u.scheme == "https", 443, 80), u.host, "${u.host}:${u.port}")
+	return "${u.scheme}://${lower(at)}${either(join(path, "/"), "/")}${pick(u.query == "", "", "?" + u.query)}"
 }
 
 // Um endereço escrito dentro da página `from`.
-fn link_from(from Place, href str) ?Place {
-	h := clean(href)
-	if h == "" { return none }
-	if p := place_of(h) { return p }
-	scheme := find(h, ":")
-	slash := find(h, "/")
-	if scheme >= 0 && (slash < 0 || scheme < slash) { return none }
-	if starts_with(h, "//") {
-		if from.https { return place_of("https:" + h) }
-		return place_of("http:" + h)
-	}
-	base_path := from.path
-	if find(base_path, "?") >= 0 { base_path = base_path[..find(base_path, "?")] }
-	if starts_with(h, "?") { return Place{https: from.https, host: from.host, port: from.port, path: base_path + _wire(h)} }
-	if !starts_with(h, "/") { h = base_path[..find_last(base_path, "/") + 1] + h }
-	question := ""
-	if find(h, "?") >= 0 {
-		question = h[find(h, "?")..]
-		h = h[..find(h, "?")]
-	}
-	keep := make([]str, 0)
-	parts := split(h, "/")
-	for i, x in parts {
-		if x == ".." {
-			if len(keep) > 1 { pop(keep) }
-			if i == len(parts) - 1 { append(keep, "") }
-		} else if x == "." {
-			if i == len(parts) - 1 { append(keep, "") }
-		} else { append(keep, x) }
-	}
-	return Place{https: from.https, host: from.host, port: from.port, path: _wire(join(keep, "/") + question)}
+fn link_url(from str, href str) ?str {
+	if clean(href) == "" { return none }
+	return web_url(plugins.next_url(from, clean(href)) or return none)
 }
 
 fn fetch(method str, url str, headers map[str]str, body str, ms int) !Reply {
-	p := place_of(url) or fail base.oops(400, "url inválida: ${url} (só http:// e https://)")
+	at := web_url(url) or fail wrong("url inválida: ${url} (só http:// e https://)")
 	h := {"User-Agent": AGENT}
 	for k, v in headers {
-		if contains(k + v, "\n") || contains(k + v, "\r") || clean(k) == "" { fail base.oops(400, "cabeçalho com quebra de linha ou sem nome") }
+		if contains(k + v, "\n") || contains(k + v, "\r") || clean(k) == "" { fail wrong("cabeçalho com quebra de linha ou sem nome") }
 		if lower(k) == "user-agent" { delete(h, "User-Agent") }
 		h[k] = v
 	}
 	http_timeout(min(600000, max(1000, ms)))
-	r := http_fetch(upper(method), place_text(p), h, body) catch e { fail base.oops(502, "${url}: ${e}") }
-	if len(r.body) > _BODY_MAX { fail base.oops(502, "resposta grande demais (mais de 64 MB)") }
-	return Reply{status: r.status, body: r.body, headers: r.headers, url: place_text(p)}
+	r := http_fetch(upper(method), at, h, body) catch e { fail oops(502, "${url}: ${e}") }
+	if len(r.body) > plugins.MAX_ANSWER { fail oops(502, "resposta grande demais (mais de 64 MB)") }
+	return Reply{status: r.status, body: r.body, headers: r.headers, url: at}
 }
 
 fn http_wait(ms int) { http_timeout(ms) }
@@ -125,94 +49,15 @@ fn is_good(r Reply) bool { return r.status >= 200 && r.status < 300 }
 
 fn body_text(r Reply) str { return win.console_text(r.body) }
 
-fn body_val(r Reply) Val {
-	t := body_text(r)
-	return val_parse(t) or Txt(t)
-}
+fn body_val(r Reply) Val { return val_parse(body_text(r)) or Txt(body_text(r)) }
 
-// Um pedido só, sem seguir redirecionamento, com prazo para o todo.
-fn _visit_once(p Place, ms int) !Reply {
-	until := time_ms() + ms
-	c := net_connect(p.host, p.port)?
-	if p.https { net_tls(c, p.host)? }
-	r := _exchange(c, p, until) catch e {
-		net_close(c)
-		fail e
-	}
-	net_close(c)
-	return r
-}
-
-fn _exchange(c NetConn, p Place, until int) !Reply {
-	net_timeout(c, max(1, until - time_ms()))?
-	net_write(c, "GET ${p.path} HTTP/1.1\r\nHost: ${_authority(p)}\r\nUser-Agent: BlueScreen-Automator/1.0\r\nAccept: */*\r\nConnection: close\r\n\r\n")?
-	r := Reply{url: place_text(p)}
-	first := split(net_read_line(c)?, " ")
-	if len(first) < 2 || !starts_with(first[0], "HTTP/") { fail "a resposta não é HTTP" }
-	r.status = parse_int(first[1]) or fail "a resposta não é HTTP"
-	for i in 0..300 {
-		line := net_read_line(c)?
-		if line == "" { break }
-		cut := find(line, ":")
-		if cut < 0 { continue }
-		k := lower(trim(line[..cut]))
-		v := trim(line[cut + 1..])
-		if old := r.headers[k] { v = "${old}, ${v}" }
-		r.headers[k] = v
-	}
-	b := make([]byte, 0)
-	if contains(lower(r.headers["transfer-encoding"] or ""), "chunked") {
-		while true {
-			n := parse_hex(split(net_read_line(c)?, ";")[0]) or fail "resposta cortada"
-			if n == 0 || len(b) + n > _BODY_MAX { break }
-			push(b, net_read(c, n)?)
-			net_read_line(c)?
-		}
-	} else if t := r.headers["content-length"] {
-		if r.status != 204 && r.status != 304 { push(b, net_read(c, min(_BODY_MAX, max(0, parse_int(t) or 0)))?) }
-	} else if r.status != 204 && r.status != 304 {
-		while len(b) < _BODY_MAX {
-			// muitos servidores fecham sem se despedir: o que chegou vale
-			s := net_read_some(c) or ""
-			if s == "" { break }
-			push(b, s)
-		}
-	}
-	r.body = str(b)
-	return r
-}
-
-fn parse_hex(s str) ?int {
-	t := lower(trim(s))
-	if t == "" || len(t) > 8 { return none }
-	n := 0
-	for c in t {
-		d := find("0123456789abcdef", chr(c))
-		if d < 0 { return none }
-		n = 16 * n + d
-	}
-	return n
-}
-
-fn visit(p Place, ms int) !Reply {
-	until := time_ms() + ms
-	at := p
-	for hop in 0..11 {
-		r := _visit_once(at, max(1, until - time_ms()))?
-		if !contains([301, 302, 303, 307, 308], r.status) || (r.headers["location"] or "") == "" { return r }
-		at = link_from(at, r.headers["location"]) or return r
-	}
-	fail "redirecionamentos demais"
-}
-
-fn _reply_link(from str, href str) str {
-	p := link_from(place_of(from) or return "", href) or return "-"
-	return place_text(p)
+fn visit(url str, ms int) !Reply {
+	r := plugins.request(plugins.Message{method: "GET", url: web_url(url) or fail wrong("url inválida: ${url}"), names: ["User-Agent"], values: ["BlueScreen-Automator/1.0"], until: time_ms() + ms}, false)?
+	return Reply{status: r.status, body: r.body, headers: r.headers, url: web_url(r.url) or r.url}
 }
 
 test "endereços" {
-	assert place_text(place_of("HTTP://Ex.com") or Place{}) == "http://ex.com/" && place_text(place_of("https://a:443/ação b?x=1#y") or Place{}) == "https://a/a%C3%A7%C3%A3o%20b?x=1"
-	for bad in ["", "ftp://x", "x.com", "http://", "http://a:99999/"] { assert place_of(bad) == none }
-	for c in [["b", "http://x/a/b"], ["/b?c", "http://x/b?c"], ["../b", "http://x/b"], ["?q", "http://x/a/p?q"], ["//y/z", "http://y/z"], ["mailto:a@b", "-"], ["javascript:x", "-"], ["./", "http://x/a/"]] { assert _reply_link("http://x/a/p?z", c[0]) == c[1] }
-	assert parse_hex("1F") == 31 && parse_hex("g") == none
+	assert web_url("HTTP://Ex.com") == "http://ex.com/" && web_url("https://a:443/ação b?x=1#y") == "https://a/a%C3%A7%C3%A3o%20b?x=1"
+	for bad in ["", "ftp://x", "x.com", "http://", "http://a:99999/"] { assert web_url(bad) == none }
+	for c in [["b", "http://x/a/b"], ["/b?c", "http://x/b?c"], ["../b", "http://x/b"], ["?q", "http://x/a/p?q"], ["//y/z", "http://y/z"], ["mailto:a@b", "-"], ["javascript:x", "-"], ["./", "http://x/a/"]] { assert (link_url("http://x/a/p?z", c[0]) or "-") == c[1] }
 }

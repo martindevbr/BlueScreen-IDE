@@ -1,336 +1,268 @@
 // Criar e ajustar um fluxo, ou um script, com IA. O pedido vai a um agente de linha de comando (ou ao OpenRouter) com um
 // guia dos nós; a resposta é conferida e volta para correção até duas vezes. Nada roda nem é salvo.
-
-import "std/http"
 import "../base"
 import "../hub"
-import "../win"
+
+// Um pedido em andamento; a tela mostra a etapa enquanto espera.
+struct Making { d Desk  b Val  job str  began int }
 
 fn _stage_key(job str) str { return "automator:ia:${_cut(job, 40)}" }
 
-// A etapa em que o pedido está, para a tela mostrar enquanto espera.
-fn _stage(d Desk, b Val, n int, text str) {
-	job := txt(get(b, "job"))
-	if job == "" { return }
-	began := win.now_ms()
-	began = whole(get(val_parse(hub.get(d.hub, _stage_key(job)) or "") or Nil, "began")) or began
-	hub.put(d.hub, _stage_key(job), val_text(Obj({"stage": Txt(text), "step": Int(n), "began": Int(began)})), 3600000)
+fn _stage(m Making, n int, text str) {
+	if m.job != "" { hub.put(m.d.hub, _stage_key(m.job), val_text(Obj({"stage": Txt(text), "step": Int(n), "began": Int(m.began)})), HOUR) }
 }
 
-fn _cancelled(d Desk, job str) bool { return job != "" && hub.get(d.hub, _stage_key(job) + ":parar") != none }
+fn _cancelled(m Making) bool { return hub.get(m.d.hub, _stage_key(m.job) + ":parar") != none }
 
-// GET ?job= diz a etapa; POST { action: "cancel", job } cancela; o resto é um pedido novo.
-fn generate_route(d Desk, a Ask, plugins []Plugin, script bool) !str {
-	if a.method != "POST" {
-		if script { fail base.oops(405, "use POST") }
-		v := val_parse(hub.get(d.hub, _stage_key(a.q["job"] or "")) or "") or return "{\"running\":false}"
-		return val_text(Obj({"running": Yes(true), "stage": get(v, "stage"), "step": get(v, "step"), "ms": Int(win.now_ms() - (whole(get(v, "began")) or 0))}))
-	}
-	b := _body(a)?
-	job := txt(get(b, "job"))
-	if !script && txt(get(b, "action")) == "cancel" {
-		if hub.get(d.hub, _stage_key(job)) != none { hub.put(d.hub, _stage_key(job) + ":parar", "1", 60000) }
-		return "{\"ok\":true}"
-	}
+// Ocupa uma das vagas enquanto `work` roda.
+fn _with_slot(d Desk, work fn() !str) !str {
 	slot := new_id()
-	if !take_slot(d, slot) { fail base.oops(409, "aguarde as execuções em andamento") }
-	_stage(d, b, 0, "Preparando o pedido")
-	got := _generate(d, b, plugins, script) catch e {
-		_done(d, job, slot)
-		fail e
+	if enter(d, Live{run: slot}) != "" { fail oops(409, "aguarde as execuções em andamento") }
+	return finally(() => send(d.keep, Leave(slot)), work)?
+}
+
+// { action: "stage", job } diz a etapa; { action: "cancel", job } cancela; o resto é um pedido novo.
+fn generate_route(d Desk, b Val, plugins []Plugin, script bool) !str {
+	m := Making{d: d, b: b, job: word(b, "job"), began: now_ms()}
+	key := _stage_key(m.job)
+	if word(b, "action") == "cancel" {
+		if hub.get(d.hub, key) != none { hub.put(d.hub, key + ":parar", "1", 60000) }
+		return _DONE
 	}
-	_done(d, job, slot)
-	return val_text(got)
+	return _with_slot(d, fn() !str {
+		_stage(m, 0, "Preparando o pedido")
+		return finally(fn() {
+			hub.drop(d.hub, key)
+			hub.drop(d.hub, key + ":parar")
+		}, () => val_text(pick(script, _write_script, _write_flow)(m, plugins)?))?
+	})?
 }
 
-fn _done(d Desk, job str, slot str) {
-	give_slot(d, slot)
-	hub.drop(d.hub, _stage_key(job))
-	hub.drop(d.hub, _stage_key(job) + ":parar")
-}
-
-fn _generate(d Desk, b Val, plugins []Plugin, script bool) !Val {
-	if script { return _write_script(d, b, plugins)? }
-	return _write_flow(d, b, plugins)?
+fn stage_text(d Desk, job str) str {
+	v := val_parse(hub.get(d.hub, _stage_key(job)) or "") or return "{\"running\":false}"
+	put(v, "running", Yes(true))
+	put(v, "ms", Int(now_ms() - int_at(v, "began")))
+	return val_text(v)
 }
 
 // Pergunta à IA: { provider, model, effort, cwd, job }.
-fn _ask_ai(d Desk, b Val, prompt str) !str {
-	id := txt(get(b, "provider"))
-	if id == "" { id = "codex" }
-	if id == "openrouter" { return ask_openrouter(core_door(d), txt(get(b, "model")), Txt(prompt), "openrouter", 8192)? }
-	job := txt(get(b, "job"))
-	r := ask_agent(clis(load(d)?), id, prompt, txt(get(b, "cwd")), Obj({"model": get(b, "model"), "effort": get(b, "effort"), "timeout_min": Int(10)}), () => _cancelled(d, job))?
-	if r.stopped { fail base.oops(409, "cancelado") }
-	if r.late { fail base.oops(422, "a IA passou de dez minutos sem responder; tente um esforço menor ou um pedido mais curto") }
-	if r.code != 0 {
-		why := _end_of(clean(r.err), 1500)
-		if why == "" { why = "saiu com código ${r.code}" }
-		fail base.oops(422, "o agente falhou: ${why}")
-	}
-	return r.out
+fn _ask_ai(m Making, prompt str) !str {
+	b := m.b
+	id := either(word(b, "provider"), "codex")
+	if id == "openrouter" { return ask_openrouter(Door{file: m.d.file, ask: q => core_fetch(m.d, q)?}, word(b, "model"), Txt(prompt), id, 8192)? }
+	need_trust(m.d, word(b, "cwd"))?
+	r := ask_agent(clis(load(m.d)?), id, prompt, word(b, "cwd"), Obj({"model": get(b, "model"), "effort": get(b, "effort"), "timeout_min": Int(10)}), () => _cancelled(m))?
+	if r.stopped { fail oops(409, "cancelado") }
+	if r.late { fail oops(422, "a IA passou de dez minutos sem responder; tente um esforço menor ou um pedido mais curto") }
+	return agent_said(r)?
 }
 
 // ---------- o que a IA recebe ----------
 
-fn _kind_word(k str) str {
-	return {"text": "texto", "object": "JSON", "list": "lista", "number": "número", "image": "arquivo de imagem", "audio": "arquivo de áudio", "video": "arquivo de vídeo", "file": "caminho de arquivo", "same": "o mesmo que recebeu", "none": "nada"}[k] or "qualquer dado"
-}
-
-fn _short_val(v Val, n int) str {
-	t := val_text(v)
-	if base.rune_count(t) > n { return _cut(t, n) + "…" }
-	return t
-}
-
-fn _or_any(v str) str {
-	if v == "" { return "any" }
-	return v
-}
-
-fn _ports_text(n Val, side str) str { return join(map(items(get(n, side)), p => txt(p)), ", ") }
-
-// Uma opção é um texto solto ou { value, label }.
-fn _option_value(x Val) str {
-	if is_txt(x) { return txt(x) }
-	return shown(get(x, "value"))
-}
+// Um valor que passa de `n` letras sai cortado.
+fn _short(v Val, n int) str { return _cut(shown(v), n) + pick(base.rune_count(shown(v)) > n, "…", "") }
 
 fn _param_line(n Val, k str) str {
-	line := "    ${k} = ${_short_val(get(get(n, "params"), k), 70)}"
-	f := _field(n, k)
-	if f == Nil { return line }
-	more := txt(get(f, "label"))
-	if is_arr(get(f, "options")) {
-		o := items(get(f, "options"))
-		more += "; valores: ${join(map(o[..min(14, len(o))], x => _option_value(x)), " | ")}"
-		if len(o) > 14 { more += " | …" }
+	line := "    ${k} = ${_short(Txt(val_text(get(get(n, "params"), k))), 70)}"
+	for f in list_at(n, "fields") {
+		if word(f, "name") != k { continue }
+		more := [word(f, "label")]
+		// uma opção é um texto solto ou { value, label }
+		o := map(list_at(f, "options"), x => pick(is_txt(x), txt(x), shown(get(x, "value"))))
+		if len(o) > 0 { append(more, "valores: ${join(o[..min(14, len(o))], " | ")}${pick(len(o) > 14, " | …", "")}") }
+		if word(f, "kind") == "flow" { append(more, "o id de um dos 'Fluxos salvos'") }
+		if has_key(f, "columns") { append(more, "lista de objetos com: ${join(map(list_at(f, "columns"), x => word(x, "name")), ", ")}") }
+		if word(f, "help") != "" { append(more, _cut(word(f, "help"), 160)) }
+		return "${line}  (${join(more, "; ")})"
 	}
-	if get(f, "kind") == Txt("flow") { more += "; o id de um dos 'Fluxos salvos'" }
-	if is_arr(get(f, "columns")) { more += "; lista de objetos com: ${join(map(items(get(f, "columns")), x => txt(get(x, "name"))), ", ")}" }
-	if txt(get(f, "help")) != "" { more += "; ${_cut(txt(get(f, "help")), 160)}" }
-	return "${line}  (${more})"
+	return line
 }
 
 // O catálogo escrito para a IA: por categoria, o que cada nó faz, o que recebe e devolve, os parâmetros e a saída.
-fn ai_guide(all []Val) str {
+fn ai_guide(x Specs) str {
 	b := make([]byte, 0)
 	cat := ""
-	for n in all {
-		c := txt(get(n, "category"))
-		if c != cat {
-			cat = c
+	for kind in x.order {
+		n := spec(x, kind)
+		if word(n, "category") != cat {
+			cat = word(n, "category")
 			push(b, "\n## ${cat}\n")
 		}
-		push(b, "- ${txt(get(n, "type"))} \"${txt(get(n, "name"))}\": ${txt(get(n, "desc"))} Recebe ${_kind_word(_or_any(txt(get(n, "takes"))))} (${txt(get(n, "expects"))}); devolve ${_kind_word(_or_any(txt(get(n, "gives"))))} (${txt(get(n, "returns"))}). Portas de entrada: [${_ports_text(n, "inputs")}]; de saída: [${_ports_text(n, "outputs")}].\n")
+		about := (key str) => either(word(table("dados"), word(n, key)), "qualquer dado")
+		push(b, "- ${kind} \"${word(n, "name")}\": ${word(n, "desc")} Recebe ${about("takes")} (${word(n, "expects")}); devolve ${about("gives")} (${word(n, "returns")}). Portas de entrada: [${join(ports(x, kind, "inputs"), ", ")}]; de saída: [${join(ports(x, kind, "outputs"), ", ")}].\n")
 		for k in names(get(n, "params")) { push(b, _param_line(n, k) + "\n") }
 		if has_key(n, "sample") { push(b, "    saída: ${_cut(val_text(get(n, "sample")), 420)}\n") }
 	}
 	return str(b)
 }
 
-fn _flow_prompt(d Desk, request str, current Val, saved []Flow, all []Val) !str {
-	have := join(names(_load_creds(d.file)?), ", ")
-	if have == "" { have = "nenhuma ainda" }
+fn _creds_there(d Desk) !str { return either(join(names(_load_creds(d.file)?), ", "), "nenhuma ainda") }
+
+fn _flow_prompt(m Making, request str, current Val, saved []Flow, x Specs) !str {
 	task := "Monte um fluxo de automação Windows do BlueScreen."
 	if current != Nil { task = "Altere o fluxo de automação do BlueScreen abaixo conforme o pedido. Mantenha id, title, params e position dos nós que não mudam e devolva o fluxo INTEIRO, não só a diferença.\n\n# Fluxo atual\n${_cut(val_text(current), 40000)}" }
 	list := make([]str, 0)
-	for f in saved {
-		if current != Nil && get(current, "id") == Txt(f.id) { continue }
-		about := ""
-		if clean(f.description) != "" { about = " (${_cut(clean(f.description), 120)})" }
-		append(list, "- ${f.id} : \"${f.name}\"${about}")
-		if len(list) == 60 { break }
+	for f in filter(saved, f => word(current, "id") != f.id) {
+		about := _cut(trimmed(f.v, "description"), 120)
+		append(list, "- ${f.id} : \"${f.name}\"${pick(about == "", "", " (${about})")}")
 	}
-	if len(list) == 0 { append(list, "nenhum") }
-	return "${task}\n\nRetorne SOMENTE JSON, neste formato: ${embed("scripts/ia_formato.txt")}\n\n${embed("scripts/ia_regras.txt")}\n\n# Credenciais que já existem\n${have}\n\n# Fluxos salvos (para o nó flow.call, pelo id)\n${join(list, "\n")}\n\n# Exemplo de um fluxo bem montado\n${embed("scripts/ia_exemplo.txt")}\n\n# Nós disponíveis\n${ai_guide(all)}\n\n# Pedido do usuário\n${request}"
+	prompt := "${task}\n\nRetorne SOMENTE JSON, neste formato: ${embed("scripts/ia_formato.txt")}\n\n${embed("scripts/ia_regras.txt")}\n\n# Credenciais que já existem\n${_creds_there(m.d)?}\n\n# Fluxos salvos (para o nó flow.call, pelo id)\n${either(join(list[..min(60, len(list))], "\n"), "nenhum")}\n\n# Exemplo de um fluxo bem montado\n${embed("scripts/ia_exemplo.txt")}\n\n# Nós disponíveis\n${ai_guide(x)}\n\n# Pedido do usuário\n${request}"
+	seen := get(m.b, "seen")
+	if len(names(seen)) > 0 {
+		prompt += "\n\n# O que cada nó entregou na última execução (dados reais: nas expressões, use os campos que aparecem aqui)\n"
+		for k in names(seen)[..min(40, len(names(seen)))] { prompt += "- ${k}: ${_cut(shown(get(seen, k)), 700)}\n" }
+	}
+	if trimmed(m.b, "problem") != "" { prompt += "\n\n# Erro da última execução (o ajuste tem que resolver a causa dele)\n${_cut(word(m.b, "problem"), 2500)}\n" }
+	return prompt
 }
 
 // ---------- o que volta ----------
 
-struct _Answer { flow Flow  raw Val }
+// `why`: o que impediu de ler um fluxo na resposta.
+struct _Answer { flow Flow  raw Val  why str }
 
 // O fluxo dentro da resposta, já com os parâmetros que faltaram e a estrutura conferida.
 fn _flow_in(text str, x Specs) !_Answer {
 	first := find(text, "{")
 	last := find_last(text, "}")
-	if first < 0 { fail base.oops(422, "IA não retornou um fluxo JSON") }
-	if last < first { fail base.oops(422, "JSON incompleto") }
-	raw := val_parse(text[first..last + 1]) catch e { fail base.oops(422, "fluxo JSON inválido: ${e}") }
-	f := flow_of(raw) catch e { fail base.oops(422, base.oops_of(e).text) }
+	if first < 0 { fail oops(422, "IA não retornou um fluxo JSON") }
+	if last < first { fail oops(422, "JSON incompleto") }
+	raw := val_parse(text[first..last + 1]) catch e { fail oops(422, "fluxo JSON inválido: ${e}") }
+	f := flow_of(raw) catch e { fail oops(422, reason(e)) }
+	put_all(f.v, {"id": Txt(""), "active": Yes(false), "next_run": Nil})
 	f.id = ""
-	f.active = false
-	f.next_run = none
 	for i, n in f.nodes {
-		if n.place == Arr([Num(0.0), Num(0.0)]) { n.place = Arr([Num(60.0 + float(i % 3) * 240.0), Num(80.0 + float(i / 3) * 180.0)]) }
-		spec := x.of[n.kind] or continue
-		p := copy(get(spec, "params"))
+		if get(n.v, "position") == Arr([Num(0.0), Num(0.0)]) { put(n.v, "position", Arr([Num(60.0 + float(i % 3) * 240.0), Num(80.0 + float(i / 3) * 180.0)])) }
+		if !has(x.of, n.kind) { continue }
+		p := copy(get(spec(x, n.kind), "params"))
 		for k, v in fields(n.params) { put(p, k, v) }
-		n.params = p
+		_set_params(n, p)
 	}
 	validate(f, x)?
 	return _Answer{flow: f, raw: raw}
 }
 
-fn _write_flow(d Desk, b Val, plugins []Plugin) !Val {
-	asked := txt(get(b, "request"))
-	if clean(asked) == "" { fail base.oops(400, "descreva a automação") }
+fn _set_params(n Node, p Val) {
+	n.params = p
+	put(n.v, "params", p)
+}
+
+fn _write_flow(m Making, plugins []Plugin) !Val {
+	d := m.d
+	asked := word(m.b, "request")
+	if clean(asked) == "" { fail wrong("descreva a automação") }
 	request := take_secrets(d, asked)?
-	book := load(d)?
-	all := catalog(plugins, clis(book))
-	x := specs_of(plugins, clis(book))
+	saved := load(d)?.flows
+	x := specs_of(plugins, clis(load(d)?))
 	// com `flow`, o pedido é para alterar o que está aberto
 	current := Nil
-	if len(items(get(get(b, "flow"), "nodes"))) > 0 {
-		f := get(b, "flow")
-		current = Obj({"id": Txt(txt(get(f, "id"))), "name": get(f, "name"), "description": get(f, "description"), "nodes": get(f, "nodes"), "edges": get(f, "edges")})
+	if len(list_at(get(m.b, "flow"), "nodes")) > 0 {
+		current = nothing()
+		for k in ["id", "name", "description", "nodes", "edges"] { put(current, k, get(get(m.b, "flow"), k)) }
 	}
-	prompt := _flow_prompt(d, request.text, current, book.flows, all)?
-	seen := names(get(b, "seen"))
-	if len(seen) > 0 {
-		prompt += "\n\n# O que cada nó entregou na última execução (dados reais: nas expressões, use os campos que aparecem aqui)\n"
-		for k in seen[..min(40, len(seen))] { prompt += "- ${k}: ${_cut(shown(get(get(b, "seen"), k)), 700)}\n" }
-	}
-	if clean(txt(get(b, "problem"))) != "" { prompt += "\n\n# Erro da última execução (o ajuste tem que resolver a causa dele)\n${_cut(txt(get(b, "problem")), 2500)}\n" }
-	doing := "A IA está montando o fluxo"
-	if current != Nil { doing = "A IA está alterando o fluxo" }
-	_stage(d, b, 0, doing)
-	answer := _ask_ai(d, b, prompt)?
-	_stage(d, b, 1, "Conferindo nós, ligações e expressões")
-	got := _flow_in(answer, x) catch e { _Answer{flow: Flow{ui: Nil}, raw: Txt(e)} }
+	prompt := _flow_prompt(m, request.text, current, saved, x)?
+	_stage(m, 0, "A IA está ${pick(current == Nil, "montando", "alterando")} o fluxo")
+	answer := _ask_ai(m, prompt)?
+	_stage(m, 1, "Conferindo nós, ligações e expressões")
+	read := (text str) => _flow_in(text, x) catch e { _Answer{flow: no_flow(), raw: Nil, why: e} }
+	got := read(answer)
+	issues := (f Flow) => map(flow_issues(f, x, saved), i => issue_text(f, x, i))
 	rounds := 0
-	for turn in 0..2 {
-		problems := _to_fix(got, x, book.flows)
+	while rounds < 2 {
+		problems := pick(got.why != "", [reason(got.why)], issues(got.flow))
 		if len(problems) == 0 { break }
-		what := "um ponto"
-		if len(problems) > 1 { what = "${len(problems)} pontos" }
-		_stage(d, b, 2, "A IA está corrigindo ${what} (rodada ${rounds + 1} de 2)")
-		second := _ask_ai(d, b, "${prompt}\n\n# Sua resposta anterior\n${_cut(answer, 20000)}\n\n# Problemas encontrados nela\n- ${join(problems, "\n- ")}\n\nCorrija todos e retorne o fluxo inteiro de novo, SOMENTE o JSON.") catch e {
+		_stage(m, 2, "A IA está corrigindo ${pick(len(problems) == 1, "um ponto", "${len(problems)} pontos")} (rodada ${rounds + 1} de 2)")
+		second := _ask_ai(m, "${prompt}\n\n# Sua resposta anterior\n${_cut(answer, 20000)}\n\n# Problemas encontrados nela\n- ${join(problems, "\n- ")}\n\nCorrija todos e retorne o fluxo inteiro de novo, SOMENTE o JSON.") catch e {
 			if base.oops_of(e).status == 409 { fail e }
 			break
 		}
-		again := _flow_in(second, x) catch e {
-			if len(got.flow.nodes) > 0 { break }
-			_Answer{flow: Flow{ui: Nil}, raw: Txt(e)}
-		}
+		again := read(second)
+		if again.why != "" && got.why == "" { break }
 		got = again
 		answer = second
 		rounds += 1
 	}
-	if len(got.flow.nodes) == 0 { fail txt(got.raw) }
-	_stage(d, b, 3, "Guardando as credenciais e fechando o resultado")
-	return _finished_flow(d, got, x, book.flows, request, asked, current, rounds)?
-}
-
-fn _to_fix(got _Answer, x Specs, saved []Flow) []str {
-	if len(got.flow.nodes) == 0 { return [base.oops_of(txt(got.raw)).text] }
-	return flow_issues(got.flow, x, saved)
-}
-
-fn _finished_flow(d Desk, got _Answer, x Specs, saved []Flow, request Asked, asked str, current Val, rounds int) !Val {
+	if got.why != "" { fail got.why }
+	_stage(m, 3, "Guardando as credenciais e fechando o resultado")
 	f := got.flow
-	if current != Nil && clean(f.name) == "" { f.name = txt(get(current, "name")) }
+	if current != Nil && clean(f.name) == "" { put(f.v, "name", get(current, "name")) }
 	secrets := request.secrets
 	params := ai_secrets(d, get(got.raw, "secrets"), Arr(map(f.nodes, n => n.params)), secrets)?
-	for i, p in items(params) { f.nodes[i].params = p }
-	kept := keep_secrets(d, secrets, join(map(f.nodes, n => node_text(n)), "\n"), "Do fluxo \"${f.name}\"")?
-	values := map(secrets, s => s.value)
-	notes := make([]Val, 0)
-	for n in items(get(got.raw, "notes")) {
-		t := _cut(hide_text(clean(txt(n)), values), 300)
-		if t != "" && len(notes) < 8 { append(notes, Txt(t)) }
-	}
-	o := val_parse(flow_text(f))?
-	put(o, "warnings", strs(flow_issues(f, x, saved)))
+	for i, p in items(params) { _set_params(f.nodes[i], p) }
+	o := copy(f.v)
+	_put_kept(o, d, secrets, _params_text(f), "Do fluxo \"${f.name}\"")?
+	notes := filter(map(list_at(got.raw, "notes"), n => _cut(hide_text(clean(txt(n)), map(secrets, s => s.value)), 300)), t => t != "")
+	put(o, "notes", strs(notes[..min(8, len(notes))]))
+	put(o, "warnings", strs(issues(f)))
 	put(o, "risks", strs(risk_notes(f, asked)))
-	put(o, "notes", Arr(notes))
-	put(o, "secrets", kept.report)
-	put(o, "missing_creds", strs(kept.missing))
 	put(o, "rounds", Int(rounds))
 	return o
 }
 
 // ---------- script com IA ----------
 
-struct _Script { text str  summary str }
+fn _write_script(m Making, plugins []Plugin) !Val {
+	d := m.d
+	b := m.b
+	asked := word(b, "request")
+	if clean(asked) == "" { fail wrong("diga o que o script deve fazer ou o que mudar") }
+	n := specs_of(plugins, clis(load(d)?)).of[word(b, "type")] or fail wrong("nó desconhecido")
+	f := first(filter(list_at(n, "fields"), x => (get(x, "name") == get(b, "field") && is_txt(get(x, "code"))))) or fail wrong("este campo não é um script")
+	script := word(b, "script")
+	if len(script) > 60000 { fail wrong("script grande demais para editar com IA (até 60 mil caracteres)") }
+	request := take_secrets(d, asked)?
+	rules := pick(word(f, "code") == "powershell", embed("scripts/ia_powershell.txt"), "- Siga o que a ajuda do campo diz sobre a entrada e a saída.")
+	prompt := swapped(embed("scripts/ia_script.txt"), {"<lingua>": word(f, "code"), "<nó>": word(n, "name"), "<ajuda>": word(f, "help"), "<regras>": rules, "<credenciais>": _creds_there(d)?})
+	prompt += "\n# Script atual\n${pick(clean(script) == "", "(vazio: escreva do zero)", "```\n${script}\n```")}\n"
+	if get(b, "input") != Nil { prompt += "\n# Exemplo do que chega no nó\n${_short(get(b, "input"), 3000)}\n" }
+	if trimmed(b, "error") != "" { prompt += "\n# Erro da última execução deste script\n${_short(get(b, "error"), 1500)}\n" }
+	_stage(m, 0, "A IA está ${pick(clean(script) == "", "escrevendo", "alterando")} o script")
+	answer := _ask_ai(m, "${prompt}\n# Pedido\n${request.text}")?
+	_stage(m, 1, "Conferindo o script e as credenciais")
+	s := _script_in(answer)?
+	secrets := request.secrets
+	text := txt(ai_secrets(d, s.listed, Txt(s.text), secrets)?)
+	o := Obj({"script": Txt(text), "summary": Txt(hide_text(s.summary, map(secrets, x => x.value)))})
+	_put_kept(o, d, secrets, text, "Do script de \"${word(n, "name")}\"")?
+	return o
+}
 
-// O script vem num bloco ``` e o resumo depois de "RESUMO:".
+fn _put_kept(o Val, d Desk, secrets []Taken, text str, label str) ! {
+	kept := keep_secrets(d, secrets, text, label)?
+	put(o, "secrets", kept.report)
+	put(o, "missing_creds", strs(kept.missing))
+}
+
+struct _Script { text str  summary str  listed Val }
+
+// O script vem num bloco ```, o resumo depois de "RESUMO:" e as senhas, numa linha só, depois de "SEGREDOS:".
 fn _script_in(text str) !_Script {
 	start := find(text, "```")
-	if start < 0 { fail base.oops(422, "a IA respondeu sem o script") }
+	if start < 0 { fail oops(422, "a IA respondeu sem o script") }
 	end := find_last(text, "```")
-	if end <= start { fail base.oops(422, "a IA mandou o script pela metade") }
-	body := text[start + 3..end]
+	if end <= start { fail oops(422, "a IA mandou o script pela metade") }
 	// a primeira linha do bloco é o nome da linguagem, ou vazia
-	if find(body, "\n") >= 0 { body = body[find(body, "\n") + 1..] } else { body = "" }
-	body = trim_end(replace(body, "\r\n", "\n"))
-	if clean(body) == "" { fail base.oops(422, "a IA devolveu um script vazio") }
-	rest := clean(text[end + 3..])
-	if find(rest, "RESUMO:") >= 0 { rest = clean(rest[find(rest, "RESUMO:") + 7..]) }
-	return _Script{text: body, summary: _cut(rest, 600)}
-}
-
-fn _sample_text(v Val, n int) str {
-	t := shown(v)
-	if base.rune_count(t) > n { return _cut(t, n) + "…" }
-	return t
-}
-
-fn _write_script(d Desk, b Val, plugins []Plugin) !Val {
-	asked := txt(get(b, "request"))
-	if clean(asked) == "" { fail base.oops(400, "diga o que o script deve fazer ou o que mudar") }
-	n := specs_of(plugins, clis(load(d)?)).of[txt(get(b, "type"))] or fail base.oops(400, "nó desconhecido")
-	f := _field(n, txt(get(b, "field")))
-	lang := txt(get(f, "code"))
-	if !is_txt(get(f, "code")) { fail base.oops(400, "este campo não é um script") }
-	script := txt(get(b, "script"))
-	if len(script) > 60000 { fail base.oops(400, "script grande demais para editar com IA (até 60 mil caracteres)") }
-	request := take_secrets(d, asked)?
-	have := join(names(_load_creds(d.file)?), ", ")
-	if have == "" { have = "nenhuma ainda" }
-	rules := "- Siga o que a ajuda do campo diz sobre a entrada e a saída."
-	if lang == "powershell" { rules = embed("scripts/ia_powershell.txt") }
-	prompt := "Você escreve o script (${lang}) de um nó \"${txt(get(n, "name"))}\" numa automação do BlueScreen, no Windows. ${txt(get(f, "help"))}\n\n# Regras\n${rules}\n- Mantenha o que o pedido não mandou mudar. Não execute nada nem altere arquivos agora: só escreva o script.\n- Se o pedido trouxer uma senha ou token escrito, não o copie: use {{cred:nome}} e, na última linha da resposta, escreva SEGREDOS: seguido de um JSON [{\"name\":\"nome\",\"value\":\"o valor\"}].\n- Responda com o script INTEIRO dentro de um único bloco ``` e, depois do bloco, uma linha começando com RESUMO: dizendo em uma ou duas frases o que o script faz ou o que mudou.\n\n# Credenciais que já existem\n${have}\n"
-	doing := "A IA está alterando o script"
-	if clean(script) == "" {
-		prompt += "\n# Script atual\n(vazio: escreva do zero)\n"
-		doing = "A IA está escrevendo o script"
-	} else { prompt += "\n# Script atual\n```\n${script}\n```\n" }
-	if get(b, "input") != Nil { prompt += "\n# Exemplo do que chega no nó\n${_sample_text(get(b, "input"), 3000)}\n" }
-	if clean(txt(get(b, "error"))) != "" { prompt += "\n# Erro da última execução deste script\n${_sample_text(get(b, "error"), 1500)}\n" }
-	prompt += "\n# Pedido\n${request.text}"
-	_stage(d, b, 0, doing)
-	answer := _ask_ai(d, b, prompt)?
-	_stage(d, b, 1, "Conferindo o script e as credenciais")
-	s := _script_in(answer)?
-	listed := Nil
-	if find(answer, "SEGREDOS:") >= 0 { listed = val_parse(clean(split(clean(answer[find_last(answer, "SEGREDOS:") + 9..]), "\n")[0])) or Nil }
-	secrets := request.secrets
-	text := txt(ai_secrets(d, listed, Txt(s.text), secrets)?)
-	kept := keep_secrets(d, secrets, text, "Do script de \"${txt(get(n, "name"))}\"")?
-	return Obj({"script": Txt(text), "summary": Txt(hide_text(clean(split(s.summary, "SEGREDOS:")[0]), map(secrets, x => x.value))), "secrets": kept.report, "missing_creds": strs(kept.missing)})
+	body := trim_end(replace(cut_at(text[start + 3..end], "\n").right, "\r\n", "\n"))
+	if clean(body) == "" { fail oops(422, "a IA devolveu um script vazio") }
+	rest := cut_at(text[end + 3..], "SEGREDOS:")
+	about := cut_at(rest.left, "RESUMO:")
+	return _Script{text: body, summary: _cut(clean(pick(about.found, about.right, about.left)), 600), listed: val_parse(clean(split(clean(rest.right), "\n")[0])) or Nil}
 }
 
 // ---------- testar um agente ----------
 
 fn test_agent(d Desk, id str) !str {
-	slot := new_id()
-	if !take_slot(d, slot) { fail base.oops(409, "aguarde as execuções em andamento") }
-	began := time_ms()
-	r := ask_agent(clis(load(d)?), id, "Responda somente com a palavra: pronto", "", Nil, () => false) catch e {
-		give_slot(d, slot)
-		fail e
-	}
-	give_slot(d, slot)
-	err := r.err
-	if r.late { err = "tempo esgotado" }
-	return val_text(Obj({"ok": Yes(r.code == 0 && !r.late), "out": Txt(_end_of(clean(r.out), 600)), "err": Txt(_end_of(clean(err), 600)), "timedOut": Yes(r.late), "ms": Int(time_ms() - began)}))
+	return _with_slot(d, fn() !str {
+		began := time_ms()
+		r := ask_agent(clis(load(d)?), id, "Responda somente com a palavra: pronto", "", Nil, () => false)?
+		return val_text(Obj({"ok": Yes(r.code == 0 && !r.late), "out": Txt(_end_of(clean(r.out), 600)), "err": Txt(pick(r.late, "tempo esgotado", _end_of(clean(r.err), 600))), "timedOut": Yes(r.late), "ms": Int(time_ms() - began)}))
+	})?
 }
 
 test "respostas da IA" {
 	x := specs_of([], [])
 	a := _flow_in("claro!\n```json\n{\"id\":null,\"name\":\"x\",\"active\":true,\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\"},{\"id\":\"b\",\"type\":\"util.text\",\"params\":{\"text\":\"oi\"}}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"b\",\"to_port\":\"in\"}]}\n```", x)?
-	assert !a.flow.active && a.flow.nodes[0].params == _j("{\"sample\":\"\"}") && a.flow.nodes[1].place == Arr([Num(300.0), Num(80.0)])
+	assert !active(a.flow) && a.flow.nodes[0].params == _j("{\"sample\":\"\"}") && get(a.flow.nodes[1].v, "position") == Arr([Num(300.0), Num(80.0)])
 	for bad in ["nada", "{ sem fim", "{\"name\":\"x\",\"nodes\":[]}", "{\"name\":\"x\",\"nodes\":[{\"id\":\"a\",\"type\":\"inventado\"}]}"] { assert error_of(_flow_in(bad, x)) != none }
 	s := _script_in("```powershell\r\nGet-Date\r\n```\nRESUMO: diz a hora.\nSEGREDOS: []")?
 	assert s.text == "Get-Date" && starts_with(s.summary, "diz a hora.") && error_of(_script_in("sem bloco")) != none && error_of(_script_in("```x")) != none

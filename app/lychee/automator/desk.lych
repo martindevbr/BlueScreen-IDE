@@ -1,10 +1,8 @@
 // O lado do núcleo: o que toda rota do Automator recebe, e a thread que guarda o que está rodando agora. Quem roda um
 // fluxo é outro processo (ver engine.lych), então nenhum erro de um fluxo chega à IDE.
-
 import "std/crypto"
 import "std/encoding"
 import "../hub"
-import "../win"
 
 struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str  shell ?Shell }
 
@@ -18,29 +16,22 @@ enum Keep {
 	Enter(Live, chan str)
 	Nested(Live)
 	Entry(str, int, str)
-	Started(str, str)
-	Halt(str, chan []Live)
-	Look(str, chan []Live)
-	All(chan []Live)
-	Saved(str, int)
+	Set(str, str, str)
+	Look(chan []Live)
 	Over(str, str, str)
 	Leave(str)
-	Await(str, chan int)
-	Calls(str, int, int, int, chan int)
-	Slot(str, bool, chan bool)
+	Await(str, chan bool)
 }
 
 // Uma execução em andamento. `head` é o registro dela no histórico, sem os nós; `job` o que o processo do fluxo recebe;
 // `key` a senha com que ele fala com o núcleo; `parent` a execução que chamou esta (nó Chamar fluxo);
-// `over` o registro pronto de uma que já terminou e só espera ser gravada.
-struct Live { run str  flow str  head str  job str  key str  parent str  proc str  nodes []str  halted bool  began int  saved int  over str  status str }
-
-struct _Desk { live map[str]Live  waiting map[str][]chan int  calls map[str][]int  slots map[str]int }
+// `over` o registro pronto de uma que já terminou e só espera ser gravada. Sem `flow` é um pedido à IA.
+struct Live { run str  flow str  head str  job str  key str  parent str  proc str  nodes []str  halted bool  began int  saved int  over str  status str  waits []chan bool }
 
 fn open_desk(home str, port int) Desk {
-	file := env("BLUESCREEN_AUTOMATION_FILE") or ""
-	if file == "" { file = home + "\\automation.json" }
-	d := Desk{home: home, file: file, port: port, hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int), secret: hex_encode(random_bytes(20))}
+	d := test_desk(home, either(env("BLUESCREEN_AUTOMATION_FILE") or "", home + "\\automation.json"))
+	d.port = port
+	d.secret = hex_encode(random_bytes(20))
 	spawn(_keeper, d.keep)
 	spawn(_metronome, d.bell, port, d.secret)
 	return d
@@ -48,179 +39,108 @@ fn open_desk(home str, port int) Desk {
 
 // Só guarda e entrega: um erro aqui encerraria o programa.
 fn _keeper(asks chan Keep) {
-	s := _Desk{live: make(map[str]Live), waiting: make(map[str][]chan int), calls: make(map[str][]int), slots: make(map[str]int)}
+	all := make(map[str]Live)
 	for a in asks {
 		match a {
-			Enter(l, reply) { send(reply, _enter(s, l)) }
-			Nested(l) { s.live[l.run] = l }
+			Enter(l, reply) {
+				why := _refusal(all, l)
+				if why == "" { all[l.run] = l }
+				send(reply, why)
+			}
+			Nested(l) { all[l.run] = l }
 			Entry(run, at, text) {
-				if l := s.live[run] {
-					if at < len(l.nodes) && at >= 0 { l.nodes[at] = text } else { append(l.nodes, text) }
-				}
+				l := all[run] or continue
+				if at < len(l.nodes) && at >= 0 { l.nodes[at] = text } else { append(l.nodes, text) }
 			}
-			Started(run, proc) {
-				if l := s.live[run] { l.proc = proc }
+			Set(run, what, value) {
+				l := all[run] or continue
+				if what == "proc" { l.proc = value } else if what == "saved" { l.saved = now_ms() } else { l.halted = true }
 			}
-			Halt(flow, reply) {
-				out := make([]Live, 0)
-				for _, l in s.live {
-					if l.flow == flow && l.over == "" {
-						l.halted = true
-						append(out, l)
-					}
-				}
-				send(reply, out)
-			}
-			Look(run, reply) {
-				if l := s.live[run] { send(reply, [l]) } else { send(reply, []) }
-			}
-			All(reply) { send(reply, map(keys(s.live), k => s.live[k])) }
-			Saved(run, at) {
-				if l := s.live[run] { l.saved = at }
-			}
+			Look(reply) { send(reply, map(keys(all), k => all[k])) }
 			Over(run, status, text) {
-				if l := s.live[run] {
-					l.over = text
-					l.status = status
-					l.nodes = []
-				}
-				_wake(s, run)
+				l := all[run] or continue
+				l.over = text
+				l.status = status
+				l.nodes = []
+				_wake(l)
 			}
 			Leave(run) {
-				delete(s.live, run)
-				_wake(s, run)
+				_wake(all[run] or continue)
+				delete(all, run)
 			}
 			Await(run, reply) {
-				if !_going(s, run) { send(reply, 1) } else {
-					if !has(s.waiting, run) { s.waiting[run] = [] }
-					append(s.waiting[run], reply)
-				}
+				l := all[run] or Live{over: "-"}
+				append(l.waits, reply)
+				if l.over != "" { _wake(l) }
 			}
-			Slot(name, on, reply) {
-				if on { send(reply, _slot(s, name)) } else {
-					delete(s.slots, name)
-					send(reply, true)
-				}
-			}
-			Calls(key, now, window, limit, reply) { send(reply, _calls(s, key, now, window, limit)) }
 		}
 	}
 }
 
-fn _going(s _Desk, run str) bool {
-	l := s.live[run] or return false
-	return l.over == ""
+fn _wake(l Live) {
+	for w in l.waits { send(w, true) }
+	l.waits = []
 }
 
-fn _wake(s _Desk, run str) {
-	for w in (s.waiting[run] or []) { send(w, 1) }
-	delete(s.waiting, run)
-}
-
-// Um pedido à IA ocupa uma vaga como um fluxo. Se ele cair no meio, a vaga volta sozinha depois de 45 minutos.
-fn _slot(s _Desk, name str) bool {
-	if _busy(s) >= SLOTS { return false }
-	s.slots[name] = win.now_ms() + 2700000
-	return true
-}
-
-fn _busy(s _Desk) int {
-	n := 0
-	for k in keys(s.slots) {
-		if s.slots[k] < win.now_ms() { delete(s.slots, k) } else { n += 1 }
-	}
-	for _, x in s.live {
-		if x.parent == "" && x.over == "" { n += 1 }
-	}
-	return n
-}
-
-fn _enter(s _Desk, l Live) str {
-	busy := _busy(s)
-	for _, x in s.live {
-		if x.parent != "" || x.over != "" { continue }
-		if x.flow == l.flow { return "running" }
-	}
-	if busy >= SLOTS { return "full" }
-	s.live[l.run] = l
-	return ""
-}
-
-// Conta uma chamada em `key` nos últimos `window` ms: 0 quando cabe no limite, senão quantos ms faltam para caber.
-fn _calls(s _Desk, key str, now int, window int, limit int) int {
-	if len(s.calls) > 5000 {
-		for k in keys(s.calls) {
-			if len(s.calls[k]) == 0 || s.calls[k][len(s.calls[k]) - 1] < now - 3600000 { delete(s.calls, k) }
-		}
-	}
-	list := filter(s.calls[key] or [], t => t > now - window)
-	left := 0
-	if len(list) >= limit && len(list) > 0 { left = max(1, list[0] + window - now) } else { append(list, now) }
-	s.calls[key] = list
-	return left
-}
-
-fn take_slot(d Desk, name str) bool {
-	reply := make(chan bool)
-	send(d.keep, Slot(name, true, reply))
-	return recv(reply) or false
-}
-
-fn give_slot(d Desk, name str) {
-	reply := make(chan bool)
-	send(d.keep, Slot(name, false, reply))
-	recv(reply) or false
+// Um pedido à IA que caiu no meio devolve a vaga sozinho depois de 45 minutos.
+fn _refusal(all map[str]Live, l Live) str {
+	busy := filter(map(keys(all), k => all[k]), x => (x.parent == "" && x.over == "" && (x.flow != "" || x.began > now_ms() - 2700000)))
+	if l.flow != "" && any(busy, x => x.flow == l.flow) { return "running" }
+	return pick(len(busy) >= SLOTS, "full", "")
 }
 
 fn enter(d Desk, l Live) str {
+	l.began = now_ms()
+	l.saved = l.began
 	reply := make(chan str)
 	send(d.keep, Enter(l, reply))
 	return recv(reply) or "full"
 }
 
-fn _ask_live(d Desk, a Keep, reply chan []Live) []Live {
-	send(d.keep, a)
-	return recv(reply) or []
+fn all_live(d Desk) []Live {
+	reply := make(chan []Live)
+	send(d.keep, Look(reply))
+	return filter(recv(reply) or [], l => l.flow != "")
 }
 
 fn look(d Desk, run str) ?Live {
-	reply := make(chan []Live)
-	l := _ask_live(d, Look(run, reply), reply)
-	if len(l) == 0 { return none }
-	return l[0]
+	for l in all_live(d) {
+		if l.run == run { return l }
+	}
+	return none
 }
 
-fn all_live(d Desk) []Live {
-	reply := make(chan []Live)
-	return _ask_live(d, All(reply), reply)
-}
-
-fn halt(d Desk, flow str) []Live {
-	reply := make(chan []Live)
-	return _ask_live(d, Halt(flow, reply), reply)
-}
+// As execuções deste fluxo que ainda rodam.
+fn going(d Desk, flow str) []Live { return filter(all_live(d), l => (l.flow == flow && l.over == "")) }
 
 // Espera a execução sair, no máximo `ms`.
 fn await_run(d Desk, run str, ms int) bool {
-	reply := make(chan int)
+	reply := make(chan bool)
 	send(d.keep, Await(run, reply))
-	return (recv(reply, ms) or 0) == 1
+	return recv(reply, ms) or false
 }
 
-fn count_call(d Desk, key str, window int, limit int) int {
-	reply := make(chan int)
-	send(d.keep, Calls(key, win.now_ms(), window, limit, reply))
-	return recv(reply) or 0
+// Conta uma chamada em `key` nos últimos `window` ms: 0 quando cabe no limite, senão quantos ms faltam para caber.
+fn count_call(d Desk, key str, window int, limit int) !int {
+	return locked(d, "contas", fn() !int {
+		now := now_ms()
+		at := "automator:conta:${key}"
+		list := filter(split(hub.get(d.hub, at) or "", " "), t => (parse_int(t) or 0) > now - window)
+		if len(list) >= limit && len(list) > 0 { return max(1, (parse_int(list[0]) or now) + window - now) }
+		append(list, str(now))
+		hub.put(d.hub, at, join(list, " "), window)
+		return 0
+	})?
 }
 
 // O registro da execução com os nós dentro.
-fn live_text(l Live) str {
-	if l.over != "" { return l.over }
-	return "${l.head[..len(l.head) - 1]},\"nodes\":[${join(l.nodes, ",")}]}"
-}
+fn live_text(l Live) str { return pick(l.over != "", l.over, "${l.head[..max(1, len(l.head)) - 1]},\"nodes\":[${join(l.nodes, ",")}]}") }
+
+// Sem as threads, para um teste usar as funções daqui sem abrir o servidor.
+fn test_desk(home str, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int)} }
 
 test "quem está rodando" {
-	d := Desk{hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int)}
+	d := test_desk("", "")
 	t := spawn(_keeper, d.keep)
 	assert enter(d, Live{run: "r1", flow: "a", head: "{\"id\":\"r1\"}"}) == "" && enter(d, Live{run: "r2", flow: "a"}) == "running"
 	send(d.keep, Entry("r1", 0, "{\"n\":1}"))
@@ -228,18 +148,17 @@ test "quem está rodando" {
 	send(d.keep, Entry("r1", 0, "{\"n\":3}"))
 	l := look(d, "r1") or Live{}
 	assert live_text(l) == "{\"id\":\"r1\",\"nodes\":[{\"n\":3},{\"n\":2}]}"
-	for f in ["b", "c", "d"] { assert enter(d, Live{run: f, flow: f}) == "" }
-	assert enter(d, Live{run: "e", flow: "e"}) == "full" && !await_run(d, "r1", 20)
-	assert len(halt(d, "a")) == 1 && len(all_live(d)) == 4
+	assert enter(d, Live{run: "ia"}) == ""
+	for f in ["b", "c"] { assert enter(d, Live{run: f, flow: f}) == "" }
+	assert enter(d, Live{run: "e", flow: "e"}) == "full" && enter(d, Live{run: "ia2"}) == "full" && !await_run(d, "r1", 20)
+	send(d.keep, Set("r1", "halted", ""))
+	assert (look(d, "r1") or Live{}).halted && len(going(d, "a")) == 1 && len(all_live(d)) == 3
 	send(d.keep, Over("r1", "completed", "{\"id\":\"r1\",\"fim\":1}"))
 	assert await_run(d, "r1", 1000) && live_text(look(d, "r1") or Live{}) == "{\"id\":\"r1\",\"fim\":1}" && enter(d, Live{run: "r9", flow: "a"}) == ""
 	send(d.keep, Leave("r1"))
 	assert await_run(d, "r1", 1000) && look(d, "r1") == none
-	assert count_call(d, "k", 60000, 2) == 0 && count_call(d, "k", 60000, 2) == 0 && count_call(d, "k", 60000, 2) > 0
+	assert count_call(d, "k", 60000, 2)? == 0 && count_call(d, "k", 60000, 2)? == 0 && count_call(d, "k", 60000, 2)? > 0
 	close(d.keep)
 	wait(t)
 	close(d.hub.ask)
 }
-
-// Para um teste usar as funções daqui sem abrir o servidor.
-fn test_desk(home str, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int)} }

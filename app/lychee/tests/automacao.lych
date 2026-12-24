@@ -85,6 +85,33 @@ fn triggers(a App, t Tally) {
 	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${clock}\"}")
 }
 
+// Um programa só roda numa pasta de confiança, também quando é o relógio que começa o fluxo e não há página nenhuma.
+fn trust_first(a App, t Tally) {
+	dir := a.dir + "\\projeto-alheio"
+	win.make_dirs(dir) catch e { }
+	at := replace(dir, "\\", "\\\\")
+	flows := map(["{\"program\":\"cmd\",\"args\":[\"/c\",\"echo rodou> feito.txt\"],\"cwd\":\"${at}\"}", "{\"script\":\"'rodou' > feito.txt\",\"cwd\":\"${at}\"}"], p => save(a, "Na pasta", "${node("t", "trigger.manual", "{}")},${node("p", pick_kind(p), p)}", ["t:out>p"], false))
+	for f in flows {
+		api(a, "automator/run", "{\"flow_id\":\"${f}\"}")
+		v := automator.val_text(settled(a, f, 8000))
+		check(t, "pasta sem confiança para o fluxo", contains(v, "\"failed\"") && contains(v, "ainda não tem a sua confiança") && !win.exists(dir + "\\feito.txt"), v)
+	}
+	api(a, "trust?project=${url_encode(dir)}", "{\"trust\":true}")
+	for f in flows {
+		api(a, "agenda/events", "{\"title\":\"Sem página\",\"at\":${unix_time() * 1000 - 1000},\"flow_id\":\"${f}\"}")
+		until := time_ms() + 12000
+		while time_ms() < until && status(last_run(a, f)) != "completed" { sleep(100) }
+		v := automator.val_text(last_run(a, f))
+		check(t, "com confiança roda, pelo relógio e sem página", contains(v, "\"completed\"") && win.exists(dir + "\\feito.txt"), v)
+		win.erase(dir + "\\feito.txt")
+	}
+}
+
+fn pick_kind(p str) str {
+	if contains(p, "script") { return "windows.powershell" }
+	return "windows.command"
+}
+
 fn call(a App, method str, query str, headers map[str]str, body str) Response { return send_to(a, method, "/api/automator/hook?${query}", headers, body) }
 
 fn endpoint(a App, t Tally) {
@@ -183,7 +210,7 @@ fn secrets(a App, t Tally) {
 	check(t, "a senha entrou e saiu mascarada", contains(v, "ana:••••••:••••••"), v)
 	check(t, "a senha curta segue para o próximo nó", contains(v, "\"chars\":15"), v)
 	check(t, "nem no erro", contains(v, "falhou com ••••••") && !contains(v, "S3nh@"), v)
-	for f in ["automation.json", "automation-historico.json", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
+	for f in ["automation.json", "automation-historico.txt", "bluescreen.log", "automator-credentials.json"] { check(t, "sem a senha em ${f}", !contains(win.read_all_of("${a.dir}\\casa\\${f}") or "", "S3nh@"), "") }
 	page := api(a, "automator/creds", "").body
 	check(t, "a tela não recebe o valor", contains(page, "\"loja\"") && contains(page, "Com senha") && contains(page, "\"lastBy\"") && !contains(page, "S3nh@") && !contains(page, "\"value\""), page)
 	command := save(a, "Senha em argumento", "${node("t", "trigger.manual", "{}")},${node("a", "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo {{cred:loja}}\"]}")}", ["t:out>a"], false)
@@ -282,6 +309,7 @@ fn main() ! {
 	secrets(a, t)
 	browser_stops(a, t)
 	triggers(a, t)
+	trust_first(a, t)
 	between_runs(a, t)
 	queue_and_crash(a, t)
 	// a IDE cai com um fluxo no meio

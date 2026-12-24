@@ -73,7 +73,7 @@ fn both(t Tally, sides []Side, what str, route str, body str, answers []str, rou
 	return got
 }
 
-fn same_answer(t Tally, what str, got []Response) { check(t, "${what}: resposta igual", got[0].status == got[1].status && automator.val_text(_j(got[0].body)) == automator.val_text(_j(got[1].body)), "\n  rust:   ${got[0].status} ${automator.val_text(_j(got[0].body))}\n  lychee: ${got[1].status} ${automator.val_text(_j(got[1].body))}") }
+fn same_answer(t Tally, what str, got []Response) { check(t, "${what}: resposta igual", got[0].status == got[1].status && automator.val_text(_j(got[0].body)) == automator.val_text(_j(got[1].body)), first_difference(replace(automator.val_text(_j(got[0].body)), ",\"", ",\n\""), replace(automator.val_text(_j(got[1].body)), ",\"", ",\n\"")) + "\n  rust:   ${got[0].status} ${automator.val_text(_j(got[0].body))}\n  lychee: ${got[1].status} ${automator.val_text(_j(got[1].body))}") }
 
 fn main() ! {
 	a := args()

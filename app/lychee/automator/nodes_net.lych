@@ -1,9 +1,6 @@
 // Rede e integrações: requisição HTTP, baixar, MCP, mensagens para canais e o Dynatrace.
-
 import "std/encoding"
 import "std/url"
-import "../base"
-import "../win"
 
 fn net_nodes(t map[str]fn(Job) !Val) {
 	t["http.request"] = _request
@@ -18,50 +15,44 @@ fn net_nodes(t map[str]fn(Job) !Val) {
 fn headers_of(v Val) map[str]str {
 	h := make(map[str]str)
 	for k, x in fields(json_in(v)) {
-		if is_txt(x) { h[k] = txt(x) } else if is_num(x) { h[k] = shown(x) }
+		if is_txt(x) || is_num(x) { h[k] = shown(x) }
 	}
 	return h
 }
 
 // O login escolhido vira o cabeçalho que o serviço espera.
 fn _login(p Val, h map[str]str) ! {
-	how := txt(get(p, "auth"))
-	token := clean(text_of(p, "auth_token"))
-	if how == "bearer" {
-		if token == "" { fail base.oops(400, "falta o token do login no serviço") }
-		while starts_with(token, "Bearer ") { token = clean(token[7..]) }
-		h["Authorization"] = "Bearer ${token}"
-	} else if how == "basic" {
-		user := clean(text_of(p, "auth_user"))
-		if user == "" { fail base.oops(400, "falta o usuário do login no serviço") }
-		h["Authorization"] = "Basic ${base64_encode(bytes("${user}:${text_of(p, "auth_pass")}"))}"
-	} else if how == "header" {
-		if token == "" { fail base.oops(400, "falta a chave do login no serviço") }
-		name := clean(text_of(p, "auth_header"))
-		if name == "" { name = "X-API-Key" }
-		h[name] = token
-	}
+	how := word(p, "auth")
+	if how == "bearer" { h["Authorization"] = "Bearer ${clean(strip_start(needed(p, "auth_token", "falta o token do login no serviço")?, "Bearer "))}" }
+	if how == "basic" { h["Authorization"] = "Basic ${base64_encode(bytes("${needed(p, "auth_user", "falta o usuário do login no serviço")?}:${text_of(p, "auth_pass")}"))}" }
+	if how == "header" { h[either(trimmed(p, "auth_header"), "X-API-Key")] = needed(p, "auth_token", "falta a chave do login no serviço")? }
+}
+
+// O método e o corpo que ele pode ter.
+struct _Ask { method str  body str }
+
+fn _ask_of(p Val) !_Ask {
+	method := upper(either(trimmed(p, "method"), "GET"))
+	if !all(bytes(method), c => (c >= 'A' && c <= 'Z')) { fail wrong("método inválido") }
+	return _Ask{method: method, body: pick(method == "GET" || method == "HEAD", "", text_of(p, "body"))}
+}
+
+// A resposta, que tem que ser boa.
+fn _good(r Reply, who str, most int) !Reply {
+	if !is_good(r) { fail oops(422, "${who} respondeu ${r.status}${pick(most > 0, ": " + _cut(body_text(r), most), "")}") }
+	return r
 }
 
 fn _request(j Job) !Val {
-	method := upper(clean(txt(get(j.p, "method"))))
-	if method == "" { method = "GET" }
-	if !all(bytes(method), c => (c >= 'A' && c <= 'Z')) { fail base.oops(400, "método inválido") }
+	q := _ask_of(j.p)?
 	h := headers_of(get(j.p, "headers"))
 	_login(j.p, h)?
-	body := ""
-	if method != "GET" && method != "HEAD" { body = text_of(j.p, "body") }
-	r := fetch_for(j.w, method, txt(get(j.p, "url")), h, body, whole(get(j.p, "timeout")) or 30000)?
-	if !is_good(r) { fail base.oops(422, "o servidor respondeu ${r.status}: ${_cut(body_text(r), 500)}") }
-	return out(body_val(r))
+	return out(body_val(_good(fetch_for(j.w, q.method, word(j.p, "url"), h, q.body, whole(get(j.p, "timeout")) or 30000)?, "o servidor", 500)?))
 }
 
 fn _download(j Job) !Val {
 	path := path_of(j.p, "path")?
-	r := fetch_for(j.w, "GET", txt(get(j.p, "url")), make(map[str]str), "", 120000)?
-	if !is_good(r) { fail base.oops(422, "o servidor respondeu ${r.status}") }
-	win.make_dirs(base.parent(path))?
-	win.save(path, r.body)?
+	save_file(path, _good(fetch_for(j.w, "GET", word(j.p, "url"), make(map[str]str), "", 120000)?, "o servidor", 0)?.body)?
 	return out(Txt(path))
 }
 
@@ -76,158 +67,110 @@ fn send_json(w Worker, url str, h map[str]str, v Val, ms int) !Reply {
 // A resposta ao pedido `id`: JSON puro, ou um dos eventos de um fluxo SSE.
 fn _rpc_result(r Reply, id int) !Val {
 	text := body_text(r)
-	if !is_good(r) { fail base.oops(502, "MCP HTTP ${r.status}: ${quoted(_cut(text, 2000))}") }
-	v := val_parse(text) or Nil
-	if v == Nil {
-		for event in split(replace(text, "\r\n", "\n"), "\n\n") {
-			data := make([]str, 0)
-			for l in split(event, "\n") {
-				if starts_with(l, "data:") { append(data, trim_start(l[5..])) }
-			}
-			x := val_parse(join(data, "\n")) or continue
-			if get(x, "id") == Int(id) {
-				v = x
-				break
-			}
-		}
-	}
-	if v == Nil { fail base.oops(502, "MCP deve responder JSON ou SSE com resposta JSON-RPC") }
-	if get(v, "jsonrpc") != Txt("2.0") || get(v, "id") != Int(id) { fail base.oops(502, "resposta MCP não corresponde ao pedido") }
-	if has_key(v, "error") { fail base.oops(422, "MCP: ${val_text(get(v, "error"))}") }
-	if !has_key(v, "result") { fail base.oops(502, "MCP respondeu sem resultado") }
+	if !is_good(r) { fail oops(502, "MCP HTTP ${r.status}: ${quoted(_cut(text, 2000))}") }
+	events := map(split(replace(text, "\r\n", "\n"), "\n\n"), e => join(map(filter(split(e, "\n"), l => starts_with(l, "data:")), l => trim_start(l[5..])), "\n"))
+	parsed := filter(map(plus([text], events), s => val_parse(s) or Nil), x => is_obj(x))
+	v := first(filter(parsed, x => get(x, "id") == Int(id))) or first(parsed) or fail oops(502, "MCP deve responder JSON ou SSE com resposta JSON-RPC")
+	if get(v, "jsonrpc") != Txt("2.0") || get(v, "id") != Int(id) { fail oops(502, "resposta MCP não corresponde ao pedido") }
+	if has_key(v, "error") { fail oops(422, "MCP: ${val_text(get(v, "error"))}") }
+	if !has_key(v, "result") { fail oops(502, "MCP respondeu sem resultado") }
 	return get(v, "result")
 }
-
-fn _rpc(id int, method str, params Val) Val { return Obj({"jsonrpc": Txt("2.0"), "id": Int(id), "method": Txt(method), "params": params}) }
 
 fn _mcp(j Job) !Val {
 	args := get(j.p, "arguments")
 	if args == Nil { args = nothing() }
-	if !is_obj(args) { fail base.oops(400, "argumentos MCP devem ser um objeto JSON") }
-	url := txt(get(j.p, "url"))
-	tool := txt(get(j.p, "tool"))
-	if clean(url) == "" { fail base.oops(400, "URL HTTP do MCP obrigatória") }
-	if clean(tool) == "" { fail base.oops(400, "nome da ferramenta MCP obrigatório") }
+	if !is_obj(args) { fail wrong("argumentos MCP devem ser um objeto JSON") }
+	url := needed(j.p, "url", "URL HTTP do MCP obrigatória")?
+	tool := needed(j.p, "tool", "nome da ferramenta MCP obrigatório")?
 	h := headers_of(get(j.p, "headers"))
 	h["Accept"] = "application/json, text/event-stream"
-	hello := Obj({"protocolVersion": Txt("2025-11-25"), "capabilities": nothing(), "clientInfo": Obj({"name": Txt("BlueScreen Automator"), "version": Txt("3.0.0")})})
-	first := send_json(j.w, url, h, _rpc(1, "initialize", hello), 120000)?
-	version := txt(get(_rpc_result(first, 1)?, "protocolVersion"))
-	if version == "" { fail base.oops(502, "MCP sem versão de protocolo") }
-	if !contains(["2025-03-26", "2025-06-18", "2025-11-25"], version) { fail base.oops(422, "versão MCP não suportada: ${version}") }
-	h["MCP-Protocol-Version"] = version
-	if s := first.headers["mcp-session-id"] { h["Mcp-Session-Id"] = s }
-	ready := send_json(j.w, url, h, Obj({"jsonrpc": Txt("2.0"), "method": Txt("notifications/initialized")}), 120000)?
-	if !is_good(ready) { fail base.oops(502, "MCP recusou inicialização") }
-	answer := send_json(j.w, url, h, _rpc(2, "tools/call", Obj({"name": Txt(tool), "arguments": args})), 120000) catch e {
-		_close_session(j.w, url, h)
-		fail e
+	call := fn(id int, method str, params Val) !Reply {
+		m := Obj({"jsonrpc": Txt("2.0"), "method": Txt(method)})
+		if id > 0 { put(m, "id", Int(id)) }
+		if params != Nil { put(m, "params", params) }
+		return send_json(j.w, url, h, m, 120000)?
 	}
-	_close_session(j.w, url, h)
+	hello := call(1, "initialize", _j("{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"BlueScreen Automator\",\"version\":\"3.0.0\"}}"))?
+	version := word(_rpc_result(hello, 1)?, "protocolVersion")
+	if version == "" { fail oops(502, "MCP sem versão de protocolo") }
+	if !contains(["2025-03-26", "2025-06-18", "2025-11-25"], version) { fail oops(422, "versão MCP não suportada: ${version}") }
+	h["MCP-Protocol-Version"] = version
+	if s := hello.headers["mcp-session-id"] { h["Mcp-Session-Id"] = s }
+	if !is_good(call(0, "notifications/initialized", Nil)?) { fail oops(502, "MCP recusou inicialização") }
+	answer := finally(fn() {
+		if !has(h, "Mcp-Session-Id") { return }
+		delete(h, "content-type")
+		fetch_for(j.w, "DELETE", url, h, "", 5000) catch e { return }
+	}, () => call(2, "tools/call", Obj({"name": Txt(tool), "arguments": args}))?)?
 	v := _rpc_result(answer, 2)?
-	if flag(v, "isError") { fail base.oops(422, "ferramenta MCP falhou: ${val_text(v)}") }
+	if flag(v, "isError") { fail oops(422, "ferramenta MCP falhou: ${val_text(v)}") }
 	return out(v)
-}
-
-fn _close_session(w Worker, url str, h map[str]str) {
-	if !has(h, "Mcp-Session-Id") { return }
-	delete(h, "content-type")
-	fetch_for(w, "DELETE", url, h, "", 5000) catch e { return }
 }
 
 // ---------- integrações ----------
 
 fn _chat(j Job) !Val {
-	url := clean(text_of(j.p, "url"))
-	if !starts_with(url, "https://") && !starts_with(url, "{{vault:") { fail base.oops(400, "informe o endereço do webhook (https://…)") }
+	url := trimmed(j.p, "url")
+	if !starts_with(url, "https://") && !starts_with(url, "{{vault:") { fail wrong("informe o endereço do webhook (https://…)") }
 	text := text_of(j.p, "text")
-	body := Obj({"text": Txt(text)})
-	if txt(get(j.p, "service")) == "discord" { body = Obj({"content": Txt(_cut(text, 2000))}) }
-	r := send_json(j.w, url, make(map[str]str), body, 30000)?
-	if !is_good(r) { fail base.oops(422, "o serviço respondeu ${r.status}: ${_cut(body_text(r), 200)}") }
+	body := pick(word(j.p, "service") == "discord", {"content": Txt(_cut(text, 2000))}, {"text": Txt(text)})
+	_good(send_json(j.w, url, make(map[str]str), Obj(body), 30000)?, "o serviço", 200)?
 	return out(j.input)
 }
 
-fn _dynatrace(j Job, method str, path str, body Val) !Val {
-	site := clean(text_of(j.p, "env"))
-	while ends_with(site, "/") { site = site[..len(site) - 1] }
-	if !starts_with(site, "https://") { fail base.oops(400, "informe o ambiente do Dynatrace, começando com https://") }
-	name := clean(txt(get(j.p, "secret")))
-	if name == "" { name = "dynatrace" }
+fn _dynatrace(j Job, method str, path str, body str) !Val {
+	site := strip_end(trimmed(j.p, "env"), "/")
+	if !starts_with(site, "https://") { fail wrong("informe o ambiente do Dynatrace, começando com https://") }
 	h := {"Accept": "application/json"}
-	text := ""
-	if body != Nil {
-		h["content-type"] = "application/json"
-		text = val_text(body)
-	}
-	r := fetch_named(door_of(j.w), name, "Api-Token", method, site + path, h, text, 60000)?
+	if body != "" { h["content-type"] = "application/json" }
+	r := fetch_named(door_of(j.w), either(trimmed(j.p, "secret"), "dynatrace"), "Api-Token", method, site + path, h, body, 60000)?
 	v := val_parse(body_text(r)) or Nil
-	if !is_good(r) {
-		why := txt(get(get(v, "error"), "message"))
-		if why == "" { why = _cut(body_text(r), 300) }
-		fail base.oops(422, "o Dynatrace respondeu ${r.status}: ${why}")
-	}
+	if !is_good(r) { fail oops(422, "o Dynatrace respondeu ${r.status}: ${either(word(get(v, "error"), "message"), _cut(body_text(r), 300))}") }
 	return v
 }
 
 fn problem_rows(v Val) Val {
-	list := make([]Val, 0)
-	for x in items(get(v, "problems")) {
-		start := Nil
-		if t := whole(get(x, "startTime")) { start = Txt(utc_text(t)) }
-		append(list, Obj({"id": get(x, "displayId"), "title": get(x, "title"), "severity": get(x, "severityLevel"), "impact": get(x, "impactLevel"), "status": get(x, "status"), "start": start, "entities": Arr(filter(map(items(get(x, "affectedEntities")), e => get(e, "name")), n => is_txt(n)))}))
-	}
-	total := Int(len(list))
-	if whole(get(v, "totalCount")) != none { total = get(v, "totalCount") }
-	return Obj({"total": total, "problems": Arr(list)})
+	list := map(list_at(v, "problems"), fn(x Val) Val {
+		o := Obj({"id": get(x, "displayId"), "title": get(x, "title"), "severity": get(x, "severityLevel"), "impact": get(x, "impactLevel"), "status": get(x, "status"), "start": Nil, "entities": Arr(filter(map(list_at(x, "affectedEntities"), pluck("name")), n => is_txt(n)))})
+		if t := whole(get(x, "startTime")) { put(o, "start", Txt(utc_text(t))) }
+		return o
+	})
+	return Obj({"total": Int(whole(get(v, "totalCount")) or len(list)), "problems": Arr(list)})
 }
 
 fn _problems(j Job) !Val {
-	most := min(500, max(1, whole(get(j.p, "limit")) or 50))
-	which := "&problemSelector=status(%22open%22)"
-	if txt(get(j.p, "status")) == "closed" { which = "&problemSelector=status(%22closed%22)" } else if txt(get(j.p, "status")) == "all" { which = "" }
-	return out(problem_rows(_dynatrace(j, "GET", "/api/v2/problems?pageSize=${most}${which}", Nil)?))
+	which := pick(word(j.p, "status") == "closed", "closed", "open")
+	return out(problem_rows(_dynatrace(j, "GET", "/api/v2/problems?pageSize=${int_in(j.p, "limit", 50, 1, 500)}${pick(word(j.p, "status") == "all", "", "&problemSelector=status(%22${which}%22)")}", "")?))
 }
 
 fn metric_series(v Val) Val {
 	list := make([]Val, 0)
-	for r in items(get(v, "result")) {
-		for d in items(get(r, "data")) {
-			xs := make([]float, 0)
-			for x in items(get(d, "values")) { append(xs, real(x) or continue) }
-			o := Obj({"dimensions": get(d, "dimensions"), "last": Nil, "avg": Nil, "max": Nil, "points": Int(len(xs))})
-			if len(xs) > 0 {
-				put(o, "last", Num(xs[len(xs) - 1]))
-				put(o, "avg", Num(fold(xs, 0.0, (a, x) => a + x) / float(len(xs))))
-				put(o, "max", Num(max_of(xs)))
-			}
-			append(list, o)
+	for r in list_at(v, "result") {
+		for d in list_at(r, "data") {
+			xs := filter(list_at(d, "values"), x => is_num(x))
+			s := _sums(xs)
+			last := Nil
+			if x := nth(xs, len(xs) - 1) { last = Num(real(x) or 0.0) }
+			append(list, Obj({"dimensions": get(d, "dimensions"), "last": last, "avg": s["avg"], "max": s["max"], "points": s["count"]}))
 		}
 	}
 	return Arr(list)
 }
 
 fn _metric(j Job) !Val {
-	selector := clean(text_of(j.p, "selector"))
-	if selector == "" { fail base.oops(400, "informe a métrica") }
-	from := clean(text_of(j.p, "from"))
-	if from == "" { from = "now-1h" }
-	v := _dynatrace(j, "GET", "/api/v2/metrics/query?metricSelector=${url_encode(selector)}&from=${url_encode(from)}", Nil)?
+	selector := needed(j.p, "selector", "informe a métrica")?
+	v := _dynatrace(j, "GET", "/api/v2/metrics/query?metricSelector=${url_encode(selector)}&from=${url_encode(either(trimmed(j.p, "from"), "now-1h"))}", "")?
 	return out(Obj({"metric": Txt(selector), "series": metric_series(v)}))
 }
 
 fn _event(j Job) !Val {
-	title := clean(text_of(j.p, "title"))
-	if title == "" { fail base.oops(400, "dê um título ao evento") }
-	kind := txt(get(j.p, "kind"))
-	if kind == "" { kind = "CUSTOM_DEPLOYMENT" }
-	body := Obj({"eventType": Txt(kind), "title": Txt(title)})
-	entity := clean(text_of(j.p, "entity"))
-	if entity != "" { put(body, "entitySelector", Txt(entity)) }
+	body := Obj({"eventType": Txt(either(word(j.p, "kind"), "CUSTOM_DEPLOYMENT")), "title": Txt(needed(j.p, "title", "dê um título ao evento")?)})
+	if trimmed(j.p, "entity") != "" { put(body, "entitySelector", Txt(trimmed(j.p, "entity"))) }
 	more := nothing()
 	for k, v in fields(get(j.p, "properties")) { put(more, k, Txt(shown(v))) }
-	if len(fields(more)) > 0 { put(body, "properties", more) }
-	return out(_dynatrace(j, "POST", "/api/v2/events/ingest", body)?)
+	if more != nothing() { put(body, "properties", more) }
+	return out(_dynatrace(j, "POST", "/api/v2/events/ingest", val_text(body))?)
 }
 
 test "respostas de MCP e do Dynatrace" {

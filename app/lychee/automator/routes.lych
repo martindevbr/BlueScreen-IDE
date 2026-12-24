@@ -1,196 +1,162 @@
 // As rotas do Automator e da agenda, como a página as chama hoje.
-
 import "std/http"
 import "std/json"
 import "std/time"
 import "../base"
 import "../win"
 
-fn mine(name str) bool { return starts_with(name, "automator/") || starts_with(name, "agents/") || starts_with(name, "agenda/") }
+const _JSON = "application/json; charset=utf-8"
 
-fn _ok(json str) Response { return Response{status: 200, type: _JSON, body: json, headers: {"Cache-Control": "no-store"}} }
+fn mine(name str) bool { return any(["automator/", "agents/", "agenda/"], p => starts_with(name, p)) }
+
+fn _reply(code int, kind str, body str) Response { return Response{status: code, type: kind, body: body, headers: {"Cache-Control": "no-store"}} }
 
 fn _body(a Ask) !Val {
 	if clean(a.body) == "" { return nothing() }
-	return val_parse(base.lossy(a.body)) catch e { fail base.oops(400, "JSON inválido: ${e}") }
+	return val_parse(base.lossy(a.body)) catch e { fail wrong("JSON inválido: ${e}") }
 }
 
-fn _post(a Ask) ! {
-	if a.method != "POST" { fail base.oops(405, "use POST") }
-}
+const _DONE = "{\"ok\":true}"
 
 // `list` diz quais plugins estão ligados; só é chamada quando a rota precisa saber.
 fn route(d Desk, a Ask, list fn() []Plugin) !Response {
+	if a.name == "automator/hook" { return hook(d, a, list())? }
+	if a.name == "automator/sound" { return _sound(a.q["name"] or "")? }
+	return _reply(200, _JSON, _answer(d, a, list)?)
+}
+
+fn _answer(d Desk, a Ask, list fn() []Plugin) !str {
 	n := a.name
-	if starts_with(n, "automator/inner/") { return _ok(_inner(d, a, list())?) }
-	if n == "automator/runs" { return _ok(runs_text(d, a.q["flow"] or "", parse_int(a.q["limit"] or "") or 100000)?) }
-	if n == "automator/hook" { return hook(d, a, list())? }
+	if starts_with(n, "automator/inner/") { return _inner(d, a, list())? }
+	if n == "automator/runs" { return runs_text(d, a.q["flow"] or "", parse_int(a.q["limit"] or "") or 100000)? }
+	if n == "automator/catalog" { return catalog_text(list(), clis(load(d)?)) }
+	posted := a.method == "POST"
+	if !posted && contains(["automator/pick", "automator/run", "automator/check", "automator/record", "automator/export", "automator/open", "automator/script"], n) { fail oops(405, "use POST") }
+	if n == "automator/generate" && !posted { return stage_text(d, a.q["job"] or "") }
+	if n == "automator/pick" { return pick_path(a.q, a.window)? }
+	v := _body(a)?
+	what := word(v, "action")
 	if n == "agenda/events" {
 		need(list(), "agenda")?
-		if a.method != "POST" { return _ok(base.list_of(map(load(d)?.events, e => event_text(e)))) }
-		v := _body(a)?
-		return _ok(edit(d, b => _change_events(b, v))?)
+		if !posted { return val_text(get(load(d)?.v, "events")) }
+		return edit(d, b => _change_events(b, v, what)?)?
 	}
-	if n == "automator/pick" {
-		_post(a)?
-		return _ok(pick_path(a.q, a.window)?)
-	}
-	if n == "automator/catalog" { return _ok(catalog_text(list(), clis(load(d)?))) }
 	plugins := list()
 	need(plugins, "automator")?
+	b := load(d)?
 	if n == "automator/flows" {
-		if a.method != "POST" { return _ok(base.list_of(map(load(d)?.flows, f => flow_text(f)))) }
-		return _ok(_save_flow(d, _body(a)?, plugins)?)
+		if !posted { return val_text(Arr(map(b.flows, f => f.v))) }
+		return pick(what == "delete", _delete_flow, _save_flow)(d, v, specs_of(plugins, clis(b)))?
 	}
 	if n == "automator/run" {
-		_post(a)?
-		v := _body(a)?
-		id := txt(get(v, "flow_id"))
-		if txt(get(v, "action")) == "stop" {
-			stop(d, id)?
-			return _ok("{\"ok\":true}")
-		}
-		b := load(d)?
-		f := flow_at(b, id) or fail base.oops(404, "fluxo não encontrado")
-		return _ok(val_text(start(d, b, f, "", Nil, plugins)?))
+		id := word(v, "flow_id")
+		if what != "stop" { return val_text(start(d, b, flow_at(b, id) or fail oops(404, "fluxo não encontrado"), "", Nil, plugins)?) }
+		stop(d, id)?
+		return _DONE
 	}
 	if n == "automator/check" {
-		_post(a)?
-		v := _body(a)?
-		b := load(d)?
 		f := flow_of(get(v, "flow"))?
-		return _ok(val_text(Obj({"issues": Arr(check_flow(f, specs_of(plugins, clis(b)), b.flows)), "risks": strs(risk_notes(f, txt(get(v, "request"))))})))
+		return "{\"issues\":${json_encode(check_flow(f, specs_of(plugins, clis(b)), b.flows))},\"risks\":${json_encode(risk_notes(f, word(v, "request")))}}"
 	}
 	if n == "automator/folders" {
-		if a.method != "POST" { return _ok(json_encode(folder_list(load(d)?))) }
-		v := _body(a)?
-		return _ok(json_encode(edit(d, b => change_folders(b, v))?))
+		if !posted { return json_encode(folder_list(b)) }
+		return json_encode(edit(d, x => change_folders(x, v)?)?)
 	}
-	if n == "automator/generate" { return _ok(generate_route(d, a, plugins, false)?) }
-	if n == "automator/script" { return _ok(generate_route(d, a, plugins, true)?) }
-	if n == "automator/record" {
-		_post(a)?
-		return _ok(record_route(d, _body(a)?, specs_of(plugins, clis(load(d)?)))?)
-	}
-	if n == "automator/export" {
-		_post(a)?
-		return _ok(export_flows(_body(a)?, a.window)?)
-	}
-	if n == "automator/settings" { return _settings(d, a)? }
+	if n == "automator/generate" || n == "automator/script" { return generate_route(d, v, plugins, ends_with(n, "script"))? }
+	if n == "automator/record" { return record_route(d, v, specs_of(plugins, clis(b)))? }
+	if n == "automator/export" { return export_flows(v, a.window)? }
+	if n == "automator/open" { return _open_made(word(v, "path"))? }
+	if n == "automator/settings" { return _settings(d, v, posted)? }
 	if n == "automator/creds" {
-		if a.method == "POST" { change_cred(d, _body(a)?)? }
-		return _ok(creds_page(d)?)
+		if posted { change_cred(d, v)? }
+		return creds_page(d)?
 	}
-	if n == "automator/sound" { return _sound(a.q["name"] or "")? }
-	if n == "automator/open" { return _open_made(_body(a)?, a)? }
-	if n == "automator/lan" { return _ok("{\"enabled\":false,\"port\":0,\"urls\":[]}") }
-	if n == "agents/clis" { return _clis(d, a)? }
-	fail base.oops(501, "Automator: esta parte ainda não existe no núcleo em Lychee (${n})")
+	if n == "automator/lan" { return "{\"enabled\":false,\"port\":0,\"urls\":[]}" }
+	if n == "agents/clis" {
+		if !posted { return json_encode(clis(b)) }
+		return change_clis(d, v)?
+	}
+	fail oops(501, "Automator: esta parte ainda não existe no núcleo em Lychee (${n})")
 }
 
-fn _change_events(b Book, v Val) !str {
-	what := txt(get(v, "action"))
+fn _change_events(b Book, v Val, what str) !str {
 	if what == "delete" {
-		b.events = filter(b.events, e => Txt(e.id) != get(v, "id"))
-		return "{\"ok\":true}"
+		put(b.v, "events", Arr(filter(list_at(b.v, "events"), e => get(e, "id") != get(v, "id"))))
+		return _DONE
 	}
-	if what == "sync" { return "{\"ok\":true,\"events\":${sync_calendar(b, txt(get(v, "calendar")), items(get(v, "events")), win.now_ms())?}}" }
-	e := v
-	if has_key(v, "event") { e = get(v, "event") }
-	return event_text(save_event(b, e)?)
+	if what == "sync" { return "{\"ok\":true,\"events\":${sync_calendar(b, word(v, "calendar"), list_at(v, "events"), now_ms())?}}" }
+	return val_text(save_event(b, pick(has_key(v, "event"), get(v, "event"), v))?)
 }
 
-fn _save_flow(d Desk, v Val, plugins []Plugin) !str {
-	if txt(get(v, "action")) == "delete" {
-		id := txt(get(v, "id"))
-		if any(all_live(d), l => (l.flow == id && l.over == "")) { fail base.oops(409, "pare o fluxo antes de excluir") }
-		return edit(d, b => _delete_flow(b, id))?
-	}
-	x := v
-	if has_key(v, "flow") { x = get(v, "flow") }
-	f := flow_of(x)?
-	validate(f, specs_of(plugins, clis(load(d)?)))?
+fn _save_flow(d Desk, v Val, x Specs) !str {
+	f := flow_of(pick(has_key(v, "flow"), get(v, "flow"), v))?
+	validate(f, x)?
 	if f.id == "" { f.id = new_id() }
-	f.updated_at = iso_text(unix_time(), zone_fixed(0))
-	return edit(d, b => _put_flow(b, f))?
+	put(f.v, "id", Txt(f.id))
+	put(f.v, "updated_at", Txt(iso_text(unix_time(), zone_fixed(0))))
+	return edit(d, b => _put_flow(b, f)?)?
 }
 
-fn _delete_flow(b Book, id str) !str {
-	if f := flow_at(b, id) {
-		if f.locked { fail base.oops(423, "este fluxo está trancado: destranque antes de excluir") }
-	}
-	b.flows = filter(b.flows, f => f.id != id)
-	b.pending = filter(b.pending, p => p.flow != id)
-	for e in b.events {
-		if e.flow == id { e.flow = none }
-	}
-	return "{\"ok\":true}"
+fn _delete_flow(d Desk, v Val, _ Specs) !str {
+	id := word(v, "id")
+	if len(going(d, id)) > 0 { fail oops(409, "pare o fluxo antes de excluir") }
+	return edit(d, fn(b Book) !str {
+		if flag((flow_at(b, id) or no_flow()).v, "locked") { fail oops(423, "este fluxo está trancado: destranque antes de excluir") }
+		b.flows = filter(b.flows, f => f.id != id)
+		put(b.v, "pending", Arr(filter(list_at(b.v, "pending"), p => word(p, "flow_id") != id)))
+		for e in list_at(b.v, "events") {
+			if word(e, "flow_id") == id { put(e, "flow_id", Nil) }
+		}
+		return _DONE
+	})?
 }
 
 // O que é edição de verdade; ligar, desligar e a posição da vista passam mesmo num fluxo trancado.
-fn _core_text(f Flow) str { return "${quoted(f.name)}${quoted(f.description)}${join(map(f.nodes, n => node_text(n)), ",")}${join(map(f.edges, e => edge_text(e)), ",")}" }
-
-fn _schedule_of(f Flow) Val {
-	n := schedule_node(f) or return Nil
-	return n.params
-}
+fn _core_of(f Flow) []Val { return map(["name", "description", "nodes", "edges"], k => get(f.v, k)) }
 
 fn _put_flow(b Book, f Flow) !str {
-	keep := false
+	now := Nil
+	if t := next_fire(f, now_ms()) { now = Int(t) }
 	if o := flow_at(b, f.id) {
-		if o.locked && f.locked && _core_text(o) != _core_text(f) { fail base.oops(423, "este fluxo está trancado: destranque para editar") }
+		if flag(o.v, "locked") && flag(f.v, "locked") && _core_of(o) != _core_of(f) { fail oops(423, "este fluxo está trancado: destranque para editar") }
 		// agenda igual à que já valia mantém o disparo marcado; mudou, ou ligou agora: recalcula
-		keep = o.active && _schedule_of(o) == _schedule_of(f) && o.next_run != none
-		if keep { f.next_run = o.next_run }
+		same := map(of_kind(o, "trigger.schedule"), n => n.params) == map(of_kind(f, "trigger.schedule"), n => n.params)
+		if active(o) && same && next_run(o) != none { now = get(o.v, "next_run") }
 	}
-	if !f.active { f.next_run = none } else if !keep { f.next_run = next_fire(f, win.now_ms()) }
-	f.folder = folder_name(f.folder)
-	if f.folder != "" && !contains(b.folders, f.folder) { append(b.folders, f.folder) }
+	put(f.v, "next_run", pick(active(f), now, Nil))
+	into_folder(b, f, word(f.v, "folder"))
 	// fica onde estava na lista; um novo entra no fim
 	at := _place_of(b.flows, f.id)
 	if at >= 0 { b.flows[at] = f } else { append(b.flows, f) }
-	return flow_text(f)
+	return val_text(f.v)
 }
 
-fn _settings(d Desk, a Ask) !Response {
-	if a.method != "POST" {
-		b := load(d)?
-		colors := make(map[str]Val)
-		for k, v in b.colors { colors[k] = Txt(v) }
-		return _ok("{\"keep_runs\":${keep_runs(b)},\"runs\":${len(history(d)?)},\"folder_colors\":${val_text(Obj(colors))}}")
-	}
-	v := _body(a)?
-	if txt(get(v, "action")) == "clear_runs" {
-		flow := txt(get(v, "flow"))
+fn _settings(d Desk, v Val, posted bool) !str {
+	if posted && word(v, "action") == "clear_runs" {
+		flow := word(v, "flow")
 		edit_history(d, rows => filter(rows, r => (r.status == "running" || (flow != "" && r.flow != flow))))?
-	} else {
-		n := whole(get(v, "keep_runs")) or 0
-		if n < 5 || n > 1000 { fail base.oops(400, "a retenção vai de 5 a 1000 execuções") }
-		edit(d, b => _set_keep(b, n))?
+	} else if posted {
+		n := int_at(v, "keep_runs")
+		if n < 5 || n > 1000 { fail wrong("a retenção vai de 5 a 1000 execuções") }
+		edit_field(d, "keep_runs", _ => Int(n))?
 		edit_history(d, rows => trim_runs(rows, n))?
 	}
-	return _ok("{\"keep_runs\":${keep_runs(load(d)?)},\"runs\":${len(history(d)?)}}")
-}
-
-fn _set_keep(b Book, n int) !bool {
-	b.keep_runs = n
-	return true
+	b := load(d)?
+	return "{\"keep_runs\":${keep_runs(b)},\"runs\":${len(history(d)?)},\"folder_colors\":${val_text(get(b.v, "folder_colors"))}}"
 }
 
 // O som do Windows, para ouvir antes de escolher.
 fn _sound(name str) !Response {
-	if name == "" { fail base.oops(400, "name obrigatório") }
-	if !contains(system_sounds(), name) { fail base.oops(404, "som não encontrado") }
+	if name == "" { fail wrong("name obrigatório") }
+	if !contains(system_sounds(), name) { fail oops(404, "som não encontrado") }
 	return Response{status: 200, type: "audio/wav", file: "${sounds_dir()}\\${name}", headers: {"Cache-Control": "max-age=3600"}}
 }
 
 // Abre no programa padrão um arquivo que um nó gerou; só arquivos que existem, destes tipos.
-fn _open_made(v Val, a Ask) !Response {
-	_post(a)?
-	path := txt(get(v, "path"))
-	if !base.is_absolute(path) || base.is_unc(path) || !win.regular(path) || !contains(["html", "htm", "png", "jpg", "jpeg", "xml", "md", "txt", "csv", "pdf"], lower(base.extension(path))) { fail base.oops(404, "arquivo não encontrado, ou de um tipo que não abro por aqui") }
+fn _open_made(path str) !str {
+	if !base.is_absolute(path) || base.is_unc(path) || !win.regular(path) || !contains(["html", "htm", "png", "jpg", "jpeg", "xml", "md", "txt", "csv", "pdf"], lower(base.extension(path))) { fail oops(404, "arquivo não encontrado, ou de um tipo que não abro por aqui") }
 	win.open_with_shell(path, "")
-	return _ok("{\"ok\":true}")
+	return _DONE
 }
 
 fn _path_answer(p ?str) str { return "{\"path\":${quoted(p or return "{\"path\":null}")}}" }
@@ -203,26 +169,21 @@ fn pick_path(q map[str]str, window int) !str {
 	title := q["title"] or "Escolher"
 	kind := q["kind"] or "file"
 	if kind == "folder" { return _path_answer(win.pick_folder(title, start, window)?) }
-	filters := make([]str, 0)
-	if kind == "program" { filters = ["Programas", "*.exe;*.cmd;*.bat;*.com;*.ps1;*.lnk", "Todos os arquivos", "*.*"] }
+	filters := pick(kind == "program", ["Programas", "*.exe;*.cmd;*.bat;*.com;*.ps1;*.lnk", "Todos os arquivos", "*.*"], [])
 	return _path_answer(win.pick_file(win.FileAsk{save: kind == "save", title: title, start: start, filters: filters, owner: window})?)
 }
 
 fn export_name(wanted str) str {
 	kept := str(filter(bytes(clean(wanted)), c => (c >= 32 && c != 127 && !contains("\\/:*?\"<>|", chr(c)))))
-	name := clean(_cut(kept, 80))
-	if name == "" { return "fluxos" }
-	return name
+	return either(clean(_cut(kept, 80)), "fluxos")
 }
 
 // Grava os fluxos onde a pessoa escolher. O caminho vem só da janela do Windows: a página não diz onde gravar.
 fn export_flows(v Val, window int) !str {
-	if !is_txt(get(v, "content")) { fail base.oops(400, "nada para exportar") }
-	data := txt(get(v, "content"))
-	if len(data) > 67108864 { fail base.oops(400, "arquivo grande demais para exportar") }
-	path := win.pick_file(win.FileAsk{save: true, title: "Exportar fluxos", name: export_name(txt(get(v, "name"))) + ".json", filters: ["Fluxos do Automator (JSON)", "*.json"], extension: "json", owner: window})? or return "{\"path\":null}"
-	win.save(path, data) catch e { fail base.oops(500, "não deu para gravar em ${path}: ${e}") }
-	return "{\"path\":${quoted(path)}}"
+	if !is_txt(get(v, "content")) { fail wrong("nada para exportar") }
+	path := win.pick_file(win.FileAsk{save: true, title: "Exportar fluxos", name: export_name(word(v, "name")) + ".json", filters: ["Fluxos do Automator (JSON)", "*.json"], extension: "json", owner: window})? or return _path_answer(none)
+	win.save(path, word(v, "content")) catch e { fail oops(500, "não deu para gravar em ${path}: ${e}") }
+	return _path_answer(path)
 }
 
 test "nome do arquivo exportado" { assert export_name(" a/b:c*\"<ção>\n ") == "abcção" && export_name("???") == "fluxos" && len(export_name(repeat("x", 200))) == 80 }

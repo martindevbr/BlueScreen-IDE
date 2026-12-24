@@ -1,5 +1,4 @@
 // Os nós de texto.
-
 import "../base"
 import "../rx"
 
@@ -10,86 +9,31 @@ fn text_nodes(t map[str]fn(Job) !Val) {
 	t["text.split"] = _split_text
 	t["text.join"] = _join_list
 	t["text.case"] = _change_case
-	t["text.count"] = _count_text
+	t["text.count"] = j => out(Obj({"chars": Int(base.rune_count(text_of(j.p, "text"))), "words": Int(len(split_words(text_of(j.p, "text")))), "lines": Int(len(lines(text_of(j.p, "text"))))}))
 	t["text.number"] = _write_number
 }
 
-fn regex(pattern str) !rx.Prog { return rx.compile(pattern, false) catch e { fail base.oops(400, "expressão regular inválida: ${e}") } }
+fn _user_regex(pattern str) !rx.Prog { return regex(pattern) catch e { fail wrong("expressão regular inválida: ${e}") } }
 
-fn matches(pattern str, s str) !bool { return rx.captures(regex(pattern)?, s, 0)? != none }
+fn matches(pattern str, s str) !bool { return rx.captures(_user_regex(pattern)?, s, 0)? != none }
 
-// Todas as ocorrências, cada uma com os pares início e fim dos grupos.
-fn every_match(p rx.Prog, s str) ![][]int {
-	found := make([][]int, 0)
-	at := 0
-	last := -1
-	while at <= len(s) {
-		c := rx.captures(p, s, at)? or break
-		if c[1] == c[0] && c[0] == last {
-			// uma ocorrência vazia colada na anterior não conta
-			if c[1] >= len(s) { break }
-			at = c[1] + max(1, base.rune_len(s, c[1]))
-			last = -1
-			continue
-		}
-		append(found, c)
-		at = c[1]
-		last = c[1]
-	}
-	return found
-}
-
-fn _part(s str, c []int, i int) str {
-	if 2 * i + 1 >= len(c) || c[2 * i] < 0 { return "" }
-	return s[c[2 * i]..c[2 * i + 1]]
-}
-
-fn _word_letter(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' }
-
-// $1, ${nome} e $$ dentro do texto novo.
-fn _expand(b []byte, to str, s str, c []int, p rx.Prog) {
-	i := 0
-	while i < len(to) {
-		if to[i] != '\$' {
-			append(b, to[i])
-			i += 1
-			continue
-		}
-		if i + 1 < len(to) && to[i + 1] == '\$' {
-			append(b, '\$')
-			i += 2
-			continue
-		}
-		start := i + 1
-		end := start
-		after := 0
-		if start < len(to) && to[start] == '{' {
-			start += 1
-			end = find_from(to, "}", start)
-			after = 1
-		} else {
-			while end < len(to) && _word_letter(to[end]) { end += 1 }
-		}
-		if end <= start {
-			append(b, '\$')
-			i += 1
-			continue
-		}
-		name := to[start..end]
-		n := p.names[name] or -1
-		if is_digits(name) { n = parse_int(name) or -1 }
-		if n >= 0 { push(b, _part(s, c, n)) }
-		i = end + after
-	}
-}
-
+// `s` com cada ocorrência trocada por `to`, onde valem $1, ${nome} e $$.
 fn replace_all(p rx.Prog, s str, to str) !str {
+	marks := every_match(regex("\\\$(?:(\\\$)|\\{([^}]+)\\}|(\\w+))")?, to)?
 	b := make([]byte, 0)
 	at := 0
-	for c in every_match(p, s)? {
-		push(b, s[at..c[0]])
-		_expand(b, to, s, c, p)
-		at = c[1]
+	for h in every_match(p, s)? {
+		push(b, s[at..h.start])
+		from := 0
+		for m in marks {
+			push(b, to[from..m.start])
+			name := m.groups[2] + m.groups[3]
+			n := pick(is_digits(name), parse_int(name) or -1, p.names[name] or -1)
+			push(b, pick(m.groups[1] != "", "\$", nth(h.groups, n) or ""))
+			from = m.end
+		}
+		push(b, to[from..])
+		at = h.end
 	}
 	push(b, s[at..])
 	return str(b)
@@ -99,85 +43,60 @@ fn _replace_text(j Job) !Val {
 	text := text_of(j.p, "text")
 	what := text_of(j.p, "find")
 	to := text_of(j.p, "replace")
-	if what == "" { fail base.oops(400, "informe o que procurar") }
-	if txt(get(j.p, "regex")) == "yes" { return out(Txt(replace_all(regex(what)?, text, to)?)) }
+	if what == "" { fail wrong("informe o que procurar") }
+	if word(j.p, "regex") == "yes" { return out(Txt(replace_all(_user_regex(what)?, text, to)?)) }
 	return out(Txt(replace(text, what, to)))
 }
 
-fn _escape_rx(s str) str {
-	b := make([]byte, 0)
-	for c in clean(s) {
-		if c < 128 && !_word_letter(c) && c > 32 { append(b, '\\') }
-		append(b, c)
-	}
-	return str(b)
-}
+fn _escape_rx(s str) str { return base.literal(clean(s)) }
 
 fn _ready(what str) str {
-	if what == "number" { return "-?\\d+(?:[.,]\\d+)*" }
-	if what == "money" { return "R\\\$\\s*-?\\d+(?:\\.\\d{3})*(?:,\\d{1,2})?" }
-	if what == "date" { return "\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b" }
-	if what == "email" { return "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+" }
-	if what == "url" { return "https?://[^\\s\"'<>)]+" }
-	if what == "doc" { return "\\d{2}\\.?\\d{3}\\.?\\d{3}/?\\d{4}-?\\d{2}|\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}" }
-	if what == "phone" { return "(?:\\+?55\\s?)?\\(?\\d{2}\\)?\\s?9?\\d{4}[-\\s]?\\d{4}" }
-	return ""
+	return {
+		"number": "-?\\d+(?:[.,]\\d+)*",
+		"money": "R\\\$\\s*-?\\d+(?:\\.\\d{3})*(?:,\\d{1,2})?",
+		"date": "\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b",
+		"email": "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+",
+		"url": "https?://[^\\s\"'<>)]+",
+		"doc": "\\d{2}\\.?\\d{3}\\.?\\d{3}/?\\d{4}-?\\d{2}|\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}",
+		"phone": "(?:\\+?55\\s?)?\\(?\\d{2}\\)?\\s?9?\\d{4}[-\\s]?\\d{4}"
+	}[what] or ""
 }
 
 fn _pattern_of(p Val) !str {
 	pattern := text_of(p, "pattern")
-	after := text_of(p, "after")
-	before := text_of(p, "before")
-	what := txt(get(p, "what"))
+	after := _escape_rx(text_of(p, "after"))
+	before := _escape_rx(text_of(p, "before"))
+	what := either(word(p, "what"), "between")
 	// fluxo antigo: só tinha a expressão regular
-	if (what == "" || what == "between") && after == "" && before == "" && pattern != "" { what = "regex" }
+	if what == "between" && after + before == "" && pattern != "" { what = "regex" }
 	if what == "regex" {
-		if pattern == "" { fail base.oops(400, "informe a expressão regular") }
+		if pattern == "" { fail wrong("informe a expressão regular") }
 		return pattern
 	}
-	if what == "" || what == "between" {
-		if clean(after) == "" && clean(before) == "" { fail base.oops(400, "diga depois de qual trecho começa o que você quer (ou antes de qual termina)") }
-		if clean(before) == "" { return "(?mi)${_escape_rx(after)}[ \\t]*(.*)\$" }
-		if clean(after) == "" { return "(?mi)^(.*?)${_escape_rx(before)}" }
-		return "(?si)${_escape_rx(after)}(.*?)${_escape_rx(before)}"
+	if what == "between" {
+		if after + before == "" { fail wrong("diga depois de qual trecho começa o que você quer (ou antes de qual termina)") }
+		if before == "" { return "(?mi)${after}[ \\t]*(.*)\$" }
+		return pick(after == "", "(?mi)^(.*?)${before}", "(?si)${after}(.*?)${before}")
 	}
-	if what == "line" {
-		if clean(text_of(p, "contains")) == "" { fail base.oops(400, "diga o trecho que a linha tem") }
-		return "(?mi)^.*${_escape_rx(text_of(p, "contains"))}.*\$"
-	}
-	if _ready(what) == "" { fail base.oops(400, "não sei pegar isso: ${what}") }
-	return _ready(what)
-}
-
-fn _picked(s str, c []int) Val {
-	if len(c) > 3 && c[2] >= 0 { return Txt(clean(_part(s, c, 1))) }
-	return Txt(clean(_part(s, c, 0)))
+	if what == "line" { return "(?mi)^.*${_escape_rx(needed(p, "contains", "diga o trecho que a linha tem")?)}.*\$" }
+	return base.opt(_ready(what)) or fail wrong("não sei pegar isso: ${what}")
 }
 
 fn _extract(j Job) !Val {
-	text := text_of(j.p, "text")
-	p := regex(_pattern_of(j.p)?)?
-	if txt(get(j.p, "all")) == "all" { return out(Arr(map(every_match(p, text)?, c => _picked(text, c)))) }
-	c := rx.captures(p, text, 0)? or return out(Txt(""))
-	return out(_picked(text, c))
+	// com um grupo na expressão, é ele que sai
+	found := map(every_match(_user_regex(_pattern_of(j.p)?)?, text_of(j.p, "text"))?, h => Txt(clean(either(nth(h.groups, 1) or "", h.text))))
+	return out(pick(word(j.p, "all") == "all", Arr(found), first(found) or Txt("")))
 }
 
-fn _separator(p Val, comma str) str {
-	by := txt(get(p, "by"))
-	if by == "comma" { return comma }
-	if by == "semicolon" { return ";" }
-	if by == "space" { return " " }
-	if by == "custom" { return text_of(p, "separator") }
-	return "\n"
-}
+fn _separator(p Val, comma str) str { return {"comma": comma, "semicolon": ";", "space": " ", "custom": text_of(p, "separator")}[word(p, "by")] or "\n" }
 
 fn _split_text(j Job) !Val {
 	sep := _separator(j.p, ",")
-	if sep == "" { fail base.oops(400, "informe o separador") }
+	if sep == "" { fail wrong("informe o separador") }
 	return out(strs(filter(map(split(text_of(j.p, "text"), sep), x => clean(x)), x => x != "")))
 }
 
-// A lista pode chegar como lista de verdade ou como texto em JSON; um valor só vira uma lista de um.
+// A lista pode chegar como lista de verdade ou como texto em JSON; um valor só fica como está.
 fn _join_list(j Job) !Val {
 	v := get(j.p, "list")
 	if is_txt(v) {
@@ -185,68 +104,25 @@ fn _join_list(j Job) !Val {
 		if !is_arr(x) { return out(v) }
 		v = x
 	}
-	if !is_arr(v) { return out(Txt(shown(v))) }
-	return out(Txt(join(map(items(v), x => shown(x)), _separator(j.p, ", "))))
+	return out(Txt(pick(is_arr(v), join(map(items(v), x => shown(x)), _separator(j.p, ", ")), shown(v))))
 }
 
-fn _upper_rune(b []byte, c int) {
-	if c == 0xDF {
-		push(b, "SS")
-		return
-	}
-	u := c
-	if c == 0xFF { u = 0x178 } else if c == 0xB5 { u = 0x39C } else if c == 0x3C2 { u = 0x3A3 } else if c != 0xF7 && c >= 32 && base.lower_rune(c - 32) == c { u = c - 32 } else if c > 128 && base.lower_rune(c - 1) == c { u = c - 1 } else if c > 0x400 && base.lower_rune(c - 80) == c { u = c - 80 }
-	base.put_rune(b, u)
-}
+fn upper_text(s str) str { return upper(replace(replace(s, "ß", "SS"), "µ", "Μ")) }
 
-fn upper_text(s str) str {
-	if base.is_ascii(s) { return upper(s) }
+fn _title(s str) !str {
 	b := make([]byte, 0)
-	i := 0
-	while i < len(s) {
-		n := max(1, base.rune_len(s, i))
-		_upper_rune(b, base.rune_at(s, i, n))
-		i += n
-	}
-	return str(b)
-}
-
-fn _title(s str) str {
-	b := make([]byte, 0)
-	i := 0
-	first := true
-	while i < len(s) {
-		n := max(1, base.rune_len(s, i))
-		c := s[i..i + n]
-		if first { push(b, upper_text(c)) } else { push(b, base.fold_case(c)) }
-		first = clean(c) == ""
-		i += n
-	}
+	for h in every_match(regex("(\\s*)(\\S?)(\\S*)")?, s)? { push(b, h.groups[1] + upper_text(h.groups[2]) + folded(h.groups[3])) }
 	return str(b)
 }
 
 fn _change_case(j Job) !Val {
 	t := text_of(j.p, "text")
-	m := txt(get(j.p, "mode"))
-	if m == "upper" { return out(Txt(upper_text(t))) }
-	if m == "lower" { return out(Txt(base.fold_case(t))) }
-	if m == "title" { return out(Txt(_title(t))) }
-	if m == "lines" { return out(Txt(join(filter(map(lines(t), l => trim_end(l)), l => clean(l) != ""), "\n"))) }
-	return out(Txt(clean(t)))
+	m := word(j.p, "mode")
+	if m == "title" { return out(Txt(_title(t)?)) }
+	return out(Txt({"upper": upper_text(t), "lower": folded(t), "lines": join(filter(map(lines(t), l => trim_end(l)), l => clean(l) != ""), "\n")}[m] or clean(t)))
 }
 
-fn _count_text(j Job) !Val {
-	t := text_of(j.p, "text")
-	words := 0
-	inside := false
-	for c in t {
-		if is_space(c) || c == 11 || c == 12 { inside = false } else if !inside {
-			words += 1
-			inside = true
-		}
-	}
-	return out(Obj({"chars": Int(base.rune_count(t)), "words": Int(words), "lines": Int(len(lines(t)))}))
-}
+// ---------- números escritos ----------
 
 // Um empate exato (0,125 com duas casas) vai para o algarismo par, como os fluxos de hoje recebem.
 fn _fixed(v float, decimals int) str {
@@ -257,49 +133,43 @@ fn _fixed(v float, decimals int) str {
 	return s
 }
 
+fn _tenth(x float) float { return float(round(x * 10.0)) / 10.0 }
+
+fn _seconds(ms int) str { return _fixed(float(ms) / 1000.0, 1) }
+
 // 1234.5 vira "1.234,50".
 fn br_format(v float, decimals int) str {
-	s := _fixed(abs(v), decimals)
-	dot := find(s, ".")
-	head := s
-	tail := ""
-	if dot >= 0 {
-		head = s[..dot]
-		tail = "," + s[dot + 1..]
-	}
+	s := cut_at(_fixed(abs(v), decimals), ".")
 	b := make([]byte, 0)
-	if v < 0.0 && any(bytes(s), c => (c >= '1' && c <= '9')) { append(b, '-') }
-	for i, c in bytes(head) {
-		if i > 0 && (len(head) - i) % 3 == 0 { append(b, '.') }
+	if v < 0.0 && any(bytes(s.left + s.right), c => (c >= '1' && c <= '9')) { append(b, '-') }
+	for i, c in bytes(s.left) {
+		if i > 0 && (len(s.left) - i) % 3 == 0 { append(b, '.') }
 		append(b, c)
 	}
-	return str(b) + tail
+	return str(b) + pick(s.found, "," + s.right, "")
 }
 
 fn need_number(p Val, key str, label str) !float {
-	t := text_of(p, key)
-	why := base.oops(400, "\"${_cut(t, 60)}\" não é um número (${label})")
-	if clean(t) == "" { why = base.oops(400, "falta o ${label}") }
-	return br_num(t) or fail why
+	t := needed(p, key, "falta o ${label}")?
+	return br_num(t) or fail wrong("\"${_cut(t, 60)}\" não é um número (${label})")
 }
 
-fn decimals_of(p Val) int { return min(10, max(0, whole(get(p, "decimals")) or 2)) }
+fn decimals_of(p Val) int { return int_in(p, "decimals", 2, 0, 10) }
 
 fn _write_number(j Job) !Val {
 	s := br_format(need_number(j.p, "value", "número")?, decimals_of(j.p))
-	style := txt(get(j.p, "style"))
-	if style == "money" || style == "" { s = "R\$ ${s}" } else if style == "percent" { s += "%" }
-	return out(Txt(s))
+	return out(Txt({"money": "R\$ ${s}", "percent": s + "%"}[either(word(j.p, "style"), "money")] or s))
 }
 
-fn _test_worker() Worker { return Worker{fresh: nothing(), link: Link{notes: make(chan str), done: make(chan int)}, flow: Flow{ui: Nil}, specs: Specs{}, tmp: env("TEMP") or "."} }
+fn _test_node(kind str, params str) Node { return Node{v: Nil, id: "n", kind: kind, params: _j(params)} }
 
-fn _test_job(params str) Job { return Job{node: Node{params: Nil, place: Nil, size: Nil}, p: _j(params), input: Nil, w: _test_worker()} }
+fn _test_worker() Worker { return Worker{fresh: nothing(), link: Link{notes: make(chan str), done: make(chan int)}, flow: no_flow(), specs: Specs{}, tmp: env("TEMP") or "."} }
+
+fn _test_job(params str) Job { return Job{node: _test_node("", ""), p: _j(params), input: Nil, w: _test_worker()} }
 
 fn _run_test(t map[str]fn(Job) !Val, kind str, params str) str {
 	run := t[kind]
-	v := run(_test_job(params)) catch e { return "ERRO ${base.oops_of(e).text}" }
-	return val_text(v)
+	return val_text(run(_test_job(params)) catch e { return "ERRO ${reason(e)}" })
 }
 
 test "nós de texto" {
