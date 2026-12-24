@@ -40,6 +40,6 @@ test "árvore, índice e busca" {
 	assert contains(r, "\"files\":2") && contains(r, "\"text\":\"AÇÃO velha\"") && contains(r, "\"line\":2")
 	r = search(h, d, Query{text: "^linha\\b", regex: true})?
 	assert contains(r, "\"files\":1")
-	assert contains(overview(h, d), "\"files\":5")
+	assert contains(overview(h, d, "[]"), "\"files\":5")
 	close(h.ask)
 }

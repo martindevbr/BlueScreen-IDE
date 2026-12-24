@@ -7,7 +7,9 @@ import "std/encoding"
 import "std/http"
 import "base"
 import "hub"
+import "kits"
 import "srv"
+import "tasks"
 import "watch"
 import "win"
 
@@ -68,7 +70,9 @@ fn main() {
 	// a biblioteca guarda o que chega por upload na pasta corrente
 	win.enter("${home}\\tmp")
 	win.set_env("LYCHEE_HOST", "127.0.0.1")
-	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start()}
+	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start()}
+	// os SDKs baixados pela IDE valem para tudo o que ela abrir
+	kits.apply_path(app.hub, home, false)
 	http_max_body("/api", 268435456)
 	http_max_conns(1000)
 	base.note(home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${port}  (${time_ms() - started} ms)")

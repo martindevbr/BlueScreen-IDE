@@ -1,0 +1,64 @@
+// Baixar, conferir, extrair e trocar um SDK, com um servidor desta máquina no lugar das fontes oficiais.
+
+import "std/encoding"
+import "std/hash"
+import "std/http"
+import "std/zip"
+import "../hub"
+import "../win"
+
+struct _Fake { zip str  sum str }
+
+fn _serve(f _Fake) { http_serve(0, _answer, f) catch e { println(e) } }
+
+fn _answer(req Request, f _Fake) !Response {
+	p := req.path
+	if p == "/nodejs.org/dist/index.json" { return Response{status: 200, type: "application/json", body: "[{\"version\":\"v99.2.0\",\"files\":[\"win-x64-zip\"],\"lts\":false},{\"version\":\"v99.1.0\",\"files\":[\"win-x64-zip\"],\"lts\":\"X\"},{\"version\":\"v98.0.0\",\"files\":[\"win-x64-zip\"],\"lts\":false}]"} }
+	if ends_with(p, "v99.1.0/SHASUMS256.txt") { return Response{status: 200, body: "aa  outro.zip\n${f.sum}  node-v99.1.0-win-x64.zip\n"} }
+	if ends_with(p, "v99.2.0/SHASUMS256.txt") { return Response{status: 200, body: "${repeat("0", 64)}  node-v99.2.0-win-x64.zip\n"} }
+	if ends_with(p, "-win-x64.zip") { return Response{status: 200, type: "application/zip", body: f.zip} }
+	return Response{status: 404, body: "não há"}
+}
+
+fn _finish(h hub.Hub, id str) !str {
+	for i in 0..200 {
+		if !job_running(h, id) { return job_status(h, id) }
+		sleep(50)
+	}
+	fail "não terminou: ${job_status(h, id)}"
+}
+
+test "instalar um SDK" {
+	z := zip_files({"node-v99.1.0-win-x64/node.exe": repeat("programa", 50000), "node-v99.1.0-win-x64/lib/a.txt": "um"})?
+	spawn(_serve, _Fake{zip: z, sum: hex_encode(sha256(bytes(z)))})
+	win.set_env("BLUESCREEN_MIRROR", "http://127.0.0.1:${http_port()?}")
+	before := env("PATH") or ""
+	h := hub.hub_start()
+	home := "${env("TEMP") or "."}\\bs-sdk-${win.unique()}"
+	assert map(versions(h, "node", false)?, p => p.version) == ["99.2.0", "99.1.0", "98.0.0"]
+	dest := home + "\\sdks\\node\\99.1.0"
+	win.make_dirs(dest)?
+	win.save(dest + "\\velho.txt", "x")?
+	assert contains(install_sdk(h, home, "node", "99.1.0")?, "\"job\":\"sdk:node:99.1.0\"")
+	r := _finish(h, "sdk:node:99.1.0")?
+	assert contains(r, "\"state\":\"done\"") && contains(r, "Soma conferida")
+	assert win.read_all_of(dest + "\\lib\\a.txt")? == "um" && !win.exists(dest + "\\velho.txt")
+	assert len(win.list(home + "\\sdks\\node")) == 1
+	assert starts_with(env("PATH") or "", dest + ";")
+	i := filter(installed(home, kind_of("node")?), x => x.managed)
+	assert len(i) == 1 && i[0].default
+	// soma errada, soma que não existe e versão desconhecida: nada fica para trás
+	install_sdk(h, home, "node", "99.2.0")?
+	assert contains(_finish(h, "sdk:node:99.2.0")?, "não confere com a soma")
+	install_sdk(h, home, "node", "98.0.0")?
+	assert contains(_finish(h, "sdk:node:98.0.0")?, "nada foi instalado")
+	install_sdk(h, home, "node", "1")?
+	assert contains(_finish(h, "sdk:node:1")?, "não encontrada")
+	assert len(win.list(home + "\\sdks\\node")) == 1
+	assert error_of(remove_sdk(h, home, "node", home)) != none
+	remove_sdk(h, home, "node", dest)?
+	assert !win.exists(dest) && !contains(env("PATH") or "", "99.1.0")
+	win.set_env("PATH", before)
+	win.unset_env("BLUESCREEN_MIRROR")
+	win.delete_all(home)
+}

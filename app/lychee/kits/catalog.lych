@@ -1,0 +1,208 @@
+// As versões que existem, perguntadas às fontes oficiais de cada linguagem. Cada lista é lida numa função à parte.
+
+import "std/json"
+import "../base"
+import "../hub"
+
+// `lazy`: de onde vem a soma (ou o próprio endereço) na hora de instalar.
+struct Pkg { id str  version str  vendor str  vendor_name str  major str  lts bool  pre bool  size int  dir str  url str  sum ?Sum  lazy str }
+
+const VENDORS = ["temurin|Eclipse Temurin|temurin", "microsoft|Microsoft OpenJDK|ms", "corretto|Amazon Corretto|corretto", "zulu|Azul Zulu|azul", "liberica|BellSoft Liberica|liberica", "graalvm_community|GraalVM Community|graalvm-ce", "graalvm|Oracle GraalVM|graalvm", "oracle|Oracle JDK|oracle", "oracle_open_jdk|Oracle OpenJDK|openjdk", "sap_machine|SapMachine|sap", "semeru|IBM Semeru|semeru", "jetbrains|JetBrains Runtime|jbr", "dragonwell|Alibaba Dragonwell|dragonwell", "kona|Tencent Kona|kona", "redhat|Red Hat|redhat"]
+
+const FOOJAY = "https://api.foojay.io/disco/v3.0"
+const APACHE = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven"
+
+fn _items(j Json) []Json {
+	match j {
+		JList(xs) { return xs }
+		else { }
+	}
+	return []
+}
+
+fn _major(v str, parts int) str {
+	p := split(v, ".")
+	return join(p[..min(parts, len(p))], ".")
+}
+
+fn _prerelease(v str) bool { return any(bytes(v), c => is_letter(c)) }
+
+fn _int_at(j Json, key str) int { return int(base.number_at(j, key) or 0.0) }
+
+fn _at_least(v str, want []int) bool {
+	k := version_key(v)
+	for i, n in want {
+		if k[i] != n { return k[i] > n }
+	}
+	return true
+}
+
+fn _no_v(tag str) str {
+	if starts_with(tag, "v") { return tag[1..] }
+	return tag
+}
+
+// "sha256:abc..." dos pacotes do GitHub.
+fn _github_sum(a Json) ?Sum {
+	d := base.text_at(a, "digest")
+	if !starts_with(d, "sha256:") { return none }
+	return Sum{kind: "SHA256", hex: d[7..]}
+}
+
+fn _jdk_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	seen := make(map[str]bool)
+	for p in base.items_at(j, "result") {
+		v := filter(VENDORS, x => split(x, "|")[0] == base.text_at(p, "distribution"))
+		file := lower(base.text_at(p, "filename"))
+		major := _int_at(p, "major_version")
+		if len(v) == 0 || major < 8 || any(["crac", "-fx", "debug", "musl"], w => contains(file, w)) { continue }
+		f := split(v[0], "|")
+		version := split(base.text_at(p, "java_version"), "+")[0]
+		if has(seen, f[0] + version) { continue }
+		seen[f[0] + version] = true
+		id := base.text_at(p, "id")
+		append(out, Pkg{id: id, lazy: id, dir: "${f[2]}-${version}", version: version, vendor: f[0], vendor_name: f[1], major: "${major}", lts: base.text_at(p, "term_of_support") == "lts", size: _int_at(p, "size")})
+	}
+	return out
+}
+
+fn _maven_list(xml str) []Pkg {
+	out := make([]Pkg, 0)
+	for p in split(xml, "<version>")[1..] {
+		v := split(p, "<")[0]
+		if !_at_least(v, [3, 6]) { continue }
+		url := "${APACHE}/${v}/apache-maven-${v}-bin.zip"
+		append(out, Pkg{id: v, version: v, dir: "apache-maven-${v}", major: _major(v, 2), pre: _prerelease(v), url: url, lazy: url + ".sha512"})
+	}
+	return out
+}
+
+fn _gradle_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for g in _items(j) {
+		v := base.text_at(g, "version")
+		if any(["snapshot", "nightly", "releaseNightly", "broken"], k => base.flag_at(g, k)) || !_at_least(v, [6]) { continue }
+		append(out, Pkg{id: v, version: v, dir: "gradle-${v}", major: _major(v, 1), pre: base.text_at(g, "rcFor") != "" || base.text_at(g, "milestoneFor") != "", url: base.text_at(g, "downloadUrl"), lazy: base.text_at(g, "checksumUrl")})
+	}
+	return out
+}
+
+fn _node_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for n in _items(j) {
+		tag := base.text_at(n, "version")
+		v := _no_v(tag)
+		if !contains(base.texts_at(n, "files"), "win-x64-zip") || !_at_least(v, [14]) { continue }
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 1), lts: base.text_at(n, "lts") != "", url: "https://nodejs.org/dist/${tag}/node-${tag}-win-x64.zip", lazy: "https://nodejs.org/dist/${tag}/SHASUMS256.txt"})
+	}
+	return out
+}
+
+fn _python_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for a in base.items_at(j, "assets") {
+		name := base.text_at(a, "name")
+		plus := find(name, "+")
+		if !starts_with(name, "cpython-") || !ends_with(name, "-x86_64-pc-windows-msvc-install_only.tar.gz") || plus < 8 { continue }
+		v := name[8..plus]
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: _prerelease(v), url: base.text_at(a, "browser_download_url"), sum: _github_sum(a), size: _int_at(a, "size")})
+	}
+	return out
+}
+
+fn _go_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for g in _items(j) {
+		v := replace(base.text_at(g, "version"), "go", "")
+		f := filter(base.items_at(g, "files"), x => base.text_at(x, "os") == "windows" && base.text_at(x, "arch") == "amd64" && base.text_at(x, "kind") == "archive")
+		if len(f) == 0 || !_at_least(v, [1, 18]) { continue }
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: !base.flag_at(g, "stable"), url: "https://go.dev/dl/${base.text_at(f[0], "filename")}", sum: Sum{kind: "SHA256", hex: base.text_at(f[0], "sha256")}, size: _int_at(f[0], "size")})
+	}
+	return out
+}
+
+fn _dotnet_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for r in base.items_at(j, "releases-index") {
+		phase := base.text_at(r, "support-phase")
+		if phase == "eol" { continue }
+		v := base.text_at(r, "latest-sdk")
+		channel := base.text_at(r, "channel-version")
+		append(out, Pkg{id: channel, version: v, dir: v, major: channel, lts: base.text_at(r, "release-type") == "lts", pre: phase == "preview" || phase == "go-live", lazy: base.text_at(r, "releases.json")})
+	}
+	return out
+}
+
+fn _zig_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	match j {
+		JObj(m) {
+			for v, r in m {
+				w := json_get(r, "x86_64-windows") or continue
+				if v == "master" { continue }
+				append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), url: base.text_at(w, "tarball"), sum: Sum{kind: "SHA256", hex: base.text_at(w, "shasum")}, size: parse_int(base.text_at(w, "size")) or 0})
+			}
+		}
+		else { }
+	}
+	return out
+}
+
+fn _kotlin_list(j Json) []Pkg {
+	out := make([]Pkg, 0)
+	for r in _items(j) {
+		v := _no_v(base.text_at(r, "tag_name"))
+		a := filter(base.items_at(r, "assets"), x => base.text_at(x, "name") == "kotlin-compiler-${v}.zip")
+		if len(a) == 0 { continue }
+		append(out, Pkg{id: v, version: v, dir: v, major: _major(v, 2), pre: base.flag_at(r, "prerelease"), url: base.text_at(a[0], "browser_download_url"), sum: _github_sum(a[0]), size: _int_at(a[0], "size")})
+	}
+	return out
+}
+
+fn _catalog(kind str) ![]Pkg {
+	out := make([]Pkg, 0)
+	if kind == "jdk" { out = _jdk_list(get_json(FOOJAY + "/packages?os=windows&arch=x64&archive_type=zip&package_type=jdk&latest=available&release_status=ga&javafx_bundled=false&directly_downloadable=true")?) }
+	if kind == "maven" { out = _maven_list(get_text(APACHE + "/maven-metadata.xml")?) }
+	if kind == "gradle" { out = _gradle_list(get_json("https://services.gradle.org/versions/all")?) }
+	if kind == "node" { out = _node_list(get_json("https://nodejs.org/dist/index.json")?) }
+	if kind == "python" { out = _python_list(get_json("https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest")?) }
+	if kind == "go" { out = _go_list(get_json("https://go.dev/dl/?mode=json&include=all")?) }
+	if kind == "dotnet" { out = _dotnet_list(get_json("https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json")?) }
+	if kind == "zig" { out = _zig_list(get_json("https://ziglang.org/download/index.json")?) }
+	if kind == "kotlin" { out = _kotlin_list(get_json("https://api.github.com/repos/JetBrains/kotlin/releases?per_page=60")?) }
+	if kind == "rust" { return map(["stable", "beta", "nightly"], c => Pkg{id: c, version: c, dir: c, major: c, lts: c == "stable", pre: c != "stable"}) }
+	sort_by(out, p => map(version_key(p.version), n => -n))
+	return out
+}
+
+// Guardadas por uma hora.
+fn versions(h hub.Hub, kind str, fresh bool) ![]Pkg {
+	kind_of(kind)?
+	key := "versoes:${kind}"
+	if !fresh {
+		if t := hub.get(h, key) { return json_decode[[]Pkg](t)? }
+	}
+	out := _catalog(kind)?
+	hub.put(h, key, json_encode(out), 3600000)
+	return out
+}
+
+fn _some(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
+}
+
+fn pkg_json(p Pkg) str { return base.object(["id", base.quote(p.id), "version", base.quote(p.version), "vendor", _some(p.vendor), "vendor_name", _some(p.vendor_name), "major", base.quote(p.major), "lts", "${p.lts}", "pre", "${p.pre}", "size", "${p.size}", "dir", base.quote(p.dir)]) }
+
+test "listas das fontes" {
+	j := json_parse("{\"result\":[{\"id\":\"a1\",\"distribution\":\"temurin\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21.0.2+13\",\"term_of_support\":\"lts\",\"size\":10},{\"id\":\"a2\",\"distribution\":\"temurin\",\"filename\":\"x-crac.zip\",\"major_version\":22,\"java_version\":\"22\"},{\"id\":\"a3\",\"distribution\":\"outro\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21\"}]}")?
+	p := _jdk_list(j)
+	assert len(p) == 1 && p[0].dir == "temurin-21.0.2" && p[0].lts && p[0].major == "21"
+	assert map(_maven_list("<version>3.5.4</version><version>3.9.9</version><version>4.0.0-rc-1</version>"), x => "${x.version} ${x.pre}") == ["3.9.9 false", "4.0.0-rc-1 true"]
+	n := _node_list(json_parse("[{\"version\":\"v24.1.0\",\"files\":[\"win-x64-zip\"],\"lts\":\"Kr\"},{\"version\":\"v24.0.0\",\"files\":[],\"lts\":false},{\"version\":\"v12.0.0\",\"files\":[\"win-x64-zip\"]}]")?)
+	assert len(n) == 1 && n[0].lts && n[0].url == "https://nodejs.org/dist/v24.1.0/node-v24.1.0-win-x64.zip"
+	y := _python_list(json_parse("{\"assets\":[{\"name\":\"cpython-3.13.1+20260101-x86_64-pc-windows-msvc-install_only.tar.gz\",\"browser_download_url\":\"https://g/x\",\"size\":5,\"digest\":\"sha256:ab\"},{\"name\":\"cpython-3.13.1+20260101-x86_64-unknown-linux-gnu-install_only.tar.gz\"}]}")?)
+	assert len(y) == 1 && y[0].major == "3.13" && y[0].sum == Sum{kind: "SHA256", hex: "ab"}
+	assert _at_least("1.18", [1, 18]) && !_at_least("1.9", [1, 18]) && _at_least("2.0", [1, 18])
+}

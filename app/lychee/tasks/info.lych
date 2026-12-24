@@ -1,0 +1,223 @@
+// A estrutura do projeto para a janela Build e a montagem de uma execução pedida por ela.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../vcs"
+import "../win"
+import "../work"
+
+// O que um plugin devolve no gancho "build.info": tarefas, pom agregador, versão de Maven, nomes e repositórios.
+struct Contribution { plugin str  data Json  failed str }
+
+struct _Repo { id str  label str  plugin str  first bool }
+
+struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []_Repo  repo str  extra str }
+
+fn _checkout_root(h hub.Hub, dir str, kind str) str {
+	out := ""
+	if kind == "git" { out = trim(vcs.git(dir, ["rev-parse", "--show-toplevel"]).out) }
+	if kind == "svn" { out = trim(vcs.svn(dir, ["info", "--show-item", "wc-root"]).out) }
+	if out == "" { return dir }
+	return base.absolute(out, dir)
+}
+
+// O contexto que os plugins recebem para dizer o que acrescentam.
+fn info_context(h hub.Hub, home str, dir str) str {
+	kind := work.vcs_of(h, dir)
+	root := _checkout_root(h, dir, kind)
+	p := poms_of(root)
+	return base.object(["project", base.quote(dir), "root", base.quote(root), "rel", base.quote(_rel(root, dir)), "vcs", work.or_null(kind), "aggregator", work.or_null(p.main), "poms", _strs(p.all_), "mavens", json_encode(kits.mavens(kits.chosen(home, "maven"), kits.root_of_kind(home, "maven"))), "jdks", json_encode(kits.jdks(kits.chosen(home, "jdk")))])
+}
+
+fn _rel(root str, dir str) str {
+	r := base.relative(root, dir)
+	if r == "." { return "" }
+	return r
+}
+
+fn info(h hub.Hub, home str, dir str, more []Contribution) Info {
+	kind := work.vcs_of(h, dir)
+	i := Info{dir: dir, root: _checkout_root(h, dir, kind), kind: kind, repo: "user"}
+	p := poms_of(i.root)
+	i.poms = p.all_
+	i.pom = p.main
+	i.mavens = kits.mavens(kits.chosen(home, "maven"), kits.root_of_kind(home, "maven"))
+	i.jdks = kits.jdks(kits.chosen(home, "jdk"))
+	want := ""
+	pairs := make([]str, 0)
+	for c in more {
+		if c.failed != "" {
+			append(pairs, c.plugin)
+			append(pairs, "{\"error\":${base.quote(c.failed)}}")
+			continue
+		}
+		if d := json_get(c.data, "data") {
+			append(pairs, c.plugin)
+			append(pairs, json_text(d))
+		}
+		if base.text_at(c.data, "aggregator") != "" { i.pom = base.text_at(c.data, "aggregator") }
+		if want == "" { want = base.text_at(c.data, "maven") }
+		for t in map(base.items_at(c.data, "tasks"), task_from) {
+			if len(t.steps) == 0 { continue }
+			if any(i.tasks, x => x.id == t.id) { t.id = "${c.plugin}:${t.id}" }
+			append(i.tasks, t)
+		}
+		for r in base.items_at(c.data, "repos") {
+			id := base.text_at(r, "id")
+			if id == "" || id == "user" { continue }
+			append(i.repos, _Repo{id: id, label: base.text_at(r, "label"), plugin: c.plugin, first: base.flag_at(r, "default")})
+			if i.repo == "user" && base.flag_at(r, "default") { i.repo = id }
+		}
+	}
+	i.extra = base.object(pairs)
+	i.maven = pick_maven(i.mavens, want)
+	skip := ""
+	if i.pom != "" {
+		skip = i.root
+		for t in _maven_tasks(i.pom) { append(i.tasks, t) }
+		ok := len(i.mavens) > 0 || _have("mvn")
+		append(i.systems, System{id: "maven", name: "Maven", file: i.pom, tool: "mvn", available: ok, note: _missing(ok, "Nenhum Maven encontrado (procurei em ~/Tools, C:\\ e MAVEN_HOME)")})
+	}
+	found := detect(dir, skip)
+	for s in found.systems { append(i.systems, s) }
+	for t in found.tasks { append(i.tasks, t) }
+	for c in more {
+		names := json_get(c.data, "systemNames") or continue
+		for s in i.systems {
+			n := base.text_at(names, s.id)
+			if n != "" { s.name = n }
+		}
+	}
+	file := "${env("USERPROFILE") or ""}\\.m2\\settings.xml"
+	if win.regular(file) { i.settings = file }
+	return i
+}
+
+fn info_json(i Info) str {
+	maven := "null"
+	if m := i.maven { maven = base.quote(m.home) }
+	jdk := "null"
+	if len(i.jdks) > 0 { jdk = base.quote(i.jdks[0].home) }
+	repos := map(i.repos, r => base.object(["id", base.quote(r.id), "label", base.quote(r.label), "plugin", base.quote(r.plugin), "default", "${r.first}"]))
+	return base.object(["root", base.quote(i.root), "rel", base.quote(_rel(i.root, i.dir)), "vcs", work.or_null(i.kind), "aggregator", work.or_null(i.pom), "poms", _strs(i.poms), "npm", "${win.regular(i.dir + "\\package.json")}", "mavens", json_encode(i.mavens), "jdks", json_encode(i.jdks), "mvnDefault", maven, "jdkDefault", jdk, "settings", work.or_null(i.settings), "systems", base.list_of(map(i.systems, system_json)), "tasks", base.list_of(map(i.tasks, task_json)), "repos", base.list_of(repos), "repoDefault", base.quote(i.repo), "plugins", i.extra])
+}
+
+// A escolha da página: { project, task | custom | steps | file, mvn, jdk, repo, offline, title }.
+// `answer` é o que o plugin dono do repositório escolhido devolveu no gancho "build.run".
+fn order(i Info, b Json, answer Json) !Order {
+	o := Order{dir: i.dir, root: i.root}
+	jdk := pick_jdk(i.jdks, base.text_at(b, "jdk"))
+	file := base.text_at(b, "file")
+	if file != "" { return _file_order(i, o, file, jdk)? }
+	custom := base.text_at(b, "custom")
+	steps := base.items_at(b, "steps")
+	if len(steps) > 0 {
+		o.steps = map(steps, step_from)
+		o.interactive = true
+		o.title = base.text_at(b, "title")
+		if o.title == "" { o.title = o.steps[0].label }
+	} else if custom != "" {
+		args := filter(split_args(custom), a => a != "mvn" && a != "mvn.cmd")
+		if len(args) == 0 { fail base.oops(400, "comando vazio") }
+		o.title = "mvn ${join(args, " ")}"
+		o.steps = [_maven_step(o.title, args)]
+	} else {
+		t := filter(i.tasks, x => x.id == base.text_at(b, "task"))
+		if len(t) == 0 { fail base.oops(400, "tarefa desconhecida") }
+		o.title = t[0].label
+		o.steps = t[0].steps
+	}
+	note := _use_maven(i, o, b, jdk, answer)?
+	_java_home(o.steps, jdk)
+	o.head = _head(o, note)
+	return o
+}
+
+fn _head(o Order, note str) str {
+	out := "[BlueScreen] ${o.title}\n[BlueScreen] pasta: ${o.root}\n"
+	if note != "" { out += note }
+	return out
+}
+
+fn _java_home(steps []Step, jdk ?kits.Jdk) {
+	j := jdk or return
+	for s in steps {
+		if s.java && !has(s.env, "JAVA_HOME") { s.env["JAVA_HOME"] = j.home }
+	}
+}
+
+fn _is_maven(s Step) bool { return s.kind == "maven" || (s.kind == "cmd" && starts_with(s.label, "mvn")) }
+
+// Prepara os passos do Maven e devolve as linhas que o console mostra no começo.
+fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, answer Json) !str {
+	if !any(o.steps, _is_maven) { return "" }
+	chosen := i.maven
+	for m in i.mavens {
+		if base.same(m.home, base.text_at(b, "mvn")) { chosen = m }
+	}
+	head := ""
+	if any(o.steps, s => s.kind == "maven") && chosen == none {
+		// sem Maven nas pastas de ferramentas: o mvnw do projeto ou o mvn do PATH
+		program := i.root + "\\mvnw.cmd"
+		if !win.regular(program) { program = "mvn" }
+		if program == "mvn" && !_have("mvn") { fail base.oops(400, "Nenhum Maven encontrado (procurei em ~/Tools, C:\\ e MAVEN_HOME)") }
+		for s in o.steps {
+			if s.kind == "maven" {
+				s.program = program
+				s.cwd = i.root
+			}
+		}
+	}
+	offline := base.flag_at(b, "offline")
+	settings := base.text_at(answer, "settings")
+	for s in o.steps {
+		if _is_maven(s) { _maven_flags(s, offline, settings) }
+		for k in base.names_at(answer, "env") { s.env[k] = base.text_at(json_get(answer, "env") or JNull, k) }
+	}
+	if m := chosen {
+		if j := jdk {
+			head = "[BlueScreen] Maven ${m.version} (${m.home}) · JDK ${j.name}\n"
+			for s in o.steps {
+				if s.kind == "maven" && s.program == "" { _through_jvm(s, m, j, i.root) }
+			}
+		} else { fail base.oops(400, "Nenhum JDK encontrado (só JRE não compila)") }
+	}
+	note := base.text_at(answer, "note")
+	if note == "" { note = "Repositório: settings.xml do usuário" }
+	if offline && any(o.steps, s => s.kind == "maven") { note += " · offline" }
+	return "${head}[BlueScreen] ${note}\n"
+}
+
+// Um arquivo solto roda pelo JDK escolhido, no caso do Java: o do PATH pode ser outra versão. O arquivo compacto (main
+// fora de uma classe) pede o 21 em diante, e até o 24 é uma prévia que se liga com uma opção.
+fn _file_order(i Info, o Order, file str, jdk ?kits.Jdk) !Order {
+	path := base.absolute(file, i.dir)
+	if !base.within(i.dir, path) { fail base.oops(400, "fora do projeto") }
+	r := run_file(path) or fail base.oops(400, "Não sei executar esse tipo de arquivo")
+	o.root = i.dir
+	o.title = r.title
+	o.steps = r.steps
+	o.interactive = true
+	use := jdk
+	if lower(base.extension(path)) == "java" {
+		compact := top_level_main(win.read_all_of(path) or "")
+		if j := jdk {
+			if compact && j.major > 0 && j.major < 21 {
+				newer := filter(i.jdks, x => x.major >= 21)
+				sort_by(newer, x => -x.major)
+				if len(newer) > 0 { use = newer[0] }
+			}
+		}
+		if j := use {
+			s := o.steps[0]
+			if compact && j.major >= 21 && j.major < 25 { s.args = with_all(["--enable-preview", "--source", "${j.major}"], s.args) }
+			s.label = "java ${join(s.args, " ")}"
+			s.program = j.home + "\\bin\\java.exe"
+		}
+	}
+	_java_home(o.steps, use)
+	o.head = _head(o, "")
+	return o
+}

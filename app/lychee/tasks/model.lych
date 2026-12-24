@@ -1,0 +1,57 @@
+// O que dá para rodar num projeto: sistemas de build e as tarefas de cada um. Os nomes dos campos são os que a página e
+// os plugins usam.
+
+import "std/json"
+import "../base"
+import "../win"
+
+// `shown`: a linha de comando que o console mostra, quando não é o rótulo.
+struct Step { kind str  label str  args []str  program str  cwd str  java bool  env map[str]str  shown str }
+
+// `long`: fica rodando (servidor de desenvolvimento). `main`: destacada no topo do grupo.
+struct Task { id str  label str  desc str  system str  steps []Step  long bool  main bool  detail bool }
+
+struct System { id str  name str  file str  tool str  available bool  note str }
+
+fn _yes(b bool) str {
+	if b { return "true" }
+	return ""
+}
+
+fn _some(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
+}
+
+fn _strs(xs []str) str { return base.list_of(map(xs, base.quote)) }
+
+fn step_json(s Step) str {
+	vars := ""
+	if len(s.env) > 0 { vars = json_encode(s.env) }
+	return base.object(["kind", base.quote(s.kind), "label", base.quote(s.label), "args", _strs(s.args), "program", _some(s.program), "cwd", _some(s.cwd), "java", _yes(s.java), "env", vars])
+}
+
+fn task_json(t Task) str { return base.object(["id", base.quote(t.id), "label", base.quote(t.label), "desc", base.quote(t.desc), "system", base.quote(t.system), "steps", base.list_of(map(t.steps, step_json)), "long", _yes(t.long), "main", _yes(t.main), "detail", _yes(t.detail)]) }
+
+fn system_json(s System) str { return base.object(["id", base.quote(s.id), "name", base.quote(s.name), "file", base.quote(s.file), "tool", base.quote(s.tool), "available", "${s.available}", "note", _some(s.note)]) }
+
+// Tarefas e passos também chegam dos plugins, com campos faltando.
+fn step_from(j Json) Step {
+	s := Step{kind: base.text_at(j, "kind"), label: base.text_at(j, "label"), args: base.texts_at(j, "args"), program: base.text_at(j, "program"), cwd: base.text_at(j, "cwd"), java: base.flag_at(j, "java")}
+	if e := json_get(j, "env") {
+		for k in base.names_at(j, "env") { s.env[k] = base.text_at(e, k) }
+	}
+	return s
+}
+
+fn task_from(j Json) Task { return Task{id: base.text_at(j, "id"), label: base.text_at(j, "label"), desc: base.text_at(j, "desc"), system: base.text_at(j, "system"), steps: map(base.items_at(j, "steps"), step_from), long: base.flag_at(j, "long"), main: base.flag_at(j, "main"), detail: base.flag_at(j, "detail")} }
+
+// A primeira ferramenta da lista que existe nesta máquina; nenhuma: a primeira.
+fn first_tool(names []str) str {
+	for n in names {
+		if win.which(n) != "" { return n }
+	}
+	return names[0]
+}
+
+fn _have(name str) bool { return win.which(name) != "" }

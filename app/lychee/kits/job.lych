@@ -1,0 +1,95 @@
+// Um trabalho demorado (baixar um SDK, instalar uma ferramenta): anda numa thread e a página pergunta como vai.
+
+import "std/json"
+import "../hub"
+import "../win"
+
+struct Job { state str  step str  progress ?float  log []str  error ?str }
+
+// Quem anda com o trabalho: só ele escreve o estado.
+struct Work { h hub.Hub  id str  job Job  told int }
+
+fn _key(id str) str { return "trabalho:${id}" }
+
+fn job_status(h hub.Hub, id str) str { return hub.get(h, _key(id)) or "null" }
+
+fn job_running(h hub.Hub, id str) bool { return contains(job_status(h, id), "\"state\":\"running\"") }
+
+// Marca como começado; `none` se já estava andando.
+fn job_begin(h hub.Hub, id str) ?Work {
+	turn := hub.claim(h, _key(id), 5000)
+	busy := job_running(h, id)
+	w := Work{h: h, id: id, job: Job{state: "running", step: "Preparando…"}}
+	if !busy { _publish(w) }
+	hub.free(h, _key(id), turn)
+	if busy { return none }
+	return w
+}
+
+// Sem notícia por uma hora, o trabalho morreu com a thread dele.
+fn _publish(w Work) {
+	w.told = time_ms()
+	hub.put(w.h, _key(w.id), json_encode(w.job), 3600000)
+}
+
+fn say_step(w Work, text str) {
+	w.job.step = text
+	_publish(w)
+}
+
+fn say_line(w Work, text str) {
+	t := trim_end(text)
+	if t == "" { return }
+	append(w.job.log, t)
+	if len(w.job.log) > 300 { remove(w.job.log, 0) }
+	if w.job.progress == none { w.job.step = win.whole_letters(t[..min(160, len(t))]) }
+	if time_ms() - w.told > 150 { _publish(w) }
+}
+
+fn say_progress(w Work, name str, got int, total int) {
+	size := max(1, max(got, total))
+	w.job.progress = float(got) / float(size)
+	w.job.step = "Baixando ${name}… ${fmt(float(got) / 1048576.0, 1)} de ${fmt(float(size) / 1048576.0, 1)} MB"
+	if time_ms() - w.told > 150 { _publish(w) }
+}
+
+fn job_end(w Work, failed str) {
+	w.job.progress = none
+	w.job.state = "done"
+	w.job.step = "Instalado"
+	if failed != "" {
+		w.job.state = "error"
+		w.job.step = "Falhou"
+		w.job.error = failed
+	}
+	_publish(w)
+}
+
+// Roda um programa do trabalho, com a saída no registro. Quinze minutos no máximo.
+fn job_run(w Work, program str, args []str) ! {
+	say_line(w, "> ${program} ${join(args, " ")}")
+	vars := {"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONIOENCODING": "utf-8", "npm_config_fund": "false", "npm_config_audit": "false"}
+	c := win.child_start(program, args, win.ChildOptions{dir: _home(), vars: vars, joined: true, no_input: true})?
+	out := make(chan str, 64)
+	spawn(win.child_pump, c.output, out)
+	until := time_ms() + 900000
+	s := win.Lines{}
+	late := false
+	while true {
+		part := recv(out, 1000) catch e {
+			if e != "timeout" { break }
+			if time_ms() > until && !late {
+				late = true
+				win.child_stop(c)
+			}
+			if win.child_wait(c, 0) != none { win.child_cut(c.output) }
+			continue
+		}
+		for l in win.lines_of(s, part) { say_line(w, l) }
+	}
+	for l in win.lines_end(s) { say_line(w, l) }
+	code := win.child_wait(c, -1) or -1
+	win.child_free(c, false)
+	if late { fail "demorou demais (15 min)" }
+	if code != 0 { fail "${program} terminou com erro (código ${code})" }
+}

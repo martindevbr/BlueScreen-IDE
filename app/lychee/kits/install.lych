@@ -1,0 +1,205 @@
+// Instalar, remover e listar SDKs.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Installed { version str  path str  managed bool  default bool }
+
+struct Source { url str  sum ?Sum }
+
+// O endereço e a soma finais. Quando a fonte publica a soma, ela tem de chegar: sem conferir, nada é instalado.
+fn _source(kind str, p Pkg) !Source {
+	if kind == "jdk" {
+		r := base.items_at(get_json("${FOOJAY}/ids/${p.lazy}")?, "result")
+		if len(r) == 0 || base.text_at(r[0], "direct_download_uri") == "" { fail "o foojay não informou o endereço do pacote" }
+		s := Source{url: base.text_at(r[0], "direct_download_uri")}
+		if base.text_at(r[0], "checksum_type") == "sha256" && base.text_at(r[0], "checksum") != "" { s.sum = Sum{kind: "SHA256", hex: base.text_at(r[0], "checksum")} }
+		return s
+	}
+	if kind == "dotnet" { return _dotnet_source(get_json(p.lazy)?, p.version)? }
+	if p.lazy == "" { return Source{url: p.url, sum: p.sum} }
+	text := get_text(p.lazy) catch e { fail "não deu para baixar a soma publicada (${e}); nada foi instalado" }
+	line := text
+	if kind == "node" {
+		file := base.file_name(p.url)
+		found := filter(lines(text), l => ends_with(trim_end(l), file))
+		if len(found) == 0 { fail "${file} não está na lista de somas publicada; nada foi instalado" }
+		line = found[0]
+	}
+	hex := lower(split(replace(trim(line), "\n", " "), " ")[0])
+	if !all(bytes(hex), c => (is_digit(c) || (c >= 'a' && c <= 'f'))) || (len(hex) != 64 && len(hex) != 128) { fail "a soma publicada veio num formato inesperado; nada foi instalado" }
+	if len(hex) == 128 { return Source{url: p.url, sum: Sum{kind: "SHA512", hex: hex}} }
+	return Source{url: p.url, sum: Sum{kind: "SHA256", hex: hex}}
+}
+
+fn _dotnet_source(j Json, version str) !Source {
+	for r in base.items_at(j, "releases") {
+		sdks := base.items_at(r, "sdks")
+		if s := json_get(r, "sdk") { append(sdks, s) }
+		for s in sdks {
+			if base.text_at(s, "version") != version { continue }
+			for f in base.items_at(s, "files") {
+				if base.text_at(f, "rid") == "win-x64" && ends_with(base.text_at(f, "name"), ".zip") { return Source{url: base.text_at(f, "url"), sum: Sum{kind: "SHA512", hex: base.text_at(f, "hash")}} }
+			}
+		}
+	}
+	fail "sem pacote zip do .NET ${version} para Windows x64"
+}
+
+fn _rustup() str {
+	p := (env("CARGO_HOME") or (_home() + "\\.cargo")) + "\\bin\\rustup.exe"
+	if win.regular(p) { return p }
+	return win.which("rustup")
+}
+
+// O programa que prova que o SDK está ali.
+fn _proves(k Kind, d str) bool {
+	for b in k.bins {
+		at := d
+		if b != "" { at = "${d}\\${b}" }
+		if any(["exe", "cmd", "bat"], e => win.regular("${at}\\${k.probe}.${e}")) { return true }
+	}
+	return false
+}
+
+fn installed(home str, k Kind) []Installed {
+	now := default_of(home, k.id)
+	root := root_of_kind(home, k.id)
+	if k.id == "jdk" { return map(jdks(chosen(home, "jdk")), j => Installed{version: j.name, path: j.home, managed: base.within(root, j.home), default: now != "" && base.same(j.home, now)}) }
+	if k.id == "maven" { return map(mavens(chosen(home, "maven"), root), m => Installed{version: m.version, path: m.home, managed: base.within(root, m.home), default: now != "" && base.same(m.home, now)}) }
+	if k.id == "rust" { return _toolchains() }
+	out := make([]Installed, 0)
+	for d in managed(home, k.id) {
+		if _proves(k, d) { append(out, Installed{version: base.file_name(d), path: d, managed: true, default: now != "" && base.same(d, now)}) }
+	}
+	// o do sistema, que a pessoa instalou por fora: aparece, mas não dá para remover por aqui
+	p := win.which(k.probe)
+	if p != "" && !base.within(root, p) && !any(sdk_dirs(home), d => base.same(d, base.parent(p))) {
+		d := base.parent(p)
+		if lower(base.file_name(d)) == "bin" { d = base.parent(d) }
+		append(out, Installed{version: base.file_name(d), path: p})
+	}
+	return out
+}
+
+fn _toolchains() []Installed {
+	out := make([]Installed, 0)
+	tool := _rustup()
+	if tool == "" { return out }
+	r := run([tool, "toolchain", "list"], RunOptions{timeout: 10000}) or return out
+	for l in lines(r.out) {
+		if trim(l) == "" || contains(l, "no installed toolchains") { continue }
+		n := split(trim(l), " ")[0]
+		append(out, Installed{version: n, path: n, managed: true, default: contains(l, "default")})
+	}
+	return out
+}
+
+fn list_json(home str) str { return "{\"kinds\":${base.list_of(map(kinds(), k => base.object(["id", base.quote(k.id), "name", base.quote(k.name), "desc", base.quote(k.desc), "root", base.quote(root_of_kind(home, k.id)), "installed", json_encode(installed(home, k)), "explicit", "${chosen(home, k.id) != ""}"])))}}" }
+
+// Só o que a IDE baixou: uma pasta logo abaixo da do tipo, nunca a própria, nada mais fundo nem fora.
+fn _ours(home str, kind str, path str) bool {
+	p := base.absolute(path, home)
+	return base.same(base.parent(p), root_of_kind(home, kind)) && base.file_name(p) != ""
+}
+
+fn remove_sdk(h hub.Hub, home str, kind str, path str) ! {
+	kind_of(kind)?
+	if kind == "rust" {
+		tool := _rustup()
+		if tool == "" { fail base.oops(400, "rustup não encontrado") }
+		if path == "" || path[0] == '-' { fail base.oops(400, "toolchain inválido") }
+		r := run([tool, "toolchain", "uninstall", "--", path], RunOptions{timeout: 300000})?
+		if r.code != 0 { fail base.oops(400, "o rustup não conseguiu remover") }
+		return
+	}
+	if !_ours(home, kind, path) { fail base.oops(400, "só dá para remover o que a IDE baixou") }
+	p := base.absolute(path, home)
+	if chosen(home, kind) != "" && base.same(chosen(home, kind), p) { set_default(h, home, kind, "")? }
+	if !win.delete_all(p) { fail base.oops(400, "não deu para apagar tudo (algum programa dela está aberto?): ${p}") }
+	apply_path(h, home, true)
+}
+
+// Começa a baixar (ou acompanha, se já está baixando).
+fn install_sdk(h hub.Hub, home str, kind str, id str) !str {
+	k := kind_of(kind)?
+	job := "sdk:${kind}:${id}"
+	if w := job_begin(h, job) { spawn(_install_sdk, w, home, k, id) }
+	return "{\"job\":${base.quote(job)},\"status\":${job_status(h, job)}}"
+}
+
+fn _install_sdk(w Work, home str, k Kind, id str) {
+	failed := ""
+	_bring(w, home, k, id) catch e { failed = base.oops_of(e).text }
+	apply_path(w.h, home, true)
+	// um runtime novo pode liberar servidores de linguagem
+	hub.drop(w.h, "ferramentas")
+	job_end(w, failed)
+}
+
+fn _bring(w Work, home str, k Kind, id str) ! {
+	say_step(w, "Procurando o pacote…")
+	list := filter(versions(w.h, k.id, false)?, p => p.id == id)
+	if len(list) == 0 { fail "versão não encontrada na lista (atualize a lista)" }
+	if k.id == "rust" {
+		_bring_rust(w, id)?
+		return
+	}
+	p := list[0]
+	s := _source(k.id, p)?
+	say_line(w, "${k.name} ${p.version} · ${s.url}")
+	if s.sum == none { say_line(w, "A fonte não publica soma para este pacote: baixando pelo HTTPS sem conferir.") }
+	// o nome da pasta vem da internet
+	if contains(p.dir, "/") { fail "versão com nome estranho: ${p.dir}" }
+	base.check_new(p.dir)?
+	dest := "${root_of_kind(home, k.id)}\\${p.dir}"
+	fetch_package(w, s.url, split(base.file_name(s.url), "?")[0], p.size, s.sum, dest, k.flatten)?
+	if !_proves(k, dest) { fail "o pacote foi extraído em ${dest}, mas não tem ${k.probe}" }
+	if k.id == "python" {
+		// vem com o pip, mas sem o pip.exe que as receitas procuram: reinstalar por ele mesmo cria os atalhos
+		say_step(w, "Preparando o pip…")
+		job_run(w, dest + "\\python.exe", ["-m", "pip", "install", "--force-reinstall", "--no-deps", "--no-warn-script-location", "--disable-pip-version-check", "pip"]) catch e { say_line(w, "Não deu para criar o pip.exe (sem internet?); use python -m pip.") }
+	}
+}
+
+// O Rust se instala pelo rustup, que é como a própria linguagem faz.
+fn _bring_rust(w Work, channel str) ! {
+	tool := _rustup()
+	if tool != "" {
+		job_run(w, tool, ["toolchain", "install", channel, "--profile", "default"])?
+		return
+	}
+	dir := "${env("TEMP") or _home()}\\bs-rustup-${win.unique()}"
+	fetch_file(w, "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe", dir)?
+	failed := ""
+	job_run(w, dir + "\\rustup-init.exe", ["-y", "--no-modify-path", "--profile", "default", "--default-toolchain", channel]) catch e { failed = e }
+	win.delete_all(dir)
+	if failed != "" { fail failed }
+	if !_has_msvc() { say_line(w, "Aviso: para compilar no Windows o Rust (MSVC) precisa do Visual Studio Build Tools (C++).") }
+}
+
+fn _has_msvc() bool {
+	v := "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe"
+	if !win.regular(v) { return false }
+	r := run([v, "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], RunOptions{timeout: 10000}) or return false
+	return trim(r.out) != ""
+}
+
+// O SDK que falta para um gerenciador de pacotes existir (npm pede Node.js, pip pede Python...).
+fn sdk_for(program str) str {
+	for p in [["node", "npm,npx,node,yarn,pnpm"], ["python", "pip,pip3,python,py,uv"], ["go", "go"], ["dotnet", "dotnet"], ["rust", "rustup,cargo,rustc"], ["maven", "mvn"], ["gradle", "gradle"], ["jdk", "java,javac"], ["zig", "zig"], ["kotlin", "kotlinc,kotlin"]] {
+		if contains(split(p[1], ","), program) { return p[0] }
+	}
+	return ""
+}
+
+test "só remove o que baixou" {
+	h := "C:\\x\\home"
+	r := root_of_kind(h, "node")
+	assert _ours(h, "node", r + "\\20.1.0") && !_ours(h, "node", r) && !_ours(h, "node", r + "\\..\\..\\Documents") && !_ours(h, "node", r + "\\a\\..\\..\\x") && !_ours(h, "node", r + "\\a\\b") && !_ours(h, "node", "")
+	assert sdk_for("npm") == "node" && sdk_for("nada") == ""
+	s := _dotnet_source(json_parse("{\"releases\":[{\"sdk\":{\"version\":\"9.0.1\",\"files\":[{\"rid\":\"win-x64\",\"name\":\"a.exe\"},{\"rid\":\"win-x64\",\"name\":\"a.zip\",\"url\":\"https://d/a.zip\",\"hash\":\"ff\"}]}}]}")?, "9.0.1")?
+	assert s.url == "https://d/a.zip"
+}

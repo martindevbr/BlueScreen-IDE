@@ -1,0 +1,256 @@
+// O que o projeto pede e ainda não foi baixado: confere os manifestos da raiz e de até dois níveis abaixo e diz o
+// comando que resolve. As pastas que a pessoa mandou ignorar ficam em deps-ignore.json, por projeto.
+
+import "std/json"
+import "../base"
+import "../win"
+
+struct Need { dir str  kind str  label str  reason str  missing int  total int  sample []str  commands []str  tool str  tool_ok bool }
+
+const _SKIP = ["node_modules", "target", "dist", "build", "out", "vendor", "venv", "env", "bin", "obj", "__pycache__", "coverage"]
+
+fn _need(kind str, label str, rel str, reason str, tool str, commands []str) Need { return Need{dir: rel, kind: kind, label: label, reason: reason, tool: tool, tool_ok: win.which(tool) != "", commands: commands} }
+
+fn _there(dir str, name str) bool { return win.regular("${dir}\\${name}") }
+
+fn _text(dir str, name str) str { return base.decode_text(win.read_all_of("${dir}\\${name}") or "").text }
+
+fn check_needs(root str) []Need {
+	dirs := [""]
+	level := [""]
+	for i in 0..2 {
+		next := make([]str, 0)
+		for rel in level {
+			for e in win.list(base.join(root, replace(rel, "/", "\\"))) {
+				if !e.dir || e.link || e.name[0] == '.' || contains(_SKIP, e.name) { continue }
+				r := e.name
+				if rel != "" { r = "${rel}/${e.name}" }
+				append(next, r)
+			}
+		}
+		for r in next { append(dirs, r) }
+		level = next
+		if len(dirs) > 400 { break }
+	}
+	out := make([]Need, 0)
+	root_first := false
+	for rel in dirs {
+		d := base.join(root, replace(rel, "/", "\\"))
+		// com a raiz por instalar, o "npm install" dela resolve as subpastas também
+		if !root_first {
+			if n := _node_need(root, d, rel) {
+				append(out, n)
+				root_first = rel == ""
+			}
+		}
+		for f in [_python_need, _conda_need, _php_need, _dotnet_need, _dart_need, _ruby_need, _go_need] {
+			if n := f(d, rel) { append(out, n) }
+		}
+	}
+	return out
+}
+
+// Da pasta `d` para cima até a raiz do projeto, alguma responde sim?
+fn _above(root str, d str, f fn(str) bool) bool {
+	at := d
+	while true {
+		if f(at) { return true }
+		up := base.parent(at)
+		if base.same(at, root) || up == at || up == "" { return false }
+		at = up
+	}
+	return false
+}
+
+fn _node_need(root str, d str, rel str) ?Need {
+	if !_there(d, "package.json") { return none }
+	pj := json_parse(_text(d, "package.json")) or return none
+	names := base.names_at(pj, "dependencies")
+	for n in base.names_at(pj, "devDependencies") {
+		if !contains(names, n) { append(names, n) }
+	}
+	// com o Yarn PnP não há node_modules: o .pnp.cjs diz que está instalado
+	if len(names) == 0 || _above(root, d, x => _there(x, ".pnp.cjs") || _there(x, ".pnp.js")) { return none }
+	sort_strs(names)
+	gone := filter(names, n => !_above(root, d, x => _there(x, "node_modules\\${replace(n, "/", "\\")}\\package.json")))
+	if len(gone) == 0 { return none }
+	pm := split(base.text_at(pj, "packageManager"), "@")[0]
+	for p in [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lockb", "bun"], ["bun.lock", "bun"]] {
+		if pm == "" && (_there(d, p[0]) || _there(root, p[0])) { pm = p[1] }
+	}
+	if pm == "" { pm = "npm" }
+	reason := "${len(gone)} de ${len(names)} pacotes do package.json não estão em node_modules"
+	if !win.folder(d + "\\node_modules") && !win.folder(root + "\\node_modules") { reason = "node_modules não existe: ${len(names)} pacotes do package.json não foram baixados" }
+	n := _need("node", "Node · ${pm}", rel, reason, pm, ["${pm} install"])
+	n.total = len(names)
+	n.missing = len(gone)
+	n.sample = gone[..min(6, len(gone))]
+	return n
+}
+
+fn _venv(d str) bool { return any([".venv", "venv", "env", ".env"], v => _there(d, v + "\\pyvenv.cfg")) }
+
+// Um ambiente cujo nome começa com `prefix` numa das pastas onde as ferramentas os guardam fora do projeto.
+fn _env_named(places []str, prefix str) bool {
+	for p in places {
+		for e in win.list(p) {
+			if starts_with(base.fold_case(e.name), base.fold_case(prefix)) && _there("${p}\\${e.name}", "pyvenv.cfg") { return true }
+		}
+	}
+	return false
+}
+
+// O valor de `nome = "..."` ou `name: ...` na primeira linha que o traz.
+fn _named(text str, key str, mark str) str {
+	for l in lines(text) {
+		t := trim(l)
+		if starts_with(t, key) && starts_with(trim_start(t[len(key)..]), mark) { return replace(replace(trim(trim_start(t[len(key)..])[len(mark)..]), "\"", ""), "'", "") }
+	}
+	return ""
+}
+
+fn _poetry_env(d str) bool {
+	name := lower(_named(_text(d, "pyproject.toml"), "name", "="))
+	if name == "" { return false }
+	for c in ["_", ".", " "] { name = replace(name, c, "-") }
+	local := env("LOCALAPPDATA") or ""
+	return _env_named([env("POETRY_VIRTUALENVS_PATH") or "?", local + "\\pypoetry\\Cache\\virtualenvs", local + "\\pypoetry\\virtualenvs"], name + "-")
+}
+
+fn _pipenv_env(d str) bool { return _env_named([env("WORKON_HOME") or "?", _home() + "\\.virtualenvs", _home() + "\\.local\\share\\virtualenvs"], base.file_name(d) + "-") }
+
+fn _conda_need(d str, rel str) ?Need {
+	file := "environment.yml"
+	if !_there(d, file) { file = "environment.yaml" }
+	if !_there(d, file) { return none }
+	name := _named(_text(d, file), "name", ":")
+	if name == "" { return none }
+	places := split(env("CONDA_ENVS_PATH") or "", ";")
+	if p := env("CONDA_PREFIX") {
+		append(places, p + "\\envs")
+		append(places, base.parent(p))
+	}
+	for b in [".conda", "miniconda3", "anaconda3", "miniforge3", "mambaforge"] {
+		append(places, "${_home()}\\${b}\\envs")
+		append(places, "${env("LOCALAPPDATA") or ""}\\${b}\\envs")
+	}
+	if any(places, p => p != "" && win.folder("${p}\\${name}\\conda-meta")) { return none }
+	tool := "conda"
+	if win.which("mamba") != "" { tool = "mamba" }
+	return _need("python", "Python · conda", rel, "o ambiente conda \"${name}\" do ${file} não foi criado", tool, ["${tool} env create -f ${file}"])
+}
+
+fn _python_need(d str, rel str) ?Need {
+	if !(_there(d, "requirements.txt") || _there(d, "pyproject.toml") || _there(d, "Pipfile")) { return none }
+	// um ambiente na pasta de cima também serve; o conda tem aviso próprio
+	if _venv(d) || _venv(base.parent(d)) || _there(d, "environment.yml") || _there(d, "environment.yaml") { return none }
+	if (_there(d, "poetry.lock") && _poetry_env(d)) || (_there(d, "Pipfile") && _pipenv_env(d)) { return none }
+	why := "nenhum ambiente virtual (.venv) com as dependências foi encontrado"
+	if _there(d, "uv.lock") || contains(_text(d, "pyproject.toml"), "[tool.uv]") { return _need("python", "Python · uv", rel, why, "uv", ["uv sync"]) }
+	if _there(d, "poetry.lock") { return _need("python", "Python · Poetry", rel, why, "poetry", ["poetry install"]) }
+	if _there(d, "Pipfile") { return _need("python", "Python · Pipenv", rel, why, "pipenv", ["pipenv install --dev"]) }
+	py := "python"
+	if win.which("py") != "" { py = "py" }
+	what := "-e ."
+	if _there(d, "requirements.txt") { what = "-r requirements.txt" }
+	return _need("python", "Python · pip", rel, why, py, ["${py} -m venv .venv", ".venv\\Scripts\\python -m pip install ${what}"])
+}
+
+fn _php_need(d str, rel str) ?Need {
+	if !_there(d, "composer.json") || _there(d, "vendor\\autoload.php") { return none }
+	return _need("php", "PHP · Composer", rel, "vendor/ não existe: as dependências do composer.json não foram baixadas", "composer", ["composer install"])
+}
+
+fn _dotnet_need(d str, rel str) ?Need {
+	if _there(d, "obj\\project.assets.json") || !any(win.list(d), e => !e.dir && contains(["csproj", "fsproj", "vbproj"], base.extension(e.name))) { return none }
+	return _need("dotnet", ".NET · NuGet", rel, "os pacotes NuGet não foram restaurados (falta obj/project.assets.json)", "dotnet", ["dotnet restore"])
+}
+
+fn _dart_need(d str, rel str) ?Need {
+	if !_there(d, "pubspec.yaml") || _there(d, ".dart_tool\\package_config.json") { return none }
+	tool := "dart"
+	label := "Dart · pub"
+	if contains(_text(d, "pubspec.yaml"), "sdk: flutter") {
+		tool = "flutter"
+		label = "Flutter · pub"
+	}
+	return _need("dart", label, rel, "os pacotes do pubspec.yaml não foram baixados", tool, ["${tool} pub get"])
+}
+
+fn _ruby_need(d str, rel str) ?Need {
+	if !_there(d, "Gemfile") || _there(d, "Gemfile.lock") { return none }
+	return _need("ruby", "Ruby · Bundler", rel, "as gems do Gemfile ainda não foram instaladas (sem Gemfile.lock)", "bundle", ["bundle install"])
+}
+
+fn _go_need(d str, rel str) ?Need {
+	if _there(d, "go.sum") || !contains(_text(d, "go.mod"), "require") { return none }
+	return _need("go", "Go · módulos", rel, "go.sum não existe: os módulos do go.mod não foram baixados", "go", ["go mod download"])
+}
+
+fn _ignore_key(root str) str {
+	k := base.fold_case(root)
+	while ends_with(k, "\\") { k = k[..len(k) - 1] }
+	return k
+}
+
+// Uma pasta ignorada vale para o que há dentro dela; a raiz ("") vale só para os manifestos da própria raiz.
+fn _under_ignored(dir str, ignored str) bool { return dir == ignored || (ignored != "" && starts_with(dir, ignored + "/")) }
+
+fn needs_shown(home str, root str) []Need {
+	skip := base.texts_at(json_parse(win.read_all_of(home + "\\deps-ignore.json") or "{}") or JNull, _ignore_key(root))
+	return filter(check_needs(root), n => !any(skip, s => _under_ignored(n.dir, s)))
+}
+
+// { dir, ignore } ou { clear: true }. Devolve a lista que ficou.
+fn ignore_need(home str, root str, b Json) ![]str {
+	file := home + "\\deps-ignore.json"
+	m := make(map[str]Json)
+	if win.regular(file) {
+		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(500, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
+		match j {
+			JObj(x) { m = x }
+			else { }
+		}
+	}
+	k := _ignore_key(root)
+	list := base.texts_at(JObj(m), k)
+	if base.flag_at(b, "clear") { list = [] } else {
+		dir := base.slashes(base.text_at(b, "dir"))
+		while starts_with(dir, "/") { dir = dir[1..] }
+		while ends_with(dir, "/") { dir = dir[..len(dir) - 1] }
+		if contains(split(dir, "/"), "..") { fail base.oops(400, "pasta inválida") }
+		out := make([]str, 0)
+		for d in list {
+			if d != dir { append(out, d) }
+		}
+		undo := json_get(b, "ignore") == JBool(false)
+		if !undo { append(out, dir) }
+		list = out
+	}
+	sort_strs(list)
+	if len(list) == 0 { delete(m, k) } else { m[k] = JList(map(list, d => JStr(d))) }
+	win.save(file, json_text(JObj(m)))?
+	return list
+}
+
+test "dependências por baixar" {
+	d := "${env("TEMP") or "."}\\bs-deps-${win.unique()}"
+	win.make_dirs(d + "\\web")?
+	win.save(d + "\\web\\package.json", "{\"dependencies\":{\"react\":\"18\",\"@a/b\":\"1\"}}")?
+	n := check_needs(d)
+	assert len(n) == 1 && n[0].dir == "web" && n[0].missing == 2 && n[0].sample == ["@a/b", "react"]
+	win.make_dirs(d + "\\node_modules\\@a\\b")?
+	win.save(d + "\\node_modules\\@a\\b\\package.json", "{}")?
+	n = check_needs(d)
+	assert n[0].missing == 1 && contains(n[0].reason, "1 de 2")
+	win.save(d + "\\.pnp.cjs", "")?
+	assert len(check_needs(d)) == 0
+	win.save(d + "\\go.mod", "module x\nrequire y v1\n")?
+	win.save(d + "\\web\\requirements.txt", "x")?
+	assert map(needs_shown(d, d), x => x.kind) == ["go", "python"]
+	assert ignore_need(d, d, json_parse("{\"dir\":\"/web/\"}")?)? == ["web"]
+	assert map(needs_shown(d, d), x => x.kind) == ["go"]
+	assert ignore_need(d, d, json_parse("{\"dir\":\"web\",\"ignore\":false}")?)? == []
+	assert error_of(ignore_need(d, d, json_parse("{\"dir\":\"../x\"}")?)) != none
+	assert _under_ignored("web/app", "web") && !_under_ignored("website", "web") && !_under_ignored("web", "")
+}

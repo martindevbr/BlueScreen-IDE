@@ -1,0 +1,32 @@
+// Leitura do registro do Windows.
+
+extern "advapi32.dll" "RegGetValueW" fn _reg_get(root int, key ptr, name ptr, flags int, kind int, data ptr, size ptr) i32
+
+const REG_USER = 0xFFFFFFFF80000001
+const REG_MACHINE = 0xFFFFFFFF80000002
+
+// Um texto do registro, já com %VARIÁVEIS% trocadas; "" quando não existe.
+fn reg_text(root int, key str, name str) str {
+	b := make([]byte, 65536, 0)
+	size := make([]byte, 8, 0)
+	put32(size, 0, len(b))
+	// só textos, comuns ou com variáveis
+	if _reg_get(root, wide(key), wide(name), 6, 0, b, size) != 0 { return "" }
+	return narrow_at(b, 0, get32(size, 0) / 2)
+}
+
+// O PATH como está no registro agora: o deste processo é o de quando a IDE abriu.
+fn reg_path() []str {
+	out := make([]str, 0)
+	for t in [reg_text(REG_USER, "Environment", "Path"), reg_text(REG_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "Path")] {
+		for d in split(t, ";") {
+			if trim(d) != "" { append(out, trim(d)) }
+		}
+	}
+	return out
+}
+
+test "registro" {
+	assert any(reg_path(), d => contains(lower(d), "\\system32")) && !any(reg_path(), d => contains(d, "%SystemRoot%"))
+	assert reg_text(REG_USER, "Isto\\Nao\\Existe", "x") == ""
+}

@@ -4,6 +4,7 @@ import "std/http"
 import "../base"
 import "../big"
 import "../vcs"
+import "../tasks"
 import "../watch"
 import "../win"
 import "../work"
@@ -25,7 +26,7 @@ fn workspace(r Req) !?Response {
 	}
 	if n == "index" { return _index(r)? }
 	if n == "search" { return ok(work.search(h, project(r)?, _query(r))?) }
-	if n == "overview" { return ok(work.overview(h, project(r)?)) }
+	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)))) }
 	if n == "watch" {
 		p := project(r)?
 		if !win.folder(p) { fail base.oops(404, "pasta não existe") }

@@ -1,0 +1,119 @@
+// Os JDK e Maven instalados na máquina, com as versões.
+
+import "../base"
+import "../win"
+
+struct Jdk { home str  major int  name str }
+
+struct Maven { home str  version str  classworlds str }
+
+fn _home() str { return env("USERPROFILE") or "C:\\" }
+
+fn _subfolders(dir str) []str { return map(filter(win.list(dir), e => e.dir), e => "${dir}\\${e.name}") }
+
+// "3.2.5" antes de "3.10.1": compara os números.
+fn version_key(s str) []int {
+	out := make([]int, 0)
+	n := -1
+	for c in s + "." {
+		if is_digit(c) { n = min(1000000000, max(0, n) * 10 + int(c) - '0') } else if n >= 0 {
+			append(out, n)
+			n = -1
+		}
+	}
+	while len(out) < 6 { append(out, 0) }
+	return out[..6]
+}
+
+// A pasta de um programa que fica em <pasta>\bin.
+fn _home_of(program str) str {
+	p := win.which(program)
+	if p == "" || lower(base.file_name(base.parent(p))) != "bin" { return "" }
+	return base.parent(base.parent(p))
+}
+
+fn _unique(paths []str) []str {
+	seen := make(map[str]bool)
+	out := make([]str, 0)
+	for p in paths {
+		k := base.fold_case(p)
+		if p == "" || has(seen, k) { continue }
+		seen[k] = true
+		append(out, p)
+	}
+	return out
+}
+
+// `chosen` é o escolhido na janela de SDKs: vem primeiro. Só JDK: um JRE não compila.
+fn jdks(chosen str) []Jdk {
+	places := [chosen, env("JAVA_HOME") or "", _home_of("javac")]
+	for b in ["Java", "Semeru", "AdoptOpenJDK", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "Zulu"] {
+		for d in _subfolders("C:\\Program Files\\${b}") { append(places, d) }
+	}
+	for d in _subfolders(_home() + "\\.jdks") { append(places, d) }
+	out := make([]Jdk, 0)
+	for d in _unique(places) {
+		if !win.regular(d + "\\bin\\javac.exe") { continue }
+		name := base.file_name(d)
+		version := name
+		for l in lines(win.read_all_of(d + "\\release") or "") {
+			if starts_with(l, "JAVA_VERSION=") { version = replace(trim(l[13..]), "\"", "") }
+		}
+		append(out, Jdk{home: d, major: java_major(version), name: name})
+	}
+	sort_by(out, j => -j.major)
+	sort_by(out, j => j.major != 8)
+	sort_by(out, j => !base.same(j.home, chosen))
+	return out
+}
+
+// 21 de "21.0.2" e "jdk-21", 8 de "1.8.0_402".
+fn java_major(version str) int {
+	i := 0
+	while i < len(version) && !is_digit(version[i]) { i += 1 }
+	n := version_key(version[i..])
+	if n[0] == 1 && starts_with(version[i..], "1.") && n[1] > 0 { return n[1] }
+	return n[0]
+}
+
+fn _maven_at(d str) ?Maven {
+	jar := ""
+	for e in win.list(d + "\\boot") {
+		if starts_with(e.name, "plexus-classworlds") && ends_with(e.name, ".jar") && jar == "" { jar = e.name }
+	}
+	if jar == "" || !win.regular(d + "\\bin\\m2.conf") { return none }
+	version := ""
+	at := find(lower(d), "apache-maven-")
+	if at >= 0 { version = split(d[at + 13..], "\\")[0] }
+	if version == "" || !is_digit(version[0]) {
+		version = "?"
+		for e in win.list(d + "\\lib") {
+			if starts_with(e.name, "maven-core-") && ends_with(e.name, ".jar") { version = e.name[11..len(e.name) - 4] }
+		}
+	}
+	return Maven{home: d, version: version, classworlds: "${d}\\boot\\${jar}"}
+}
+
+fn mavens(chosen str, own str) []Maven {
+	places := [env("MAVEN_HOME") or "", env("M2_HOME") or "", chosen, _home_of("mvn")]
+	for b in [own, _home() + "\\Tools", "C:", "C:\\Program Files", "C:\\tools", _home()] {
+		for d in _subfolders(b) {
+			n := lower(base.file_name(d))
+			if starts_with(n, "apache-maven-") && len(n) > 13 && is_digit(n[13]) { append(places, d) }
+		}
+	}
+	out := make([]Maven, 0)
+	for d in _unique(places) {
+		if m := _maven_at(d) { append(out, m) }
+	}
+	sort_by(out, m => map(version_key(m.version), n => -n))
+	return out
+}
+
+test "versões" {
+	assert java_major("21.0.2") == 21 && java_major("jdk-8.0.482") == 8 && java_major("corretto-1.8.0_422") == 8 && java_major("temurin-25.0.4.1") == 25
+	v := ["3.2.5", "3.10.1", "3.9"]
+	sort_by(v, x => version_key(x))
+	assert v == ["3.2.5", "3.9", "3.10.1"]
+	for j in jdks("") { assert j.major >= 8 && win.regular(j.home + "\\bin\\javac.exe") }
+}

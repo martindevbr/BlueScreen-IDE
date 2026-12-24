@@ -11,7 +11,7 @@ fn main() {
 		return
 	}
 	if starts_with(line, "info --show-item") {
-		println({"last-changed-revision": "12", "revision": "9", "relative-url": "^/trunk/p", "url": "http://svn/trunk/p", "wc-root": "."}[a[2]] or "")
+		println({"last-changed-revision": "12", "revision": "9", "relative-url": "^/trunk/p", "url": "http://svn/trunk/p"}[a[2]] or "")
 		return
 	}
 	if starts_with(line, "log") {

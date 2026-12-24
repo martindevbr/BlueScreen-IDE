@@ -1,0 +1,76 @@
+// Rotas do build, das dependências e dos SDKs. O que roda um programa ou muda a máquina só responde a POST.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../tasks"
+import "../win"
+import "../work"
+
+fn build(r Req) !?Response {
+	n := r.name
+	if n == "build/info" { return ok(_build_info(r, project(r)?, flag(r, "fresh"))) }
+	if n == "build/run" { return _build_run(r)? }
+	if n == "build/read" {
+		t := tasks.run_read(r.app.runs, number(r, "id", 0), max(0, number(r, "from", 0))) or fail base.oops(404, "execução não encontrada")
+		return ok(t)
+	}
+	if n == "build/runs" {
+		dir := ""
+		if arg(r, "project") != "" { dir = project(r)? }
+		return ok(tasks.run_list(r.app.runs, dir))
+	}
+	if n == "build/stop" {
+		need_post(r)?
+		return ok("{\"ok\":${tasks.run_stop(r.app.runs, number(r, "id", 0))}}")
+	}
+	if n == "build/input" {
+		need_post(r)?
+		b := body_json(r)?
+		return ok("{\"ok\":${tasks.run_input(r.app.runs, parse_int(base.text_at(b, "id")) or 0, base.text_at(b, "text"))}}")
+	}
+	if n == "build/exists" {
+		b := body_json(r)?
+		root := base.absolute(base.text_at(b, "root"), r.app.root)
+		list := base.texts_at(b, "paths")
+		return ok(json_encode(filter(list[..min(2000, len(list))], p => _there(root, p))))
+	}
+	if n == "deps/check" { return ok(json_encode(kits.needs_shown(r.app.home, project(r)?))) }
+	if n == "deps/ignore" {
+		need_post(r)?
+		return ok("{\"ignored\":${json_encode(kits.ignore_need(r.app.home, project(r)?, body_json(r)?)?)}}")
+	}
+	return none
+}
+
+fn _there(root str, rel str) bool {
+	p := place(root, rel) or return false
+	return win.exists(p.path)
+}
+
+// Guardado por dois minutos: a janela Build pergunta a cada vez que aparece.
+fn _build_info(r Req, dir str, fresh bool) str {
+	key := "build:${base.fold_case(dir)}"
+	if !fresh {
+		if t := hub.get(r.app.hub, key) { return t }
+	}
+	t := tasks.info_json(tasks.info(r.app.hub, r.app.home, dir, contributions(r.app, dir)))
+	hub.put(r.app.hub, key, t, 120000)
+	return t
+}
+
+// O que os plugins acrescentam ao build (gancho "build.info"). Entra com os servidores de plugin.
+fn contributions(app App, dir str) []tasks.Contribution { return [] }
+
+fn _build_run(r Req) !Response {
+	need_post(r)?
+	b := body_json(r)?
+	if base.text_at(b, "project") == "" { fail base.oops(400, "project obrigatório") }
+	dir := base.absolute(base.text_at(b, "project"), r.app.root)
+	if base.is_unc(dir) || !win.folder(dir) { fail base.oops(400, "a pasta do projeto não existe") }
+	i := tasks.info(r.app.hub, r.app.home, dir, contributions(r.app, dir))
+	o := tasks.order(i, b, JNull)?
+	return ok("{\"id\":\"${tasks.run_order(r.app.runs, o)}\"}")
+}
