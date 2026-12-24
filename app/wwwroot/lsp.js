@@ -578,6 +578,7 @@ function install(tool) { lsNotify([{ tool, langs: tool.langs }], { title: 'Insta
 // e um botão que instala ali mesmo (rpc/install no núcleo: download com progresso ou o gerenciador da linguagem,
 // sem console). Terminado, a análise liga sozinha nas abas abertas.
 const LS_MAIN = { typescript: 'TypeScript', javascript: 'JavaScript', rust: 'Rust', go: 'Go', python: 'Python', c: 'C', cpp: 'C++', java: 'Java', csharp: 'C#', kotlin: 'Kotlin', php: 'PHP', ruby: 'Ruby', lua: 'Lua', dart: 'Dart', zig: 'Zig' };
+const LS_BUILTIN = new Set(['python', 'javascript', 'typescript', 'java', 'rust', 'go', 'c', 'cpp', 'csharp', 'kotlin', 'php', 'ruby', 'lua']);
 const LS_MARKERS = { 'tsconfig.json': 'typescript', 'jsconfig.json': 'javascript', 'cargo.toml': 'rust', 'go.mod': 'go', 'pyproject.toml': 'python', 'requirements.txt': 'python', 'setup.py': 'python', 'pom.xml': 'java', 'build.gradle': 'java', 'build.gradle.kts': 'kotlin', 'composer.json': 'php', 'gemfile': 'ruby', 'build.zig': 'zig', 'pubspec.yaml': 'dart', 'cmakelists.txt': 'cpp' };
 async function lsCheckProject() {
   const proj = S.project && S.project.path; if (!proj) return;
@@ -595,6 +596,7 @@ async function lsCheckProject() {
   const missing = [];
   for (const [lang, n] of Object.entries(count)) {
     if (n < 3 || serverFor(lang)) continue; // poucos arquivos (um script solto) não justificam o aviso
+    if (LS_BUILTIN.has(lang)) continue; // o núcleo já confere estas (app/lychee/lint/code.lych): nada a baixar para começar
     const known = knownFor(lang); if (!known.length) continue;
     const tool = known.find(t => t.auto) || known[0];
     const same = missing.find(m => m.tool.id === tool.id);

@@ -6,11 +6,18 @@ import "../base"
 
 const _SYNTAX = "syntax"
 
+// Maior que isto é gerado: não se confere.
+const MOST_CODE = 4194304
+
+fn has_code(name str) bool { return tongue_of(lower(base.extension(name))) != none }
+
 // Os erros de um programa ou, se não há nenhum, os avisos. none: não é uma destas linguagens.
 fn code(name str, text str) ?Result {
-	g := tongue_of(lower(name[find_last(name, ".") + 1..])) or return none
+	g := tongue_of(lower(base.extension(name))) or return none
 	x := read_code(text, g)
 	r := Result{tool: g.title, problems: []}
+	// o que não fechou engoliu o resto do arquivo, com os parênteses que fechariam
+	if x.eaten { x.open = [] }
 	for t in x.open { append(x.bad, Bad{at: x.toks[t].at, msg: "'${x.toks[t].text}' não fechado"}) }
 	// ramos de #if que abrem e fecham em lugares diferentes: não dá para contar
 	if !x.uneven { _tell(r.problems, x, x.bad) }
@@ -26,7 +33,7 @@ fn code(name str, text str) ?Result {
 
 fn _tell(out []Problem, x Code, list []Bad) {
 	sort_by(list, b => b.at)
-	for b in list[..min(20, len(list))] { put_at(out, x.s, b.at, ERROR, b.msg, _SYNTAX) }
+	for b in list[..min(20, len(list))] { _put_at(out, x.s, b.at, ERROR, b.msg, _SYNTAX) }
 }
 
 // O Java que há num JSP: o resto vira espaço, e as posições continuam certas.
@@ -37,11 +44,13 @@ fn jsp_code(text str) []Problem {
 		open := find_from(text, "<%", k)
 		if open < 0 { open = len(b) }
 		from := open + 2
-		skip := has_at(text, from, "--") || has_at(text, from, "@") || has_at(text, from, "=")
-		if has_at(text, from, "!") { from += 1 }
-		close := find_from(text, pick(has_at(text, open, "<%--"), "--%>", "%>"), min(len(b), open + 2))
+		skip := _has_at(text, from, "--") || _has_at(text, from, "@") || _has_at(text, from, "=")
+		if _has_at(text, from, "!") { from += 1 }
+		close := find_from(text, pick(_has_at(text, open, "<%--"), "--%>", "%>"), min(len(b), open + 2))
 		if close < 0 { close = len(b) }
-		blank_out(b, k, pick(skip, close, min(from, len(b))))
+		for i in k..pick(skip, close, min(from, len(b))) {
+			if b[i] != '\n' { b[i] = ' ' }
+		}
 		k = close
 		if k >= len(b) { break }
 		// um trecho acaba onde começa o HTML
@@ -142,7 +151,10 @@ fn _python_lines(x Code) {
 		if (w == "elif" && !contains(["if", "elif"], last)) || (w == "else" && !contains(["if", "elif", "for", "while", "except"], last)) || ((w == "except" || w == "finally") && !contains(["try", "except", "else"], last)) { append(x.bad, Bad{at: at, msg: "'${w}' sem o que vem antes dele"}) }
 		said[len(said) - 1] = w
 		wants = _word(x, l.to - 1) == ":"
-		if contains(_OPENS, " ${w} ") && x.toks[l.from].kind == 'w' && !_has_colon(x, l) { append(x.bad, Bad{at: x.toks[l.to - 1].at, msg: "Falta ':' no fim de '${w}'"}) }
+		if contains(_OPENS, " ${w} ") && x.toks[l.from].kind == 'w' && !_has_colon(x, l) {
+			append(x.bad, Bad{at: x.toks[l.to - 1].at, msg: "Falta ':' no fim de '${w}'"})
+			wants = true
+		}
 		before = l
 	}
 	if wants { append(x.bad, Bad{at: x.toks[before.to - 1].at, msg: "Falta o bloco depois de ':'"}) }
@@ -245,5 +257,27 @@ fn _short_def(x Code, i int) bool {
 	if _word(x, k) == "." { k += 2 }
 	if contains(["?", "!"], _word(x, k)) { k += 1 }
 	if _word(x, k) == "(" { k = x.toks[k].mate + 1 }
-	return _word(x, k) == "=" && !x.toks[k].nl && blank(x.s[x.toks[k].at - 1])
+	return _word(x, k) == "=" && !x.toks[k].nl && _blank(x.s[x.toks[k].at - 1])
+}
+
+fn _said_of(name str, text str) str {
+	r := code(name, text) or return "?"
+	return join(map(r.problems, p => "${p.line}:${p.rule}"), " ")
+}
+
+test "o que está aberto ou fora do lugar" {
+	wrong := make([]str, 0)
+	for x in [
+		"a.py|def f(x)\n  return 1\n|1:syntax", "a.py|if a:\nb = 1\n|1:syntax", "a.py|a = 1\n  b = 2\n|2:syntax", "a.py|x = (1,\ny = 2\n|1:syntax", "a.py|else:\n  a\n|1:syntax",
+		"a.js|const a = ;\n|1:syntax", "a.ts|function f() { return `a\${b`; }|1:syntax", "a.tsx|const a = <b>x</c>;|1:syntax", "a.java|class A { void f() { int x = 1;\n}|1:syntax",
+		"a.rs|fn main() { let a = \"x; }|1:syntax", "a.go|func a() {\n\tx := \n}|2:syntax", "a.go|func a() {\n\tf(1]\n}|2:syntax 2:syntax", "a.c|int f() { /* x \n return 1; }|1:syntax",
+		"a.cs|class A { string s = \"x\n; }|1:syntax", "a.kt|fun f() { g(\"\${a\") }|1:syntax", "a.php|<?php if (\$a) { echo 'b'; |1:syntax", "a.rb|def a\n  if b\nend\n|1:syntax",
+		"a.lua|if a then\nb()\n|1:syntax", "a.sh|if true; then\necho a\ndone\n|1:syntax", "a.ps1|if (\$a) { 'b' \n|1:syntax", "a.txt|(|?"
+	] {
+		at := split(x, "|")
+		said := _said_of(at[0], at[1])
+		if said != at[2] { append(wrong, "${x} => ${said}") }
+	}
+	assert join(wrong, "\n") == ""
+	assert jsp_code("<p>it's</p>\n<% if (a) { %><b>(</b><%= x( %><% } %>") == [] && len(jsp_code("<% if (a) { %>")) == 1
 }

@@ -83,17 +83,45 @@ fn lint_file(p Place, rel str, data str, plugin Asker) Result {
 		r.problems = _both(general, r.problems)
 		return r
 	}
-	r := _by_text(n, text) or check_with_tool(p, n.ext, text)
+	r := _by_text(n, text) or _code_and_tool(p, n, text)
 	r.problems = _both(general, r.problems)
 	return r
 }
 
-// Enquanto se escreve: o texto do editor, só com as regras de texto. O resto espera o salvar.
-fn lint_live(rel str, text str, plugin Asker) Result {
+fn _is_script(ext str) bool { return contains(["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"], ext) }
+
+// As 16 linguagens de code.lych: o que se vê pelo texto e o que diz a ferramenta, quando há uma. As regras que o time pôs
+// no ESLint valem mais que as nossas.
+fn _code_and_tool(p Place, n Names, text str) Result {
+	r := check_with_tool(p, n.ext, text)
+	if r.tool == "eslint" || len(text) > MOST_CODE { return r }
+	mine := code(n.base, text) or return r
+	ran := r.note == "" && r.tool != "" && r.tool != "texto" && !starts_with(r.tool, "typescript")
+	if !ran {
+		r.tool = "conferência embutida (${mine.tool})"
+		r.note = ""
+	}
+	// `extra`: os primeiros são da ferramenta, e a página os mantém enquanto se escreve
+	r.extra = len(r.problems)
+	seen := map(r.problems, q => q.line)
+	for q in mine.problems {
+		// a ferramenta leu o arquivo de verdade: se ela não viu um erro, ele não existe
+		if !(ran && q.sev == ERROR) && !contains(seen, q.line) { append(r.problems, q) }
+	}
+	return r
+}
+
+// Enquanto se escreve (`typing`) ou onde nenhuma ferramenta pode rodar: só as regras de texto.
+fn lint_live(rel str, text str, plugin Asker, typing bool) Result {
 	n := names_of(rel, text)
-	r := _by_text(n, text) or return Result{note: "Sem lint ao vivo para este tipo", quiet: true}
+	quiet := Result{note: "Sem lint ao vivo para este tipo", quiet: true}
+	r := _by_text(n, text) or quiet
+	// no JavaScript e no TypeScript, o editor já acusa a sintaxe enquanto se digita
+	if r.quiet && len(text) <= MOST_CODE && !(typing && _is_script(n.ext)) { r = code(n.base, text) or quiet }
+	if r.quiet { return r }
 	r.problems = _both(_generic(text), r.problems)
 	if !_jsp(n.ext) { return r }
+	r.problems = _both(r.problems, jsp_code(text))
 	ask := plugin.ask
 	if x := ask(text) {
 		r.tool = "${r.tool} + ${x.tool}"
@@ -113,8 +141,8 @@ test "conferência de um arquivo" {
 	assert len(lint_file(p, "a.md", "Título\n=======\n", no_plugin()).problems) == 0
 	assert lint_file(p, "a.png", "x", no_plugin()).note == "Binário, sem lint" && lint_file(p, "a.txt", "a\x00b", no_plugin()).note == "Binário, sem lint"
 	assert lint_file(p, "a.reg", "\xff\xfe[\x00a\x00", no_plugin()).problems[0].rule == "ini"
-	assert lint_live("a.java", "x", no_plugin()).quiet && lint_live("a.json", "{", no_plugin()).problems[0].rule == "json"
+	assert lint_live("a.js", "x", no_plugin(), true).quiet && lint_live("a.java", "class A {", no_plugin(), true).problems[0].rule == "syntax" && lint_live("a.json", "{", no_plugin(), true).problems[0].rule == "json"
 	eco := Asker{ask: fn(t ?str) ?Result { return Result{tool: "eco", problems: [Problem{line: 1, col: 1, sev: INFO, msg: t or "disco", rule: "r"}]} }}
-	assert lint_file(p, "a.json", "{", eco).tool == "eco" && len(lint_live("a.jsp", "<b>", eco).problems) == 2
-	assert result_json(lint_live("a.java", "x", no_plugin())) == "{\"tool\":null,\"problems\":[],\"note\":\"Sem lint ao vivo para este tipo\",\"client\":null,\"live\":false}"
+	assert lint_file(p, "a.json", "{", eco).tool == "eco" && len(lint_live("a.jsp", "<b>", eco, true).problems) == 2
+	assert result_json(lint_live("a.js", "x", no_plugin(), true)) == "{\"tool\":null,\"problems\":[],\"note\":\"Sem lint ao vivo para este tipo\",\"client\":null,\"live\":false}"
 }

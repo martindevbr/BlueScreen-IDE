@@ -615,6 +615,7 @@ function projectMenu(e, p) {
       { label: 'Lint das alterações', icon: I.lint, action: () => go(() => lintAll()) },
     ] : []),
     '-',
+    { label: 'Lint do projeto inteiro', icon: I.lint, action: () => go(() => lintProject()) },
     { label: 'Mostrar no Explorer', icon: I.explorer, action: () => reveal(p.path) },
     { label: 'Copiar caminho', icon: I.copy, action: () => copyText(p.path) },
     { label: 'Atualizar', icon: I.refresh, k: 'F5', action: () => refreshAll() },
@@ -1767,6 +1768,19 @@ async function lintAll() {
   lintStatus(all.length, `${all.length} problema${all.length === 1 ? '' : 's'} em ${new Set(all.map(p => p.file)).size} arquivo(s)`);
   if (!all.length) toast('Lint ok nas alterações');
 }
+// as linguagens com conferência embutida no núcleo (app/lychee/lint/code.lych), em todos os arquivos
+async function lintProject() {
+  if (!S.project) { toast('Abra um projeto'); return; }
+  $('#stLint').hidden = false; $('#stLint').className = 's'; $('#stLint').textContent = 'lint do projeto…';
+  try {
+    const r = await api('lint/project', { project: S.project.path });
+    const said = `${r.files} arquivo${r.files === 1 ? '' : 's'}, ${r.lines.toLocaleString('pt-BR')} linhas em ${r.ms} ms`;
+    $('#problems').hidden = false; $('#probSub').textContent = `projeto inteiro · ${said}`;
+    renderProblemList(r.problems, true);
+    lintStatus(r.problems.length, `${r.problems.length} problema${r.problems.length === 1 ? '' : 's'} no projeto`);
+    toast(`Lint: ${said}`, 'ok');
+  } catch (e) { lintStatus(0); toast('Lint falhou: ' + e.message); }
+}
 // quiet: quem chamou (o salvar) mostra o resultado no próprio aviso; devolve a resposta do lint
 // rodapé: só aparece quando há problema (clicar abre a lista); "markdown: ok" e parecidos não dizem nada a ninguém
 function lintStatus(n, text) {
@@ -1781,6 +1795,7 @@ async function runLint(tab = S.active, quiet) {
     if (!S.tabs.includes(tab)) return; // a aba fechou (ou o arquivo foi movido) enquanto o lint rodava
     if (r.client === 'ts' && (tab.lang === 'typescript' || tab.lang === 'javascript')) { const d = await tsDiagnostics(tab); r.problems = r.problems.concat(d); if (d.length || !r.problems.length) r.tool = (r.tool || '') + (r.tool && r.tool.includes('typescript') ? '' : ' + typescript'); }
     tab.problems = r.problems; tab.lintTool = r.tool || r.note;
+    tab.toolProblems = r.problems.slice(0, r.extra || 0); // o que só a ferramenta sabe dizer: o lint ao vivo não apaga
     lintMarkers(tab); renderProblems(tab);
     if (r.problems.length) { if (quiet !== 'auto') $('#problems').hidden = false; } else if (!quiet) toast(r.tool ? 'Lint ok' : r.note);
     return r;
@@ -1788,8 +1803,8 @@ async function runLint(tab = S.active, quiet) {
 }
 // lint ao vivo: as regras de texto do núcleo (HTML, JSP, XML, JSON, TOML, YAML, Dockerfile, Makefile, LaTeX, shaders,
 // centenas de formatos: app/lychee/lint) sobre o texto do editor, ao abrir e enquanto digita, sem esperar o salvar.
-// O núcleo responde live: false para o que precisa do arquivo em disco ou de ferramenta (Java, Python...): esses tipos
-// ficam anotados e seguem só no salvar.
+// O núcleo responde live: false para o que precisa do arquivo em disco ou de ferramenta (JavaScript, Perl...): esses
+// tipos ficam anotados e seguem só no salvar.
 const NO_LIVE = new Set();
 const liveKey = (p) => { const n = p.split('/').pop().toLowerCase(); return n.includes('.') ? n.slice(n.lastIndexOf('.')) : n; };
 function liveLintSoon(tab, ms = 600) {
@@ -1804,7 +1819,7 @@ async function liveLint(tab) {
   if (r && r.live === false) { NO_LIVE.add(liveKey(tab.path)); return; }
   // resposta velha (você continuou digitando) ou aba fechada: descarta
   if (!r || r.error || !r.problems || tab.model.isDisposed() || tab.model.getValue() !== body) return;
-  tab.problems = r.problems; tab.lintTool = r.tool || r.note;
+  tab.problems = r.problems.concat(tab.toolProblems || []); tab.lintTool = r.tool || r.note;
   if (tab !== S.active) return; // ao ativar a aba, lintMarkers aplica o que ficou guardado
   lintMarkers(tab);
 }
@@ -2011,7 +2026,7 @@ function seActions() {
     A('Trocar projeto', 'Alt+P', () => quickProject(), I.open), A('Lista de projetos', '', () => { S.showProjects = true; openTool('project'); }, I.open),
     A('Abrir projeto…', '', () => openProjectDialog(), I.open), ...(S.remote ? [] : [A('Novo projeto…', '', () => newProjectDialog(), I.newp)]), A('Fechar projeto', '', () => closeProject(), I.x),
     A('Selecionar arquivo aberto na árvore', 'Alt+F1', () => treeLocate(), TI.locate), A('Recolher árvore', '', () => { if (!S.project) return; S.treeOpen = new Set(['']); saveTreeOpen(); openTool('project'); }, TI.collapse),
-    A('Salvar', 'Ctrl+S', () => save(), I.edit), A('Salvar todos', 'Ctrl+Shift+S', () => saveAll(), I.edit), A('Salvamento automático (liga/desliga)', '', () => setAutoSave(!S.autoSave), I.edit), A('Lint do arquivo', 'Ctrl+Alt+L', () => runLint(), I.lint), A('Lint das alterações', '', () => lintAll(), I.lint),
+    A('Salvar', 'Ctrl+S', () => save(), I.edit), A('Salvar todos', 'Ctrl+Shift+S', () => saveAll(), I.edit), A('Salvamento automático (liga/desliga)', '', () => setAutoSave(!S.autoSave), I.edit), A('Lint do arquivo', 'Ctrl+Alt+L', () => runLint(), I.lint), A('Lint das alterações', '', () => lintAll(), I.lint), A('Lint do projeto inteiro', '', () => lintProject(), I.lint),
     A('Ver diff / editor do arquivo atual', '', () => $('#btnView').click(), I.diff), A('Diff lado a lado / em linha', '', () => $('#btnInline').click(), I.diff), A('Quebra de linha', '', () => $('#btnWrap').click(), I.edit),
     A('Apresentar (tela cheia)', 'F11', () => present(true), I.present), A('Tema claro / escuro', '', () => BS.appearance && BS.appearance.toggle(), I.edit), A('Modo leve (menos efeitos, para PC fraco): ligar / desligar', '', () => setLite(!isLite()), I.edit),
     A('Atualizar projeto', 'F5', () => refreshAll(), I.refresh), A('Mostrar projeto no Explorer', '', () => S.project && reveal(S.project.path), I.explorer),
