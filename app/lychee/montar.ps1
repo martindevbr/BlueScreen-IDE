@@ -4,7 +4,7 @@ param([string]$Lychee = $env:LYCHEE_EXE, [switch]$Testes)
 $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = 'lychee' }
 if ($Testes) {
-  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'term', 'srv') {
+  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'term', 'tasks', 'kits', 'lang', 'lint', 'plugins', 'cofre', 'atualizar', 'srv') {
     & $Lychee test (Join-Path $PSScriptRoot $p)
     if ($LASTEXITCODE) { throw "teste falhou: $p" }
   }

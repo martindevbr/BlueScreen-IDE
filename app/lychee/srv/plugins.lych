@@ -117,7 +117,7 @@ fn _files(r Req, s plugins.Site, id str) !Response {
 	if !is_post(r) {
 		if flag(r, "list") { return ok(plugins.files_json(p)) }
 		// a página lê; o navegador nunca abre como página da IDE
-		x := file_reply(r.http, p, "no-store") or fail base.oops(404, "${arg(r, "path")}: O sistema não pode encontrar o caminho especificado. (os error 3)")
+		x := file_reply(r.http, p, "no-store, no-transform") or fail base.oops(404, "${arg(r, "path")}: O sistema não pode encontrar o caminho especificado. (os error 3)")
 		if !contains(["png", "jpg", "jpeg", "webp", "pdf", "json", "txt", "md", "log", "csv"], lower(base.extension(p))) { x.type = "application/octet-stream" }
 		return x
 	}
@@ -149,7 +149,7 @@ fn _service(r Req, n str) !Response {
 	if n == "fetch" { return ok(plugins.fetch_json(who, b, r.app.version)?) }
 	id := int(base.number_at(b, "id") or 0.0)
 	what := base.text_at(b, "action")
-	if what == "" || what == "start" { return ok(plugins.proc_start(ps, who, b)?) }
+	if what == "" || what == "start" { return ok(plugins.proc_launch(ps, who, b)?) }
 	if what == "input" { plugins.proc_input(ps, c.plugin, id, base.text_at(b, "text"), base.flag_at(b, "close"))? } else if what == "kill" { plugins.proc_kill(ps, c.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
 	return ok(_DONE)
 }

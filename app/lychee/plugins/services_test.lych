@@ -33,7 +33,7 @@ test "rodar um programa e esperar" {
 test "programas longos" {
 	who := _who()?
 	ps := procs_start()
-	id := int(base.number_at(_j(proc_start(ps, who, _j("{\"program\":\"powershell\",\"args\":[\"-NoProfile\",\"-Command\",\"while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l + \$env:S) }\"],\"env\":{\"S\":\"{{secret:chave}}\"},\"label\":\"eco\"}")?)?)?, "id") or 0.0)
+	id := int(base.number_at(_j(proc_launch(ps, who, _j("{\"program\":\"powershell\",\"args\":[\"-NoProfile\",\"-Command\",\"while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l + \$env:S) }\"],\"env\":{\"S\":\"{{secret:chave}}\"},\"label\":\"eco\"}")?)?)?, "id") or 0.0)
 	assert contains(proc_list(ps, "p1")?, "\"label\":\"eco\",\"done\":false") && proc_list(ps, "p2")? == "{\"procs\":[]}"
 	assert error_of(proc_read(ps, "p2", id, 0, 0)) != none && error_of(proc_kill(ps, "p2", id)) != none
 	proc_input(ps, "p1", id, "um\n", false)?
@@ -48,7 +48,7 @@ test "programas longos" {
 	}
 	assert replace(all_, "\r", "") == "eco um••••••\neco dois••••••\n"
 	assert error_of(proc_input(ps, "p1", id, "x", false)) != none
-	id = int(base.number_at(_j(proc_start(ps, who, _j("{\"program\":\"ping\",\"args\":[\"-n\",\"60\",\"127.0.0.1\"]}")?)?)?, "id") or 0.0)
+	id = int(base.number_at(_j(proc_launch(ps, who, _j("{\"program\":\"ping\",\"args\":[\"-n\",\"60\",\"127.0.0.1\"]}")?)?)?, "id") or 0.0)
 	proc_reap(ps, ["p1"])
 	assert contains(proc_read(ps, "p1", id, 99, 100)?, "\"done\":false")
 	proc_reap(ps, [])

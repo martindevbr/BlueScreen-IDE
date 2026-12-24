@@ -28,8 +28,8 @@ fn workspace(r Req) !?Response {
 		return ok(work.tree(h, p.project, rel, arg(r, "compact") != "0", flag(r, "fresh"))?)
 	}
 	if n == "index" { return _index(r)? }
-	if n == "search" { return ok(work.search(h, project(r)?, _query(r))?) }
-	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)))) }
+	if n == "search" { return ok(work.search(h, project(r)?, _query(r), _tmp(r.app))?) }
+	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)), _tmp(r.app))?) }
 	if n == "watch" {
 		p := project(r)?
 		if !win.folder(p) { fail base.oops(404, "pasta não existe") }
@@ -99,10 +99,12 @@ fn _project(r Req) !Response {
 	return ok("{\"path\":${base.quote(dir)},\"name\":${base.quote(name)},\"exists\":${there},\"vcs\":${kind}}")
 }
 
+fn _tmp(app App) str { return app.home + "\\tmp" }
+
 fn _index(r Req) !Response {
-	ix := work.index_text(r.app.hub, project(r)?, flag(r, "fresh"))
-	if flag(r, "meta") { return ok("{\"files\":${ix.json},\"truncated\":${ix.cut},\"limit\":${work.MAX_INDEX}}") }
-	out := reply(200, ix.json)
+	ix := work.index_of(r.app.hub, project(r)?, flag(r, "fresh"), _tmp(r.app))?
+	out := reply(200, "")
+	if flag(r, "meta") { out.file = ix.list } else { out.body = work.index_list(ix)? }
 	if ix.cut { out.headers["X-Index-Truncated"] = "${work.MAX_INDEX}" }
 	return out
 }

@@ -22,25 +22,26 @@ fn _sample() !str {
 test "árvore, índice e busca" {
 	d := _sample()?
 	h := hub.hub_start()
-	ix := index_of(h, d, true)
-	paths := map(ix.files, f => f.path)
-	assert contains(paths, "README.md") && !ix.cut
-	assert !any(paths, p => starts_with(p, "node_modules"))
-	again := index_of(h, d, false)
-	assert again == ix
-	s := filter(ix.files, f => ends_with(f.path, "Servico.java"))[0]
-	assert s.cls == "Servico" && s.pkg == "com.acme" && s.java == "interface" && !s.test_file
-	assert filter(ix.files, f => ends_with(f.path, "ServicoTest.java"))[0].test_file
+	tmp := d + "-tmp"
+	ix := index_of(h, d, true, tmp)?
+	files := base.items_at(json_parse("{\"f\":${index_list(ix)?}}")?, "f")
+	assert len(files) == ix.files && any(files, f => base.text_at(f, "p") == "README.md") && !ix.cut
+	assert !any(files, f => starts_with(base.text_at(f, "p"), "node_modules"))
+	assert index_of(h, d, false, tmp)? == ix
+	s := filter(files, f => ends_with(base.text_at(f, "p"), "Servico.java"))[0]
+	assert base.text_at(s, "cls") == "Servico" && base.text_at(s, "pkg") == "com.acme" && base.text_at(s, "java") == "interface" && !base.flag_at(s, "test")
+	assert base.flag_at(filter(files, f => ends_with(base.text_at(f, "p"), "ServicoTest.java"))[0], "test")
 	t := tree(h, d, "", true, true)?
 	assert contains(t, "\"label\":\"docs/a/b\"") && !contains(t, "node_modules") && contains(t, "pom.xml")
 	t = tree(h, d, "src/main/java", true, false)?
 	assert contains(t, "\"label\":\"com.acme\"") && contains(t, "\"kind\":\"package\"")
 	assert error_of(tree(h, d, "nao", true, false)) != none
-	r := search(h, d, Query{text: "ação"})?
+	r := search(h, d, Query{text: "ação"}, tmp)?
 	assert contains(r, "\"files\":2") && contains(r, "\"text\":\"AÇÃO velha\"") && contains(r, "\"line\":2")
-	r = search(h, d, Query{text: "^linha\\b", regex: true})?
+	r = search(h, d, Query{text: "^linha\\b", regex: true}, tmp)?
 	assert contains(r, "\"files\":1")
-	assert contains(overview(h, d, "[]"), "\"files\":5")
+	assert contains(overview(h, d, "[]", tmp)?, "\"files\":5")
 	close(h.ask)
 	win.delete_all(d)
+	win.delete_all(tmp)
 }

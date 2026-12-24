@@ -15,7 +15,7 @@ fn handle(req Request, app App) !Response {
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
 	if starts_with(req.path, "/plugins/") && ends_with(req.path, ".js") {
 		b := plugin_bundle(app, req.path[9..max(9, len(req.path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
-		return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store"}}
+		return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store, no-transform"}}
 	}
 	if !starts_with(req.path, "/api/") { return page(app, req) }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}

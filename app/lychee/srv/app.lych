@@ -15,7 +15,7 @@ fn site(app App) plugins.Site { return plugins.Site{version: app.version, dir: a
 
 struct Req { app App  http Request  name str  q map[str]str }
 
-fn reply(status int, json str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: json, headers: {"Cache-Control": "no-store"}} }
+fn reply(status int, json str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: json, headers: {"Cache-Control": "no-store, no-transform"}} }
 
 fn ok(json str) Response { return reply(200, json) }
 

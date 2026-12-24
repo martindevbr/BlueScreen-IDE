@@ -185,7 +185,7 @@ fn _await(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
 	win.child_free(c, true)
 }
 
-fn proc_start(ps Procs, who Caller, b Json) !str {
+fn proc_launch(ps Procs, who Caller, b Json) !str {
 	f := Fill{who: who}
 	x := _command(b, f)?
 	_allowed(f, b)?
