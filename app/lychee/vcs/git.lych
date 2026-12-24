@@ -68,7 +68,7 @@ fn summary(h hub.Hub, dir str) str {
 	kind := work.vcs_of(h, dir)
 	if kind == "svn" { return _svn_summary(dir) }
 	if kind != "git" { return "{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null}" }
-	r := _together(dir, [["status", "--porcelain", "--", "."], ["log", "-1", "--format=" + LINE, "--", "."], ["rev-parse", "--abbrev-ref", "HEAD"]])
+	r := _together(dir, [["status", "--porcelain", "--ignore-submodules=dirty", "--", "."], ["log", "-1", "--format=" + LINE, "--", "."], ["rev-parse", "--abbrev-ref", "HEAD"]])
 	last := "null"
 	if c := _commit(r[1].out) { last = _commit_json(c) }
 	dirty := len(filter(lines(r[0].out), l => l != ""))
@@ -135,7 +135,7 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 	if kind == "svn" { return _svn_changes(h, dir, mode, rev, from) }
 	prefix := _prefix(h, dir)
 	if mode == "working" {
-		r := _together(dir, [["status", "--porcelain", "-uall", "--", "."], ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "HEAD", "--", "."]])
+		r := _together(dir, [["status", "--porcelain", "-uall", "--ignore-submodules=dirty", "--", "."], ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--numstat", "HEAD", "--", "."]])
 		files := make([]Changed, 0)
 		for l in lines(r[0].out) {
 			if len(l) < 4 { continue }
@@ -152,7 +152,7 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 		_count(files, r[1].out, prefix)
 		return _changes_json(kind, files, "")
 	}
-	args := ["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "--end-of-options"]
+	args := ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--raw", "--numstat", "--end-of-options"]
 	if mode == "range" {
 		start := from
 		if start == "" { start = "HEAD" }
@@ -215,6 +215,13 @@ fn _show(dir str, spec str) _Side {
 fn _disk(path str) _Side {
 	t := base.decode_text(win.read_all_of(path) or "")
 	return _Side{text: t.text, encoding: t.encoding, bom: t.bom}
+}
+
+// Só o que está no disco, dos dois lados iguais: a pasta não tem Git que se possa consultar.
+fn only_disk(dir str, file str) str {
+	path := base.absolute(file, dir)
+	if !base.within(dir, path) { return _pair(_Side{}, _Side{}) }
+	return _pair(_Side{}, _disk(path))
 }
 
 // As duas versões de um arquivo. O lado do disco diz como está gravado, porque dá para editar nele.
