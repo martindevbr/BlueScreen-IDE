@@ -16,10 +16,8 @@ fn creds_file(file str) str { return base.join(base.parent(file), "automator-cre
 
 fn _creds(file str) !Val {
 	path := creds_file(file)
-	if !win.exists(path) { return nothing() }
-	text := win.read_all_of(path)?
-	if clean(text) == "" { return nothing() }
-	if starts_with(text, "\xEF\xBB\xBF") { text = text[3..] }
+	text := base.kept(base.parent(path), path)?
+	if text == "" { return nothing() }
 	v := val_parse(text)?
 	if !is_obj(get(v, "creds")) && get(v, "creds") != Nil { fail "formato inesperado" }
 	if !is_obj(get(v, "creds")) { return nothing() }
@@ -141,8 +139,7 @@ fn _edit_creds[T](d Desk, change fn(Val) !T) !T {
 fn _change_creds[T](d Desk, change fn(Val) !T) !T {
 	all := _load_creds(d.file)?
 	got := change(all)?
-	win.make_dirs(base.parent(d.file))?
-	win.save(creds_file(d.file), val_pretty(Obj({"creds": all})))?
+	base.keep_only(creds_file(d.file), val_pretty(Obj({"creds": all})))?
 	return got
 }
 

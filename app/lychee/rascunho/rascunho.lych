@@ -1,0 +1,207 @@
+// Rascunhos: o que foi digitado e ainda não foi salvo. A página manda o texto pouco depois de cada pausa; aqui ele fica
+// na pasta da IDE até ser salvo ou jogado fora de propósito. Depois de uma queda, a página pede de volta os que ficaram
+// sem dono.
+//
+//   rascunhos\<arquivo>-<janela>.json         um por arquivo e janela: duas janelas no mesmo arquivo não se atropelam
+//   rascunhos\<arquivo>-<janela>.json.base    o texto do disco sobre o qual se digitou, para mesclar se ele mudar
+//   rascunhos\<programa>.viva                 existe e está preso enquanto o programa dono dos rascunhos viver
+//
+// O texto fica legível no disco, protegido só pelas permissões da pasta da pessoa, como os próprios arquivos dela. Por
+// isso os que têm cara de guardar segredos ficam de fora (regras.lych).
+
+import "std/hash"
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+const MAX_TEXT = 8388608
+const MAX_ALL = 209715200
+const MAX_DAYS = 30
+
+struct Draft { project str  file str  enc str  bom bool  stamp str  line int  col int  top int  big bool  at int  core str  text str }
+
+struct Drafts { home str  hub hub.Hub  core str }
+
+struct Found { project str  file str  enc str  bom bool  stamp str  line int  col int  top int  big bool  at int  text str  base ?str }
+
+fn drafts(home str, h hub.Hub, token str) Drafts { return Drafts{home: home, hub: h, core: hex_encode(sha256(bytes("rascunhos" + token)))[..16]} }
+
+fn _dir(d Drafts) str { return d.home + "\\rascunhos" }
+
+fn win_ok(id str) bool { return len(id) >= 8 && len(id) <= 40 && all(bytes(id), c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) }
+
+fn _key(path str) str { return hex_encode(sha256(bytes(base.fold_case(path))))[..32] }
+
+fn _at(d Drafts, window str, path str) str { return "${_dir(d)}\\${_key(path)}-${window}.json" }
+
+fn _locked[T](d Drafts, f fn() !T) !T {
+	t := hub.claim(d.hub, "rascunhos", 20000)
+	got := f() catch e {
+		hub.free(d.hub, "rascunhos", t)
+		fail e
+	}
+	hub.free(d.hub, "rascunhos", t)
+	return got
+}
+
+fn _here(d Drafts) ! {
+	win.make_dirs(_dir(d))?
+	alive := "${_dir(d)}\\${d.core}.viva"
+	// solto só pelo fim do programa
+	if !win.in_use(alive) { win.hold_file(alive)? }
+}
+
+// Guarda o texto. "" quando guardou; senão, por que não: "segredo", "grande", "cheio" ou "desligado".
+fn put(d Drafts, window str, path str, x Draft) !str {
+	r := rules(d.home)
+	if r.off { return "desligado" }
+	// a pasta da IDE tem o cofre e as credenciais
+	if secret_file(r, path) || base.within(d.home, path) { return "segredo" }
+	if len(x.text) > MAX_TEXT { return "grande" }
+	return _locked(d, () => _put_now(d, _at(d, window, path), x))?
+}
+
+fn _put_now(d Drafts, file str, x Draft) !str {
+	_here(d)?
+	others := 0
+	for e in win.list(_dir(d)) {
+		if !starts_with(e.name, base.file_name(file)) { others += e.size }
+	}
+	if others + 2 * len(x.text) > MAX_ALL { return "cheio" }
+	x.at = unix_time()
+	x.core = d.core
+	base.keep(file, json_encode(x))?
+	return ""
+}
+
+// O texto do disco de onde se partiu, com a data e o tamanho dele: só serve para o rascunho que diz a mesma coisa.
+fn put_base(d Drafts, window str, path str, stamp str, text str) ! {
+	if secret_file(rules(d.home), path) || base.within(d.home, path) || len(text) > MAX_TEXT { return }
+	_locked(d, () => _put_base_now(d, _at(d, window, path) + ".base", "${stamp}\n${text}"))?
+}
+
+fn _put_base_now(d Drafts, file str, text str) !bool {
+	_here(d)?
+	win.save_whole(file, text)?
+	return true
+}
+
+fn has_draft(d Drafts, window str, path str) bool { return win.regular(_at(d, window, path)) }
+
+fn drop(d Drafts, window str, path str) ! { _locked(d, () => _drop_now(_at(d, window, path)))? }
+
+fn _drop_now(file str) !bool {
+	win.erase(file + ".base")
+	base.drop_kept(file)
+	return true
+}
+
+// Tudo o que é desta janela: a pessoa disse "sair sem salvar".
+fn drop_window(d Drafts, window str) ! { _locked(d, () => _drop_ending(d, "-${window}.json"))? }
+
+fn _drop_ending(d Drafts, end str) !bool {
+	for e in win.list(_dir(d)) {
+		if ends_with(e.name, end) || contains(e.name, end + ".") { win.erase("${_dir(d)}\\${e.name}") }
+	}
+	return true
+}
+
+// A lista de segredos mudou: o que já estava guardado e agora não pode sai também.
+fn apply_rules(d Drafts) ! { _locked(d, () => _apply_now(d, rules(d.home)))? }
+
+fn _apply_now(d Drafts, r Rules) !bool {
+	for e in win.list(_dir(d)) {
+		if !ends_with(e.name, ".json") { continue }
+		file := "${_dir(d)}\\${e.name}"
+		x := _read(file) or continue
+		if r.off || secret_file(r, x.file) { _drop_now(file)? }
+	}
+	return true
+}
+
+fn _read(file str) ?Draft {
+	t := base.kept_quietly(file)
+	if t == "" { return none }
+	x := json_decode[Draft](t) or return none
+	return x
+}
+
+// Passa para esta janela os rascunhos dela mesma (a página recarregou) e os sem dono, e os devolve. `open`: as outras
+// janelas abertas deste programa. `only`: só os deste arquivo (a janela de um documento).
+fn take(d Drafts, window str, open []str, only str) ![]Found { return _locked(d, () => _take_now(d, window, open, only))? }
+
+fn _take_now(d Drafts, window str, open []str, only str) ![]Found {
+	_here(d)?
+	_sweep(d, open)
+	out := make([]Found, 0)
+	size := 0
+	for e in _by_age(d) {
+		if !ends_with(e.name, ".json") || len(e.name) < 38 { continue }
+		key := e.name[..32]
+		owner := e.name[33..len(e.name) - 5]
+		from := "${_dir(d)}\\${e.name}"
+		x := _read(from) or continue
+		path := base.absolute(x.file, x.project)
+		if key != _key(path) || (only != "" && !base.same(only, path)) { continue }
+		if owner != window {
+			if !_orphan(d, x, owner, open) { continue }
+			to := "${_dir(d)}\\${key}-${window}.json"
+			// dois rascunhos do mesmo arquivo: o mais novo volta agora, o outro da próxima vez
+			if win.exists(to) { continue }
+			// quem muda o nome primeiro fica com ele: outro programa pode estar abrindo agora mesmo
+			win.move(from + ".base", to + ".base") catch why { }
+			win.move(from, to) catch why { continue }
+			win.erase(from + ".antes")
+			from = to
+			x.core = d.core
+			base.keep(from, json_encode(x))?
+		}
+		size += len(x.text)
+		if size > 4 * MAX_TEXT { break }
+		append(out, Found{project: x.project, file: x.file, enc: x.enc, bom: x.bom, stamp: x.stamp, line: x.line, col: x.col, top: x.top, big: x.big, at: x.at, text: x.text, base: _base_of(from, x.stamp)})
+	}
+	return out
+}
+
+fn _base_of(file str, stamp str) ?str {
+	t := win.read_all_of(file + ".base") or return none
+	if contains(t, "\x00") || !starts_with(t, stamp + "\n") { return none }
+	return t[len(stamp) + 1..]
+}
+
+fn _orphan(d Drafts, x Draft, owner str, open []str) bool {
+	if contains(open, owner) { return false }
+	return x.core == d.core || !win.in_use("${_dir(d)}\\${x.core}.viva")
+}
+
+// Do mais novo ao mais velho.
+fn _by_age(d Drafts) []win.Entry {
+	all_ := filter(win.list(_dir(d)), e => !e.dir)
+	sort_by(all_, e => -e.mtime)
+	return all_
+}
+
+// Os velhos e as sobras de quem morreu no meio de uma gravação. O que tem dono fica.
+fn _sweep(d Drafts, open []str) {
+	now := unix_time()
+	size := 0
+	for e in _by_age(d) {
+		file := "${_dir(d)}\\${e.name}"
+		old := now - int(e.mtime / 1000.0)
+		if ends_with(e.name, ".viva") {
+			if !win.in_use(file) { win.erase(file) }
+			continue
+		}
+		if !ends_with(e.name, ".json") {
+			cut := find(e.name, ".json.")
+			if old > 3600 && (cut < 0 || !win.exists("${_dir(d)}\\${e.name[..cut + 5]}")) { win.erase(file) }
+			continue
+		}
+		size += e.size
+		if old <= MAX_DAYS * 86400 && size <= MAX_ALL { continue }
+		x := _read(file) or Draft{}
+		if len(e.name) > 38 && _orphan(d, x, e.name[33..len(e.name) - 5], open) { _drop_now(file) catch why { } }
+	}
+}

@@ -113,7 +113,7 @@ fn owned_by_us(path str) bool {
 }
 
 test "fechar uma pasta" {
-	d := "${env("TEMP") or "."}\\bs-direitos-${win.unique()}"
+	d := win.temp_dir("direitos")
 	win.make_dirs(d + "\\sub")?
 	win.save(d + "\\sub\\antes.txt", "x")?
 	assert starts_with(_user_sid(), "S-1-") && owned_by_us(d) && keeps_rights(d) && !keeps_rights("?:\\")

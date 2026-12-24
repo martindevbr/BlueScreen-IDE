@@ -280,7 +280,7 @@ fn _javac_line(out Result, p Place, l str) {
 
 test "ferramentas das linguagens" {
 	h := hub.hub_start()
-	d := "${env("TEMP") or "."}\\bs-lint-${win.unique()}"
+	d := win.temp_dir("lint")
 	win.make_dirs(d + "\\src\\com\\a")?
 	win.make_dirs(d + "\\home")?
 	look := fn(h hub.Hub, d str, rel str, text str) !Result {

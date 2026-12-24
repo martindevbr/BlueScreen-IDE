@@ -197,21 +197,14 @@ fn _ignore_key(root str) str {
 fn _under_ignored(dir str, ignored str) bool { return dir == ignored || (ignored != "" && starts_with(dir, ignored + "/")) }
 
 fn needs_shown(home str, root str) []Need {
-	skip := base.texts_at(json_parse(win.read_all_of(home + "\\deps-ignore.json") or "{}") or JNull, _ignore_key(root))
+	skip := base.texts_at(base.kept_json(home, home + "\\deps-ignore.json") or JNull, _ignore_key(root))
 	return filter(check_needs(root), n => !any(skip, s => _under_ignored(n.dir, s)))
 }
 
 // { dir, ignore } ou { clear: true }. Devolve a lista que ficou.
 fn ignore_need(home str, root str, b Json) ![]str {
 	file := home + "\\deps-ignore.json"
-	m := make(map[str]Json)
-	if win.regular(file) {
-		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(500, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
-		match j {
-			JObj(x) { m = x }
-			else { }
-		}
-	}
+	m := base.kept_map(home, file)?
 	k := _ignore_key(root)
 	list := base.texts_at(JObj(m), k)
 	if base.flag_at(b, "clear") { list = [] } else {
@@ -229,12 +222,12 @@ fn ignore_need(home str, root str, b Json) ![]str {
 	}
 	sort_strs(list)
 	if len(list) == 0 { delete(m, k) } else { m[k] = JList(map(list, d => JStr(d))) }
-	win.save(file, json_text(JObj(m)))?
+	base.keep(file, json_text(JObj(m)))?
 	return list
 }
 
 test "dependências por baixar" {
-	d := "${env("TEMP") or "."}\\bs-deps-${win.unique()}"
+	d := win.temp_dir("deps")
 	win.make_dirs(d + "\\web")?
 	win.save(d + "\\web\\package.json", "{\"dependencies\":{\"react\":\"18\",\"@a/b\":\"1\"}}")?
 	n := check_needs(d)

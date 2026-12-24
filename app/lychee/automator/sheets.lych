@@ -335,7 +335,7 @@ fn _write_sheet(j Job) !Val {
 }
 
 test "planilha vai e volta" {
-	dir := "${env("TEMP") or "."}\\bs-xlsx-${win.unique()}"
+	dir := win.temp_dir("xlsx")
 	path := dir + "\\t.xlsx"
 	write_xlsx(path, items(_j("[{\"Tarefa\":\"Enviar <proposta> & contrato\",\"Valor\":\"1.234,56\",\"Feito\":true,\"Código\":\"00123\"},{\"Tarefa\":\"Ligar\",\"Valor\":10,\"Dono\":\"Ana\"}]")), "Tarefas")?
 	x := read_xlsx(path, "tarefas", true)?

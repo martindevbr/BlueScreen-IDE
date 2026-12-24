@@ -4,6 +4,7 @@ import "std/http"
 import "std/json"
 import "../base"
 import "../hub"
+import "../rascunho"
 import "../win"
 import "../work"
 
@@ -51,11 +52,23 @@ fn _save(r Req) !Response {
 	// uma gravação por vez no mesmo arquivo: a conferência e a troca não se misturam com as de outro pedido
 	key := "gravar:${base.fold_case(p.path)}"
 	turn := hub.claim(r.app.hub, key, 60000)
-	out := _save_checked(r, p, data) catch e {
+	out := _save_and_drop(r, p, data) catch e {
 		hub.free(r.app.hub, key, turn)
 		fail e
 	}
 	hub.free(r.app.hub, key, turn)
+	return out
+}
+
+// Com ?win= a janela diz que pode haver um rascunho dela. Antes de gravar ele passa a ser este mesmo texto: se a queda
+// vier entre gravar e apagar o rascunho, ele volta igual ao arquivo, e não com o que se tinha digitado antes.
+fn _save_and_drop(r Req, p Place, data str) !Response {
+	d := _drafts(r)
+	window := arg(r, "win")
+	mine := rascunho.win_ok(window) && rascunho.has_draft(d, window, p.path)
+	if mine { rascunho.put(d, window, p.path, _draft_of(r, p, body_of(r)?)) catch e { base.note(r.app.home, "rascunho de ${p.rel}: ${e}") } }
+	out := _save_checked(r, p, data)?
+	if mine && out.status == 200 { rascunho.drop(d, window, p.path) catch e { base.note(r.app.home, "rascunho de ${p.rel}: ${e}") } }
 	return out
 }
 

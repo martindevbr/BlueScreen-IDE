@@ -11,7 +11,7 @@ const MAX_UNDO = 300
 
 struct Patch { o0 int  o1 int  lines []str }
 
-struct Edits { epoch str  patches []Patch  undo [][]Patch  redo [][]Patch }
+struct Edits { epoch str  patches []Patch  undo [][]Patch  redo [][]Patch  group ?str }
 
 fn _grow(p Patch) int { return len(p.lines) - (p.o1 - p.o0) }
 
@@ -21,18 +21,16 @@ fn _file(home str, path str) str { return "${home}\\edits\\${hex_encode(sha256(b
 
 fn edits_load(home str, path str) Edits {
 	f := _file(home, path)
-	if !win.regular(f) { return Edits{} }
-	return json_decode[Edits](win.read_all_of(f) or "") or Edits{}
+	return json_decode[Edits](base.kept_quietly(f)) or Edits{}
 }
 
 fn edits_save(home str, path str, e Edits) ! {
 	f := _file(home, path)
 	if len(e.patches) == 0 && len(e.undo) == 0 && len(e.redo) == 0 {
-		win.erase(f)
+		base.drop_kept(f)
 		return
 	}
-	win.make_dirs(home + "\\edits")?
-	win.save(f, json_encode(e))?
+	base.keep(f, json_encode(e))?
 }
 
 // Troca as linhas [v0, v1) do arquivo editado por `new`. O remendo que encosta no trecho é absorvido, então eles

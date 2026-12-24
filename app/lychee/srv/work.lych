@@ -135,7 +135,7 @@ fn _big(r Req) !Response {
 	if n == "info" { return ok(big.info(h, home, p)?) }
 	if n == "lines" { return ok(big.lines_json(h, home, p, number(r, "from", 0), number(r, "count", 500), flag(r, "full"))?) }
 	if n == "search" { return ok(big.search(h, home, p, _query(r))?) }
-	if n == "edit" { return ok(big.edit(h, home, p, number(r, "from", 0), number(r, "to", 0), base.lossy(body_of(r)?), flag(r, "del"))?) }
+	if n == "edit" { return ok(big.edit(h, home, p, number(r, "from", 0), number(r, "to", 0), base.lossy(body_of(r)?), flag(r, "del"), arg(r, "group"))?) }
 	if n == "history" { return ok(big.history(h, home, p, arg(r, "a"))?) }
 	if n == "save" { return ok(big.save(h, home, p)?) }
 	fail base.oops(404, "rota desconhecida")

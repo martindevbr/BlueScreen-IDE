@@ -4,7 +4,7 @@ import "../hub"
 import "../win"
 
 fn _new_repo() !str {
-	d := "${env("TEMP") or "."}\\bs-vcs-${win.unique()}"
+	d := win.temp_dir("vcs")
 	win.make_dirs(d + "\\um")?
 	assert git(d, ["init", "-q", "--bare", "-b", "main", "remoto.git"]).code == 0
 	_mine(d + "\\um")

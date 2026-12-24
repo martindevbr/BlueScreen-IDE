@@ -34,7 +34,7 @@ test "instalar um SDK" {
 	win.set_env("BLUESCREEN_MIRROR", "http://127.0.0.1:${http_port()?}")
 	before := env("PATH") or ""
 	h := hub.hub_start()
-	home := "${env("TEMP") or "."}\\bs-sdk-${win.unique()}"
+	home := win.temp_dir("sdk")
 	assert map(versions(h, "node", false)?, p => p.version) == ["99.2.0", "99.1.0", "98.0.0"]
 	dest := home + "\\sdks\\node\\99.1.0"
 	win.make_dirs(dest)?

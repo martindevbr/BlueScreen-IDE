@@ -1,0 +1,151 @@
+// Os arquivos da própria IDE (configurações, cofre, automações, rascunhos...): gravar sem nunca ficar sem nenhum, e ao
+// ler perceber o que uma queda de energia estraga. Cada um tem uma cópia mais velha ao lado, `<nome>.antes`.
+//
+// O que o Windows promete: trocar o nome de um arquivo é um passo só, e vale inteiro ou não vale. O conteúdo não entra
+// nessa promessa: sem mandar descarregar antes (FlushFileBuffers), depois de uma queda o nome novo pode apontar para um
+// arquivo do tamanho certo e cheio de zeros. Por isso a ordem é gravar ao lado, descarregar e só então trocar; e, como
+// há discos que dizem ter descarregado e não descarregaram, a leitura confere.
+
+import "std/json"
+import "../win"
+
+fn _older(path str) str { return path + ".antes" }
+
+// Cortado ou zerado? Um JSON inteiro abre e fecha; nenhum arquivo nosso tem bytes zero.
+fn _whole(text str) bool {
+	t := trim(text)
+	if t == "" || contains(t, "\x00") { return false }
+	return (t[0] == '{' && t[len(t) - 1] == '}') || (t[0] == '[' && t[len(t) - 1] == ']')
+}
+
+fn _reads(text str) bool { return _whole(text) && error_of(json_parse(text)) == none }
+
+// Grava `text` (um JSON). O que estava lá, se estava inteiro, vira a cópia mais velha.
+fn keep(path str, text str) ! {
+	win.make_dirs(parent(path))?
+	old := win.read_all_of(path) or ""
+	if old == text { return }
+	if old != "" && !_whole(old) {
+		// não é nosso para jogar fora: pode ser um ajuste feito à mão com um erro de digitação
+		win.move(path, "${path}.estragado-${stamp(unix_time(), "%Y%m%d-%H%M%S")}") catch e { }
+	} else if old != "" {
+		next := "${_older(path)}.${win.unique()}"
+		if !win.link_file(next, path) { win.save_whole(next, old)? }
+		win.put_in_place(next, _older(path)) catch e { win.erase(next) }
+	}
+	win.save_whole(path, text)?
+}
+
+// O mesmo para segredos: a cópia é igual ao arquivo, então o que foi apagado ou trocado não sobra nela.
+fn keep_only(path str, text str) ! {
+	win.make_dirs(parent(path))?
+	win.save_whole(path, text)?
+	win.save_whole(_older(path), text)?
+}
+
+// O arquivo, ou a cópia mais velha quando ele não está inteiro, sem consertar nada; "" se nenhum dos dois serve.
+fn kept_quietly(path str) str {
+	for p in [path, _older(path)] {
+		t := win.read_all_of(p) or ""
+		if _reads(t) { return t }
+	}
+	return ""
+}
+
+fn drop_kept(path str) {
+	win.erase(_older(path))
+	win.erase(path)
+}
+
+// O texto de um arquivo nosso; "" quando ele não existe. Estragado, volta a cópia mais velha, o estragado fica ao lado
+// e a pessoa fica sabendo (kept_notes). Sem cópia que sirva, falha: começar do zero apagaria tudo na próxima gravação.
+fn kept(home str, path str) !str {
+	if !win.regular(path) { return "" }
+	text := win.read_all_of(path)?
+	// o Bloco de Notas antigo punha esta marca no começo
+	if starts_with(text, "\xEF\xBB\xBF") { text = text[3..] }
+	if _reads(text) { return text }
+	name := file_name(path)
+	old := win.read_all_of(_older(path)) or ""
+	if !_reads(old) {
+		// vazio e sem cópia: nunca chegou a ter nada
+		if trim(text) == "" { return "" }
+		fail "${path} está estragado e não há cópia boa; conserte ou apague o arquivo"
+	}
+	bad := "${path}.estragado-${stamp(unix_time(), "%Y%m%d-%H%M%S")}"
+	win.save_whole(bad, text) catch e { bad = "" }
+	win.save_whole(path, old)?
+	when := "de antes"
+	if e := win.stat(_older(path)) { when = "de ${stamp(int(e.mtime / 1000.0), "%d/%m %H:%M")}" }
+	what := "não abria"
+	if trim(replace(text, "\x00", "")) == "" { what = "estava vazio, o que uma queda de energia costuma deixar" }
+	line := "${name} ${what}. Voltou a cópia ${when}."
+	if bad != "" { line += " O arquivo com problema ficou em ${file_name(bad)}." }
+	note(home, line)
+	note_down(home, line)
+	return old
+}
+
+fn kept_json(home str, path str) !Json {
+	t := kept(home, path)?
+	if t == "" { return JNull }
+	return json_parse(t)
+}
+
+// O objeto guardado; vazio quando o arquivo não existe. Outra coisa no lugar dele é erro, nunca "vazio".
+fn kept_map(home str, path str) !map[str]Json {
+	match kept_json(home, path)? {
+		JObj(m) { return m }
+		JNull { return make(map[str]Json) }
+		else { fail oops(500, "${path} não é um objeto JSON; conserte ou apague o arquivo") }
+	}
+}
+
+// Sobras de quem morreu entre gravar e trocar o nome.
+fn keep_sweep(home str) {
+	for e in win.list(home) {
+		if !e.dir && ((starts_with(e.name, ".") && contains(e.name, ".bs-") && ends_with(e.name, ".tmp")) || contains(e.name, ".antes.")) { win.erase("${home}\\${e.name}") }
+	}
+}
+
+// Recados para a página mostrar uma vez.
+fn note_down(home str, line str) { append_file(home + "\\avisos.txt", replace(line, "\n", " ") + "\n") catch e { } }
+
+fn kept_notes(home str) []str {
+	at := home + "\\avisos.txt"
+	text := win.read_all_of(at) or return []
+	win.erase(at)
+	return filter(split(replace(text, "\x00", ""), "\n"), l => trim(l) != "")
+}
+
+test "guardar e ler de volta" {
+	d := win.temp_dir("guarda")
+	f := d + "\\x.json"
+	assert kept(d, f)? == "" && kept_json(d, f)? == JNull
+	keep(f, "{\"a\":1}")?
+	keep(f, "{\"a\":2}")?
+	keep(f, "{\"a\":2}")?
+	assert kept(d, f)? == "{\"a\":2}" && win.read_all_of(_older(f))? == "{\"a\":1}" && len(win.list(d)) == 2
+	// zeros, corte no meio, vazio e lixo: volta a anterior, com um recado, e o estragado fica guardado
+	for bad in [repeat("\x00", 7), "{\"a\":", "", "{\"a\":2}\x00\x00", "{'a':2}"] {
+		keep(f, "{\"a\":1}")?
+		keep(f, "{\"a\":2}")?
+		win.save_whole(f, bad)?
+		assert kept(d, f)? == "{\"a\":1}" && kept(d, f)? == "{\"a\":1}"
+		notes := kept_notes(d)
+		assert len(notes) == 1 && contains(notes[0], "Voltou a cópia de ") && len(kept_notes(d)) == 0
+	}
+	assert any(win.list(d), e => contains(e.name, ".estragado-"))
+	// o estragado nunca vira a cópia boa
+	win.save_whole(f, repeat("\x00", 9))?
+	keep(f, "{\"a\":3}")?
+	assert win.read_all_of(_older(f))? == "{\"a\":1}"
+	assert kept_map(d, f)? == {"a": JNum(3.0)}
+	// apagado de propósito não volta
+	keep_only(f, "{}")?
+	assert win.read_all_of(_older(f))? == "{}"
+	win.erase(_older(f))
+	win.save_whole(f, "xx")?
+	assert contains(error_of(kept(d, f)) or "", "não há cópia boa") && win.read_all_of(f)? == "xx"
+	win.delete_all(d)
+}

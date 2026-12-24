@@ -1,0 +1,70 @@
+// O que ainda não foi salvo (rascunho/), os recados de um arquivo consertado e o que a página lembra.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../rascunho"
+
+const _MAX_PAGE = 4194304
+
+fn unsaved(r Req) !?Response {
+	n := r.name
+	if n == "notices" {
+		need_post(r)?
+		return ok("{\"notices\":${json_encode(base.kept_notes(r.app.home))}}")
+	}
+	if n == "page/state" { return _page_state(r)? }
+	if !starts_with(n, "draft/") { return none }
+	need_post(r)?
+	d := _drafts(r)
+	if n == "draft/config" { return _config(r, d)? }
+	window := arg(r, "win")
+	if !rascunho.win_ok(window) { fail base.oops(400, "win inválido") }
+	if n == "draft/take" { return ok("{\"drafts\":${json_encode(rascunho.take(d, window, split(arg(r, "open"), ","), arg(r, "only"))?)}}") }
+	if n == "draft/drop" && flag(r, "all") {
+		rascunho.drop_window(d, window)?
+		return ok("{\"ok\":true}")
+	}
+	p := in_project(r, "file")?
+	if n == "draft/put" {
+		why := rascunho.put(d, window, p.path, _draft_of(r, p, body_of(r)?))?
+		return ok("{\"kept\":${why == ""},\"why\":\"${why}\"}")
+	}
+	if n == "draft/base" { rascunho.put_base(d, window, p.path, arg(r, "stamp"), body_of(r)?)? } else if n == "draft/drop" { rascunho.drop(d, window, p.path)? } else { return none }
+	return ok("{\"ok\":true}")
+}
+
+fn _drafts(r Req) rascunho.Drafts { return rascunho.drafts(r.app.home, r.app.hub, r.app.token) }
+
+fn _draft_of(r Req, p Place, text str) rascunho.Draft { return rascunho.Draft{project: p.project, file: p.rel, enc: arg(r, "enc"), bom: flag(r, "bom"), stamp: arg(r, "stamp"), line: number(r, "line", 1), col: number(r, "col", 1), top: number(r, "top", 0), big: flag(r, "big"), text: text} }
+
+// Sem corpo, só responde.
+fn _config(r Req, d rascunho.Drafts) !Response {
+	b := body_json(r)?
+	if json_get(b, "secret") != none {
+		rascunho.set_rules(r.app.home, rascunho.Rules{off: base.flag_at(b, "off"), secret: base.texts_at(b, "secret")})?
+		rascunho.apply_rules(d)?
+	}
+	x := rascunho.rules(r.app.home)
+	return ok("{\"off\":${x.off},\"secret\":${json_encode(x.secret)}}")
+}
+
+// Projetos recentes, projeto aberto e preferências da tela vivem no navegador da janela, que os grava quando quer. Esta
+// cópia volta se ele os perder.
+fn _page_state(r Req) !Response {
+	file := r.app.home + "\\pagina.json"
+	if !is_post(r) {
+		text := base.kept(r.app.home, file) or ""
+		if text == "" { text = "{}" }
+		return ok(text)
+	}
+	b := body_json(r)?
+	match b {
+		JObj(m) {
+			if len(r.http.body) > _MAX_PAGE { fail base.oops(400, "grande demais") }
+			base.keep(file, json_text(b))?
+		}
+		else { fail base.oops(400, "esperado um objeto") }
+	}
+	return ok("{\"ok\":true}")
+}

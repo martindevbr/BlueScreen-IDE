@@ -311,7 +311,7 @@ fn _cut_later(pipe int) {
 }
 
 test "argumentos num .cmd" {
-	d := "${env("TEMP") or "."}\\bs child ${unique()}"
+	d := temp_dir("child")
 	make_dirs(d)?
 	save(d + "\\eco teste.cmd", "@echo off\r\necho [%1][%2][%3]\r\n")?
 	c := child_start(d + "\\eco teste.cmd", ["a b", "100% %PATH%", "x&echo|y^z"], ChildOptions{no_input: true, joined: true})?

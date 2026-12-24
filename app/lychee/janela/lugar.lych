@@ -11,11 +11,7 @@ import "../win"
 struct Place { x int  y int  w int  h int  max bool  known bool }
 
 fn _load(home str) map[str]Json {
-	j := json_parse(win.read_all_of("${home}\\window.json") or "{}") or JNull
-	match j {
-		JObj(m) { return m }
-		else { return make(map[str]Json) }
-	}
+	return base.kept_map(home, "${home}\\window.json") or make(map[str]Json)
 }
 
 fn _flag(m map[str]Json, key str, other bool) bool {

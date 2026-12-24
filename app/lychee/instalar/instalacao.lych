@@ -176,7 +176,7 @@ fn remove_all(dir str) {
 
 test "pastas que não servem" {
 	for bad in ["", "C:\\", "pasta", "\\\\srv\\x", "C:\\Windows\\x", "C:\\a|b", "C:\\a%b", "C:\\x:y"] { assert dir_problem(bad) != "" }
-	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	d := win.temp_dir("pasta")
 	assert dir_problem(d) == ""
 	win.make_dirs(d)?
 	assert dir_problem(d) == ""
@@ -192,7 +192,7 @@ fn _open_to_all(d str) ! {
 }
 
 test "a pasta do programa é só de quem instala" {
-	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	d := win.temp_dir("pasta")
 	win.make_dirs(d + "\\aberta")?
 	_open_to_all(d + "\\aberta")?
 	// uma pasta de cima que qualquer conta troca: recusada, exista ou não a do meio, e sem deixar nada

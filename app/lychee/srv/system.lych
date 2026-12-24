@@ -58,11 +58,11 @@ fn _network() str { return "{\"enabled\":false,\"pin\":null,\"port\":0,\"urls\":
 fn _settings(r Req) !Response {
 	file := "${r.app.home}\\settings.json"
 	if is_post(r) {
-		win.save(file, json_text(body_json(r)?))?
+		base.keep(file, json_text(body_json(r)?))?
 		return ok("{\"saved\":true}")
 	}
-	text := win.read_all_of(file) or return ok("{}")
-	if error_of(json_parse(text)) != none { return ok("{}") }
+	text := base.kept(r.app.home, file) or ""
+	if text == "" { text = "{}" }
 	return ok(text)
 }
 

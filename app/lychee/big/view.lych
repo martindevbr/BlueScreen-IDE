@@ -119,8 +119,9 @@ fn _from_disk(f int, m Marks, o _Out, from int, n int, full bool) {
 	}
 }
 
-// Troca as linhas [from, to) pelo texto; `drop` apaga as linhas (texto vazio seria uma linha vazia).
-fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool) !str {
+// Troca as linhas [from, to) pelo texto; `drop` apaga as linhas (texto vazio seria uma linha vazia). Entregas seguidas do
+// mesmo `group` (a página manda a cada pausa) são um passo só do desfazer.
+fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool, group str) !str {
 	v := view(h, home, path)?
 	if !done(v.m) { fail base.oops(409, "Espere terminar de indexar o arquivo para editar.") }
 	if v.stale { fail base.oops(409, "O arquivo mudou no disco depois das suas edições; descarte-as para continuar.") }
@@ -134,7 +135,8 @@ fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool) !s
 	before := e.patches
 	if len(before) == 0 { e.epoch = v.m.epoch }
 	e.patches = apply(before, v.orig, from, to, new)?
-	append(e.undo, before)
+	if group == "" || group != (e.group or "") { append(e.undo, before) }
+	e.group = group
 	if len(e.undo) > MAX_UNDO { e.undo = e.undo[1..] }
 	e.redo = []
 	edits_save(home, path, e)?
@@ -161,6 +163,7 @@ fn history(h hub.Hub, home str, path str, what str) !str {
 			e.patches = pop(e.redo)
 		}
 	} else { fail base.oops(400, "a: undo, redo ou discard") }
+	e.group = none
 	edits_save(home, path, e)?
 	return info(h, home, path)?
 }

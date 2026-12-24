@@ -28,11 +28,7 @@ fn safe_rel(p str) bool {
 }
 
 fn config(s Site) Json {
-	j := json_parse(win.read_all_of("${s.home}\\plugins.json") or "{}") or JNull
-	match j {
-		JObj(m) { return j }
-		else { return JObj(make(map[str]Json)) }
-	}
+	return JObj(base.kept_map(s.home, "${s.home}\\plugins.json") or make(map[str]Json))
 }
 
 fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
@@ -40,16 +36,9 @@ fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
 // Muda plugins.json. Um arquivo estragado não é tocado: gravar por cima perderia o resto do que a pessoa escolheu.
 fn save_config(s Site, key str, value Json) ! {
 	file := "${s.home}\\plugins.json"
-	c := make(map[str]Json)
-	if win.regular(file) {
-		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(409, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
-		match j {
-			JObj(m) { c = m }
-			else { fail base.oops(409, "${file} não é um objeto JSON") }
-		}
-	}
+	c := base.kept_map(s.home, file) catch e { fail base.oops(409, base.oops_of(e).text) }
 	c[key] = value
-	win.save(file, json_text(JObj(c)))?
+	base.keep(file, json_text(JObj(c)))?
 }
 
 // Na ordem em que carregam, sem olhar as dependências.

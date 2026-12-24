@@ -140,7 +140,7 @@ fn _zip_node(j Job) !Val {
 test "nós de arquivos" {
 	t := make(map[str]fn(Job) !Val)
 	file_nodes(t)
-	dir := "${env("TEMP") or "."}\\bs-nos-${win.unique()}"
+	dir := win.temp_dir("nos")
 	d := replace(dir, "\\", "\\\\")
 	assert starts_with(_run_test(t, "file.write", "{\"path\":\"${d}\\\\a\\\\x.txt\",\"content\":\"um\"}"), "{\"out\"")
 	_run_test(t, "file.write", "{\"path\":\"${d}\\\\a\\\\x.txt\",\"content\":\"dois\",\"mode\":\"append\"}")

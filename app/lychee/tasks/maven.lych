@@ -96,7 +96,7 @@ fn _maven_flags(s Step, offline bool, settings str) {
 }
 
 test "Maven" {
-	d := "${env("TEMP") or "."}\\bs-pom-${win.unique()}"
+	d := win.temp_dir("pom")
 	win.make_dirs(d + "\\pai\\filho")?
 	win.save(d + "\\pom.xml", "<project><packaging>ear</packaging><build><modules><module>x</module></modules></build></project>")?
 	win.save(d + "\\pai\\pom.xml", "<project><packaging> pom </packaging><!-- <modules/> --><modules>\n<module>filho</module></modules></project>")?

@@ -23,8 +23,8 @@ fn _rows_of(text str) ![]RunRow {
 }
 
 fn _read_history(d Desk) str {
-	t := win.read_all_of(history_file(d)) or return "[]"
-	if trim(t) == "" { return "[]" }
+	t := base.kept(d.home, history_file(d)) or return win.read_all_of(history_file(d)) or "[]"
+	if t == "" { return "[]" }
 	return t
 }
 
@@ -89,8 +89,7 @@ fn _edit_history(d Desk, change fn([]RunRow) ![]RunRow) ! {
 	rows := _rows_of(was) catch e { fail base.oops(500, "${history_file(d)} não pôde ser lido: ${e}. Nada foi gravado por cima.") }
 	now := _rows(map(change(rows)?, r => r.text))
 	if now != was {
-		win.make_dirs(base.parent(d.file))?
-		win.save(history_file(d), now)?
+		base.keep(history_file(d), now)?
 	}
 }
 

@@ -1,0 +1,25 @@
+// Pastas dos testes: todas em %TEMP%\bluescreen-testes, uma por programa. Cada programa que pede a sua apaga antes as de
+// programas que já saíram, então um teste que falhou no meio não deixa nada para sempre.
+
+fn _tests_root() str { return "${env("TEMP") or "."}\\bluescreen-testes" }
+
+// Uma pasta vazia, só deste teste. Ele a apaga no fim com delete_all.
+fn temp_dir(name str) str {
+	root := _tests_root()
+	alive := make(map[str]bool)
+	for p in processes() { alive["${p.id}"] = true }
+	for e in list(root) {
+		if !has(alive, e.name) { delete_all("${root}\\${e.name}") }
+	}
+	d := "${root}\\${_process()}\\${name}-${unique()}"
+	make_dirs(d) catch e { eprintln("sem pasta de testes: ${e}") }
+	return d
+}
+
+test "pasta de teste" {
+	dead := "${_tests_root()}\\999999999\\x"
+	make_dirs(dead)?
+	d := temp_dir("ação")
+	assert folder(d) && len(list(d)) == 0 && !exists(dead) && temp_dir("ação") != d
+	delete_all("${_tests_root()}\\${_process()}")
+}

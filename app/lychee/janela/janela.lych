@@ -257,7 +257,7 @@ fn _quit(w _Win) bool {
 
 fn _leave_anyway(w _Win) bool {
 	base.note(w.o.home, "a página não respondeu ao pedido de sair")
-	if !w.o.quiet && !nativo.ask(nativo.Question{caption: "BlueScreen", title: "A tela do BlueScreen não responde", text: "Sair mesmo assim? O que não foi salvo se perde.", yes: "Sair", no: "Esperar", dark: w.dark, near: w.h}) { return false }
+	if !w.o.quiet && !nativo.ask(nativo.Question{caption: "BlueScreen", title: "A tela do BlueScreen não responde", text: "Sair mesmo assim? O que não foi salvo volta ao abrir de novo, menos os últimos instantes e os arquivos de senhas.", yes: "Sair", no: "Esperar", dark: w.dark, near: w.h}) { return false }
 	_save(w)
 	return true
 }
@@ -371,5 +371,5 @@ fn _save(w _Win) {
 	remember(saved, w.o.mode, w.welcome, r, nativo.is_max(w.h))
 	saved["dark"] = JBool(w.dark)
 	saved["caption"] = JStr(w.caption)
-	win.save("${w.o.home}\\window.json", json_text(JObj(saved))) catch e { base.note(w.o.home, "window.json: ${e}") }
+	base.keep("${w.o.home}\\window.json", json_text(JObj(saved))) catch e { base.note(w.o.home, "window.json: ${e}") }
 }

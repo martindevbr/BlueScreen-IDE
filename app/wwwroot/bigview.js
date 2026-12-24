@@ -107,6 +107,7 @@ function bvState(t, r) {
 function bvDirty(t) {
   const b = t.bv, d = !!(b.dirtyCore || (b.seg && b.seg.model.getAlternativeVersionId() !== b.seg.ver0));
   if (d !== !!t.dirty) { t.dirty = d; renderTabs(); syncUnsaved(); }
+  BS.hooks.run('tab:edit', t);
 }
 
 // ----- rolagem virtual -----
@@ -277,7 +278,7 @@ async function bvEdit(t, line, o = {}) {
     const old = b.seg && b.seg.model;
     const model = monaco.editor.createModel(r.lines.join('\n'), langOf(t.path));
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
-    b.seg = { v0, v1: v0 + r.lines.length, model, ver0: model.getAlternativeVersionId(), base: r.lines };
+    b.seg = { id: Date.now().toString(36), v0, v1: v0 + r.lines.length, model, ver0: model.getAlternativeVersionId(), base: r.lines };
     const ed = bvEditor(t);
     ed.setModel(model); old && old.dispose();
     b.ui.scroll.hidden = true; b.ui.edit.hidden = false;
@@ -348,7 +349,7 @@ function bvCommit(t) {
   if (from === to && !mid.length) return b.chain; // voltou ao que era
   const run = b.chain.then(async () => {
     try {
-      const r = await bvApi(t, 'edit', { from, to, del: mid.length ? null : '1' }, { method: 'POST', body: mid.join('\n') });
+      const r = await bvApi(t, 'edit', { from, to, del: mid.length ? null : '1', group: s.id }, { method: 'POST', body: mid.join('\n') });
       if (t.bv === b) { bvForget(t); bvState(t, r); }
       return true;
     } catch (e) {

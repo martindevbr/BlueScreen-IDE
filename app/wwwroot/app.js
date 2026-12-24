@@ -262,7 +262,7 @@ async function start() {
   await BS.plugins.load(cfg.plugins); // plugins antes de tudo: eles registram painéis, atalhos e cards
   const reopen = store.get('reopenTool', null);
   if (reopen) { store.set('reopenTool', null); const d = BS.tools.get(reopen); if (d && !d.toggle) { if (d.page && !d.render) S.reopenPage = d.page; else S.tool = reopen; } }
-  if (DOC) return docMode(DOC);
+  if (DOC) { await docMode(DOC); return BS.hooks.run('app:started'); }
   if (STUDIO) return studioMode();
   renderStrip();
   splash('Lendo os projetos…');
@@ -276,6 +276,7 @@ async function start() {
   else if (S.projects.length === 1) await selectProject(S.projects[0].path);
   renderTool(); renderDashboard();
   welcomeMode(!S.project);
+  BS.hooks.run('app:started');
 }
 // ===== Janela de documento (BlueScreen.exe --doc, o "Abrir com" do Windows) =====
 // Só o arquivo, na tela inteira: sem projetos, árvore, painéis nem abas. A pasta do arquivo faz o papel de projeto
@@ -1580,7 +1581,7 @@ window.BS_APP_QUIT = async () => {
   const quit = () => desktop({ type: 'quit' });
   if (!S.tabs.some(t => t.dirty && !t.owner)) return quit();
   dialog('quitAppDlg', `<div class="dlg-hd"><div><h3>Sair do BlueScreen?</h3><p>Há arquivos com alterações não salvas.</p></div></div><div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip danger" id="quitDrop">Sair sem salvar</button><button class="chip primary" id="quitSave">Salvar e sair</button></div>`, el => {
-    el.querySelector('#quitDrop').onclick = () => { el.hidden = true; quit(); };
+    el.querySelector('#quitDrop').onclick = async () => { el.hidden = true; await BS.drafts?.dropAll(); quit(); };
     el.querySelector('#quitSave').onclick = async () => {
       await saveAll();
       if (S.tabs.some(t => t.dirty && !t.owner)) return toast('Salve ou resolva os conflitos antes de sair.', 'err');
@@ -1627,8 +1628,10 @@ function renderCrumbs() {
 }
 function markDirty(model) {
   const t = model._tab; if (!t) return;
-  const d = model.getValue() !== t.saved;
+  // o tamanho responde quase sempre, sem montar o texto inteiro a cada tecla
+  const d = model.getValueLength() !== t.saved.length || model.getValue() !== t.saved;
   if (d !== t.dirty) { t.dirty = d; renderTabs(); syncUnsaved(); }
+  BS.hooks.run('tab:edit', t);
   if (d) autoSaveSoon();
   liveLintSoon(t);
 }
@@ -1655,7 +1658,7 @@ async function saveTab(t, auto, body) {
     t.pending = body;
     // expect*: como o arquivo estava quando foi lido; se mudou no disco nesse meio-tempo, o núcleo recusa (409)
     const [em, es] = (t.stamp || '').split(':');
-    const r = await api('file', { project: t.project, file: t.path, encoding: t.enc && t.enc !== 'utf-8' ? t.enc : null, bom: t.bom ? 1 : null, expectMtime: t.stamp ? em : null, expectSize: t.stamp ? es : null }, { method: 'PUT', body });
+    const r = await api('file', { project: t.project, file: t.path, encoding: t.enc && t.enc !== 'utf-8' ? t.enc : null, bom: t.bom ? 1 : null, expectMtime: t.stamp ? em : null, expectSize: t.stamp ? es : null, win: BS.drafts?.id, stamp: t.stamp }, { method: 'PUT', body });
     t.saved = body; if (r.mtime) t.stamp = r.mtime + ':' + r.size;
     if (!live()) return;
     t.dirty = t.model.getValue() !== body; renderTabs();

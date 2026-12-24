@@ -1916,6 +1916,8 @@ button.ps-tag { cursor: pointer; } button.ps-tag:hover { background: var(--sel);
 .cfg-grp h4 { margin: 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .cfg-card { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
 .cfg-row { display: flex; align-items: center; gap: 16px; padding: 10px 14px; min-height: 48px; }
+.cfg-row.tall { align-items: flex-start; }
+.cfg-row textarea { width: 320px; max-width: 100%; resize: vertical; font: 12px/1.5 var(--mono, Consolas, monospace); padding: 7px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); color: var(--text); }
 .cfg-row + .cfg-row { border-top: 1px solid var(--line); }
 .cfg-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cfg-tx b { font-weight: 500; color: var(--fg); }
