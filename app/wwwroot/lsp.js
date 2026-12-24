@@ -28,7 +28,13 @@ const editorTabFor = (abs) => S.tabs.find(t => t.mode === 'editor' && keyOf(absO
 // ----- ferramentas instaladas -----
 async function lsTools(fresh) {
   if (LS.tools && !fresh) return LS.tools;
+  // quem pergunta enquanto a busca corre espera por ela
+  if (LS.asking && !fresh) return LS.asking;
   if (fresh) LS.failed.clear();
+  const mine = LS.asking = lsAsk(fresh);
+  try { return await mine; } finally { if (LS.asking === mine) LS.asking = null; }
+}
+async function lsAsk(fresh) {
   try { LS.tools = (await api('rpc/tools', { fresh: fresh ? '1' : null })).tools || []; } catch { LS.tools = []; }
   for (const t of LS.tools) if (t.kind === 'lsp' && t.installed) t.langs.forEach(registerProviders);
   return LS.tools;

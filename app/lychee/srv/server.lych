@@ -38,7 +38,7 @@ fn _answer(req Request, app App) !Response {
 	if no.status != 0 { return refuse(no.status, no.why) }
 	if req.path == "/" || req.path == "/index.html" { return _front_door(app, req, false)? }
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
-	if starts_with(req.path, "/plugins/") { return _bundle(app, req.path) }
+	if starts_with(req.path, "/plugins/") { return _bundle(app, req.path, _marked(app, req)) }
 	if !starts_with(req.path, "/api/") { return page(app, req) }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}
 	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
@@ -51,9 +51,11 @@ fn _refusal(r Req, e str) Response {
 	return refuse(o.status, o.text)
 }
 
-fn _bundle(app App, path str) Response {
+fn _bundle(app App, path str, forever bool) Response {
 	b := plugin_bundle(app, path[9..max(9, len(path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
-	return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store, no-transform"}}
+	cache := "no-store, no-transform"
+	if forever { cache = replace(FOREVER, "public", "private") }
+	return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": cache}}
 }
 
 // A página. Com uma entrada boa no endereço, leva o segredo; sem ela, fica com o que já tinha guardado (door.js).
@@ -62,7 +64,7 @@ fn _front_door(app App, req Request, far bool) !Response {
 	if t := parse_query(req.query)[entry.PARAM] {
 		if !far && entry.redeem(app.hub, t) { given = entry.for_page(app.key) }
 	}
-	text := replace(read_file(app.www + "\\index.html")?, "data-chave=\"\"", "data-chave=\"${given}\"")
+	text := replace(stamped(app.www, read_file(app.www + "\\index.html")?), "data-chave=\"\"", "data-chave=\"${given}\"")
 	return Response{status: 200, type: "text/html; charset=utf-8", body: text, headers: {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}}
 }
 

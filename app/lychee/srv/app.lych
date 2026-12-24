@@ -12,7 +12,7 @@ import "../watch"
 import "../win"
 
 // `token`: o segredo dos programas; `key`: o da página (entry/).
-struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str  room rede.Room }
+struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str  room rede.Room  lasting str }
 
 fn site(app App) plugins.Site { return plugins.Site{version: app.version, dir: app.dir, home: app.home, port: app.port, token: app.token, hub: app.hub, light: app.light} }
 

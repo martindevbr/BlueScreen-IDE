@@ -126,9 +126,10 @@ require(['vs/editor/editor.main'], () => {
 function registerJsp() {
   const L = monaco.languages;
   L.register({ id: 'jsp', extensions: ['.jsp', '.jspf', '.tag'], aliases: ['JSP'] });
-  const html = new Promise((ok, no) => require(['vs/basic-languages/html/html'], ok, no));
-  html.then(m => L.setLanguageConfiguration('jsp', m.conf)).catch(() => {});
-  L.setMonarchTokensProvider('jsp', html.then(({ language: h }) => {
+  // a gramática de HTML só vem com o primeiro JSP aberto
+  const html = () => new Promise((ok, no) => require(['vs/basic-languages/html/html'], ok, no));
+  L.onLanguage('jsp', () => html().then(m => L.setLanguageConfiguration('jsp', m.conf)).catch(() => {}));
+  L.registerTokensProviderFactory('jsp', { create: () => html().then(({ language: h }) => {
     const code = { token: 'tag', next: '@jspCode', nextEmbedded: 'java' };
     // o texto solto do HTML ([^<]+) engoliria ${ e %>: para antes deles
     const root = h.tokenizer.root.map(r => String(r[0]) === '/[^<]+/' ? [/[^<$#%]+/] : r);
@@ -147,7 +148,7 @@ function registerJsp() {
       jspCode: [[/%>/, { token: '@rematch', next: '@pop', nextEmbedded: '@pop' }]],
       el: [[/\}/, 'keyword', '@pop'], [/"[^"]*"|'[^']*'/, 'string'], [/\b(?:empty|not|and|or|eq|ne|lt|gt|le|ge|div|mod|instanceof|true|false|null)\b/, 'keyword'], [/\d+(?:\.\d+)?/, 'number'], [/[A-Za-z_]\w*/, 'identifier'], [/[^}]/, 'delimiter']],
     } };
-  }));
+  }) });
 }
 // Gherkin (.feature do Cucumber, Behave, SpecFlow): palavras-chave em inglês, português e espanhol, as mesmas do
 // lint (lint_formats.rs); tags, <colunas> dos Exemplos, tabelas e docstrings
@@ -266,14 +267,14 @@ async function start() {
   if (STUDIO) return studioMode();
   renderStrip();
   splash('Lendo os projetos…');
-  // a abertura não espera o resumo Git de cada projeto: ele chega depois e atualiza a lista
-  await loadProjects(false);
+  // a abertura não espera o Git, nem o de cada projeto da lista nem o do que se abre: ele chega depois e atualiza a tela
   const lastProj = store.get('project', null);
+  await loadProjects(false, lastProj);
   if (lastProj) splash('Abrindo ' + lastProj.split(/[\\/]/).pop() + '…');
   if (S.project) { /* usuário já escolheu enquanto carregava */ }
-  else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj);
-  else if (lastProj && S.outside.has(lastProj)) await openProject(lastProj);
-  else if (S.projects.length === 1) await selectProject(S.projects[0].path);
+  else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj, false);
+  else if (lastProj && S.outside.has(lastProj)) await openProject(lastProj, false);
+  else if (S.projects.length === 1) await selectProject(S.projects[0].path, false);
   renderTool(); renderDashboard();
   welcomeMode(!S.project);
 }
@@ -381,7 +382,8 @@ $('#loginBtn').onclick = async () => {
 $('#loginPin').addEventListener('keydown', e => e.key === 'Enter' && $('#loginBtn').click());
 
 // ===== Projetos =====
-async function loadProjects(waitSummaries = true) {
+// opening: o projeto que vai abrir em seguida pede o próprio resumo
+async function loadProjects(waitSummaries = true, opening = null) {
   try { const r = await api('projects', { root: S.root }); S.root = r.root; S.projects = r.projects; store.set('root', S.root); }
   catch (e) { toast(e.message); S.projects = []; }
   // projetos abertos antes de outras pastas (Abrir… / Novo projeto) continuam nos recentes
@@ -389,7 +391,7 @@ async function loadProjects(waitSummaries = true) {
   S.outside = new Map(store.get('recents', []).filter(p => info[p] && !S.projects.some(x => x.path === p)).map(p => [p, { path: p, name: info[p].name, vcs: info[p].vcs || null, outside: true }]));
   renderTool();
   // resumo em paralelo (limite 4)
-  const queue = [...S.projects, ...S.outside.values()].filter(p => p.vcs);
+  const queue = [...S.projects, ...S.outside.values()].filter(p => p.vcs && p.path !== opening);
   renderHome();
   const worker = async () => { while (queue.length) { const p = queue.shift(); try { p.summary = await api('summary', { project: p.path }); } catch { p.summary = null; } if (S.tool === 'project') renderProjectRows(); renderHome(); } };
   const all = Promise.all([worker(), worker(), worker(), worker()]);
@@ -397,7 +399,7 @@ async function loadProjects(waitSummaries = true) {
 }
 // Abrir um projeto: mostra a árvore e o resumo. Nada de diff ou commit aberto sozinho;
 // isso só acontece quando o usuário pede (Alterações, Histórico ou menu de contexto).
-async function selectProject(p) {
+async function selectProject(p, waitVcs = true) {
   if (S.project && S.project.path === p) { if (S.showProjects) { S.showProjects = false; renderTool(); } return; }
   welcomeMode(false); store.set('bare', false);
   S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: p.split(/[\\/]/).pop(), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
@@ -414,7 +416,7 @@ async function selectProject(p) {
   btnState(); renderTool(); renderDashboard();
   SE.index = null; SE.indexFor = null; seIndex(); // índice da busca primeiro: é leve e o Shift Shift depende dele
   BS.hooks.run('project:select', S.project); // plugins (e o Build) zeram o estado e carregam em paralelo com o Git/SVN
-  await refreshProject();
+  const vcs = refreshProject(); if (waitVcs) await vcs;
 }
 
 // ===== Abrir, criar e fechar projetos (como o File › New / Open / Close Project do IntelliJ) =====
@@ -436,12 +438,12 @@ function recentProjects() { return store.get('recents', []).map(p => S.projects.
 const parentName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).slice(-2, -1)[0] || '';
 const parentDir = (p) => p.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
 // abre qualquer pasta como projeto (confere se ela existe)
-async function openProject(path) {
+async function openProject(path, waitVcs = true) {
   if (!path) return;
   let info; try { info = await api('project/info', { path }); } catch (e) { return toast(e.message); }
   if (!info.exists) { forgetProject(path); if (store.get('project', null) === path) store.set('project', null); return toast('A pasta não existe mais: ' + path); }
   if (!S.projects.some(x => x.path === info.path) && !S.outside.has(info.path)) S.outside.set(info.path, { path: info.path, name: info.name, vcs: info.vcs, outside: true });
-  await selectProject(info.path);
+  await selectProject(info.path, waitVcs);
 }
 async function openProjectDialog() {
   closeMenu();
@@ -2416,9 +2418,11 @@ const BS = window.BS = {
       let r = pre ? { plugins: pre } : null;
       try { r = await api('plugins'); } catch (e) { if (!r) { toast('Plugins: ' + e.message); r = { plugins: [] }; } }
       BS.plugins.list = (r.plugins || []).map(n => entryOf(n)); BS.plugins.dirs = r.dirs || []; BS.plugins.config = r.config || '';
-      for (const p of BS.plugins.list.filter(x => x.enabled && !x.error && x.ui)) {
-        await new Promise((ok) => { const s = document.createElement('script'); s.src = door.url('/plugins/' + encodeURIComponent(p.id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now()); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
-      }
+      // todos juntos, e rodam na ordem. Com a marca do núcleo no endereço, o navegador guarda o que já leu e compilou
+      await Promise.all(BS.plugins.list.filter(x => x.enabled && !x.error && x.ui).map((p) => {
+        const at = '/plugins/' + encodeURIComponent(p.id) + '.js', mark = (r.marks || {})[p.id];
+        return new Promise((ok) => { const s = document.createElement('script'); s.async = false; s.src = mark ? at + '?m=' + mark : door.url(at + '?t=' + Date.now()); s.onload = ok; s.onerror = () => { p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
+      }));
       for (const p of BS.plugins.list) {
         const fn = BS.plugins.defs.get(p.id); if (!fn || !p.enabled || p.error) continue;
         Object.assign(p, pluginApi(p.id));

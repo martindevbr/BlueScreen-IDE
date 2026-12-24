@@ -31,6 +31,27 @@ fn file_reply(req Request, path str, cache str) ?Response {
 	return Response{status: 200, type: mime(path), file: win.native(path), headers: h}
 }
 
+// O que muda quando o arquivo muda. Vai no endereço: com ele o navegador guarda o arquivo de vez, sem perguntar a cada
+// abertura, e um arquivo editado tem outro endereço.
+fn stamp(path str) str {
+	e := win.stat(path) or return ""
+	return "${e.size}-${e.mtime}"
+}
+
+const FOREVER = "public, max-age=31536000, immutable, no-transform"
+
+// Põe a marca em cada arquivo da casa que a página chama. O vendor/ já fica guardado pelo nome.
+fn stamped(www str, html str) str {
+	t := split(html, "\"")
+	for i in 1..len(t) {
+		if i % 2 == 0 || t[i] == "" || starts_with(t[i], "vendor/") || contains(t[i], ":") || contains(t[i], "..") { continue }
+		if !ends_with(t[i - 1], " src=") && !ends_with(t[i - 1], " href=") { continue }
+		mark := stamp("${www}\\${t[i]}")
+		if mark != "" { t[i] = "${t[i]}?v=${mark}" }
+	}
+	return join(t, "\"")
+}
+
 fn page(app App, req Request) Response {
 	rel := decode_part(req.path)
 	if rel == "/" { rel = "/index.html" }
@@ -38,7 +59,7 @@ fn page(app App, req Request) Response {
 	p := place(app.www, _no_slash(rel)) catch e { return refuse(404, "not found") }
 	// bibliotecas (Monaco, fontes) não mudam; o resto sempre confere. É tudo na mesma máquina: comprimir só gastaria tempo
 	cache := "no-cache, no-transform"
-	if starts_with(rel, "/vendor/") { cache = "public, max-age=31536000, immutable, no-transform" }
+	if starts_with(rel, "/vendor/") || (req.query != "" && req.query == "v=" + stamp(p.path)) { cache = FOREVER }
 	return file_reply(req, p.path, cache) or refuse(404, "not found")
 }
 
@@ -88,6 +109,18 @@ fn raw(r Req) !Response {
 	if n > 0 { data = win.read_at(f, max(0, number(r, "offset", 0)), n) }
 	win.close_handle(f)
 	return Response{status: 200, type: mime(p.path), body: data, headers: h}
+}
+
+test "marca" {
+	d := "${env("TEMP") or "."}\\bs-marca-${win.unique()}"
+	win.make_dirs(d)?
+	win.save(d + "\\a.js", "1")?
+	at := stamp(d + "\\a.js")
+	html := "<script src=\"a.js\"></script><img src=\"b.js\"><a href=\"vendor/x.js\" title=\"a.js\">"
+	assert stamped(d, html) == replace(html, "src=\"a.js\"", "src=\"a.js?v=${at}\"")
+	win.save(d + "\\a.js", "12")?
+	assert stamp(d + "\\a.js") != at
+	win.delete_all(d)
 }
 
 test "tipos" {

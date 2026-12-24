@@ -66,6 +66,6 @@ function menu(e) {
 }
 function arm() { clearInterval(L.timer); L.timer = setInterval(check, 10 * 60000); }
 bs.hooks.on('project:select', () => setTimeout(check, 1500));
-setTimeout(check, 6000); arm();
+setTimeout(() => S.project || check(), 6000); arm(); // com projeto, o gancho acima já conferiu
 bs.logWatch = { check, get files() { return L.files; }, set(v) { store.set('logWarn', !!v); check(); }, get on() { return on(); } };
 })(window.BS);

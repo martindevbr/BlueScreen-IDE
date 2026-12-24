@@ -29,7 +29,7 @@ fn _switch(r Req) !str {
 		if id != "" { plugins.switch(s, id, base.flag_at(b, "enabled"))? } else { plugins.load(s, true, "") }
 		plugins.proc_reap(r.app.procs, plugins.active_ids(s))
 	}
-	return base.object(["plugins", _plugins(r), "dirs", json_encode(plugins.plugin_dirs(s)), "config", base.quote("${r.app.home}\\plugins.json")])
+	return base.object(["plugins", _plugins(r), "dirs", json_encode(plugins.plugin_dirs(s)), "config", base.quote("${r.app.home}\\plugins.json"), "marks", _marks(r.app)])
 }
 
 fn _reveal(r Req) !str {
