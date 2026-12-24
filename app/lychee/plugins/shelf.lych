@@ -32,12 +32,11 @@ fn etag_of(s Site) str { return trim(win.read_all_of(_cache(s) + "\\etag") or ""
 fn _refresh(s Site) !str {
 	file := _cache(s) + "\\repo.zip"
 	had := win.regular(file)
-	why := ""
 	_download_repo(s, file, had) catch e {
-		if !had { fail e }
-		why = e
+		if had { return e }
+		fail e
 	}
-	return why
+	return ""
 }
 
 fn _download_repo(s Site, file str, had bool) ! {
@@ -85,21 +84,17 @@ fn _pour(r HttpStream, f int) ! {
 // Abre a loja. Vale por dez minutos sem perguntar ao GitHub; `fresh` pergunta de novo.
 fn shelf(s Site, fresh bool) !Shelf {
 	if local_repo() != "" { return _from_dir(local_repo())? }
-	turn := hub.claim(s.hub, "loja", 180000)
-	why := hub.get(s.hub, "loja-em-dia")
-	failed := ""
-	if fresh || why == none || !win.regular(_cache(s) + "\\repo.zip") {
-		now := _refresh(s) catch e {
-			failed = e
-			""
+	file := _cache(s) + "\\repo.zip"
+	why := hub.alone(s.hub, "loja", 180000, () => {
+		if !fresh && win.regular(file) {
+			if t := hub.get(s.hub, "loja-em-dia") { return t }
 		}
-		why = now
-		if failed == "" { hub.put(s.hub, "loja-em-dia", now, 600000) }
-	}
-	hub.free(s.hub, "loja", turn)
-	if failed != "" { fail failed }
-	x := _from_zip(_cache(s) + "\\repo.zip")?
-	x.stale = why or ""
+		now := _refresh(s)?
+		hub.put(s.hub, "loja-em-dia", now, 600000)
+		return now
+	})?
+	x := _from_zip(file)?
+	x.stale = why
 	return x
 }
 

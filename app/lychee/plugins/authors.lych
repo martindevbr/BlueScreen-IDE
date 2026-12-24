@@ -16,7 +16,7 @@ fn authors(s Site, x Shelf) map[str]Json {
 	if x.root != "" { return _by_git(x) }
 	file := _cache(s) + "\\authors.json"
 	saved := read_json(file)
-	have := _fields(json_get(saved, "plugins") or JNull)
+	have := base.fields_at(saved, "plugins")
 	tag := etag_of(s)
 	same := tag != "" && base.text_at(saved, "etag") == tag
 	want := filter(map(x.packs, k => k.id), id => !same || !has(have, id))
@@ -43,7 +43,7 @@ fn authors(s Site, x Shelf) map[str]Json {
 		}
 		if one == JNull { continue }
 		got += 1
-		have[t.id] = json_parse(base.object(["first", _person(one), "last", _person(last), "commits", "${n}"])) or JNull
+		have[t.id] = JObj({"first": _person(one), "last": _person(last), "commits": JNum(float(n))})
 	}
 	for id in keys(have) {
 		if pack_of(x, id) == none { delete(have, id) }
@@ -95,11 +95,11 @@ fn _first_of(body str) Json {
 	return JNull
 }
 
-fn _person(c Json) str {
+fn _person(c Json) Json {
 	author := json_get(json_get(c, "commit") or JNull, "author") or JNull
 	user := json_get(c, "author") or JNull
 	sha := base.text_at(c, "sha")
-	return base.object(["name", _raw(author, "name"), "login", _raw(user, "login"), "avatar", _raw(user, "avatar_url"), "date", _raw(author, "date"), "sha", base.quote(sha[..min(7, len(sha))])])
+	return JObj({"name": _field(author, "name"), "login": _field(user, "login"), "avatar": _field(user, "avatar_url"), "date": _field(author, "date"), "sha": JStr(sha[..min(7, len(sha))])})
 }
 
 fn _by_git(x Shelf) map[str]Json {
@@ -108,15 +108,15 @@ fn _by_git(x Shelf) map[str]Json {
 		t := vcs.git(x.root, ["log", "--format=%an%x09%aI%x09%h", "--", "plugins/${k.id}"])
 		l := filter(lines(t.out), l => l != "")
 		if len(l) == 0 { continue }
-		out[k.id] = json_parse(base.object(["first", _line(l[len(l) - 1]), "last", _line(l[0]), "commits", "${len(l)}"])) or JNull
+		out[k.id] = JObj({"first": _line(l[len(l) - 1]), "last": _line(l[0]), "commits": JNum(float(len(l)))})
 	}
 	return out
 }
 
-fn _line(l str) str {
+fn _line(l str) Json {
 	p := split(l, "\t")
-	if len(p) < 3 { return "null" }
-	return base.object(["name", base.quote(p[0]), "date", base.quote(p[1]), "sha", base.quote(p[2])])
+	if len(p) < 3 { return JNull }
+	return JObj({"name": JStr(p[0]), "date": JStr(p[1]), "sha": JStr(p[2])})
 }
 
 test "páginas de commits" {

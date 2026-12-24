@@ -47,22 +47,20 @@ fn _note_all(s Site, st _State) {
 // Carrega o que ainda não foi; `again` reinicia todos os servidores (Recarregar plugins). `without` fica de fora: a
 // pasta dele está livre até o próximo load.
 fn load(s Site, again bool, without str) {
-	turn := hub.claim(s.hub, _STATE, 120000)
-	old := _state(s)
-	st := _load(s, old, again, without) catch e {
+	st := hub.alone(s.hub, _STATE, 120000, () => _load(s, _state(s), again, without)?) catch e {
 		base.note(s.home, "plugins: ${base.oops_of(e).text}")
-		old
+		_state(s)
 	}
-	hub.free(s.hub, _STATE, turn)
 	if without == "" { _note_all(s, st) }
 }
 
 // A primeira página ou o primeiro pedido que precise dos plugins os carrega; os outros esperam.
 fn ensure(s Site) {
 	if loaded(s) { return }
-	turn := hub.claim(s.hub, "plugins-primeiro", 120000)
-	if !loaded(s) { load(s, false, "") }
-	hub.free(s.hub, "plugins-primeiro", turn)
+	hub.alone(s.hub, "plugins-primeiro", 120000, () => {
+		if !loaded(s) { load(s, false, "") }
+		return true
+	}) or false
 }
 
 fn _load(s Site, old _State, again bool, without str) !_State {
@@ -144,11 +142,8 @@ fn _enroll(s Site, st _State, p Plugin, on bool, why str, runs map[str]_Live, ac
 	}
 	if active {
 		append(st.active, p.id)
-		h := hooks_of(p)
-		names := keys(h)
-		sort_strs(names)
-		for k in names {
-			if any(st.live, x => contains(x.run.routes, h[k])) { append(st.hooks, Hook{name: k, plugin: p.id, route: h[k]}) } else { base.note(s.home, "plugin ${p.id}: gancho ${k} aponta para a rota ${h[k]}, que nenhum plugin atende") }
+		for k, to in hooks_of(p) {
+			if any(st.live, x => contains(x.run.routes, to)) { append(st.hooks, Hook{name: k, plugin: p.id, route: to}) } else { base.note(s.home, "plugin ${p.id}: gancho ${k} aponta para a rota ${to}, que nenhum plugin atende") }
 		}
 	}
 	append(st.list, status_json(s, p, on, why, mine))

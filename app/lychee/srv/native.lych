@@ -94,24 +94,20 @@ fn _studio(r Req) !str {
 	go := base.text_at(b, "app")
 	if !_plugin_word(go) { go = "" }
 	if window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
-	t := hub.claim(h, "estudio", 10000)
-	if janela.studio_open(h) {
-		if go != "" { hub.put(h, "estudio-app", go, _LONG) }
-		hub.bump(h, "estudio-foco")
-		hub.free(h, "estudio", t)
-		return "{\"ok\":true,\"already\":true}"
-	}
-	cmd := [exe_path(), "--studio"]
-	if go != "" { append(cmd, go) }
-	hub.drop(h, "estudio-sujo")
-	hub.drop(h, "estudio-fecha")
-	p := proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${r.app.port}", "BLUESCREEN_HOME": r.app.home}}) catch e {
-		hub.free(h, "estudio", t)
-		fail "não deu para abrir o Estúdio: ${e}"
-	}
-	hub.put(h, "estudio", json_encode(p), _LONG)
-	hub.free(h, "estudio", t)
-	return "{\"ok\":true}"
+	return hub.alone(h, "estudio-vez", 10000, () => {
+		if janela.studio_open(h) {
+			if go != "" { hub.put(h, "estudio-app", go, _LONG) }
+			hub.bump(h, "estudio-foco")
+			return "{\"ok\":true,\"already\":true}"
+		}
+		cmd := [exe_path(), "--studio"]
+		if go != "" { append(cmd, go) }
+		hub.drop(h, "estudio-sujo")
+		hub.drop(h, "estudio-fecha")
+		p := proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${r.app.port}", "BLUESCREEN_HOME": r.app.home}}) catch e { fail "não deu para abrir o Estúdio: ${e}" }
+		hub.put(h, "estudio", json_encode(p), _LONG)
+		return DONE
+	})?
 }
 
 // O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido, e a janela da IDE vem para a frente.

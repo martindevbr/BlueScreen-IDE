@@ -29,15 +29,7 @@ fn _there(root str, rel str) bool {
 }
 
 // Guardado por dois minutos: a janela Build pergunta a cada vez que aparece.
-fn _build_info(r Req, dir str, fresh bool) str {
-	key := "build:${hub.count(r.app.hub, plugins.CHANGES)}:${base.fold_case(dir)}"
-	if !fresh {
-		if t := hub.get(r.app.hub, key) { return t }
-	}
-	t := tasks.info_json(tasks.info(r.app.hub, r.app.home, dir, contributions(r.app, dir)))
-	hub.put(r.app.hub, key, t, 120000)
-	return t
-}
+fn _build_info(r Req, dir str, fresh bool) str { return hub.kept(r.app.hub, "build:${hub.count(r.app.hub, plugins.CHANGES)}:${base.fold_case(dir)}", 120000, fresh, () => tasks.info_json(tasks.info(r.app.hub, r.app.home, dir, contributions(r.app, dir)))) }
 
 // O que os plugins acrescentam ao build (gancho "build.info"). Um que falha aparece com o erro dele, sem levar os outros.
 fn contributions(app App, dir str) []tasks.Contribution {

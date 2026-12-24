@@ -16,8 +16,23 @@ fn reveal(path str) bool {
 	return open_with_shell("explorer.exe", "/select,\"${path}\"")
 }
 
+// Os testes dizem em BLUESCREEN_SEM_LIXEIRA qual é a pasta deles: só o que está dentro dela some de vez, para não encher
+// a Lixeira da pessoa.
+fn _of_a_test(paths []str) bool {
+	top := lower(replace(env("BLUESCREEN_SEM_LIXEIRA") or "", "/", "\\"))
+	if len(top) < 8 { return false }
+	return all(paths, p => (starts_with(lower(replace(p, "/", "\\")), top + "\\") && !contains(p, "..")))
+}
+
 // Manda para a Lixeira, de onde dá para restaurar. Nunca apaga de vez por conta própria.
 fn to_trash(paths []str) ! {
+	if _of_a_test(paths) {
+		for p in paths {
+			if folder(p) { delete_all(p) } else { erase(p) }
+			if exists(p) { fail "não deu para apagar ${p}" }
+		}
+		return
+	}
 	from := make([]byte, 0)
 	for p in paths { push(from, str(wide(replace(p, "/", "\\")))) }
 	append(from, byte(0))
@@ -67,4 +82,18 @@ fn _picked(d int, owner int) ?str {
 	path := narrow(peek(name, 2 * n), n)
 	com_mem_free(name)
 	return path
+}
+
+test "sem Lixeira só na pasta do teste" {
+	d := "${env("TEMP") or "."}\\bs-lixo-${unique()}"
+	make_dirs(d + "\\p")?
+	save(d + "\\p\\a.txt", "x")?
+	assert !_of_a_test([d + "\\p"])
+	set_env("BLUESCREEN_SEM_LIXEIRA", d)
+	assert _of_a_test([d + "\\p", replace(d, "\\", "/") + "/b"]) && !_of_a_test([d]) && !_of_a_test([d + "2\\x"]) && !_of_a_test([d + "\\p", "C:\\x"]) && !_of_a_test([d + "\\..\\x"])
+	to_trash([d + "\\p"])?
+	set_env("BLUESCREEN_SEM_LIXEIRA", "C:\\")
+	assert !exists(d + "\\p") && !_of_a_test(["C:\\x"])
+	unset_env("BLUESCREEN_SEM_LIXEIRA")
+	delete_all(d)
 }

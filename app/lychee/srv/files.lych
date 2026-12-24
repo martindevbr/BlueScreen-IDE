@@ -38,14 +38,7 @@ fn _save(r Req) !Response {
 		data = base.encode_text(data, encoding, flag(r, "bom")) catch c { fail base.oops(422, "o arquivo é Windows-1252 e \"${c}\" não existe nessa codificação: troque o caractere ou converta o arquivo para UTF-8") }
 	}
 	// uma gravação por vez no mesmo arquivo: a conferência e a troca não se misturam com as de outro pedido
-	key := "gravar:${base.fold_case(p.path)}"
-	turn := hub.claim(r.app.hub, key, 60000)
-	out := _save_checked(r, p, data) catch e {
-		hub.free(r.app.hub, key, turn)
-		fail e
-	}
-	hub.free(r.app.hub, key, turn)
-	return out
+	return hub.alone(r.app.hub, "gravar:${base.fold_case(p.path)}", 60000, () => _save_checked(r, p, data)?)?
 }
 
 fn _save_checked(r Req, p Place, data str) !Response {
@@ -62,21 +55,21 @@ fn _save_checked(r Req, p Place, data str) !Response {
 	return ok("{\"saved\":true,\"mtime\":${e.mtime},\"size\":${e.size}}")
 }
 
+struct _Seen { mtime float  size int }
+
 // { files: [caminhos] }: data e tamanho de cada um, `null` para o que não existe mais.
 fn _stat(r Req) !str {
 	root := project(r)?
-	pairs := make([]str, 0)
+	out := make(map[str]?_Seen)
 	names := base.texts_at(body_json(r)?, "files")
 	for f in names[..min(500, len(names))] {
 		p := place(root, f) or continue
-		v := "null"
+		out[f] = none
 		if e := win.stat(p.path) {
-			if !e.dir { v = "{\"mtime\":${e.mtime},\"size\":${e.size}}" }
+			if !e.dir { out[f] = _Seen{mtime: e.mtime, size: e.size} }
 		}
-		append(pairs, f)
-		append(pairs, v)
 	}
-	return "{\"files\":${base.object(pairs)}}"
+	return "{\"files\":${base.json(out)}}"
 }
 
 fn _clean(rel str) str {

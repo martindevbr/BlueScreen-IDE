@@ -60,7 +60,7 @@ fn settled(a App, flow str, ms int) automator.Val {
 }
 
 fn start_app(a App) !Proc {
-	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port)}, output: a.dir + "\\saida.log"})?
+	p := proc_start([a.exe, a.dir, "--no-open"], RunOptions{env: {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": a.dir + "\\casa", "BLUESCREEN_AUTOMATION_FILE": a.dir + "\\casa\\automation.json", "BLUESCREEN_PORT": str(a.port), "BLUESCREEN_SEM_LIXEIRA": a.dir}, output: a.dir + "\\saida.log"})?
 	for i in 0..100 {
 		if api(a, "session", "").status == 200 { return p }
 		sleep(50)

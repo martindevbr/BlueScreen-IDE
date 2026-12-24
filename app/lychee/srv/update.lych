@@ -68,13 +68,11 @@ fn _progress(app App) str {
 fn _apply(app App) !str {
 	dir := _installed_dir()
 	if dir == "" { fail base.oops(409, "Rodando do código-fonte: atualize pelo repositório.") }
-	t := hub.claim(app.hub, "atualizacao", 5000)
-	if _job(app).running {
-		hub.free(app.hub, "atualizacao", t)
-		fail base.oops(409, "A atualização já está rodando.")
-	}
-	_save_job(app, _Job{running: true, steps: _STEPS, restart: true, release: true, started: time_ms()})
-	hub.free(app.hub, "atualizacao", t)
+	hub.alone(app.hub, "atualizacao-vez", 5000, () => {
+		if _job(app).running { fail base.oops(409, "A atualização já está rodando.") }
+		_save_job(app, _Job{running: true, steps: _STEPS, restart: true, release: true, started: time_ms()})
+		return true
+	})?
 	spawn(_work, app.port, app.token)
 	return "{\"started\":true}"
 }

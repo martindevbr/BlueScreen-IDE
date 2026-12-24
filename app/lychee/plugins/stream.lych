@@ -12,18 +12,13 @@ import "../hub"
 const _DOOR = "plugins-corrente"
 
 fn stream_door(s Site, route str, query str, origin str) !Response {
-	turn := hub.claim(s.hub, _DOOR, 10000)
-	port := parse_int(hub.get(s.hub, _DOOR) or "0") or 0
-	if port == 0 {
-		l := net_listen(0) catch e {
-			hub.free(s.hub, _DOOR, turn)
-			fail e
-		}
-		port = net_port(l)
+	port := hub.alone(s.hub, _DOOR, 10000, () => {
+		if p := hub.get(s.hub, _DOOR) { return p }
+		l := net_listen(0)?
 		spawn(_wait_visits, s, l)
-		hub.put(s.hub, _DOOR, "${port}", hub.ALWAYS)
-	}
-	hub.free(s.hub, _DOOR, turn)
+		hub.put(s.hub, _DOOR, "${net_port(l)}", hub.ALWAYS)
+		return "${net_port(l)}"
+	})?
 	key := hex_encode(random_bytes(20))
 	hub.put(s.hub, "corrente:${key}", "${origin}\n${route}\n${query}", 43200000)
 	return Response{status: 204, headers: {"X-BlueScreen-Stream": "http://127.0.0.1:${port}/${key}", "Cache-Control": "no-store"}}
