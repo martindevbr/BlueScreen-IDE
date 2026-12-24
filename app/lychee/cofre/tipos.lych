@@ -62,14 +62,6 @@ fn _fields_json(fs []Field) str {
 	}))
 }
 
-fn _list(j Json, key str) []Json {
-	v := json_get(j, key) or return []
-	match v {
-		JList(xs) { return xs }
-		else { return [] }
-	}
-}
-
 // Texto de fora que aparece numa caixa nossa: uma linha só, sem letras invisíveis nem de direção, e curto. Senão, um
 // rótulo com quinhentas linhas empurraria para fora da tela o destino do segredo.
 fn plain_line(s str, most int) str {
@@ -114,7 +106,7 @@ fn fields_of(list []Json) []Field {
 }
 
 fn fields_for(d Json) []Field {
-	f := fields_of(_list(d, "fields"))
+	f := fields_of(base.items_at(d, "fields"))
 	if len(f) > 0 { return f }
 	return preset(base.text_at(d, "kind"))
 }
@@ -134,17 +126,9 @@ fn valid_plugin(n str) bool { return n != "" && len(n) <= 64 && (is_letter(n[0])
 
 // Sites ou programas, de uma lista ou de um texto separado por vírgula, espaço, linha ou ponto e vírgula.
 fn names_of(v Json) []str {
-	raw := make([]str, 0)
+	raw := base.texts_at(JObj({"v": v}), "v")
 	match v {
 		JStr(s) { raw = split(replace(replace(replace(s, ";", ","), " ", ","), "\n", ","), ",") }
-		JList(xs) {
-			for x in xs {
-				match x {
-					JStr(s) { append(raw, s) }
-					else { }
-				}
-			}
-		}
 		else { }
 	}
 	out := make([]str, 0)
@@ -187,7 +171,7 @@ fn _int(j Json, key str) int { return int(base.number_at(j, key) or 0.0) }
 
 fn _entry(name str, j Json) Entry {
 	e := Entry{name: name, value: base.text_at(j, "value"), label: base.text_at(j, "label"), note: base.text_at(j, "note"), hosts: base.texts_at(j, "hosts"), programs: base.texts_at(j, "programs"), hint: base.text_at(j, "hint"), length: _int(j, "length"), created: _int(j, "created"), updated: _int(j, "updated"), last_used: _int(j, "lastUsed"), last_by: base.text_at(j, "lastBy")}
-	for f in _list(j, "fields") { append(e.fields, Field{key: base.text_at(f, "key"), label: base.text_at(f, "label"), secret: base.flag_at(f, "secret"), optional: base.flag_at(f, "optional"), kind: base.text_at(f, "type")}) }
+	for f in base.items_at(j, "fields") { append(e.fields, Field{key: base.text_at(f, "key"), label: base.text_at(f, "label"), secret: base.flag_at(f, "secret"), optional: base.flag_at(f, "optional"), kind: base.text_at(f, "type")}) }
 	if g := json_get(j, "grants") {
 		match g {
 			JObj(m) {
@@ -200,10 +184,13 @@ fn _entry(name str, j Json) Entry {
 }
 
 // Um cofre que não se lê é um erro, nunca "vazio": a gravação seguinte apagaria todos os segredos.
-fn load(file str) !Store {
+fn load(home str, file str) !Store {
 	s := Store{}
-	if !win.exists(file) { return s }
-	text := win.read_all_of(file) catch e { fail "o cofre não pôde ser lido: ${e}" }
+	text := base.kept(home, file) catch e { fail "o cofre não pôde ser lido: ${e}" }
+	if text == "" {
+		if win.exists(file) { fail "o cofre está vazio (${file}); apague o arquivo para começar outro" }
+		return s
+	}
 	odd := "o cofre (${file}) está num formato inesperado; nada foi gravado"
 	j := json_parse(text) or fail odd
 	entries := json_get(j, "entries") or fail odd
@@ -215,11 +202,6 @@ fn load(file str) !Store {
 	}
 	sort_by(s.entries, e => e.name)
 	return s
-}
-
-fn _text_or_none(s str) str {
-	if s == "" { return "null" }
-	return base.quote(s)
 }
 
 // O segredo como a página vê (`file` false: sem o valor cifrado e com o nome dentro) ou como fica no arquivo.
@@ -242,9 +224,12 @@ fn entry_json(e Entry, file bool) str {
 		append(grants, id)
 		append(grants, base.object(["use", "${g.use_}", "reveal", "${g.reveal}", "as", alias]))
 	}
+	// quem nunca foi usado
 	used := "null"
+	by := "null"
 	if e.last_used > 0 { used = "${e.last_used}" }
-	return base.object(["name", name, "value", value, "fields", fields, "label", base.quote(e.label), "note", base.quote(e.note), "hosts", json_encode(e.hosts), "programs", json_encode(e.programs), "grants", base.object(grants), "hint", base.quote(e.hint), "length", "${e.length}", "created", "${e.created}", "updated", "${e.updated}", "lastUsed", used, "lastBy", _text_or_none(e.last_by)])
+	if e.last_by != "" { by = base.quote(e.last_by) }
+	return base.object(["name", name, "value", value, "fields", fields, "label", base.quote(e.label), "note", base.quote(e.note), "hosts", json_encode(e.hosts), "programs", json_encode(e.programs), "grants", base.object(grants), "hint", base.quote(e.hint), "length", "${e.length}", "created", "${e.created}", "updated", "${e.updated}", "lastUsed", used, "lastBy", by])
 }
 
 fn store_text(s Store) str {

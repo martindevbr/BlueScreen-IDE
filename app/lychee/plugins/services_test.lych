@@ -8,11 +8,11 @@ import "../nativo"
 import "../win"
 
 fn _who() !Caller {
-	home := "${env("TEMP") or "."}\\bs-servicos-${win.unique()}"
+	home := win.temp_dir("servicos")
 	s := Site{home: home, dir: home + "\\app", hub: hub.hub_start(), version: "1"}
 	win.make_dirs(home)?
 	save_secret(s, "p1", "chave", "segredo-comprido")?
-	return Caller{site: s, plugin: "p1", vault: cofre.Vault{home: home, hub: s.hub, look: cofre.Look{}}}
+	return Caller{site: s, plugin: "p1", vault: cofre.Vault{home: home, hub: s.hub, look: nativo.Look{}}}
 }
 
 fn _j(t str) !Json { return json_parse(t)? }

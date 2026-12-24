@@ -9,7 +9,7 @@ fn _put(d str, rel str, text str) ! {
 }
 
 fn _sample() !str {
-	d := "${env("TEMP") or "."}\\bs-work-${win.unique()}"
+	d := win.temp_dir("work")
 	_put(d, "pom.xml", "<project></project>")?
 	_put(d, "src/main/java/com/acme/Servico.java", "package com.acme;\npublic interface Servico {}")?
 	_put(d, "src/test/java/com/acme/ServicoTest.java", "package com.acme;\nclass ServicoTest {}")?

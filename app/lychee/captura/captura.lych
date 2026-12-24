@@ -16,17 +16,9 @@ const _SMALL = 0x3f333333
 
 fn _thumb(maker int, area nativo.Rect, h int) str {
 	size := nativo.fit(area.w, area.h, 320, 200)
-	s := nativo.sheet_new(size.w, size.h) or return "null"
-	ok := false
-	if h == 0 { ok = nativo.shoot_screen(s, area, false) } else {
-		r := nativo.window_rect(h)
-		if whole := nativo.sheet_new(max(2, r.w), max(2, r.h)) {
-			ok = nativo.shoot_window(s, whole, h, false)
-			nativo.sheet_free(whole)
-		}
-	}
+	s := nativo.sheet_new(size.w, size.h, 24) or return "null"
 	data := ""
-	if ok { data = nativo.jpeg(maker, s, _SMALL) or "" }
+	if nativo.shoot(s, area, h, false) { data = nativo.jpeg(maker, s, _SMALL) or "" }
 	nativo.sheet_free(s)
 	if data == "" { return "null" }
 	return "\"data:image/jpeg;base64,${base64_encode(bytes(data))}\""
@@ -81,7 +73,7 @@ fn _video(ws Ws, w Wanted) ! {
 	if starts_with(w.source, "m") {
 		all_ := nativo.monitors()
 		if n >= 0 && n < len(all_) { area = all_[n].area }
-	} else if starts_with(w.source, "w") && n > 0 && nativo.is_window(n) {
+	} else if starts_with(w.source, "w") && n > 0 && nativo.IsWindow(n) != 0 {
 		h = n
 		area = nativo.visible_rect(h)
 	}
@@ -94,42 +86,24 @@ fn _video(ws Ws, w Wanted) ! {
 		_error(ws, "O Windows não deixou criar o codificador de imagem.")?
 		return
 	}
-	k := _Sheets{}
-	_frames(ws, w, h, area, maker, k) catch e {
-		_drop(k)
-		win.com_free(maker)
-		fail e
-	}
-	_drop(k)
+	k := _Tools{maker: maker}
+	why := error_of(_frames(ws, w, h, area, k))
+	if s := k.now { nativo.sheet_free(s) }
 	win.com_free(maker)
+	if e := why { fail e }
 }
 
-// As folhas de desenho servem para todos os quadros enquanto o tamanho não muda.
-struct _Sheets { out ?nativo.Sheet  whole ?nativo.Sheet }
+// Quem sai, por qualquer motivo, solta os dois. A folha de desenho serve para todos os quadros enquanto o tamanho não muda.
+struct _Tools { maker int  now ?nativo.Sheet }
 
-fn _drop(k _Sheets) {
-	if s := k.out { nativo.sheet_free(s) }
-	if s := k.whole { nativo.sheet_free(s) }
-	k.out = none
-	k.whole = none
-}
-
-fn _sized(old ?nativo.Sheet, w int, h int) ?nativo.Sheet {
-	if s := old {
-		if s.w == w && s.h == h { return s }
-		nativo.sheet_free(s)
-	}
-	return nativo.sheet_new(w, h)
-}
-
-fn _frames(ws Ws, w Wanted, h int, screen nativo.Rect, maker int, k _Sheets) ! {
+fn _frames(ws Ws, w Wanted, h int, screen nativo.Rect, k _Tools) ! {
 	area := screen
 	said := nativo.Rect{}
 	next := time_ms()
 	i := 0
 	turn := 0
 	while true {
-		if h != 0 && !nativo.is_window(h) {
+		if h != 0 && nativo.IsWindow(h) == 0 {
 			ws_send(ws, "{\"gone\":true}")?
 			return
 		}
@@ -137,21 +111,15 @@ fn _frames(ws Ws, w Wanted, h int, screen nativo.Rect, maker int, k _Sheets) ! {
 		if h == 0 || !nativo.is_min(h) {
 			if h != 0 { area = nativo.visible_rect(h) }
 			size := nativo.fit(area.w, area.h, w.most, w.most)
-			k.out = _sized(k.out, size.w, size.h)
-			ok := false
-			if s := k.out {
-				if h == 0 { ok = nativo.shoot_screen(s, area, true) } else {
-					r := nativo.window_rect(h)
-					k.whole = _sized(k.whole, max(2, r.w), max(2, r.h))
-					if whole := k.whole { ok = nativo.shoot_window(s, whole, h, true) }
-				}
-				if ok {
+			k.now = nativo.sheet_sized(k.now, size.w, size.h, 24)
+			if s := k.now {
+				if nativo.shoot(s, area, h, true) {
 					if size != said {
 						ws_send(ws, "{\"video\":{\"w\":${size.w},\"h\":${size.h}}}")?
 						said = size
 					}
 					// atrasada, a página segura o envio, e os quadros do meio deixam de existir em vez de se acumular
-					if data := nativo.jpeg(maker, s, _GOOD) { ws_send_binary(ws, data)? }
+					if data := nativo.jpeg(k.maker, s, _GOOD) { ws_send_binary(ws, data)? }
 				}
 			}
 		}

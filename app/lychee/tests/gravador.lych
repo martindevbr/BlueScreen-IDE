@@ -1,0 +1,14 @@
+// Para gravacao_quedas.py: grava sem parar até ser morto.   gravador <arquivo> salvar | guardar
+
+import "../base"
+import "../win"
+
+fn main() ! {
+	a := args()
+	i := 0
+	while true {
+		i += 1
+		t := "{\"n\":${i},\"x\":\"${repeat("a", 200 + i % 3000)}\"}"
+		if a[1] == "salvar" { win.save(a[0], t)? } else { base.keep(a[0], t)? }
+	}
+}

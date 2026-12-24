@@ -17,7 +17,7 @@ const _LONG = 1000000000000
 // A janela guardada em `key` ("janela" ou "janela-bandeja"); 0 quando não há.
 fn window_of(app App, key str) int {
 	h := parse_int(hub.get(app.hub, key) or "0") or 0
-	if h != 0 && !nativo.is_window(h) { return 0 }
+	if h != 0 && nativo.IsWindow(h) == 0 { return 0 }
 	return h
 }
 
@@ -25,6 +25,21 @@ fn _tell(app App, what int) bool {
 	h := window_of(app, "janela")
 	if h == 0 { h = window_of(app, "janela-bandeja") }
 	return h != 0 && nativo.post(h, what, 0)
+}
+
+// Este programa tem janela, ou vai ter assim que ela abrir.
+const HAS_WINDOW = "com-janela"
+
+// Volta quando a janela atendeu. 409 é "aqui não há janela"; 503, "ainda não há, ou já não há, ou está ocupada".
+fn _to_front(app App) ! {
+	before := hub.count(app.hub, janela.CAME)
+	if _tell(app, janela.ASK_FRONT) {
+		for i in 0..60 {
+			if hub.count(app.hub, janela.CAME) != before { return }
+			sleep(25)
+		}
+	} else if hub.get(app.hub, HAS_WINDOW) == none { fail base.oops(409, "sem janela") }
+	fail base.oops(503, "a janela não atendeu")
 }
 
 // Um aviso no canto da tela, pelo ícone da bandeja.
@@ -46,7 +61,7 @@ fn _entry(r Req) !str {
 
 fn _activate(r Req) !str {
 	if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
-	if !_tell(r.app, janela.ASK_FRONT) { fail base.oops(409, "sem janela") }
+	_to_front(r.app)?
 	return DONE
 }
 
@@ -100,17 +115,40 @@ fn _studio(r Req) !str {
 			hub.bump(h, "estudio-foco")
 			return "{\"ok\":true,\"already\":true}"
 		}
-		cmd := [exe_path(), "--studio"]
-		if go != "" { append(cmd, go) }
+		args := ["--studio"]
+		if go != "" { append(args, go) }
 		hub.drop(h, "estudio-sujo")
 		hub.drop(h, "estudio-fecha")
-		p := proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${r.app.port}", "BLUESCREEN_HOME": r.app.home}}) catch e { fail "não deu para abrir o Estúdio: ${e}" }
+		p := _start_self(r.app, args) catch e { fail "não deu para abrir o Estúdio: ${e}" }
 		hub.put(h, "estudio", json_encode(p), _LONG)
 		return DONE
 	})?
 }
 
-// O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido, e a janela da IDE vem para a frente.
+// Outra janela deste mesmo BlueScreen.
+fn _start_self(app App, args []str) !Proc {
+	cmd := [exe_path()]
+	for a in args { append(cmd, a) }
+	return proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${app.port}", "BLUESCREEN_HOME": app.home}})?
+}
+
+// Mais uma janela da IDE, já com este projeto.
+fn _other_window(r Req) !str {
+	path := _folder_asked(body_json(r)?)?
+	if path == "" || window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela") }
+	_start_self(r.app, [path, "--outra"])?
+	return "{\"ok\":true}"
+}
+
+fn _folder_asked(b Json) !str {
+	path := trim(base.text_at(b, "path"))
+	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
+	if path != "" && !(base.is_absolute(path) && win.folder(path)) { fail base.oops(404, "A pasta não existe mais: ${path}") }
+	return path
+}
+
+// O Estúdio, ou um segundo início com uma pasta (`other`), pede para a página da IDE abrir um projeto; o pedido some ao
+// ser lido, e a janela da IDE vem para a frente.
 fn _open_request(r Req) !str {
 	if !is_post(r) {
 		v := hub.get(r.app.hub, "abrir") or return "{}"
@@ -118,10 +156,10 @@ fn _open_request(r Req) !str {
 		return v
 	}
 	b := body_json(r)?
-	path := trim(base.text_at(b, "path"))
-	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
-	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
-	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
-	_tell(r.app, janela.ASK_FRONT)
+	path := _folder_asked(b)?
+	other := ""
+	if base.flag_at(b, "other") { other = ",\"other\":true" }
+	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}${other}}", 600000)
+	if other != "" { _to_front(r.app)? } else { _tell(r.app, janela.ASK_FRONT) }
 	return "{\"ok\":true}"
 }

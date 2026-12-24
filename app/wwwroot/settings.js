@@ -94,12 +94,19 @@ function bind(el, handlers, repaint) {
 }
 
 // ---------- Geral ----------
+// o que não foi salvo (rascunhos.js): ligado ou não, e os arquivos que nunca são guardados
+const draftRows = (pane) => !pane.dr ? [] : [
+  row('Guardar o que ainda não foi salvo', 'Volta depois de uma queda. O texto fica na pasta do BlueScreen até você salvar ou fechar sem salvar, por no máximo 30 dias.', sw('drafts', !pane.dr.off)),
+  ...pane.dr.off ? [] : [row('Nunca guardar estes arquivos', 'Os que costumam ter senhas e chaves. * vale por qualquer coisa e ! no começo é exceção.', `<textarea id="cfgSecret" rows="4" spellcheck="false" aria-label="Arquivos que nunca são guardados">${esc(pane.dr.secret.join('  '))}</textarea>`, 'tall')],
+];
+const draftSet = (pane, c) => bs.drafts.config(c).then(x => { pane.dr = x; bs.drafts.recheck(); pane.paint(); }).catch(e => toast(e.message, 'err'));
 section({ id: 'geral', title: 'Geral', icon: IC.general, order: 10, sub: 'Arquivos, árvore do projeto e desempenho',
   render(el) { this.paint = () => {
     el.innerHTML = group('Arquivos', [
       row('Salvar automaticamente', 'Grava ao parar de digitar, trocar de aba ou sair da janela.', sw('autoSave', S.autoSave)),
       row('Arquivo aberto mudou por fora', 'O que fazer quando outro programa altera um arquivo que você está editando.', sel('extRule', XS.rule, [['diff', 'Mesclar e abrir o diff nos conflitos'], ['merge', 'Mesclar e só avisar os conflitos'], ['ask', 'Não mesclar, sempre abrir o diff']])),
       row('Desminificar ao abrir', 'Arquivos minificados (JS, CSS, JSON, HTML) abrem já formatados para leitura.', sw('unmin', UM.auto)),
+      ...draftRows(this),
     ]) + group('Árvore do projeto', [
       row('Abrir arquivo com um clique', 'Desligado, um clique seleciona e dois abrem.', sw('single', S.singleClick)),
       row('Compactar pacotes intermediários', 'Pastas com uma única pasta dentro viram uma linha só (com.empresa.app).', sw('compact', S.compact)),
@@ -108,7 +115,10 @@ section({ id: 'geral', title: 'Geral', icon: IC.general, order: 10, sub: 'Arquiv
       row('Modo leve', `Para PC ou placa de vídeo fracos: sem animações, desfoques e sombras grandes (na IDE e nos plugins) e um editor mais simples. Este PC: ${navigator.hardwareConcurrency || '?'} núcleos${navigator.deviceMemory ? `, ${navigator.deviceMemory} GB` : ''}.`, sw('lite', bs.lite.on)),
       row('Avisar de log pesado', 'Um aviso na barra de baixo quando um log da IDE, de um plugin ou do projeto passa de 1 MB.', sw('logWarn', !bs.logWatch || bs.logWatch.on)),
     ]);
+    const mask = el.querySelector('#cfgSecret');
+    if (mask) mask.onchange = () => draftSet(this, { off: this.dr.off, secret: mask.value.split(/[\s,;]+/).filter(Boolean) });
     bind(el, {
+      drafts: (v) => draftSet(this, { off: !v, secret: this.dr.secret }),
       autoSave: (v) => setAutoSave(v),
       lite: (v) => bs.lite.set(v),
       logWarn: (v) => bs.logWatch && bs.logWatch.set(v),
@@ -119,7 +129,7 @@ section({ id: 'geral', title: 'Geral', icon: IC.general, order: 10, sub: 'Arquiv
       sort: (v) => { S.sortRecent = v === '1'; store.set('sortRecent', S.sortRecent); if (S.tool === 'project') bs.renderTool(); },
     }, this.paint);
   }; },
-  show() { this.paint(); },
+  show() { this.paint(); if (bs.drafts.id) bs.drafts.config().then(c => { this.dr = c; this.paint(); }).catch(() => {}); },
 });
 
 // ---------- Editor ----------

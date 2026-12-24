@@ -7,47 +7,55 @@ import "../win"
 
 struct Event { kind int  a int  b int  text str }
 
-// Acontecimentos.
-const EV_CLOSE = 1
-const EV_CHANGED = 2
-const EV_READY = 3
-const EV_FAILED = 4
-const EV_MESSAGE = 5
-const EV_TITLE = 6
-const EV_OUTSIDE = 7
-const EV_CRASHED = 8
-const EV_TIMER = 9
-const EV_POSTED = 10
-const EV_TRAY = 11
-const EV_DROPPED = 12
-const EV_COMMAND = 13
-const EV_LEAVING = 14
+// Mensagens do Windows que passam para a fila como vieram: `a` e `b` são os números delas.
+const EV_MOVED = 3
+const EV_CHANGED = 5
+const EV_CLOSE = 0x10
+const EV_LEAVING = 0x16
+const EV_COMMAND = 0x111
+const EV_TIMER = 0x113
+const EV_SCROLL = 0x115
+const EV_WHEEL = 0x20a
+
+// As nossas: de outra thread (a = o que é) e do ícone (b = o clique; -1 quando a barra de tarefas nasceu de novo).
+const EV_POSTED = 0x804d
+const EV_TRAY = 0x8029
+const _PASSED = [EV_MOVED, EV_CHANGED, EV_CLOSE, EV_LEAVING, EV_COMMAND, EV_TIMER, EV_SCROLL, EV_WHEEL, EV_POSTED, EV_TRAY]
+
+// Da página.
+const EV_READY = 0x10001
+const EV_FAILED = 0x10002
+const EV_MESSAGE = 0x10003
+const EV_TITLE = 0x10004
+const EV_OUTSIDE = 0x10005
+const EV_CRASHED = 0x10006
+const EV_DROPPED = 0x10007
 
 // Lugares do bloco.
 const AT_WINDOW = 0
-const AT_FIRST = 8
-const AT_LAST = 16
+const _AT_FIRST = 8
+const _AT_LAST = 16
 const AT_CONTROLLER = 24
 const AT_VIEW = 32
-const AT_LEAST_W = 48
-const AT_LEAST_H = 56
-const AT_FRAMELESS = 64
-const AT_FULL = 72
-const AT_ORIGIN = 80
-const AT_OTHER = 88
-const AT_BRUSH = 96
-const AT_TASKBAR = 104
-const AT_ENVIRONMENT = 112
-const AT_COLORS = 120
-const AT_TEXT_COLOR = 128
-const AT_FIELD_BRUSH = 136
-const AT_DIM_COLOR = 144
-const AT_SCALE = 152
-const AT_BLOCK = 256
+const AT_LEAST_W = 40
+const AT_LEAST_H = 48
+const AT_FRAMELESS = 56
+const AT_FULL = 64
+const AT_ORIGIN = 72
+const AT_OTHER = 80
+const AT_BRUSH = 88
+const AT_TASKBAR = 96
+const AT_ENVIRONMENT = 104
+const AT_BACK = 112
+const AT_FIELD_BRUSH = 120
+const AT_SCALE = 128
 
-fn block_new() int { return win.reserve(AT_BLOCK) }
+// oito cores, uma por lugar
+const AT_COLORS = 136
 
-fn cell(s int, at int) int { return read64(s + at) }
+fn block_new() int { return win.reserve(200) }
+
+fn cell(s int, at int) int { return win.read64(s + at) }
 
 fn set_cell(s int, at int, v int) { win.poke64(s + at, v) }
 
@@ -57,28 +65,25 @@ fn set_text(s int, at int, text str) {
 	set_cell(s, at, held(text))
 }
 
+// Cada um: o endereço do seguinte, o acontecimento e o texto.
 fn push_event(s int, kind int, a int, b int, text str) {
 	n := win.reserve(40 + len(text))
-	h := make([]byte, 40, 0)
-	win.put64(h, 8, kind)
-	win.put64(h, 16, a)
-	win.put64(h, 24, b)
-	win.put64(h, 32, len(text))
-	win.poke(n, h)
-	if len(text) > 0 { win.poke(n + 40, bytes(text)) }
-	last := cell(s, AT_LAST)
-	if last == 0 { set_cell(s, AT_FIRST, n) } else { win.poke64(last, n) }
-	set_cell(s, AT_LAST, n)
+	win.poke(n, win.filled(40, [8, kind, 16, a, 24, b, 32, len(text)]))
+	win.poke(n + 40, bytes(text))
+	last := cell(s, _AT_LAST)
+	if last == 0 { last = s + _AT_FIRST }
+	win.poke64(last, n)
+	set_cell(s, _AT_LAST, n)
 }
 
 fn take_event(s int) ?Event {
-	n := cell(s, AT_FIRST)
+	n := cell(s, _AT_FIRST)
 	if n == 0 { return none }
 	h := win.peek(n, 40)
 	e := Event{kind: win.get64(h, 8), a: win.get64(h, 16), b: win.get64(h, 24), text: str(win.peek(n + 40, win.get64(h, 32)))}
 	next := win.get64(h, 0)
-	set_cell(s, AT_FIRST, next)
-	if next == 0 { set_cell(s, AT_LAST, 0) }
+	set_cell(s, _AT_FIRST, next)
+	if next == 0 { set_cell(s, _AT_LAST, 0) }
 	win.release(n)
 	return e
 }

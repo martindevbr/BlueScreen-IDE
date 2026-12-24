@@ -1,0 +1,56 @@
+// O que nunca vira rascunho: arquivos com cara de guardar segredos. A lista é da pessoa (Configurações, Geral); esta é a
+// de fábrica. Vale para o nome do arquivo, sem ligar para maiúsculas; `*` é qualquer coisa e `!` na frente é exceção.
+
+import "std/json"
+import "../base"
+
+const SECRETS = [".env", ".env.*", "*.env", "!.env.example", "!.env.sample", "*.pem", "*.key", "*.pfx", "*.p12", "*.jks", "*.keystore", "*.kdbx", "*.ppk", "id_rsa*", "id_ed25519*", "id_ecdsa*", "!*.pub", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", "credentials", "secrets.*", "*.secret"]
+
+struct Rules { off bool  secret []str }
+
+fn _file(home str) str { return home + "\\rascunhos.json" }
+
+fn rules(home str) Rules {
+	r := json_decode[Rules](base.kept(home, _file(home)) or "") or return Rules{secret: SECRETS[..]}
+	return r
+}
+
+fn set_rules(home str, r Rules) ! {
+	if len(r.secret) > 200 || any(r.secret, s => len(s) > 200) { fail base.oops(400, "nomes demais, ou compridos demais") }
+	r.secret = filter(map(r.secret, s => trim(s)), s => s != "")
+	base.keep(_file(home), json_encode(r))?
+}
+
+fn _fits(name str, mask str) bool {
+	parts := split(mask, "*")
+	if len(parts) == 1 { return name == mask }
+	last := parts[len(parts) - 1]
+	if !starts_with(name, parts[0]) { return false }
+	at := len(parts[0])
+	for p in parts[1..len(parts) - 1] {
+		i := find_from(name, p, at)
+		if i < 0 { return false }
+		at = i + len(p)
+	}
+	return len(name) - at >= len(last) && ends_with(name, last)
+}
+
+fn secret_file(r Rules, path str) bool {
+	name := base.fold_case(base.file_name(path))
+	hit := false
+	for m in r.secret {
+		mask := base.fold_case(m)
+		if starts_with(mask, "!") {
+			if _fits(name, mask[1..]) { return false }
+		} else if _fits(name, mask) { hit = true }
+	}
+	return hit
+}
+
+test "arquivos com segredos" {
+	r := Rules{secret: SECRETS[..]}
+	for yes in [".env", "C:\\p\\.ENV.local", "prod.env", "a/server.key", "id_rsa", "id_rsa_velho", "secrets.yaml", "Credentials"] { assert secret_file(r, yes) }
+	for no in [".env.example", "id_rsa.pub", "environment.ts", "env", "key.ts", "monkey", "app.js", ".envrc"] { assert !secret_file(r, no) }
+	assert _fits("abcabc", "a*c*c") && !_fits("abc", "abc*c") && _fits("x", "*") && !_fits("aba", "ab*ba")
+	assert !secret_file(Rules{}, ".env")
+}

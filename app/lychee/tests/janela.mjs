@@ -57,5 +57,7 @@ export const kill = o => { if (o.code === null) try { execFileSync('taskkill', [
 // apaga a pasta de dados de antes; o navegador da janela anterior pode ainda estar saindo
 export async function fresh(dir) { for (let i = 0; ; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) { if (i > 50) throw e; await sleep(500); } }
 // no fim de um teste: encerra o que ele abriu e apaga as pastas do navegador
-export async function clean(list, homes = [HOME]) { for (const o of list) kill(o); await sleep(400); for (const h of homes) await fresh(h + '/WebView2'); }
+// o navegador da janela às vezes fica depois de o programa sair; só o que usa a pasta do teste é encerrado, e é dito
+export const browsers = home => { const at = path.resolve(home).toLowerCase() + '\\webview2'; try { return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', "ConvertTo-Json @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | select ProcessId,CommandLine)"], { encoding: 'utf8', maxBuffer: 1e8 })).filter(p => (p.CommandLine || '').includes('--embedded-browser-webview=1') && p.CommandLine.toLowerCase().includes(at)).map(p => p.ProcessId); } catch { return []; } };
+export async function clean(list, homes = [HOME]) { for (const o of list) kill(o); await sleep(400); for (const h of homes) { for (let i = 0; i < 8 && browsers(h).length; i++) await sleep(500); for (const id of browsers(h)) { console.log(`o navegador ${id} ficou depois da saída`); try { execFileSync('taskkill', ['/PID', String(id), '/T', '/F'], { stdio: 'ignore' }); } catch { } } await fresh(h + '/WebView2'); } }
 export const LABDIR = path.resolve(LAB);

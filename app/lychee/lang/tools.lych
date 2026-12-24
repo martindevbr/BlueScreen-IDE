@@ -137,7 +137,7 @@ fn tool_of(h hub.Hub, home str, id str) ?Tool {
 
 test "ferramentas" {
 	h := hub.hub_start()
-	home := "${env("TEMP") or "."}\\bs-lang-${win.unique()}"
+	home := win.temp_dir("lang")
 	win.make_dirs(home + "\\tools\\clangd\\clangd_19\\bin")?
 	win.save(home + "\\tools\\clangd\\clangd_19\\bin\\clangd.exe", "x")?
 	win.save(home + "\\tools.json", "[{\"id\":\"meu\",\"kind\":\"dap\",\"command\":\"cmd\",\"langs\":[\"x\"]},{\"id\":\"zls\",\"command\":\"nao-existe\"},{\"id\":3}]")?

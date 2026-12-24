@@ -1,0 +1,77 @@
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+fn _case(home str, token str) Drafts { return drafts(home, hub.hub_start(), token) }
+
+fn _x(project str, text str) Draft { return Draft{project: project, file: "src/a.txt", stamp: "5:9", line: 3, col: 7, text: text} }
+
+test "guardar, voltar e sair" {
+	home := win.temp_dir("rascunho")
+	p := home + "\\proj"
+	d := _case(home + "\\ide", "um")
+	f := p + "\\src\\a.txt"
+	assert len(take(d, "janela01", [], "")?) == 0
+	assert put(d, "janela01", f, _x(p, "olá\x00 \"x\"\r\n"))? == ""
+	put_base(d, "janela01", f, "5:9", "do disco")?
+	// a mesma janela, recarregada
+	got := take(d, "janela01", [], "")?
+	assert len(got) == 1 && got[0].text == "olá\x00 \"x\"\r\n" && (got[0].base or "") == "do disco" && got[0].line == 3
+	// outra janela aberta não leva o que é dela; fechada a primeira, leva
+	assert len(take(d, "janela02", ["janela01"], "")?) == 0
+	assert put(d, "janela02", f, _x(p, "outro"))? == ""
+	assert take(d, "janela01", ["janela02"], "")?[0].text == "olá\x00 \"x\"\r\n"
+	drop(d, "janela02", f)?
+	// outro programa, com este vivo: nada; e só o arquivo pedido
+	e := _case(home + "\\ide", "dois")
+	assert len(take(e, "janela03", [], "")?) == 0
+	assert len(take(d, "janela04", [], p + "\\b.txt")?) == 0
+	now := take(d, "janela04", [], "${p}\\SRC\\a.txt")?
+	assert len(now) == 1 && (now[0].base or "") == "do disco" && !has_draft(d, "janela01", f)
+	// a base de outra data não serve
+	put_base(d, "janela04", f, "6:9", "mais novo")?
+	assert take(d, "janela04", [], "")?[0].base == none
+	// zerado pela queda: volta o de antes
+	put(d, "janela04", f, _x(p, "mais"))?
+	put(d, "janela04", f, _x(p, "mais texto"))?
+	win.save_whole(_at(d, "janela04", f), repeat("\x00", 300))?
+	assert take(d, "janela04", [], "")?[0].text == "mais"
+	drop_window(d, "janela04")?
+	assert len(take(d, "janela04", [], "")?) == 0 && len(filter(win.list(_dir(d)), x => !ends_with(x.name, ".viva"))) == 0
+	assert len(base.kept_notes(d.home)) == 0
+}
+
+test "o que não vira rascunho" {
+	home := win.temp_dir("rascunho")
+	d := _case(home, "um")
+	assert put(d, "janela01", "C:\\p\\.env", Draft{text: "SENHA=1"})? == "segredo"
+	assert put(d, "janela01", home + "\\vault.json", Draft{text: "x"})? == "segredo"
+	put_base(d, "janela01", "C:\\p\\.env", "1:1", "SENHA=1")?
+	assert put(d, "janela01", "C:\\p\\a.txt", Draft{text: repeat("a", MAX_TEXT + 1)})? == "grande"
+	assert !win.exists(_dir(d))
+	set_rules(home, Rules{secret: ["*.txt", " "]})?
+	assert put(d, "janela01", "C:\\p\\a.txt", Draft{text: "a"})? == "segredo" && put(d, "janela01", "C:\\p\\.env", Draft{file: ".env", text: "a"})? == ""
+	assert has_draft(d, "janela01", "C:\\p\\.env")
+	set_rules(home, Rules{secret: [".env"]})?
+	apply_rules(d)?
+	assert !has_draft(d, "janela01", "C:\\p\\.env")
+	set_rules(home, Rules{off: true, secret: []})?
+	assert put(d, "janela01", "C:\\p\\b", Draft{text: "a"})? == "desligado"
+	assert win_ok("abc12345") && !win_ok("..\\..\\abc") && !win_ok("abc") && !win_ok("abc-12345")
+}
+
+test "de um programa que morreu" {
+	home := win.temp_dir("rascunho")
+	d := _case(home, "um")
+	put(d, "janela01", "C:\\p\\src\\a.txt", _x("C:\\p", "a"))?
+	put(d, "janela09", "C:\\p\\src\\a.txt", _x("C:\\p", "b"))?
+	// como se o dono fosse outro, já encerrado; o nome é que diz de quem é, e um arquivo trocado de nome não engana
+	at := _at(d, "janela01", "C:\\p\\src\\a.txt")
+	win.save_whole(at, replace(win.read_all_of(at)?, d.core, "0000000000000000"))?
+	win.save_whole("${_dir(d)}\\${repeat("0", 32)}-janela07.json", win.read_all_of(at)?)?
+	e := _case(home, "dois")
+	got := take(e, "janela02", [], "")?
+	assert len(got) == 1 && got[0].text == "a"
+	assert len(take(d, "janela05", ["janela02"], "")?) == 1
+}

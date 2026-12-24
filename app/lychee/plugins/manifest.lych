@@ -27,26 +27,17 @@ fn safe_rel(p str) bool {
 	return all(split(p, "/"), c => (c != "" && !ends_with(c, ".") && !ends_with(c, " ") && all(bytes(c), x => (x >= 32 && x != 127 && !contains("*?\"<>|", chr(x))))))
 }
 
-fn config(s Site) Json { return JObj(base.fields(json_parse(win.read_all_of("${s.home}\\plugins.json") or "") or JNull)) }
+fn config(s Site) Json {
+	return JObj(base.kept_map(s.home, "${s.home}\\plugins.json") or make(map[str]Json))
+}
 
 fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
 
-// O objeto guardado num arquivo, para mudar e gravar de novo. Um arquivo estragado não é "vazio": gravar por cima perderia
-// o que a pessoa ou o plugin guardou.
-fn object_in(file str, status int) !map[str]Json {
-	if !win.regular(file) { return make(map[str]Json) }
-	j := parse_loose(win.read_all_of(file)?) catch e { fail base.oops(status, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
-	match j {
-		JObj(m) { return m }
-		else { fail base.oops(status, "${file} não é um objeto JSON; conserte ou apague o arquivo") }
-	}
-}
-
 fn save_config(s Site, key str, value Json) ! {
 	file := "${s.home}\\plugins.json"
-	c := object_in(file, 409)?
+	c := base.json_file(s.home, file, 409)?
 	c[key] = value
-	win.save(file, json_text(JObj(c)))?
+	base.keep(file, json_text(JObj(c)))?
 }
 
 // Na ordem em que carregam, sem olhar as dependências.
