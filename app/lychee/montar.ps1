@@ -3,7 +3,7 @@
 #   .\montar.ps1 -Pacote [-Versao 3.0.1] [-Fonte <atualizacao.json>] [-Saida <pasta>]
 #        monta <Saida>\BlueScreen (o que se instala), BlueScreen-<versão>-windows-x64.zip e BlueScreen-Setup-<versão>.exe.
 #        A assinatura do zip é outro passo, no PC de quem publica: ferramentas\assinar.lych
-param([string]$Lychee = $env:LYCHEE_EXE, [switch]$Testes, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Saida = '')
+param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Saida = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = 'lychee' }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }

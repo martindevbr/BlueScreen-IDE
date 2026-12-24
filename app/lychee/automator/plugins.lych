@@ -1,0 +1,132 @@
+// Os nós que um plugin traz: quem trabalha é o programa dele, na pasta dele. Pela entrada vai um JSON
+// { node, params, input, data, secrets }; a saída (JSON, ou texto) é o que o nó entrega. {{cred:nome}} não vai no JSON:
+// o valor chega numa variável de ambiente, e `secrets` diz qual.
+import "../base"
+import "../win"
+
+fn is_stream(x Specs, kind str) bool { return starts_with(kind, "plugin.") && flag(get(spec(x, kind), "run"), "stream") }
+
+fn _plugin_program(s Val) str { return either(word(get(s, "run"), "program"), "node") }
+
+fn _word_list(v Val) []str { return map(filter(items(v), x => is_txt(x)), x => txt(x)) }
+
+fn run_plugin(r Run, n Node, p Val, input Val, body []int, note Note) !Val {
+	s := r.w.specs.of[n.kind] or fail oops(409, "o plugin deste nó está desligado ou foi removido")
+	program := _plugin_program(s)
+	job := Obj({"node": Txt(n.kind[find_last(n.kind, ".") + 1..]), "params": p, "input": input, "data": get(s, "data"), "secrets": nothing()})
+	text := val_text(p)
+	if is_stream(r.w.specs, n.kind) {
+		if has_any(text, ["{{vault:", "{{cred:"]) { fail wrong("um nó que fica ligado ainda não recebe segredos ({{vault:...}} ou {{cred:...}})") }
+		return _service(r, n, s, job, body, note)?
+	}
+	x := env_secrets(r.w, word(s, "plugin"), program, text)?
+	for mark, name in x.names { put(get(job, "secrets"), mark, Txt(name)) }
+	run := get(s, "run")
+	// um serviço que segura o fluxo até ele ser parado não tem prazo
+	ms := pick(flag(run, "hold"), 1 << 52, millis(get(run, "timeout"), 120000))
+	got := said(execute(program, _word_list(get(run, "args")), Exec{dir: word(s, "dir"), vars: x.vars, input: val_text(job), ms: ms})?) catch e { fail hide_text(e, values_of(x.vars)) }
+	v := val_parse(trim(hide_text(got, values_of(x.vars)))) or Txt(trim(hide_text(got, values_of(x.vars))))
+	outs := _word_list(get(s, "outputs"))
+	if outs == ["out"] { return out(v) }
+	// mais de uma saída: o programa escolhe a porta
+	if !contains(outs, word(v, "port")) { fail oops(422, "o programa do nó não disse por qual saída seguir ({\"port\":\"nome\",\"value\":...})") }
+	return Obj({word(v, "port"): get(v, "value")})
+}
+
+// Os segredos que um texto cita, para um programa ler do ambiente: em que variável está cada referência, e as variáveis.
+struct EnvSecrets { names map[str]str  vars map[str]str }
+
+fn env_secrets(w Worker, plugin str, program str, text str) !EnvSecrets {
+	x := EnvSecrets{names: make(map[str]str), vars: make(map[str]str)}
+	for found in [vault_secrets(w, plugin, program, text)?, resolve_creds(w.file, text)?] {
+		for mark, value in found {
+			x.names[mark] = "BS_SECRET_${len(x.vars)}"
+			x.vars[x.names[mark]] = value
+		}
+	}
+	return x
+}
+
+// Lê as linhas que um programa escreve até ele acabar. `idle` é chamada ao menos cinco vezes por segundo.
+fn read_lines(c win.Child, idle fn(), line fn(str)) {
+	parts := make(chan str)
+	spawn(win.child_pump, c.output, parts)
+	s := win.Lines{}
+	while true {
+		idle()
+		part := recv(parts, 200) catch e {
+			// saiu e deixou alguém segurando a saída: não há mais o que esperar
+			if e == "timeout" && win.child_wait(c, 0) == none { continue }
+			break
+		}
+		for l in win.lines_of(s, part) { line(clean(base.lossy(l))) }
+	}
+	for l in win.lines_end(s) { line(clean(base.lossy(l))) }
+}
+
+// ---------- o nó que é um serviço ----------
+
+const _LIVE_KEPT = 200
+
+// O que a tela mostra do serviço enquanto ele roda.
+struct _Service { live []Val  seen int  status str  events int  dirty bool  told int  last Val }
+
+fn _say(v _Service, text str, level str) {
+	v.seen += 1
+	append(v.live, Obj({"n": Int(v.seen), "t": Int(now_ms()), "s": Txt(_cut(text, 500)), "l": Txt(level)}))
+	v.live = v.live[max(0, len(v.live) - _LIVE_KEPT)..]
+	v.dirty = true
+}
+
+// O programa fica ligado (um servidor, um vigia) e fala por linhas de JSON na saída:
+//   { "log": "texto", "level": "info" | "ok" | "warn" | "error" }   uma linha no registro ao vivo do nó
+//   { "status": "texto curto" }                                     o estado, ao lado do nome do nó
+//   { "port": "nome", "value": ... }                                um evento: roda o que está ligado nessa porta
+// Os eventos rodam um de cada vez, na ordem. Um trecho que falha não derruba o serviço. Quem o encerra é o Parar do
+// fluxo, que leva o programa junto, ou ele mesmo, saindo.
+fn _service(r Run, n Node, s Val, job Val, body []int, note Note) !Val {
+	// para o programa não mandar evento que ninguém ouve
+	put(job, "ports", strs(_unique(map(filter(r.f.edges, e => e.from == n.id), e => e.from_port), 1000)))
+	program := _plugin_program(s)
+	c := win.child_start(program, _word_list(get(get(s, "run"), "args")), win.ChildOptions{dir: word(s, "dir")}) catch e { fail oops(500, "não deu para iniciar o programa do nó (${program}): ${e}. Instale ou adicione ao PATH.") }
+	err := make(chan str)
+	spawn(_drain, c.errors, err)
+	spawn(_feed, c, val_text(job))
+	v := _Service{dirty: true, last: Nil}
+	show := fn() {
+		v.dirty = false
+		v.told = time_ms()
+		note_down(r, note, {"live": hide(Arr(v.live), r.w.secrets), "live_n": Int(v.seen), "rounds": Txt(v.status), "events": Int(v.events)})
+	}
+	read_lines(c, fn() {
+		// o registro ao vivo vai para o histórico no máximo três vezes por segundo
+		if v.dirty && time_ms() - v.told >= 330 { show() }
+	}, fn(line str) {
+		if line == "" { return }
+		m := val_parse(line) or Nil
+		if !is_obj(m) { m = Obj({"log": Txt(line)}) }
+		if is_txt(get(m, "log")) { _say(v, word(m, "log"), either(word(m, "level"), "info")) }
+		if is_txt(get(m, "status")) {
+			v.status = _cut(word(m, "status"), 80)
+			v.dirty = true
+		}
+		at := word(m, "port")
+		if at == "" { return }
+		v.events += 1
+		v.last = get(m, "value")
+		v.dirty = true
+		if len(body) == 0 { return }
+		show()
+		_round(r, n, body, v.events, v.events <= LOUD_ROUNDS, {at: v.last, "index": Int(v.events)}) catch e {
+			if e != LEAVE && e != NEXT { _say(v, "O que está ligado em \"${at}\" falhou: ${strip_start(reason(e), INSIDE)}", "error") }
+			return
+		}
+		keep_memory(r.w)
+	})
+	code := win.child_wait(c, 10000) or -1
+	show()
+	why := clean(win.console_text(recv(err, 2000) or ""))
+	win.child_free(c, false)
+	if code != 0 { fail oops(422, _cut(either(why, "o programa do nó terminou com o código ${code}"), 1200)) }
+	return Obj({"done": v.last, "events": Int(v.events)})
+}

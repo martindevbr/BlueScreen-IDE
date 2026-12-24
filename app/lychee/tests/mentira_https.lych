@@ -1,0 +1,30 @@
+// Um servidor https de mentira, com certificado próprio, no lugar do Dynatrace, do Telegram, do OpenRouter e de um canal.
+//   lychee run tests/mentira_https.lych PORTA CERT.pem CHAVE.pem RECEBIDO.txt
+// Escreve em RECEBIDO.txt cada pedido: método, caminho, autorização e corpo.
+
+import "std/fs"
+import "std/http"
+
+fn _say(status int, body str) Response { return Response{status: status, type: "application/json", body: body} }
+
+fn _answer(req Request, log str) !Response {
+	append_file(log, "${req.method} ${req.path}?${req.query} [${req.headers["authorization"] or ""}] ${req.body}\n")?
+	p := req.path
+	if p == "/api/v2/problems" { return _say(200, "{\"totalCount\":1,\"problems\":[{\"displayId\":\"P-1\",\"title\":\"Lentidão\",\"severityLevel\":\"PERFORMANCE\",\"impactLevel\":\"SERVICES\",\"status\":\"OPEN\",\"startTime\":1766584112000,\"affectedEntities\":[{\"name\":\"loja\"}]}]}") }
+	if p == "/api/v2/metrics/query" { return _say(200, "{\"result\":[{\"data\":[{\"dimensions\":[\"loja\"],\"values\":[1.0,3.0,null]}]}]}") }
+	if p == "/api/v2/events/ingest" { return _say(201, "{\"reportCount\":1}") }
+	if p == "/canal" { return Response{status: 200, body: "ok"} }
+	if p == "/canal-morto" { return Response{status: 410, body: "canal arquivado"} }
+	if p == "/bot1:ab/sendMessage" {
+		if contains(req.body, "\"404\"") { return _say(400, "{\"ok\":false,\"description\":\"Bad Request: chat not found\"}") }
+		return _say(200, "{\"ok\":true,\"result\":{}}")
+	}
+	if p == "/ia/chat/completions" { return _say(200, "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Resposta da IA\"}}]}") }
+	return _say(404, "{\"error\":{\"message\":\"não há\"}}")
+}
+
+fn main() ! {
+	a := args()
+	http_tls(a[1], a[2])?
+	http_serve(parse_int(a[0])?, _answer, a[3])?
+}

@@ -1,0 +1,192 @@
+// Nós que precisam de um servidor de verdade do outro lado: PostgreSQL e SSH no WSL, HTTPS com certificado próprio, e os
+// passos do navegador que esperam uma pessoa (um script na página faz o papel dela). Tudo em 127.0.0.1.
+//   lychee run tests/de_verdade.lych <bluescreen.exe> <pasta de trabalho>
+// Precisa da distribuição `parrot` no WSL (PostgreSQL e openssh-server instalados) e do openssl no PATH.
+
+import "std/fs"
+import "std/http"
+import "std/proc"
+import "../automator"
+import "../base"
+import "../win"
+import "apoio.lych"
+
+const PG = 4871
+const SSH = 4872
+const TLS = 4873
+const PLAIN_TLS = 4874
+
+fn _wsl_path(p str) str { return "/mnt/${lower(p[..1])}${replace(p[2..], "\\", "/")}" }
+
+fn _tool(cmd []str) ! {
+	r := run(cmd)?
+	if r.code != 0 { fail "${cmd[0]}: ${r.err}" }
+}
+
+// Uma autoridade só nossa e um certificado dela para localhost.
+fn _certificates(dir str) ! {
+	ec := ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+	ca := ["openssl", "req", "-x509"]
+	for x in ec { append(ca, x) }
+	for x in ["-keyout", dir + "\\ca.key", "-out", dir + "\\ca.pem", "-days", "30", "-subj", "/CN=Autoridade de prova"] { append(ca, x) }
+	_tool(ca)?
+	req := ["openssl", "req", "-new"]
+	for x in ec { append(req, x) }
+	for x in ["-keyout", dir + "\\site.key", "-out", dir + "\\site.csr", "-subj", "/CN=localhost"] { append(req, x) }
+	_tool(req)?
+	win.save(dir + "\\ext.txt", "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")?
+	_tool(["openssl", "x509", "-req", "-in", dir + "\\site.csr", "-CA", dir + "\\ca.pem", "-CAkey", dir + "\\ca.key", "-CAcreateserial", "-out", dir + "\\site.pem", "-days", "20", "-extfile", dir + "\\ext.txt"])?
+}
+
+fn _with(id str, kind str, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"olá\"}")},${node(id, kind, params)}" }
+
+// Um fluxo de um nó só; o que ele entregou.
+fn one(a App, kind str, params str) str {
+	flow := save(a, "Prova de ${kind}", _with("n", kind, params), ["t:out>n"], false)
+	said := node_said(run_flow(a, flow, 60000), "n")
+	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
+	return said
+}
+
+fn _q(s str) str { return automator.quoted(s) }
+
+fn sql(a App, text str, values str) str { return one(a, "db.query", "{\"kind\":\"postgres\",\"server\":\"127.0.0.1:${PG}\",\"database\":\"loja\",\"user\":\"app\",\"password\":\"{{cred:banco}}\",\"sql\":${_q(text)},\"values\":${values},\"max_rows\":3,\"timeout_s\":5}") }
+
+fn database(a App, t Tally) {
+	r := sql(a, "create table p (id serial primary key, nome text unique, preco numeric(10,2), em timestamptz, ok bool, d jsonb); create index on p (preco);", "[]")
+	check(t, "cria tabela com vários comandos", contains(r, "\"count\":0"), r)
+	r = sql(a, "insert into p (nome, preco, em, ok, d) values (\$1, \$2, \$3, \$4, \$5) returning id, nome, preco;", "[\"ação '\\\" ; drop table p\",\"10.50\",\"2026-12-25T10:00:00-03:00\",\"true\",\"{\\\"a\\\":[1]}\"]")
+	check(t, "insert com returning e um valor hostil", contains(r, "\"affected\":1") && contains(r, "\"id\":1") && contains(r, "\"preco\":10.5") && contains(r, "drop table p"), r)
+	r = sql(a, "insert into p (nome, preco) select 'n' || g, g from generate_series(1, 4) g", "[]")
+	check(t, "quantas linhas mudaram", contains(r, "\"affected\":4"), r)
+	r = sql(a, "-- lista\nselect id, nome, preco, em, ok, d from p order by id;", "[]")
+	check(t, "tipos certos, nulos e limite de linhas", contains(r, "\"count\":3") && contains(r, "\"more\":true") && contains(r, "\"ok\":true") && contains(r, "\"d\":{\"a\":[1]}") && contains(r, "\"ok\":null") && contains(r, "\"em\":\"2026-12-25T13:00:00+00:00\""), r)
+	r = sql(a, "with novo as (update p set preco = 1 where id = 2 returning id) select id from novo", "[]")
+	check(t, "with que grava", contains(r, "\"id\":\"2\"") || contains(r, "\"id\":2"), r)
+	r = sql(a, "select count(*) as n from p where nome = \$1", "[\"n1\"]")
+	check(t, "valor no where", contains(r, "{\"n\":1}"), r)
+	for c in [["select * from nada", "a tabela não existe"], ["selec 1", "erro de escrita"], ["select x from p", "coluna que não existe"], ["insert into p (nome) values ('n1')", "já existe uma linha"], ["select pg_sleep(20)", "passou do tempo limite"], ["select \$1::int", "não veio em Valores"]] {
+		r = sql(a, c[0], "[]")
+		check(t, "erro: ${c[1]}", starts_with(r, "ERRO") && contains(r, c[1]), r)
+	}
+	r = one(a, "db.query", "{\"kind\":\"postgres\",\"server\":\"127.0.0.1:${PG}\",\"database\":\"loja\",\"user\":\"app\",\"password\":\"senha-errada-99\",\"sql\":\"select 1\"}")
+	check(t, "senha errada, sem repetir a senha", contains(r, "o usuário ou a senha estão errados") && !contains(r, "senha-errada-99"), r)
+	r = one(a, "db.query", "{\"kind\":\"postgres\",\"server\":\"127.0.0.1:1\",\"database\":\"loja\",\"user\":\"app\",\"sql\":\"select 1\"}")
+	check(t, "banco desligado", contains(r, "está fora do ar"), r)
+}
+
+fn ssh(a App, t Tally, dir str, user str, home str) {
+	who := "\"host\":\"127.0.0.1\",\"port\":${SSH},\"user\":\"${user}\",\"key\":${_q(dir + "\\cliente")},\"password\":\"{{cred:chave}}\""
+	r := one(a, "ssh.run", "{${who},\"command\":\"echo ação; echo segunda linha\\necho aviso 1>&2; uname\",\"timeout_s\":30}")
+	check(t, "SSH: roda várias linhas com chave e senha da chave", contains(r, "ação\\nsegunda linha\\nLinux") && contains(r, "\"err\":\"aviso\"") && contains(r, "\"code\":0"), r)
+	r = one(a, "ssh.run", "{${who},\"command\":\"echo antes; exit 7\",\"timeout_s\":30}")
+	check(t, "SSH: comando que falha", contains(r, "o comando saiu com código 7: antes"), r)
+	r = one(a, "ssh.run", "{${who},\"command\":\"exit 7\",\"on_fail\":\"continue\",\"timeout_s\":30}")
+	check(t, "SSH: seguir mesmo assim", contains(r, "\"code\":7") && contains(r, "\"ok\":false"), r)
+	r = one(a, "ssh.run", "{\"host\":\"127.0.0.1\",\"port\":${SSH},\"user\":\"${user}\",\"key\":${_q(dir + "\\cliente")},\"password\":\"frase errada\",\"command\":\"ls\",\"timeout_s\":30}")
+	check(t, "SSH: senha da chave errada", contains(r, "recusou o login") && !contains(r, "frase errada"), r)
+	r = one(a, "ssh.run", "{${who},\"command\":\"sleep 60\",\"timeout_s\":5}")
+	check(t, "SSH: tempo limite", contains(r, "passou do tempo limite de 5 s"), r)
+	win.make_dirs(dir + "\\ida") catch e { }
+	win.save(dir + "\\ida\\um é.txt", "conteúdo") catch e { }
+	r = one(a, "ssh.copy", "{${who},\"direction\":\"upload\",\"local\":${_q(dir + "\\ida")},\"remote\":\"${home}/recebida\"}")
+	check(t, "SFTP: envia uma pasta", contains(r, "\"direction\":\"upload\""), r)
+	r = one(a, "ssh.copy", "{${who},\"direction\":\"download\",\"local\":${_q(dir + "\\volta\\um.txt")},\"remote\":\"${home}/recebida/um é.txt\"}")
+	check(t, "SFTP: baixa um arquivo", contains(r, "\"direction\":\"download\"") && (win.read_all_of(dir + "\\volta\\um.txt") or "") == "conteúdo", r)
+	r = one(a, "ssh.copy", "{${who},\"direction\":\"download\",\"local\":${_q(dir + "\\nada.txt")},\"remote\":\"${home}/nada\"}")
+	check(t, "SFTP: arquivo que não existe", contains(r, "não existe"), r)
+	check(t, "o servidor ficou anotado no arquivo do teste", contains(win.read_all_of(dir + "\\conhecidos") or "", "ssh-ed25519"), "")
+}
+
+fn https(a App, t Tally, dir str) {
+	site := "https://localhost:${TLS}"
+	r := one(a, "http.request", "{\"url\":\"${site}/api/v2/problems\"}")
+	check(t, "HTTPS com a autoridade conhecida", contains(r, "Lentidão"), r)
+	r = one(a, "http.request", "{\"url\":\"https://127.0.0.1:${TLS}/\"}")
+	check(t, "certificado de outro nome é recusado, em português", contains(r, "O certificado de segurança do site não passou na conferência"), r)
+	r = one(a, "audit.http", "{\"url\":\"https://127.0.0.1:${TLS}/\"}")
+	check(t, "site com certificado ruim não está no ar", contains(r, "{\"false\"") && contains(r, "certificate"), r)
+	r = one(a, "audit.headers", "{\"url\":\"${site}/canal\"}")
+	check(t, "cabeçalhos por HTTPS", contains(r, "\"https\":true") && contains(r, "\"score\":\"1/7\""), r)
+	r = one(a, "audit.tls", "{\"host\":\"localhost\",\"port\":${PLAIN_TLS}}")
+	check(t, "validade do certificado", contains(r, "\"subject\":\"CN=localhost\"") && contains(r, "Autoridade de prova") && (contains(r, "\"days\":19") || contains(r, "\"days\":20")) && contains(r, "\"expired\":false"), r)
+	r = one(a, "audit.tls", "{\"host\":\"localhost\",\"port\":1}")
+	check(t, "certificado de um servidor desligado", contains(r, "ERRO"), r)
+	r = one(a, "dynatrace.problems", "{\"env\":\"${site}\",\"secret\":\"dynatrace\",\"status\":\"open\",\"limit\":5}")
+	check(t, "Dynatrace: problemas", contains(r, "\"id\":\"P-1\"") && contains(r, "\"entities\":[\"loja\"]") && contains(r, "2025-12-24T"), r)
+	r = one(a, "dynatrace.metric", "{\"env\":\"${site}\",\"selector\":\"builtin:service.response.time\"}")
+	check(t, "Dynatrace: métrica", contains(r, "\"avg\":2.0") && contains(r, "\"points\":2"), r)
+	r = one(a, "dynatrace.event", "{\"env\":\"${site}\",\"title\":\"Deploy {{input}}\",\"kind\":\"CUSTOM_DEPLOYMENT\",\"properties\":{\"versao\":3}}")
+	check(t, "Dynatrace: evento", contains(r, "\"reportCount\":1"), r)
+	r = one(a, "notify.chat", "{\"service\":\"discord\",\"url\":\"${site}/canal\",\"text\":\"oi {{input}}\"}")
+	check(t, "mensagem num canal", contains(r, "olá"), r)
+	r = one(a, "notify.chat", "{\"service\":\"slack\",\"url\":\"${site}/canal-morto\",\"text\":\"oi\"}")
+	check(t, "canal que recusou", contains(r, "o serviço respondeu 410"), r)
+	r = one(a, "notify.telegram", "{\"token\":\"1:ab\",\"chat\":\"55\",\"text\":\"oi\"}")
+	check(t, "Telegram", contains(r, "olá"), r)
+	r = one(a, "notify.telegram", "{\"token\":\"1:ab\",\"chat\":\"404\",\"text\":\"oi\"}")
+	check(t, "Telegram: conversa errada", contains(r, "mande um oi para o bot antes"), r)
+	r = one(a, "ai.openrouter", "{\"model\":\"x/y\",\"prompt\":\"{{input}}\",\"secret\":\"openrouter\"}")
+	check(t, "OpenRouter", contains(r, "Resposta da IA"), r)
+	log := win.read_all_of(dir + "\\recebido.txt") or ""
+	for part in ["[Api-Token token-dyna-123]", "status(%22open%22)", "\"title\":\"Deploy olá\"", "\"properties\":{\"versao\":\"3\"}", "{\"content\":\"oi olá\"}", "\"chat_id\":\"55\"", "[Bearer chave-ia-456]", "\"max_tokens\":2048"] { check(t, "o servidor recebeu ${part}", contains(log, part), log) }
+}
+
+fn _page(req Request) !Response { return Response{status: 200, type: "text/html; charset=utf-8", body: embed("quem_digita.html")} }
+
+fn _pages() { http_serve(0, _page) catch e { eprintln(e) } }
+
+fn person(a App, t Tally) ! {
+	spawn(_pages)
+	url := "http://127.0.0.1:${http_port()?}/"
+	r := one(a, "browser.run", "{\"url\":\"${url}\",\"show\":\"yes\",\"profile\":\"clean\",\"wait_s\":10,\"steps\":[{\"do\":\"ask\",\"on\":\"#c\",\"value\":\"Digite o código do celular\"},{\"do\":\"title\",\"on\":\"\",\"value\":\"Digite o código do celular\"},{\"do\":\"click\",\"on\":\"texto=Enviar\",\"value\":\"\"},{\"do\":\"read\",\"on\":\"#r\",\"value\":\"resposta\"},{\"do\":\"pause\",\"on\":\"\",\"value\":\"Confira e continue\"},{\"do\":\"title\",\"on\":\"\",\"value\":\"Confira e continue\"}]}")
+	check(t, "a pessoa digita e continua", contains(r, "\"resposta\":\"código 4321\""), r)
+	r = one(a, "browser.run", "{\"url\":\"${url}\",\"show\":\"no\",\"profile\":\"clean\",\"steps\":[{\"do\":\"pause\",\"on\":\"\",\"value\":\"x\"}]}")
+	check(t, "com a janela escondida não dá para pedir", contains(r, "escolha Mostrar"), r)
+	check(t, "o aviso foi pedido", contains(win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "", "O fluxo está esperando você: Digite o código"), "")
+}
+
+fn main() ! {
+	if len(args()) != 2 {
+		eprintln("uso: de_verdade BLUESCREEN.EXE PASTA")
+		exit(2)
+	}
+	dir := base.absolute(args()[1], win.current_dir())
+	exe := base.absolute(args()[0], win.current_dir())
+	if win.exists(dir) { delete_tree(dir) catch e { fail "a pasta ${dir} não pôde ser limpa: ${e}" } }
+	win.make_dirs(dir)?
+	_certificates(dir)?
+	here := base.parent(base.parent(base.parent(exe)))
+	wsl := proc_start(["wsl", "-d", "parrot", "--", "python3", _wsl_path("${here}\\lychee\\tests\\servidores_wsl.py"), _wsl_path(dir), str(PG), str(SSH), "240"], RunOptions{output: dir + "\\wsl.log"})?
+	_tool([args_lychee(), "build", "${here}\\lychee\\tests\\mentira_https.lych", "-o", dir + "\\https.exe"])?
+	server := proc_start([dir + "\\https.exe", str(TLS), dir + "\\site.pem", dir + "\\site.key", dir + "\\recebido.txt"], RunOptions{env: {"LYCHEE_HOST": "127.0.0.1"}, output: dir + "\\https.log"})?
+	openssl := proc_start(["openssl", "s_server", "-accept", "127.0.0.1:${PLAIN_TLS}", "-cert", dir + "\\site.pem", "-key", dir + "\\site.key", "-www", "-quiet"], RunOptions{output: dir + "\\openssl.log"})?
+	a := App{exe: exe, dir: dir + "\\app", port: 4894, url: "http://127.0.0.1:4894", env: {"BLUESCREEN_PROVA_CA": dir + "\\ca.pem", "BLUESCREEN_PROVA_KNOWN_HOSTS": dir + "\\conhecidos", "BLUESCREEN_PROVA_NAVEGADOR": "1", "BLUESCREEN_TELEGRAM_API": "https://localhost:${TLS}", "BLUESCREEN_OPENROUTER_API": "https://localhost:${TLS}/ia"}}
+	win.make_dirs(a.dir)?
+	t := Tally{}
+	p := start_app(a)?
+	d := automator.test_desk(a.dir + "\\casa", a.dir + "\\casa\\automation.json")
+	for c in [["banco", "s3nha @/b"], ["chave", "frase secreta"], ["dynatrace", "token-dyna-123"], ["openrouter", "chave-ia-456"]] { automator.add_cred(d, c[0], "", c[1], "", "")? }
+	until := time_ms() + 40000
+	while time_ms() < until && !win.exists(dir + "\\pronto.txt") { sleep(200) }
+	ready := lines(win.read_all_of(dir + "\\pronto.txt") or "")
+	if len(ready) == 2 {
+		// o ssh recusa uma chave que outros possam ler
+		run(["icacls", dir + "\\cliente", "/inheritance:r", "/grant:r", "${env("USERNAME") or ""}:F"])?
+		database(a, t)
+		ssh(a, t, dir, ready[0], ready[1])
+	} else { check(t, "servidores no WSL", false, win.read_all_of(dir + "\\wsl.log") or "") }
+	https(a, t, dir)
+	person(a, t)?
+	saved := (win.read_all_of(a.dir + "\\casa\\automation-historico.txt") or "") + (win.read_all_of(a.dir + "\\casa\\bluescreen.log") or "")
+	for secret in ["s3nha @/b", "s3nha%20", "frase secreta", "token-dyna-123", "chave-ia-456"] { check(t, "segredo fora do histórico e do registro", len(saved) > 100 && !contains(saved, secret), secret) }
+	proc_stop(p, 0)
+	win.save(dir + "\\fim.txt", "") catch e { }
+	proc_wait(wsl, 15000) or 0
+	for x in [server, openssl, wsl] { proc_stop(x, 0) }
+	println("${t.good} certos, ${t.bad} errados")
+	if t.bad > 0 { exit(1) }
+	exit(0)
+}
+
+fn args_lychee() str { return env("BLUESCREEN_LYCHEE") or "lychee" }

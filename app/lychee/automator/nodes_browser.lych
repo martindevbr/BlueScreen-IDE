@@ -1,6 +1,5 @@
 // O nó Navegador, que faz no site o que a pessoa faria, e a janela que os nós de uma execução dividem. O Testar site, que
-// roda o mesmo roteiro como um teste, está em site_test.lych.
-
+// roda o mesmo roteiro como um teste, está em site.lych.
 import "std/encoding"
 import "std/ws"
 import "../base"
@@ -11,114 +10,109 @@ fn browser_nodes(t map[str]fn(Job) !Val) {
 	t["browser.test"] = _test_site
 }
 
-fn steps_of(p Val) []Val { return filter(items(get(p, "steps")), s => txt(get(s, "do")) != "") }
+fn steps_of(p Val) []Val { return filter(list_at(p, "steps"), s => word(s, "do") != "") }
 
 fn screen_size(t Tab, name str) {
 	if name == "" || name == "desktop" { return }
 	d := device(name)
-	scale := 1
-	if d.touch { scale = 2 }
-	try_cdp(t, "Emulation.setDeviceMetricsOverride", Obj({"width": Int(d.w), "height": Int(d.h), "deviceScaleFactor": Int(scale), "mobile": Yes(d.touch)}))
+	cdp(t, "Emulation.setDeviceMetricsOverride", {"width": Int(d.w), "height": Int(d.h), "deviceScaleFactor": Int(1 + int(d.touch)), "mobile": Yes(d.touch)}) or Nil
 }
 
 const _HEAVY = ["png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "woff", "woff2", "ttf", "otf", "mp4", "webm", "mp3"]
-
 const _CLEAN_NAME = "bluescreen-navegador-"
 
 fn _new_session(w Worker, p Val) !Session {
-	hidden := txt(get(p, "show")) == "no"
-	once := ""
-	profile := browser_dir(w.file) + "\\perfil"
-	if txt(get(p, "profile")) == "clean" {
-		once = "${env("TEMP") or w.tmp}\\${_CLEAN_NAME}${new_id()}"
-		profile = once
-	}
-	name := txt(get(p, "device"))
-	port := launch_browser(w, profile, hidden, device(name))?
+	hidden := word(p, "show") == "no"
+	once := pick(word(p, "profile") == "clean", "${env("TEMP") or w.tmp}\\${_CLEAN_NAME}${new_id()}", "")
+	name := word(p, "device")
+	port := open_profile(either(once, browser_dir(w.file) + "\\perfil"), hidden, device(name), fn(v Val) ! { ask_core(w, "browser", fields(v))? })?
 	n := new_tab(port)?
-	s := Session{port: port, hidden: hidden, clean: once, tab: n.tab, target: n.id}
-	screen_size(s.tab, name)
-	if txt(get(p, "speed")) == "fast" {
-		try_cdp(s.tab, "Network.enable", Obj({"maxTotalBufferSize": Int(0), "maxResourceBufferSize": Int(0)}))
-		urls := make([]Val, 0)
-		for e in _HEAVY {
-			append(urls, Txt("*.${e}"))
-			append(urls, Txt("*.${e}?*"))
-		}
-		try_cdp(s.tab, "Network.setBlockedURLs", Obj({"urls": Arr(urls)}))
+	screen_size(n.tab, name)
+	if word(p, "speed") == "fast" {
+		cdp(n.tab, "Network.enable", {"maxTotalBufferSize": Int(0), "maxResourceBufferSize": Int(0)}) or Nil
+		cdp(n.tab, "Network.setBlockedURLs", {"urls": strs(split(join(map(_HEAVY, e => "*.${e} *.${e}?*"), " "), " "))}) or Nil
 	}
-	try_cdp(s.tab, "Page.bringToFront", nothing())
-	return s
+	try_cdp(n.tab, "Page.bringToFront")
+	return Session{port: port, hidden: hidden, clean: once, tab: n.tab, target: n.id}
 }
 
 // O navegador da execução: o que um nó anterior abriu ou, sem ele (ou se a pessoa o fechou), um novo.
-fn session_of(j Job, p Val, empty bool) !Session {
+fn session_of(j Job, p Val) !Session {
 	if s := j.w.browsers[j.run] {
 		// o aviso de que a janela fechou pode estar esperando
 		pause(s.tab, 1)
 		if s.tab.open { return s }
 	}
-	if empty { fail base.oops(400, "informe o endereço do site ou pelo menos um passo") }
+	if trimmed(p, "url") == "" && len(steps_of(p)) == 0 { fail wrong("informe o endereço do site ou pelo menos um passo") }
 	s := _new_session(j.w, p)?
 	j.w.browsers[j.run] = s
 	// o núcleo guarda qual janela é desta execução: se o fluxo for parado no meio, é ele quem a fecha
-	_tell_page(j.w, s.port, s.target, s.clean)
+	_tell_page(j.w, s.port, s)
 	return s
 }
 
-fn _tell_page(w Worker, port int, target str, once str) { ask_core(w, Obj({"what": Txt("browser_page"), "port": Int(port), "target": Txt(target), "clean": Txt(once)})) catch e { Nil } }
-
-fn _is_blank(url str) bool { return contains(["", "about:blank", "edge://newtab/", "chrome://newtab/"], url) }
+fn _tell_page(w Worker, port int, s Session) { ask_core(w, "browser_page", {"port": Int(port), "target": Txt(s.target), "clean": Txt(s.clean)}) or Nil }
 
 // Fecha a aba; se não sobrou outra página aberta no perfil, o navegador fecha junto.
 fn close_browser(port int, target str, once str) {
-	others := filter(pages(port), t => (get(t, "id") != Txt(target) && !_is_blank(txt(get(t, "url")))))
+	others := filter(pages(port), t => (word(t, "id") != target && !contains(["", "about:blank", "edge://newtab/", "chrome://newtab/"], word(t, "url"))))
 	if len(others) > 0 && once == "" {
 		close_page(port, target)
 		return
 	}
 	v := browser_ask(port, "GET", "/json/version") or return
-	w := ws_connect(txt(get(v, "webSocketDebuggerUrl"))) or return
+	w := ws_connect(word(v, "webSocketDebuggerUrl")) or return
 	ws_send(w, "{\"id\":1,\"method\":\"Browser.close\"}") catch e { return }
 }
 
+// O perfil, se só vale para uma execução; "" se é o de sempre.
+fn once_only(profile str) str { return pick(starts_with(base.file_name(profile), _CLEAN_NAME), profile, "") }
+
 // Apaga o perfil que só valia daquela vez, assim que o navegador o solta. Numa thread, para ninguém esperar.
 fn sweep_profile(dir str) {
-	if !starts_with(base.file_name(dir), _CLEAN_NAME) { return }
-	for i in 0..20 {
+	for i in 0..20 * int(once_only(dir) != "") {
 		sleep(700)
 		if erase_tree(dir) { return }
 	}
+}
+
+// Perfis de uma vez que ficaram para trás porque a IDE caiu no meio: de mais de uma hora e sem navegador neles.
+fn sweep_old_profiles(dir str) {
+	for e in filter(win.list(dir), e => (e.dir && once_only(e.name) != "" && now_ms() - int(e.mtime) > HOUR)) {
+		if _port_in("${dir}\\${e.name}") == 0 { erase_tree("${dir}\\${e.name}") }
+	}
+}
+
+// O fluxo parou enquanto o navegador ainda abria: espera ele responder e o fecha.
+fn close_newborn(profile str) {
+	port := _wait_port(profile, 20000)
+	if port > 0 { close_browser(port, "", once_only(profile)) }
+	sweep_profile(once_only(profile))
 }
 
 // A execução `run` terminou.
 fn finish_browser(w Worker, run str) {
 	s := w.browsers[run] or return
 	delete(w.browsers, run)
-	if !(s.keep && !s.hidden && s.clean == "") { close_browser(s.port, s.target, s.clean) }
-	_tell_page(w, 0, "", s.clean)
+	if !s.keep || s.hidden || s.clean != "" { close_browser(s.port, s.target, s.clean) }
+	_tell_page(w, 0, s)
 }
 
-// ---------- do lado do núcleo ----------
-
-// Abre o navegador solto do processo do fluxo, para a janela poder ficar quando o nó pede.
-fn open_browser(d Desk, v Val) ! {
+// Do lado do núcleo: abre o navegador solto do processo do fluxo, para a janela poder ficar quando o nó pede.
+fn open_browser(file str, v Val) ! {
 	exe := find_browser()
-	if exe == "" { fail base.oops(404, "não achei o Microsoft Edge nem o Google Chrome neste PC") }
-	profile := txt(get(v, "profile"))
+	if exe == "" { fail oops(404, "não achei o Microsoft Edge nem o Google Chrome neste PC") }
+	profile := word(v, "profile")
 	// só os perfis do Automator: nunca o do navegador da pessoa
-	if !base.within(browser_dir(d.file), profile) && !starts_with(base.file_name(profile), _CLEAN_NAME) { fail base.oops(400, "perfil inválido") }
-	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--window-size=${whole(get(v, "w")) or 1280},${whole(get(v, "h")) or 900}"]
-	if flag(v, "hidden") { append(args, "--headless=new") }
+	if !base.within(browser_dir(file), profile) && once_only(profile) == "" { fail wrong("perfil inválido") }
+	// sem --disable-sync e msImplicitSignin o Edge entra sozinho na conta do Windows e começa a sincronizar um perfil que é
+	// só do Automator
+	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-features=msImplicitSignin", "--disable-component-update", "--disable-background-networking", "--window-size=${int_at(v, "w")},${int_at(v, "h")}"]
+	// só nos testes: sempre em janela privada, e uma "à vista" que não aparece na tela de ninguém
+	if env("BLUESCREEN_PROVA_PRIVADO") != none { append(args, "--inprivate") }
+	if flag(v, "hidden") || env("BLUESCREEN_PROVA_NAVEGADOR") != none { append(args, "--headless=new") }
 	append(args, "about:blank")
 	start_apart(args)?
-}
-
-fn script_for(j Job, p Val, s Session, stamp str) Script {
-	refs := slug(text_of(p, "name"))
-	if refs == "" { refs = "tela" }
-	dir := browser_dir(j.w.file)
-	return Script{s: s, w: j.w, wait: int(_between(number_of(get(p, "wait_s")) or 15.0, 1.0, 300.0)) * 1000, values: make(map[str]Val), tolerance: max(0.0, number_of(get(p, "tolerance")) or 0.5), refs: refs, dir: dir, evidence: "${dir}\\evidencias\\${stamp}"}
 }
 
 // Um nome a partir de um texto qualquer: "Senha do Portal" vira "senha-do-portal".
@@ -127,65 +121,68 @@ fn slug(s str) str {
 	for c in base.sort_key(clean(s)) {
 		if is_letter(c) || is_digit(c) || c == '_' { append(b, c) } else if len(b) > 0 && b[len(b) - 1] != '-' { append(b, '-') }
 	}
-	t := str(b)[..min(40, len(b))]
-	while ends_with(t, "-") { t = t[..len(t) - 1] }
-	return t
+	return strip_end(str(b)[..min(40, len(b))], "-")
 }
 
-fn stamp_now() str {
-	now := win.now_ms()
-	return "${day_text(now, "%Y%m%d-%H%M%S")}-${_zeros(now % 1000, 3)}"
+fn script_for(j Job, p Val, s Session) Script {
+	dir := browser_dir(j.w.file)
+	return Script{s: s, w: j.w, wait: int(_num(p, "wait_s", 15.0, 1.0, 300.0)) * 1000, values: make(map[str]Val), tolerance: _num(p, "tolerance", 0.5, 0.0, 100.0), refs: either(slug(text_of(p, "name")), "tela"), dir: dir, evidence: "${dir}\\evidencias\\${day_text(now_ms(), "%Y%m%d-%H%M%S")}-${new_id()[..4]}"}
 }
 
-// Faltou o elemento, e não outra coisa: é o que "se não achar, pula" perdoa.
-fn not_there(x Script, e str) bool { return contains([408, 422], base.oops_of(e).status) && x.s.tab.open }
+// Roda o roteiro. `told` recebe cada passo (o número dele, "ok", "pulou" ou "falhou", o erro e os ms) e diz se continua.
+// Um passo marcado "se não achar, pula" que faltou leva junto os seguintes marcados: o usuário, a senha e o botão Entrar
+// de um login que não apareceu.
+fn play(x Script, list []Val, told fn(int, str, str, int) bool) {
+	usual := x.wait
+	skipping := false
+	for i, it in list {
+		optional := word(it, "opt") == "skip"
+		skipping = skipping && optional
+		began := time_ms()
+		why := ""
+		if !skipping {
+			if optional { x.wait = min(4000, usual) }
+			x.note = ""
+			x.shot = ""
+			why = error_of(step(x, it, i + 1)) or ""
+			x.wait = usual
+			// faltou o elemento, e não outra coisa: é o que "se não achar, pula" perdoa
+			skipping = optional && contains([408, 422], base.oops_of(why).status) && x.s.tab.open
+		}
+		if !told(i + 1, pick(skipping, "pulou", pick(why == "", "ok", "falhou")), why, time_ms() - began) { return }
+	}
+}
 
 fn _browse(j Job) !Val {
 	list := steps_of(j.p)
-	url := clean(text_of(j.p, "url"))
-	s := session_of(j, j.p, url == "" && len(list) == 0)?
-	s.keep = txt(get(j.p, "after")) == "keep"
-	x := script_for(j, j.p, s, stamp_now())
-	if url != "" { go_to(s.tab, url)? }
-	usual := x.wait
-	skipping := false
+	s := session_of(j, j.p)?
+	s.keep = word(j.p, "after") == "keep"
+	x := script_for(j, j.p, s)
+	if trimmed(j.p, "url") != "" { go_to(s.tab, trimmed(j.p, "url"))? }
 	skipped := make([]Val, 0)
-	for i, it in list {
-		n := i + 1
-		optional := txt(get(it, "opt")) == "skip"
-		if !optional { skipping = false }
-		// depois de um passo desse tipo que faltou, os seguintes em sequência nem esperam (o usuário, a senha e o botão
-		// Entrar de um login que não apareceu)
-		if skipping {
-			append(skipped, Int(n))
-			continue
-		}
-		if optional { x.wait = min(4000, usual) }
-		why := error_of(step(x, it, n))
-		x.wait = usual
-		if e := why {
-			if !(optional && not_there(x, e)) { fail _step_failed(x, it, n, e) }
-			skipping = true
-			append(skipped, Int(n))
-		}
-	}
+	bad := make([]str, 0)
+	play(x, list, fn(n int, how str, why str, ms int) bool {
+		if how == "pulou" { append(skipped, Int(n)) }
+		if how != "falhou" { return true }
+		it := list[n - 1]
+		proof := evidence_of(x, n)
+		if proof != "" { proof = ". ${pick(x.shot != "", "A imagem das diferenças", "A tela na hora da falha")}: ${proof}" }
+		on := trimmed(it, "on")
+		append(bad, oops(base.oops_of(why).status, "passo ${n} (${action_name(word(it, "do"))}${pick(on == "", "", " \"${on}\"")}): ${reason(why)}${proof}"))
+		return false
+	})
+	if len(bad) > 0 { fail bad[0] }
 	settle(s.tab)
 	info := try_js(s.tab, "({ url: location.href, title: document.title })")
-	return out(Obj({"url": Txt(txt(get(info, "url"))), "title": Txt(txt(get(info, "title"))), "values": Obj(x.values), "skipped": Arr(skipped)}))
+	return out(Obj({"url": Txt(word(info, "url")), "title": Txt(word(info, "title")), "values": Obj(x.values), "skipped": Arr(skipped)}))
 }
 
-fn maybe_picture(t Tab) ?str { return picture(t) or return none }
-
-fn _step_failed(x Script, it Val, n int, e str) str {
-	o := base.oops_of(e)
-	proof := ""
-	if x.shot != "" { proof = ". A imagem das diferenças: ${x.shot}" } else if png := maybe_picture(x.s.tab) {
-		file := "${x.dir}\\evidencias\\${day_text(win.now_ms(), "%Y%m%d-%H%M%S")}-passo-${n}.png"
-		if error_of(save_file(file, png)) == none { proof = ". A tela na hora da falha: ${file}" }
-	}
-	on := clean(text_of(it, "on"))
-	if on != "" { on = " \"${on}\"" }
-	return base.oops(o.status, "passo ${n} (${action_name(txt(get(it, "do")))}${on}): ${o.text}${proof}")
+// O arquivo com a tela na hora da falha, ou com a imagem das diferenças na comparação visual; "" se não deu.
+fn evidence_of(x Script, n int) str {
+	if x.shot != "" { return x.shot }
+	file := "${x.evidence}\\passo-${n}.png"
+	save_file(file, picture(x.s.tab) or return "") catch e { return "" }
+	return file
 }
 
 // ---------- comparação visual ----------
@@ -202,35 +199,24 @@ fn compare_look(x Script, where str, n int) ! {
 		x.note = "referência criada"
 		return
 	}
-	d := _difference(x, win.read_all_of(file)?, now)?
+	was := win.read_all_of(file)?
+	// quem compara é o próprio navegador, numa aba em branco aberta só para isso, longe das regras da página em teste
+	t := new_tab(x.s.port)?
+	d := finally(() => close_page(x.s.port, t.id), () => js(t.tab, "(${embed("scripts/diferenca.js")})(${quoted(base64_encode(bytes(was)))}, ${quoted(base64_encode(bytes(now)))})")?)?
+	try_cdp(x.s.tab, "Page.bringToFront")
 	percent := real(get(d, "percent")) or 100.0
 	x.values["diferenca${n}"] = Num(percent)
 	if percent <= x.tolerance { return }
-	image := now
-	if txt(get(d, "image")) != "" { image = str(base64_decode(txt(get(d, "image"))) or bytes(now)) }
 	x.shot = "${x.evidence}\\passo-${n}-diferenca.png"
-	save_file(x.shot, image)?
+	save_file(x.shot, pick(word(d, "image") == "", now, str(base64_decode(word(d, "image")) or bytes(now))))?
 	save_file("${x.evidence}\\passo-${n}-agora.png", now)?
-	if txt(get(d, "why")) != "" { fail base.oops(417, txt(get(d, "why"))) }
-	fail base.oops(417, "a tela mudou ${_comma(percent)}% em relação à referência (o limite é ${_comma(x.tolerance)}%)")
+	fail oops(417, either(word(d, "why"), "a tela mudou ${_comma(percent)}% em relação à referência (o limite é ${_comma(x.tolerance)}%)"))
 }
 
-fn _comma(v float) str { return replace(_plain_number(v), ".", ",") }
-
-// Quem compara é o próprio navegador, numa aba em branco aberta só para isso, longe das regras da página em teste.
-fn _difference(x Script, was str, now str) !Val {
-	n := new_tab(x.s.port)?
-	r := js(n.tab, "(${embed("scripts/diferenca.js")})(${quoted(base64_encode(bytes(was)))}, ${quoted(base64_encode(bytes(now)))})") catch e {
-		close_page(x.s.port, n.id)
-		fail e
-	}
-	close_page(x.s.port, n.id)
-	try_cdp(x.s.tab, "Page.bringToFront", nothing())
-	return r
-}
+fn _comma(v float) str { return replace(shown(number_val(v)), ".", ",") }
 
 test "roteiro" {
-	assert (key_of("Espaço") or Key{}).code == 32 && key_of("x") == none && slug("Senha do Portal (produção)") == "senha-do-portal-producao" && slug("--") == ""
-	assert words_in("Olá  Mundo\n novo", "mundo NOVO") && still_loading(" — ") && still_loading("Carregando…") && !still_loading("0") && _by_text("Rótulo = x")
+	assert (key_of("Espaço") or {})["windowsVirtualKeyCode"] == Int(32) && key_of("x") == none && slug("Senha do Portal (produção)") == "senha-do-portal-producao" && slug("--") == ""
+	assert words_in("Olá  Mundo\n novo", "mundo NOVO") && still_loading(" — ") && still_loading("Carregando…") && still_loading("") && !still_loading("0")
 	assert has_scheme("about:blank") && !has_scheme("x.com/a:b") && !has_scheme("localhost")
 }

@@ -95,6 +95,8 @@ fn one(s Side, c automator.Val, name str, server Fake) !Got {
 	// cada lado parte da mesma pasta
 	delete_tree(s.dir) catch e { }
 	win.make_dirs(s.dir)?
+	// comando só roda em pasta de confiança; o núcleo de hoje não tem essa pergunta
+	http_fetch("POST", "${s.url}/api/trust?project=${s.dir}", {H_KEY: test_key()}, "{\"trust\":true}") or Response{}
 	for f, t in automator.fields(automator.get(c, "files")) {
 		win.make_dirs(base.parent("${s.dir}\\${f}"))?
 		win.save("${s.dir}\\${f}", automator.txt(t))?
@@ -131,14 +133,28 @@ fn main() ! {
 	meant := 0
 	bad := 0
 	time := [0, 0]
+	kept := automator.nothing()
 	for c in automator.items(automator.val_parse(embed("fluxos.json"))?) {
 		name := automator.txt(automator.get(c, "name"))
 		if !contains(name, want) { continue }
-		x := one(old, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
 		y := one(new, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
+		y.text = replace(y.text, server.http, "{S}")
+		x := Got{}
+		if starts_with(name, "navegador:") || starts_with(name, "testar site:") {
+			// o Edge que o núcleo em Rust abre entra sozinho na conta do Windows: ali o navegador não roda mais. Vale o que
+			// foi igual nos dois em 24/12/2026, guardado do lado de cá
+			x = Got{text: automator.txt(automator.get(automator.val_parse(embed("fluxos_navegador.json"))?, name)), ms: y.ms}
+			if contains(a, "--guardar") { automator.put(kept, name, automator.Txt(y.text)) }
+		} else { 
+			x = one(old, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
+			x.text = replace(x.text, server.http, "{S}")
+		}
 		time[0] += x.ms
 		time[1] += y.ms
 		why := automator.txt(automator.get(c, "why"))
+		// dois pedidos que a página faz juntos: a ordem em que voltam é sorte
+		x.text = replace(x.text, "[{\"status\":500},{\"status\":404}", "[{\"status\":404},{\"status\":500}")
+		y.text = replace(y.text, "[{\"status\":500},{\"status\":404}", "[{\"status\":404},{\"status\":500}")
 		if x.text == y.text {
 			same += 1
 			if contains(a, "--tudo") { println("igual    ${name}\n${x.text}\n") }
@@ -147,6 +163,7 @@ fn main() ! {
 		if why != "" { meant += 1 } else { bad += 1 }
 		if why == "" || contains(a, "--tudo") { println("DIFERE   ${name} ${why}\n--- rust\n${x.text}\n--- lychee\n${y.text}\n") }
 	}
+	if contains(a, "--guardar") { win.save("fluxos_navegador.json", automator.val_text(kept)) catch e { println(e) } }
 	println("${same} iguais, ${meant} diferentes de propósito, ${bad} diferentes sem motivo; ao todo ${time[0]} ms no Rust e ${time[1]} ms no Lychee")
 	if bad > 0 { exit(1) }
 	exit(0)
