@@ -1,5 +1,6 @@
 // O que uma conferência acha: onde, quanto pesa, o que dizer e que regra. As colunas contam letras, não bytes.
 
+import "std/regex"
 import "../base"
 
 // `end_line` e `end_col`: o fim do trecho; 0 quando só se sabe o começo.
@@ -15,107 +16,101 @@ const INFO = "info"
 // Mais que isto numa só conferência não ajuda ninguém.
 const MOST = 200
 
+// As letras de uma palavra, para dentro de [ ]; o que não é ASCII conta como letra.
+const WORD = "\\w\\u{80}-\\u{10ffff}"
+
+struct Open { name str  at int }
+
+// Uma conferência em andamento. Os lugares são posições no texto `s`; sem ele, números de linha. `loose`: o que fica
+// sem par é só um aviso. `free`: os nomes que não precisam de fim.
+struct Check { s str  rule str  out []Problem  open []Open  loose bool  free str }
+
 struct Spot { line int  col int }
 
-fn _lines_in(text str, to int) int {
-	n := 0
-	for i in 0..to {
-		if text[i] == '\n' { n += 1 }
-	}
-	return n
-}
-
 fn spot(text str, at int) Spot {
-	n := min(at, len(text))
-	from := find_last(text[..n], "\n") + 1
-	return Spot{line: _lines_in(text, n) + 1, col: base.rune_count(text[from..n]) + 1}
+	before := split(text[..min(at, len(text))], "\n")
+	return Spot{line: len(before), col: base.rune_count(before[len(before) - 1]) + 1}
 }
 
 fn put(out []Problem, line int, col int, sev str, msg str, rule str) {
 	if len(out) < MOST { append(out, Problem{line: max(1, line), col: max(1, col), sev: sev, msg: msg, rule: rule}) }
 }
 
-// O mesmo, pela posição no texto.
-fn put_at(out []Problem, text str, at int, sev str, msg str, rule str) {
-	if len(out) >= MOST { return }
-	s := spot(text, at)
-	put(out, s.line, s.col, sev, msg, rule)
+fn say(c Check, at int, sev str, msg str) {
+	if len(c.out) >= MOST { return }
+	p := Spot{line: at, col: 1}
+	if c.s != "" { p = spot(c.s, at) }
+	put(c.out, p.line, p.col, sev, msg, c.rule)
+}
+
+fn bad(c Check, at int, msg str) { say(c, at, ERROR, msg) }
+
+fn warn(c Check, at int, msg str) { say(c, at, WARNING, msg) }
+
+fn opens(c Check, name str, at int) { append(c.open, Open{name: name, at: at}) }
+
+// Fecha `name`. Sem par, diz `missing`; os que ficaram abertos por dentro são acusados com `inner`, {} no lugar do nome.
+fn closes(c Check, name str, at int, missing str, inner str) {
+	if !any(c.open, o => o.name == name) {
+		_unpaired(c, at, missing)
+		return
+	}
+	while true {
+		o := pop(c.open)
+		if o.name == name { return }
+		_unclosed(c, o, inner)
+	}
+}
+
+fn _unpaired(c Check, at int, msg str) {
+	if c.loose { warn(c, at, msg) } else { bad(c, at, msg) }
+}
+
+fn _unclosed(c Check, o Open, msg str) {
+	if !contains(c.free, " ${o.name} ") { _unpaired(c, o.at, replace(msg, "{}", o.name)) }
+}
+
+// Os que nunca fecharam.
+fn left_open(c Check, msg str) {
+	for o in c.open[..min(20, len(c.open))] { _unclosed(c, o, msg) }
+	c.open = []
+}
+
+// Para o que tem um só tipo de par: fecha o último, ou diz `missing`.
+fn closes_last(c Check, at int, missing str) {
+	if len(c.open) == 0 { bad(c, at, missing) } else { pop(c.open) }
+}
+
+// A linha em que `key` já apareceu; none na primeira vez.
+fn again(seen map[str]int, key str, line int) ?int {
+	if at := seen[key] { return at }
+	seen[key] = line
+	return none
 }
 
 // As linhas sem a quebra, seja \n ou \r\n.
-fn rows(text str) []str {
-	return map(split(text, "\n"), l => {
-		if ends_with(l, "\r") { return l[..len(l) - 1] }
-		return l
-	})
-}
+fn rows(text str) []str { return split(replace(text, "\r\n", "\n"), "\n") }
 
-fn has_at(s str, i int, what str) bool {
-	if i + len(what) > len(s) { return false }
-	for k in 0..len(what) {
-		if s[i + k] != what[k] { return false }
+fn tokens(pattern str, s str) []Match { return regex_find_all(base.re(pattern), s) }
+
+fn words(s str) []str { return map(tokens("\\S+", s), m => m.text) }
+
+// Vira espaços onde o primeiro grupo da expressão casou, sem mexer nas quebras: as posições do resto continuam certas.
+fn blank_out(s str, pattern str) str {
+	b := bytes(s)
+	for m in tokens(pattern, s) {
+		if m.groups[0] == "" { continue }
+		for i in m.start..m.end {
+			if b[i] != '\n' { b[i] = ' ' }
+		}
 	}
-	return true
+	return str(b)
 }
 
-// Quantos bytes depois de `from` aparece `what`; -1 se não há mais. Cortar o texto para procurar copiaria o resto dele.
-fn ahead(s str, from int, what str) int {
-	if from > len(s) { return -1 }
-	at := find_from(s, what, from)
-	if at < 0 { return -1 }
-	return at - from
-}
-
-fn one_of(set str, c byte) bool {
-	for x in set {
-		if x == c { return true }
-	}
-	return false
-}
-
-// Letra, dígito ou _; o que não é ASCII conta como letra.
-fn word_byte(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c >= 128 }
-
-// Onde acaba a palavra que começa em `i`; `also` são outros caracteres que valem nela.
-fn word_end(s str, i int, also str) int {
-	k := i
-	while k < len(s) && (word_byte(s[k]) || one_of(also, s[k])) { k += 1 }
-	return k
-}
-
-fn blank(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 12 || c == 11 }
-
-fn skip_blank(s str, i int) int {
-	k := i
-	while k < len(s) && blank(s[k]) { k += 1 }
-	return k
-}
-
-fn words(s str) []str { return filter(split(replace(replace(s, "\t", " "), "\r", " "), " "), w => w != "") }
-
-// Troca por espaços, sem mexer nas quebras: as posições do resto continuam certas.
-fn blank_out(b []byte, from int, to int) {
-	for i in from..min(to, len(b)) {
-		if b[i] != '\n' { b[i] = ' ' }
-	}
-}
-
-fn problem_json(p Problem) str {
-	a := ""
-	b := ""
-	if p.end_line > 0 { a = "${p.end_line}" }
-	if p.end_col > 0 { b = "${p.end_col}" }
-	return base.object(["line", "${p.line}", "col", "${p.col}", "sev", base.quote(p.sev), "msg", base.quote(p.msg), "rule", base.quote(p.rule), "end_line", a, "end_col", b])
-}
+struct _Shown { tool ?str  problems []Problem  note ?str  client ?str  live ?bool }
 
 fn result_json(r Result) str {
-	tool := "null"
-	if r.tool != "" { tool = base.quote(r.tool) }
-	note := ""
-	if r.note != "" { note = base.quote(r.note) }
-	client := ""
-	if r.client != "" { client = base.quote(r.client) }
-	live := ""
-	if r.quiet { live = "false" }
-	return base.object(["tool", tool, "problems", base.list_of(map(r.problems, problem_json)), "note", note, "client", client, "live", live])
+	s := _Shown{tool: base.opt(r.tool), problems: r.problems, note: base.opt(r.note), client: base.opt(r.client)}
+	if r.quiet { s.live = false }
+	return replace(base.json(s), ",\"end_line\":0,\"end_col\":0", "")
 }
