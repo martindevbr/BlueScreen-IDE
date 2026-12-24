@@ -1,0 +1,115 @@
+// Quem pode falar com o núcleo. A cada início nasce um segredo, e todo pedido à API precisa provar que o tem:
+//   - a página, que o recebe ao abrir por um endereço que vale uma vez e o guarda para si (wwwroot/door.js). Não é um
+//     cookie: os de 127.0.0.1 vão para todas as portas, e outro servidor aberto no mesmo navegador o receberia;
+//   - os servidores dos plugins e os testes, pelo cabeçalho do token que receberam ao nascer;
+//   - um segundo BlueScreen (--quit, "já está aberto", o Estúdio), pelo cano com nome, onde o Windows diz de que
+//     programa é cada ponta: só o próprio BlueScreen.exe recebe a resposta.
+// Um programa qualquer da mesma pessoa pode ler a memória dos outros, e contra isso nada aqui adianta. O que se fecha é
+// o caminho fácil: pedir ao endereço 127.0.0.1 e ser atendido.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/json"
+import "std/proc"
+import "../base"
+import "../hub"
+import "../nativo"
+import "../win"
+
+const PARAM = "entrar"
+const _HOLD = 600000
+
+struct Twin { pid int  token str  home str }
+
+fn new_secret() str { return hex_encode(random_bytes(32)) }
+
+// O segredo que os programas usam no cabeçalho. Quem testa escolhe o dele em BLUESCREEN_CHAVE.
+fn program_secret() str {
+	given := env("BLUESCREEN_CHAVE") or ""
+	win.unset_env("BLUESCREEN_CHAVE")
+	if len(given) >= 32 { return given }
+	return new_secret()
+}
+
+fn same_secret(a str, b str) bool {
+	if len(a) != len(b) || a == "" { return false }
+	d := 0
+	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
+	return d == 0
+}
+
+// Um endereço que vale uma vez, por dez minutos.
+fn ticket(h hub.Hub) str {
+	t := new_secret()
+	hub.put(h, "entrada:${t}", "1", _HOLD)
+	return t
+}
+
+fn redeem(h hub.Hub, t str) bool {
+	if len(t) != 64 { return false }
+	turn := hub.claim(h, "entrada", 5000)
+	good := hub.get(h, "entrada:${t}") != none
+	hub.drop(h, "entrada:${t}")
+	hub.free(h, "entrada", turn)
+	return good
+}
+
+// "http://127.0.0.1:4790/?doc=x" com a entrada; os outros parâmetros ficam.
+fn with_ticket(url str, t str) str {
+	sep := "?"
+	if contains(url, "?") { sep = "&" }
+	return "${url}${sep}${PARAM}=${t}"
+}
+
+// O segredo da página tem duas partes. A do cabeçalho vale para tudo. A dos arquivos vai no endereço de uma imagem, que
+// se copia e se cola: só serve para ler arquivos.
+fn files_key(key str) str { return sha256_hex("arquivos:" + key) }
+
+fn for_page(key str) str { return "${key}.${files_key(key)}" }
+
+fn _pipe_of(port int, home str) str { return "bluescreen-${port}-${sha256_hex(base.fold_case(home))[..16]}" }
+
+// Outro BlueScreen desta mesma instalação. A cópia que faz uma atualização mora numa subpasta dela.
+fn _ours(pid int) bool {
+	other := nativo.program_of(pid)
+	mine := exe_path()
+	return other != "" && lower(base.file_name(other)) == lower(base.file_name(mine)) && base.within(base.parent(mine), other)
+}
+
+fn _answer_twins(pipe int, text str) {
+	while true {
+		pid := win.pipe_visitor(pipe)
+		if pid == 0 { sleep(200) }
+		if pid != 0 && _ours(pid) { win.pipe_answer(pipe, text) } else { win.pipe_answer(pipe, "") }
+	}
+}
+
+// Atende os outros BlueScreen. `false` quando o nome já tem dono: um segundo início não será reconhecido.
+fn open_door(port int, home str, token str) bool {
+	pipe := win.named_pipe(_pipe_of(port, home))
+	if pipe == 0 { return false }
+	spawn(_answer_twins, pipe, json_encode(Twin{pid: proc_id(), token: token, home: home}))
+	return true
+}
+
+// O BlueScreen que já atende nesta porta com esta pasta de dados.
+fn twin(port int, home str) ?Twin {
+	t := win.pipe_ask(_pipe_of(port, home), 1500, _ours) or return none
+	x := json_decode[Twin](t.text) or return none
+	if x.pid != t.pid || !base.same(x.home, home) { return none }
+	return x
+}
+
+test "entrada" {
+	h := hub.hub_start()
+	t := ticket(h)
+	assert len(t) == 64 && !redeem(h, "") && !redeem(h, new_secret()) && redeem(h, t) && !redeem(h, t)
+	assert with_ticket("http://a/", "x") == "http://a/?entrar=x" && with_ticket("http://a/?doc=b", "x") == "http://a/?doc=b&entrar=x"
+	assert files_key("a") != files_key("b") && len(files_key("a")) == 64
+	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
+	home := "C:\\x-${win.unique()}"
+	assert twin(4826, home) == none && open_door(4826, home, "segredo") && !open_door(4826, home, "outro")
+	x := twin(4826, home) or Twin{}
+	assert x.token == "segredo" && x.pid == proc_id() && twin(4826, home + "y") == none
+}

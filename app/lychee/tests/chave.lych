@@ -1,0 +1,34 @@
+// Como os testes entram no núcleo que eles mesmos abriram: com BLUESCREEN_CHAVE no ambiente dele, este é o segredo que
+// vale no cabeçalho.
+
+import "std/http"
+import "std/json"
+
+const H_KEY = "x-bluescreen-token"
+
+fn test_key() str { return env("BLUESCREEN_CHAVE") or "chave-de-teste-chave-de-teste-chave-de-teste" }
+
+fn keyed_get(url str) !Response { return http_fetch("GET", url, {H_KEY: test_key()}, "")? }
+
+fn keyed_post(url str, body str) !Response { return http_fetch("POST", url, {H_KEY: test_key(), "content-type": "text/plain"}, body)? }
+
+const H_PAGE = "x-bluescreen-chave"
+
+fn _first(url str, path str) !str {
+	page := http_get(url + path)?.body
+	at := find(page, "data-chave=\"")
+	if at < 0 { fail "a página não traz a chave" }
+	return split(page[at + 12..], "\"")[0]
+}
+
+// O segredo da página ("<do cabeçalho>.<dos arquivos>"), pelo mesmo caminho dela: um endereço que vale uma vez. "" quando
+// não há essa rota.
+fn enter(url str) !str {
+	r := keyed_post(url + "/api/entrada", "")?
+	if r.status == 404 { return "" }
+	path := "/?entrar=${replace(json_text(json_get(json_parse(r.body)?, "entrar") or JNull), "\"", "")}"
+	key := _first(url, path)?
+	if len(key) != 129 { fail "a entrada não deu o segredo" }
+	if _first(url, path)? != "-" || _first(url, "/")? != "-" { fail "a mesma entrada valeu duas vezes" }
+	return key
+}

@@ -1,19 +1,31 @@
-// Mostra as caixas do cofre fora da tela, para olhar e fotografar:  lychee run caixas.lych <confirmar|digitar|longo> <claro|escuro>
+// Mostra uma caixa nossa fora da tela, para medir e fotografar (caixas.py):
+//   caixas <qual> <claro|escuro> <escala: 96 é 100%> <altura da tela, 0: a de verdade> [na-tela]
+// `qual`: um tipo pronto do cofre, "tudo" (oito campos), "confirmar", "destinos" (a pergunta mais comprida) ou "pergunta".
 
 import "../cofre"
 import "../nativo"
 
+fn _names(n int, end str) str { return join(map(cofre.range_of(n), i => "servidor-numero-${i}.uma-empresa-comprida${end}"), ", ") }
+
 fn main() {
 	nativo.dpi_aware()
-	look := cofre.Look{dark: args()[1] == "escuro", quiet: true, photo: true}
-	if args()[0] == "confirmar" {
+	a := args()
+	look := cofre.Look{dark: a[1] == "escuro", quiet: len(a) < 5, photo: true, scale: parse_int(a[2]) or 96, room: parse_int(a[3]) or 0}
+	if a[0] == "confirmar" {
 		println(cofre.confirm_box("Permitir o uso de \"github\"?", "Plugin: Pull Requests (pulls)\n\nEle não vê o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: api.github.com, *.empresa.com.br\n\nProgramas: gh, git", "Permitir", look))
 		return
 	}
-	fields := cofre.preset("database")
-	if args()[0] == "longo" { fields = cofre.preset("certificate") }
+	if a[0] == "destinos" {
+		println(cofre.confirm_box("Liberar \"${repeat("n", 64)}\" para mais destinos?", "Sites novos: ${_names(20, ".com.br")}\n\nProgramas novos: ${_names(20, "")}\n\nPlugins que usam este segredo: ${_names(12, "")}", "Liberar", look))
+		return
+	}
+	if a[0] == "pergunta" {
+		println(nativo.ask(nativo.Question{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", text: "C:\\Users\\Pessoa\\AppData\\Local\\Programs\\BlueScreen Lychee", yes: "Abrir o BlueScreen", no: "Fechar", dark: look.dark, quiet: look.quiet, scale: look.scale, room: look.room}))
+		return
+	}
+	fields := cofre.preset(a[0])
+	if a[0] == "tudo" { fields = map(cofre.range_of(8), i => cofre.Field{key: "c${i}", label: repeat("Rótulo comprido ", 5), secret: i % 2 == 1, optional: i > 5, kind: ["", "multiline"][i / 3 % 2]}) }
 	asks := map(fields, f => cofre.Ask{label: f.label, secret: f.secret, optional: f.optional, kind: f.kind})
-	asks[0].prefill = "db.empresa.com.br"
 	r := cofre.type_box("Guardar \"banco\" no cofre", "Pode ir para: nenhum site ainda\n\nProgramas: psql\n\nO que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen.", asks, look)
 	println(r != none)
 }

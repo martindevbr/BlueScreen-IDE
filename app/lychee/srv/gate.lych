@@ -1,11 +1,19 @@
-// O porteiro. Qualquer página aberta no navegador consegue mandar pedidos para 127.0.0.1, e um nome de DNS que passa a
-// apontar para cá faz o navegador achar que é o mesmo site. Por isso o endereço pedido (Host) tem de ser um dos fixos
-// desta máquina e, vindo de um navegador, o pedido tem de sair da própria página.
+// O porteiro. Todo pedido à API prova que tem o segredo deste início (entry/). E mais: qualquer página aberta no
+// navegador consegue mandar pedidos para 127.0.0.1, e um nome de DNS que passa a apontar para cá faz o navegador
+// achar que é o mesmo site. Por isso o endereço pedido (Host) tem de ser um dos fixos desta máquina e, vindo de um navegador, o pedido tem de sair da própria página.
 
 import "std/http"
 import "../base"
+import "../entry"
 
 const H_TOKEN = "x-bluescreen-token"
+const H_KEY = "x-bluescreen-chave"
+
+// No endereço, para imagens e scripts, que não levam cabeçalho: a chave que só lê arquivos.
+const P_KEY = "chave"
+
+// Um WebSocket não leva cabeçalho, mas propõe subprotocolos: este nome e, depois dele, o segredo. A resposta só diz o nome.
+const WS_NAME = "bluescreen"
 
 fn host_ok(host str, port int) bool {
 	h := lower(trim(host))
@@ -23,22 +31,39 @@ fn origin_ok(headers map[str]str, host str) bool {
 	return site != "cross-site" && site != "same-site"
 }
 
-// Compara sem dizer, pelo tempo, quantas letras acertaram.
-fn same_secret(a str, b str) bool {
-	if len(a) != len(b) || a == "" { return false }
-	d := 0
-	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
-	return d == 0
+// Portas que têm fechadura própria: a rota confere quem chama.
+const _OWN_LOCK = ["/api/automator/hook"]
+
+// O que a chave dos arquivos lê.
+const _FILES = ["/api/raw", "/api/plugin/files"]
+
+// 0 quando pode passar; senão, o status e o motivo.
+struct No { status int  why str }
+
+const _LOCKED = "esta página não entrou pelo BlueScreen: abra-o pelo programa"
+
+fn has_token(app App, req Request) bool { return entry.same_secret(req.headers[H_TOKEN] or "", app.token) }
+
+fn gate(app App, req Request) No { return admit(Lock{port: app.port, token: app.token, key: app.key}, req) }
+
+struct Lock { port int  token str  key str }
+
+fn _key_ok(l Lock, req Request) bool {
+	if entry.same_secret(req.headers[H_KEY] or "", l.key) { return true }
+	if ends_with(req.path, "/ws") { return entry.same_secret(req.headers["sec-websocket-protocol"] or "", "${WS_NAME}, ${l.key}") }
+	return req.method == "GET" && (contains(_FILES, req.path) || starts_with(req.path, "/plugins/")) && entry.same_secret(parse_query(req.query)[P_KEY] or "", entry.files_key(l.key))
 }
 
-// "" quando pode passar; senão, o motivo.
-fn gate(app App, req Request) str {
+fn admit(l Lock, req Request) No {
 	host := req.headers["host"] or ""
-	if !host_ok(host, app.port) { return "endereço não permitido: abra pelo endereço que o BlueScreen mostra (IP e porta)" }
+	if !host_ok(host, l.port) { return No{status: 403, why: "endereço não permitido: abra pelo endereço que o BlueScreen mostra (IP e porta)"} }
 	// o preview roda isolado, com origem "null"; quem o libera é a chave no endereço
-	if starts_with(req.path, "/api/preview/") { return "" }
-	if starts_with(req.path, "/api/") && !same_secret(req.headers[H_TOKEN] or "", app.token) && !origin_ok(req.headers, host) { return "origem não permitida" }
-	return ""
+	if starts_with(req.path, "/api/preview/") { return No{} }
+	if !starts_with(req.path, "/api/") && !starts_with(req.path, "/plugins/") { return No{} }
+	if entry.same_secret(req.headers[H_TOKEN] or "", l.token) { return No{} }
+	if !origin_ok(req.headers, host) { return No{status: 403, why: "origem não permitida"} }
+	if _key_ok(l, req) || contains(_OWN_LOCK, req.path) || starts_with(req.path, "/api/automator/inner/") { return No{} }
+	return No{status: 401, why: _LOCKED}
 }
 
 // WebSocket não passa pelas regras do navegador entre sites: a origem é obrigatória.
@@ -52,6 +77,26 @@ fn paths_ok(q map[str]str) bool {
 	return true
 }
 
+test "sem o segredo ninguém entra" {
+	l := Lock{port: 4747, key: repeat("k", 64), token: repeat("t", 64)}
+	ask := fn(l Lock, path str, h map[str]str) int {
+		h["host"] = "127.0.0.1:4747"
+		cut := split(path + "?", "?")
+		return admit(l, Request{method: h["método"] or "GET", path: cut[0], query: cut[1], headers: h}).status
+	}
+	none_ := fn() map[str]str { return make(map[str]str) }
+	files := "?chave=" + entry.files_key(l.key)
+	all := "?chave=" + l.key
+	for shut in ["/api/config", "/api/terminal/ws", "/plugins/x.js", "/api/raw", "/api/config" + all, "/api/raw" + all, "/api/config" + files, "/api/terminal/ws" + files, "/api/terminal/ws" + all, "/api/automator/hook/../config"] { assert ask(l, shut, none_()) == 401 }
+	for open in ["/", "/api/automator/hook", "/api/raw" + files, "/api/plugin/files" + files, "/plugins/x.js" + files] { assert ask(l, open, none_()) == 0 }
+	assert ask(l, "/api/config", {H_KEY: l.key}) == 0 && ask(l, "/api/config", {H_TOKEN: l.token}) == 0
+	assert ask(l, "/api/config", {H_KEY: l.token}) == 401 && ask(l, "/api/config", {H_TOKEN: l.key}) == 401 && ask(l, "/api/config", {H_KEY: ""}) == 401
+	assert ask(l, "/api/plugin/files" + files, {"método": "POST"}) == 401
+	assert ask(l, "/api/terminal/ws", {"sec-websocket-protocol": "bluescreen, " + l.key}) == 0 && ask(l, "/api/terminal/ws", {"sec-websocket-protocol": "bluescreen, 0"}) == 401 && ask(l, "/api/config", {"sec-websocket-protocol": "bluescreen, " + l.key}) == 401
+	// com o segredo, a página de outro lugar continua de fora
+	assert ask(l, "/api/config", {H_KEY: l.key, "origin": "http://127.0.0.1:5173"}) == 403
+}
+
 test "porteiro" {
 	assert host_ok("127.0.0.1:4747", 4747) && host_ok("LOCALHOST:4747", 4747) && host_ok("[::1]:4747", 4747) && host_ok("127.0.0.1", 80)
 	for bad in ["127.0.0.1:4748", "evil.com:4747", "127.0.0.1.nip.io:4747", "", "127.0.0.1:4747x", "192.168.0.10:4747", "127.0.0.1"] { assert !host_ok(bad, 4747) }
@@ -60,6 +105,5 @@ test "porteiro" {
 	assert origin_ok({"origin": "http://127.0.0.1:4747", "sec-fetch-site": "same-origin"}, h)
 	assert origin_ok({"sec-fetch-site": "none"}, h)
 	for bad in [{"origin": "http://evil.com"}, {"origin": "null", "sec-fetch-site": "cross-site"}, {"sec-fetch-site": "cross-site"}, {"origin": "http://127.0.0.1:4747.evil.com"}, {"origin": "http://127.0.0.1:5173", "sec-fetch-site": "same-site"}] { assert !origin_ok(bad, h) }
-	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
 	assert !paths_ok({"project": "\\\\srv\\x"}) && !paths_ok({"path": " //srv/x"}) && paths_ok({"project": "C:\\x"})
 }

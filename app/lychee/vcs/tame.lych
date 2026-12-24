@@ -1,0 +1,113 @@
+// O Git que a IDE roda por conta própria (resumo, alterações, histórico...) só segue a configuração da pessoa. A que vem
+// dentro do projeto pode dar nome a programas, e uma consulta não é um pedido para rodá-los: aqui essas chaves voltam ao
+// que a pessoa configurou para si (o Git LFS, por exemplo), ou a nada. O que a pessoa manda fazer (commit, trocar de
+// branch, enviar) usa a configuração inteira, com os ganchos do projeto.
+
+import "../win"
+
+struct _Setting { key str  value str }
+
+struct _Config { own []_Setting  theirs []_Setting }
+
+// "global\0chave\nvalor\0": o alcance e o par, um depois do outro.
+fn _read_config(out str) _Config {
+	c := _Config{}
+	f := split(out, "\x00")
+	for i in 0..len(f) / 2 {
+		pair := f[2 * i + 1]
+		cut := find(pair, "\n")
+		s := _Setting{key: pair}
+		if cut >= 0 { s = _Setting{key: pair[..cut], value: pair[cut + 1..]} }
+		if contains(["system", "global"], f[2 * i]) { append(c.own, s) } else { append(c.theirs, s) }
+	}
+	return c
+}
+
+// Do programa do outro lado o Git fica com o primeiro valor que lê, e não com o último: quem consulta o remoto o diz na
+// linha de comando também (repos.lych).
+//
+// Chaves que dizem um programa, e o valor de quando a pessoa não escolheu nenhum. `*` é a parte do meio, com o que for.
+const _PROGRAMS = ["core.sshcommand|ssh", "core.askpass|", "core.gitproxy|none", "gpg.program|gpg", "gpg.*.program|", "gpg.ssh.defaultkeycommand|", "filter.*.clean|", "filter.*.smudge|", "filter.*.process|", "filter.*.required|false", "remote.*.uploadpack|git-upload-pack"]
+
+fn _neutral(key str) ?str {
+	k := lower(key)
+	for p in _PROGRAMS {
+		cut := find(p, "|")
+		name := p[..cut]
+		star := find(name, "*")
+		if star < 0 {
+			if k == name { return p[cut + 1..] }
+			continue
+		}
+		if len(k) > len(name) - 1 && starts_with(k, name[..star]) && ends_with(k, name[star + 1..]) { return p[cut + 1..] }
+	}
+	return none
+}
+
+fn _is_helper(key str) bool {
+	k := lower(key)
+	return k == "credential.helper" || (starts_with(k, "credential.") && ends_with(k, ".helper"))
+}
+
+// O que sempre vale numa consulta, e por cima disso cada chave que o projeto trouxe.
+fn _tamed(c _Config) []_Setting {
+	out := [_Setting{key: "core.fsmonitor", value: "false"}, _Setting{key: "core.hooksPath", value: "/dev/null"}, _Setting{key: "log.showSignature", value: "false"}, _Setting{key: "submodule.recurse", value: "false"}, _Setting{key: "fetch.recurseSubmodules", value: "false"}]
+	done := make(map[str]bool)
+	for s in c.theirs {
+		if has(done, s.key) { continue }
+		if _is_helper(s.key) {
+			done[s.key] = true
+			// vazio esquece os de antes; depois voltam os da pessoa
+			append(out, _Setting{key: s.key})
+			for o in c.own {
+				if lower(o.key) == lower(s.key) { append(out, o) }
+			}
+			continue
+		}
+		value := _neutral(s.key) or continue
+		done[s.key] = true
+		for o in c.own {
+			if lower(o.key) == lower(s.key) { value = o.value }
+		}
+		append(out, _Setting{key: s.key, value: value})
+	}
+	return out
+}
+
+// Os programas a que a configuração do repositório dá nome, para a pessoa decidir se confia nele: "chave: programa".
+fn named_programs(dir str) []str {
+	r := _tool("git", ["-c", _NO_BARE, "config"], dir, ["--includes", "--show-scope", "-z", "--list"], QUERY)
+	out := make([]str, 0)
+	for s in _read_config(r.out).theirs {
+		k := lower(s.key)
+		told := _is_helper(k) || k == "core.fsmonitor" || k == "core.hookspath" || k == "diff.external" || (starts_with(k, "diff.") && (ends_with(k, ".command") || ends_with(k, ".textconv"))) || (starts_with(k, "merge.") && ends_with(k, ".driver"))
+		if p := _neutral(k) { told = !ends_with(k, ".required") }
+		if told && !contains(["", "true", "false"], trim(s.value)) { append(out, "${s.key}: ${win.whole_letters(s.value[..min(120, len(s.value))])}") }
+	}
+	return out[..min(8, len(out))]
+}
+
+// O ambiente de uma consulta em `dir`. Pelo ambiente, e não por "-c nome=valor": um nome com = no meio seria lido errado.
+// `online`: pode falar com um remoto, e só pelos jeitos de sempre.
+fn _quiet_env(dir str, online bool) map[str]str {
+	r := _tool("git", ["-c", _NO_BARE, "config"], dir, ["--includes", "--show-scope", "-z", "--list"], QUERY)
+	e := {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+	if online { e["GIT_ALLOW_PROTOCOL"] = "file:git:http:https:ssh" }
+	list := _tamed(_read_config(r.out))
+	e["GIT_CONFIG_COUNT"] = "${len(list)}"
+	for i, s in list {
+		e["GIT_CONFIG_KEY_${i}"] = s.key
+		e["GIT_CONFIG_VALUE_${i}"] = s.value
+	}
+	return e
+}
+
+test "configuração do projeto e da pessoa" {
+	c := _read_config("system\x00core.symlinks\nfalse\x00global\x00filter.lfs.clean\ngit-lfs clean -- %f\x00global\x00credential.helper\nmanager\x00local\x00core.bare\nfalse\x00local\x00filter.lfs.clean\noutro\x00local\x00filter.a=b.c.PROCESS\noutro\x00local\x00Credential.helper\noutro\x00local\x00core.sshCommand\noutro\x00worktree\x00remote.origin.uploadpack\noutro\x00local\x00remote.origin.url\nx\x00")
+	assert len(c.own) == 3 && len(c.theirs) == 7
+	at := fn(list []_Setting, k str) []str { return map(filter(list, s => s.key == k), s => s.value) }
+	t := _tamed(c)
+	assert at(t, "core.fsmonitor") == ["false"] && at(t, "filter.lfs.clean") == ["git-lfs clean -- %f"] && at(t, "filter.a=b.c.PROCESS") == [""]
+	assert at(t, "Credential.helper") == [""] && at(t, "credential.helper") == ["manager"] && at(t, "core.sshCommand") == ["ssh"] && at(t, "remote.origin.uploadpack") == ["git-upload-pack"]
+	assert at(t, "remote.origin.url") == [] && at(t, "core.bare") == []
+}

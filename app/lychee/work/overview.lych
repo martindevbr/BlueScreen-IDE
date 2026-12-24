@@ -5,48 +5,37 @@ import "../base"
 import "../hub"
 import "../win"
 
-const LANGUAGES = ["Java:java", "Kotlin:kt,kts", "Scala:scala,sc", "Groovy:groovy,gradle", "Clojure:clj,cljs,edn", "JavaScript:js,mjs,cjs,jsx", "TypeScript:ts,tsx,mts,cts", "Vue:vue", "Svelte:svelte", "HTML:html,htm,xhtml", "JSP:jsp,jspf,tag", "CSS:css", "Sass:scss,sass", "Less:less", "Python:py,pyw", "Ruby:rb", "PHP:php", "Perl:pl,pm", "Lua:lua", "R:r", "Julia:jl", "Go:go", "Rust:rs", "C:c,h", "C++:cpp,cc,cxx,hpp,hh", "C#:cs", "F#:fs,fsx", "Visual Basic:vb", "Swift:swift", "Objective-C:m,mm", "Dart:dart", "Zig:zig", "Nim:nim", "Crystal:cr", "D:d", "Elixir:ex,exs", "Erlang:erl,hrl", "Haskell:hs", "OCaml:ml,mli", "Elm:elm", "Lychee:lych", "SQL:sql,pks,pkb,ddl", "Shell:sh,bash", "PowerShell:ps1,psm1", "Batch:bat,cmd", "XML:xml,xsd,wsdl,xsl,xslt", "JSON:json", "YAML:yml,yaml", "TOML:toml", "Properties:properties", "Docs:md,markdown,adoc,rst", "Terraform:tf", "Protobuf:proto", "GraphQL:graphql,gql"]
-
 const READMES = ["README.md", "readme.md", "Readme.md", "README.markdown", "README.MD", "README.txt", "README.rst", "README", "readme.txt"]
 
-struct _Lang { name str  size int  files int }
+struct _Lang { name str  bytes int  files int }
+
+struct _Readme { file str  text str }
+
+struct _Overview { readme ?_Readme  files int  bytes int  languages []_Lang }
 
 // Bibliotecas copiadas para dentro do projeto não contam: mudariam a linguagem dele.
 fn _third_party(path str) bool {
 	p := "/" + lower(path)
-	for d in ["/vendor/", "/vendors/", "/third-party/", "/third_party/", "/thirdparty/", "/bower_components/", "/lib/jquery/", "/lib/bootstrap/"] {
-		if contains(p, d) { return true }
-	}
-	return ends_with(p, ".min.js") || ends_with(p, ".min.css") || ends_with(p, ".bundle.js")
+	return any(["/vendor/", "/vendors/", "/third-party/", "/third_party/", "/thirdparty/", "/bower_components/", "/lib/jquery/", "/lib/bootstrap/"], d => contains(p, d)) || any([".min.js", ".min.css", ".bundle.js"], e => ends_with(p, e))
 }
 
 fn overview(h hub.Hub, project str, systems str, tmp str) !str {
 	ix := index_of(h, project, false, tmp)?
-	by_ext := make(map[str]str)
-	for l in LANGUAGES {
-		f := split(l, ":")
-		for e in split(f[1], ",") { by_ext[e] = f[0] }
+	o := _Overview{files: ix.files, bytes: ix.bytes}
+	// uma linguagem por linha, com as extensões dela
+	for l in lines(embed("languages.txt")) {
+		f := split(l, ": ")
+		mine := filter(ix.extensions, x => contains(split(f[1], " "), x.ext))
+		if len(mine) > 0 { append(o.languages, _Lang{name: f[0], bytes: sum(map(mine, x => x.size)), files: sum(map(mine, x => x.files))}) }
 	}
-	langs := make(map[str]_Lang)
-	for x in ix.extensions {
-		name := by_ext[x.ext] or continue
-		if !has(langs, name) { langs[name] = _Lang{name: name} }
-		langs[name].size += x.size
-		langs[name].files += x.files
-	}
-	all := map(keys(langs), k => langs[k])
-	sort_by(all, l => -l.size)
-	names := map(all[..min(8, len(all))], l => base.object(["name", base.quote(l.name), "bytes", "${l.size}", "files", "${l.files}"]))
-	readme := "null"
-	for n in READMES {
-		p := base.join(project, n)
-		if !win.regular(p) { continue }
-		text := ""
-		if e := win.stat(p) {
-			if e.size <= 1048576 { text = win.read_all_of(p) or "" }
-		}
-		readme = base.object(["file", base.quote(n), "text", base.quote(text)])
+	sort_by(o.languages, l => -l.bytes)
+	o.languages = o.languages[..min(8, len(o.languages))]
+	for n in filter(READMES, n => win.regular(base.join(project, n))) {
+		text := win.read_all_of(base.join(project, n)) or ""
+		if len(text) > 1048576 { text = "" }
+		o.readme = _Readme{file: n, text: text}
 		break
 	}
-	return base.object(["readme", readme, "files", "${ix.files}", "bytes", "${ix.bytes}", "languages", base.list_of(names), "systems", systems])
+	t := base.json(o)
+	return "${t[..len(t) - 1]},\"systems\":${systems}}"
 }

@@ -1,14 +1,15 @@
 // Digitar uma credencial do Automator na janela do Windows, numa estação de janelas à parte (não toca na tela):
 //   LAB=<pasta> python estacao.py node credencial_uso.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+const KEY = 'chave-de-teste-chave-de-teste-chave-de-teste';
 const LAB = process.env.LAB.replaceAll('/', '\\'), [, , EXE, PORT = '4897'] = process.argv, HOME = LAB + '\\casa-credencial', here = f => fileURLToPath(new URL('./' + f, import.meta.url));
 if (+PORT < 4860 || +PORT > 4899) { console.error('porta de testes: 4860 a 4899'); process.exit(2); }
 fs.rmSync(HOME, { recursive: true, force: true }); fs.mkdirSync(HOME, { recursive: true });
-const p = spawn(EXE, [LAB, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: HOME, BLUESCREEN_AUTOMATION_FILE: HOME + '\\automation.json', BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora' } });
+const p = spawn(EXE, [LAB, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: HOME, BLUESCREEN_AUTOMATION_FILE: HOME + '\\automation.json', BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_CHAVE: KEY } });
 let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
 const sleep = ms => new Promise(r => setTimeout(r, ms)); let bad = 0; const check = (w, ok, x = '') => { if (!ok) bad++; console.log(`${ok ? 'ok    ' : 'FALHOU'} ${w}${x ? '  (' + x + ')' : ''}`); };
 const until = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch { } await sleep(50); } return false; };
-const api = (n, b) => fetch(`http://127.0.0.1:${PORT}/api/${n}`, b ? { method: 'POST', body: JSON.stringify(b) } : {}).then(async r => ({ status: r.status, text: await r.text() }));
+const api = (n, b) => fetch(`http://127.0.0.1:${PORT}/api/${n}`, { headers: { 'x-bluescreen-token': KEY }, ...(b ? { method: 'POST', body: JSON.stringify(b) } : {}) }).then(async r => ({ status: r.status, text: await r.text() }));
 const run = (f, ...a) => execFileSync('python', [here(f), ...a.map(String)], { encoding: 'utf8' }).trim();
 const box = () => { const l = run('janela.py', p.pid, 'lista').split('\n').find(x => x.includes('BlueScreenDialogo')); return l && l.split('|')[0]; };
 const parts = h => run('janela.py', p.pid, 'filhos', h).split('\n').map(l => { const [id, c, t] = l.trim().split('|'); return { id, c, t }; });

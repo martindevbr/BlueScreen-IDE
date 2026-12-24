@@ -44,13 +44,15 @@ def rect(h):
     return r.left, r.top, r.right - r.left, r.bottom - r.top
 
 
-def photo(h, path):
+def photo(h, path, seen=False):
+    # seen: o que está pintado na janela agora; sem isso, ela é que se desenha outra vez
     x, y, w, hh = rect(h)
     dc = u.GetWindowDC(P(h))
     m = g.CreateCompatibleDC(P(dc))
     b = g.CreateCompatibleBitmap(P(dc), w, hh)
     g.SelectObject(P(m), P(b))
-    u.PrintWindow(P(h), P(m), 2)
+    if seen: g.BitBlt(P(m), 0, 0, w, hh, P(dc), 0, 0, 0xCC0020)
+    else: u.PrintWindow(P(h), P(m), 2)
     st = (w * 3 + 3) & ~3
     px = C.create_string_buffer(st * hh)
     bi = struct.pack('<IiiHHIIiiII', 40, w, hh, 1, 24, 0, 0, 0, 0, 0, 0)

@@ -140,55 +140,102 @@ fn signature_ok(key str, version str, sum str, signature str) bool {
 	return ecdsa_verify("P-256", k, sha256(bytes(signed_text(version, sum))), s)
 }
 
-fn _get_all(url str, most int, size int, step fn(int)) !str {
-	http_timeout(60000)
-	s := http_stream("GET", url, {"user-agent": "BlueScreen-IDE"}, "")?
-	if s.status != 200 {
+// Uma rede que para por este tempo é tentada de novo, de onde ficou.
+const _SILENCE = 20000
+const _TRIES = 8
+
+struct _Got { data []byte  tries int }
+
+// Baixa até o fim, continuando depois de uma queda. `step` recebe quantos bytes já há e, na espera, a tentativa.
+fn _get_all(url str, most int, step fn(int, int)) !str {
+	g := _Got{}
+	while true {
+		_get_more(url, most, g, step) catch e {
+			g.tries += 1
+			// o que não melhora com insistência
+			if starts_with(e, "resposta 4") || starts_with(e, "maior") || g.tries > _TRIES { fail e }
+			step(len(g.data), g.tries)
+			sleep(min(8000, 500 * g.tries))
+			continue
+		}
+		return str(g.data)
+	}
+	return ""
+}
+
+fn _get_more(url str, most int, g _Got, step fn(int, int)) ! {
+	http_timeout(_SILENCE)
+	from := len(g.data)
+	h := {"user-agent": "BlueScreen-IDE", "accept-encoding": "identity"}
+	if from > 0 { h["range"] = "bytes=${from}-" }
+	s := http_stream("GET", url, h, "")?
+	if s.status == 200 && from > 0 {
+		// quem publica não sabe continuar: do começo
+		g.data = make([]byte, 0)
+	} else if s.status == 206 && from > 0 && !starts_with(s.headers["content-range"] or "", "bytes ${from}-") {
+		http_stop(s)
+		g.data = make([]byte, 0)
+		fail "a continuação veio de outro ponto"
+	} else if s.status != 200 && s.status != 206 {
 		http_stop(s)
 		fail "resposta ${s.status}"
 	}
-	b := make([]byte, 0)
 	while p := http_piece(s)? {
-		push(b, p)
-		if len(b) > most {
+		push(g.data, p)
+		if len(g.data) > most {
 			http_stop(s)
 			fail "maior do que o anunciado"
 		}
-		step(len(b))
+		// andou: as próximas quedas contam de novo
+		g.tries = 0
+		step(len(g.data), 0)
 	}
-	return str(b)
 }
 
 // Baixa e confere. O pacote fica na memória até ser extraído: num arquivo temporário, outro programa poderia trocá-lo
 // entre a conferência e o uso.
-fn download(s Source, o Offer, step fn(int)) !str {
+fn download(s Source, o Offer, step fn(int, int)) !str {
 	if o.sign_url == "" { fail "A versão ${o.version} não está assinada; nada foi instalado." }
 	most := _LARGEST
 	if o.size > 0 { most = min(most, o.size) }
-	data := _get_all(o.url, most, o.size, step) catch e { fail "download: ${e}" }
-	sign := _get_all(o.sign_url, 1000, 0, n => {}) catch e { fail "assinatura: ${e}" }
+	data := _get_all(o.url, most, step) catch e { fail "download: ${e}" }
+	sign := _get_all(o.sign_url, 1000, (n, t) => {}) catch e { fail "assinatura: ${e}" }
 	sum := hex_encode(sha256(bytes(data)))
 	if !signature_ok(s.key, o.version, sum, sign) { fail "O pacote baixado não tem a assinatura do autor (soma ${sum}). Nada foi instalado." }
 	return data
 }
 
-// Extrai em .bs-update\novo e deixa anotado que está pronto. As entradas com nomes que saem da pasta a biblioteca recusa.
+// Extrai e deixa anotado que está pronto. A anotação da versão anterior cai antes de se mexer em qualquer arquivo, e a
+// nova nasce ao lado: só muda para .bs-update\novo inteira e conferida. Quem cai no meio deixa, no pior caso, nada pronto.
+// As entradas com nomes que saem da pasta a biblioteca recusa.
 fn prepare(dir str, data str, version str) ! {
 	stage := "${work_dir(dir)}\\novo"
-	if win.exists(stage) { delete_tree(stage)? }
-	win.make_dirs(stage)?
-	z := zip_from(data) catch e { fail "o pacote está estragado: ${e}" }
-	zip_extract(z, stage) catch e {
-		delete_tree(stage) catch x { }
-		fail "não deu para extrair o pacote: ${e}"
+	part := "${work_dir(dir)}\\chegando"
+	if !win.erase("${work_dir(dir)}\\pronta.txt") && win.exists("${work_dir(dir)}\\pronta.txt") { fail "a anotação da versão anterior está presa por outro programa" }
+	for old in [stage, part] {
+		if win.exists(old) { delete_tree(old)? }
 	}
-	for need in [EXE, "wwwroot\\index.html"] {
-		if !win.regular("${stage}\\${need}") {
-			delete_tree(stage) catch x { }
-			fail "o pacote não tem ${need}"
-		}
+	win.make_dirs(part)?
+	_unpack(data, part) catch e {
+		delete_tree(part) catch x { }
+		fail e
 	}
+	win.move(part, stage)?
 	win.save("${work_dir(dir)}\\pronta.txt", version)?
+}
+
+fn _unpack(data str, to str) ! {
+	z := zip_from(data) catch e { fail "o pacote está estragado: ${e}" }
+	zip_extract(z, to) catch e { fail "não deu para extrair o pacote: ${e}" }
+	for need in [EXE, "wwwroot\\index.html"] {
+		if !win.regular("${to}\\${need}") { fail "o pacote não tem ${need}" }
+	}
+	// tudo o que o pacote diz ter está no disco, com o tamanho dito
+	for f in z.entries {
+		if ends_with(f.name, "/") { continue }
+		e := win.stat("${to}\\${replace(f.name, "/", "\\")}") or fail "faltou ${f.name} ao extrair o pacote"
+		if e.size != f.size { fail "${f.name} ficou incompleto ao extrair o pacote" }
+	}
 }
 
 // A versão já conferida e extraída, à espera do reinício; "" quando não há.

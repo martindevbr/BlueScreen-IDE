@@ -1,0 +1,88 @@
+// A pergunta "você confia nesta pasta?" e o que cada rota faz enquanto a resposta não é sim. Ler, buscar e editar valem
+// sempre; o que consulta o Git responde vazio, como numa pasta sem ele; o que rodaria algo a pedido diz por que não.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../tasks"
+import "../trust"
+import "../vcs"
+import "../win"
+import "../work"
+
+const WHY = "esta pasta está aberta só para edição: nada dela roda até você dizer que confia nela"
+
+fn trusted(r Req, dir str) bool { return trust.trusted(r.app.home, base.absolute(dir, r.app.root)) }
+
+fn held(r Req, dir str) bool { return dir != "" && trust.held(r.app.hub, r.app.home, base.absolute(dir, r.app.root)) }
+
+const _QUIET = ["summary", "changes", "log", "diff", "blame", "repos", "timeline", "vcs/branches"]
+const _RUNS = ["vcs/commit", "vcs/checkout", "vcs/remote", "vcs/sync", "rpc/ws"]
+
+// A resposta no lugar da rota; none deixa o pedido seguir.
+fn trust_gate(r Req) !?Response {
+	n := r.name
+	if n == "trust" { return _question(r)? }
+	if contains(_RUNS, n) {
+		dir := arg(r, "project")
+		if n == "rpc/ws" { dir = arg(r, "root") }
+		if dir != "" && !trusted(r, dir) { fail base.oops(403, WHY) }
+		return none
+	}
+	if n == "build/run" {
+		dir := base.text_at(body_json(r)?, "project")
+		if dir != "" && !trusted(r, dir) { fail base.oops(403, WHY) }
+		return none
+	}
+	if !contains(_QUIET, n) { return none }
+	dir := project(r)?
+	if trusted(r, dir) { return none }
+	if n == "summary" { return ok("{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null,\"untrusted\":true}") }
+	if n == "changes" { return ok("{\"vcs\":null,\"files\":[]}") }
+	if n == "diff" { return ok(vcs.only_disk(dir, arg(r, "file"))) }
+	if n == "blame" { return ok("{\"commit\":null,\"line\":${max(1, number(r, "line", 1))}}") }
+	if n == "repos" { return ok("{\"repos\":[]}") }
+	if n == "vcs/branches" { return ok("{\"current\":\"\",\"detached\":\"\",\"local\":[],\"remote\":[],\"remotes\":[]}") }
+	return ok("[]")
+}
+
+// GET ?project=: a resposta já dada e, sem ela, o que rodaria. POST { trust: true | false }.
+fn _question(r Req) !Response {
+	dir := project(r)?
+	if is_post(r) {
+		b := body_json(r)?
+		if json_get(b, "trust") == none { fail base.oops(400, "trust obrigatório") }
+		trust.set_answer(r.app.hub, r.app.home, dir, base.flag_at(b, "trust"))?
+		base.note(r.app.home, "pasta ${trust.folder_of(dir)}: ${trust.answer(r.app.home, dir)}")
+	}
+	a := trust.answer(r.app.home, dir)
+	runs := make([]str, 0)
+	if a != trust.YES {
+		if a == trust.ASK { trust.mark_open(r.app.hub, dir) }
+		runs = _would_run(dir)
+	}
+	return ok(base.object(["answer", base.quote(a), "folder", base.quote(trust.folder_of(dir)), "runs", json_encode(runs)]))
+}
+
+// O que passa a rodar com um sim, com o que o próprio projeto pede dito pelo nome.
+fn _would_run(dir str) []str {
+	out := make([]str, 0)
+	root := trust.folder_of(dir)
+	kind := work.vcs_here(root)
+	if kind == "git" {
+		append(out, "Git, com a configuração desta pasta")
+		for p in vcs.named_programs(root) { append(out, "Git: ${p}") }
+	}
+	if kind == "svn" { append(out, "SVN") }
+	append(out, "Servidores de linguagem e depuradores")
+	tools := filter(["node_modules", ".venv", "venv", "vendor"], d => win.folder("${dir}\\${d}"))
+	if len(tools) > 0 { append(out, "Ferramentas instaladas nela (${join(tools, ", ")})") }
+	names := map(tasks.detect(dir, "").systems, s => s.name)
+	if len(names) > 0 { append(out, "Tarefas de build, quando você mandar (${join(names[..min(4, len(names))], ", ")})") }
+	return out
+}
+
+// Um projeto que nasceu na IDE é da pessoa. Dentro de um repositório que já existia, vale a resposta dele.
+fn trust_new(r Req, dir str) {
+	if base.same(trust.folder_of(dir), win.real_path(dir) or "") { trust.set_answer(r.app.hub, r.app.home, dir, true) catch e { base.note(r.app.home, base.oops_of(e).text) } }
+}

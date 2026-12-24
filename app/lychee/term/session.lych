@@ -23,6 +23,9 @@ fn _wait(process int, done chan int) {
 	close(done)
 }
 
+// O terminal não abre aqui: a página mostra o motivo no lugar do shell.
+fn refused(ws Ws, why str) ! { ws_send(ws, base.object(["error", base.quote(why)]))? }
+
 fn session(ws Ws, o Open) ! {
 	ws.max = 16777216
 	vars := win.env_all()

@@ -306,7 +306,7 @@ fn _grant(v Vault, b Json, name str) ! {
 		})?
 	} else if g.use_ && !old.use_ {
 		_boxed(v, fn() ! {
-			_confirm(v, "Permitir o uso de \"${name}\"?", "Plugin: ${who}\n\nEle não vê o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}\n\nProgramas: ${_list_or(cur.programs, "nenhum")}", "Permitir")?
+			_confirm(v, "Permitir o uso de \"${name}\"?", "Plugin: ${who}\n\nEle não recebe o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}\n\nProgramas: ${_list_or(cur.programs, "nenhum")}", "Permitir")?
 			save()?
 		})?
 	} else { save()? }
@@ -349,7 +349,7 @@ fn _grant_many(v Vault, b Json, name str) ! {
 		save()?
 		return
 	}
-	how := "Os plugins não veem o valor: o BlueScreen o coloca nos pedidos."
+	how := "Os plugins não recebem o valor: o BlueScreen o coloca nos pedidos."
 	if reveal { how = "Quem VÊ o valor pode copiá-lo e mandá-lo para qualquer lugar. Só permita a plugins em que você confia." }
 	_boxed(v, fn() ! {
 		_confirm(v, "Permitir o uso de \"${name}\"?", "${join(wider, "\n")}\n\n${how}\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}", "Permitir")?

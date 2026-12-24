@@ -40,6 +40,56 @@ fn _query(this int, iid int, out int) int {
 
 fn _count(this int) int { return 1 }
 
+extern "kernel32.dll" "EncodePointer" fn _pointer2(f fn(int, int) int) int
+extern "ole32.dll" "CoTaskMemAlloc" fn _com_text(n int) int
+
+// Como o WebView2 deve nascer. O que importa: não entrar na conta do Windows (e sincronizar) por conta própria.
+fn _environment_options(version str) int {
+	o := win.reserve(128)
+	win.poke64(o, o + 24)
+	win.poke64(o + 8, held(version))
+	win.poke64(o + 24, _plain(_pointer3(_query_options)))
+	win.poke64(o + 32, _plain(_pointer1(_count)))
+	win.poke64(o + 40, _plain(_pointer1(_count)))
+	// argumentos, língua, versão mínima e conta do Windows: ler e escrever cada um
+	for slot in [3, 5] { win.poke64(o + 24 + 8 * slot, _plain(_pointer2(_option_none))) }
+	win.poke64(o + 24 + 8 * 7, _plain(_pointer2(_option_version)))
+	win.poke64(o + 24 + 8 * 9, _plain(_pointer2(_option_no)))
+	for slot in [4, 6, 8, 10] { win.poke64(o + 24 + 8 * slot, _plain(_pointer2(_option_keep))) }
+	return o
+}
+
+fn _query_options(this int, iid int, out int) int {
+	id := win.peek(iid, 16)
+	if id != win.guid("00000000-0000-0000-c000-000000000046") && id != win.guid("2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5") {
+		win.poke64(out, 0)
+		return 0x80004002
+	}
+	win.poke64(out, this)
+	return 0
+}
+
+fn _option_none(this int, out int) int {
+	win.poke64(out, 0)
+	return 0
+}
+
+fn _option_version(this int, out int) int {
+	w := win.wide(text_at(read64(this + 8)))
+	p := _com_text(len(w))
+	if p != 0 { win.poke(p, w) }
+	win.poke64(out, p)
+	return 0
+}
+
+// AllowSingleSignOnUsingOSPrimaryAccount: não.
+fn _option_no(this int, out int) int {
+	win.poke(out, make([]byte, 4, 0))
+	return 0
+}
+
+fn _option_keep(this int, v int) int { return 0 }
+
 fn _on_event(this int, a int, b int) int {
 	s := read64(this + 8)
 	what := read64(this + 16)
@@ -139,7 +189,7 @@ fn view_open(s int, loader str, data str, back int) str {
 	at := proc_of(own_dll(loader), "CreateCoreWebView2EnvironmentWithOptions")
 	if at == 0 { return "WebView2Loader.dll não está ao lado do programa" }
 	d := held(data)
-	code := call_at(at, [0, d, 0, _handler(s, _ENV)]) & 0xffffffff
+	code := call_at(at, [0, d, _environment_options("100.0.1185.0"), _handler(s, _ENV)]) & 0xffffffff
 	win.release(d)
 	if code != 0 { return win.why(code) }
 	return ""

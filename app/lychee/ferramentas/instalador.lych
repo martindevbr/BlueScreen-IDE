@@ -41,7 +41,7 @@ fn _install(s Setup, c instalar.Choices) ! {
 	why := instalar.dir_problem(c.dir)
 	if why != "" { fail why }
 	if instalar.running(c.dir) { fail "O BlueScreen está aberto. Saia dele pelo ícone ao lado do relógio e tente de novo." }
-	win.make_dirs(c.dir)?
+	instalar.make_dir(c.dir)?
 	l := atualizar.lock(c.dir)?
 	_place(s, c) catch e {
 		atualizar.unlock(l)
@@ -84,7 +84,7 @@ fn _silent(s Setup) {
 
 // As escolhas; none quando se cancela.
 fn _ask(s Setup) ?instalar.Choices {
-	d := nativo.dialog_new("Instalar o BlueScreen", 520, true, false) or return none
+	d := nativo.dialog_new(nativo.DialogOptions{title: "Instalar o BlueScreen", width: 520, dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}) or return none
 	nativo.add_title(d, "BlueScreen ${s.version}")
 	nativo.add_text(d, "A instalação é só para o seu usuário e não pede administrador.")
 	nativo.add_label(d, "Pasta")

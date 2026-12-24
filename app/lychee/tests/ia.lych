@@ -7,6 +7,7 @@ import "std/http"
 import "../automator"
 import "../base"
 import "../win"
+import "chave.lych"
 
 struct Side { name str  url str  dir str  agent str }
 
@@ -19,7 +20,7 @@ fn check(t Tally, what str, ok bool, seen str) {
 	}
 }
 
-fn post(s Side, route str, body automator.Val) Response { return http_fetch("POST", "${s.url}/api/${route}", {"content-type": "application/json"}, automator.val_text(body)) catch e { return Response{status: 0, body: e} } }
+fn post(s Side, route str, body automator.Val) Response { return http_fetch("POST", "${s.url}/api/${route}", {"content-type": "application/json", H_KEY: test_key()}, automator.val_text(body)) catch e { return Response{status: 0, body: e} } }
 
 fn _j(s str) automator.Val { return automator.val_parse(s) or automator.Nil }
 
@@ -86,14 +87,14 @@ fn main() ! {
 		s := Side{name: name, url: a[i], dir: "${fake}\\${name}"}
 		win.make_dirs(s.dir)?
 		copy_file(fake + "\\falso.exe", s.dir + "\\falso.exe")?
-		for c in automator.items(_j((http_get("${s.url}/api/agents/clis") or Response{}).body)) {
+		for c in automator.items(_j((keyed_get("${s.url}/api/agents/clis") or Response{}).body)) {
 			if automator.text_of(c, "name") == "Falso" { post(s, "agents/clis", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(c, "id"))}}")) }
 		}
 		r := post(s, "agents/clis", _j("{\"cli\":{\"name\":\"Falso\",\"kind\":\"claude\",\"program\":${automator.quoted(s.dir + "\\falso.exe")},\"model\":\"m-1\"}}"))
 		s.agent = field(r, "id")
 		if r.status != 200 { fail "${name}: ${r.body}" }
 		for c in ["senha-loja", "senha-vista", "token-github", "token", "outra"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
-		for f in automator.items(_j((http_get("${s.url}/api/automator/flows") or Response{}).body)) { post(s, "automator/flows", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(f, "id"))}}")) }
+		for f in automator.items(_j((keyed_get("${s.url}/api/automator/flows") or Response{}).body)) { post(s, "automator/flows", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(f, "id"))}}")) }
 		append(sides, s)
 	}
 	r := both(t, sides, "fluxo novo", "automator/generate", "{\"request\":\"avise em https://app.loja.com.br com a senha S3nha!zz\"}", [OK_FLOW], 1)
@@ -121,14 +122,14 @@ fn main() ! {
 	stage := ""
 	while time_ms() < until && !contains(stage, "montando") {
 		sleep(100)
-		stage = (http_get("${me.url}/api/automator/generate?job=j1") or Response{}).body
+		stage = (keyed_get("${me.url}/api/automator/generate?job=j1") or Response{}).body
 	}
 	check(t, "a etapa aparece", contains(stage, "\"running\":true") && contains(stage, "montando o fluxo"), stage)
 	began := time_ms()
 	post(me, "automator/generate", _j("{\"action\":\"cancel\",\"job\":\"j1\"}"))
 	end := recv(done, 5000) or "não voltou"
 	check(t, "cancelar encerra o agente", contains(end, "409") && time_ms() - began < 3000 && !any(win.processes(), p => lower(p.name) == "falso.exe"), end)
-	check(t, "depois de cancelar não sobra etapa", contains((http_get("${me.url}/api/automator/generate?job=j1") or Response{}).body, "\"running\":false"), "")
+	check(t, "depois de cancelar não sobra etapa", contains((keyed_get("${me.url}/api/automator/generate?job=j1") or Response{}).body, "\"running\":false"), "")
 	for s in sides { post(s, "agents/clis", _j("{\"action\":\"delete\",\"id\":\"${s.agent}\"}")) }
 	println("${t.good} certos, ${t.bad} errados")
 	if t.bad > 0 { exit(1) }
@@ -136,6 +137,6 @@ fn main() ! {
 }
 
 fn _slow(url str, agent str, done chan str) {
-	r := http_fetch("POST", url + "/api/automator/generate", {"content-type": "application/json"}, "{\"request\":\"algo\",\"job\":\"j1\",\"provider\":\"${agent}\"}") catch e { Response{body: e} }
+	r := http_fetch("POST", url + "/api/automator/generate", {"content-type": "application/json", H_KEY: test_key()}, "{\"request\":\"algo\",\"job\":\"j1\",\"provider\":\"${agent}\"}") catch e { Response{body: e} }
 	send(done, "${r.status} ${r.body}")
 }

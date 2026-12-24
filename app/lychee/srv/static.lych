@@ -53,7 +53,7 @@ fn preview_key(app App, root str) str {
 	return k
 }
 
-// /api/preview/<chave>/<arquivo>: a chave substitui o cookie, que não vai junto de um iframe isolado.
+// /api/preview/<chave>/<arquivo>: a chave dele substitui o segredo da página, que um iframe isolado não tem.
 fn preview(app App, req Request) Response {
 	rest := req.path[len("/api/preview/")..]
 	cut := find(rest, "/")

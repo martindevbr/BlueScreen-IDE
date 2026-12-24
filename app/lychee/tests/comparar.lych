@@ -10,6 +10,7 @@ import "../win"
 import "amostra.lych"
 import "amostra_build.lych"
 import "amostra_lint.lych"
+import "chave.lych"
 import "comparar_base.lych"
 import "comparar_janela.lych"
 import "comparar_lang.lych"
@@ -29,7 +30,7 @@ fn ask(s Side, c Case) !Response {
 	top := base.slashes(base.parent(s.dir))
 	path := replace(replace(c.path, "{P}", encode(base.slashes(s.dir))), "{T}", encode(top))
 	body := replace(replace(c.body, "{P}", base.slashes(s.dir)), "{T}", top)
-	h := {"content-type": "text/plain;charset=UTF-8"}
+	h := {"content-type": "text/plain;charset=UTF-8", H_PAGE: s.key}
 	for k, v in c.headers { h[k] = v }
 	return http_fetch(c.method, s.url + path, h, body)?
 }
@@ -110,6 +111,7 @@ fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
 		for k in ["content-security-policy", "content-range", "x-file-size", "accept-ranges", "x-content-type-options"] {
 			va := ra.headers[k] or ""
 			vb := rb.headers[k] or ""
+			vb = replace(vb, "; frame-ancestors 'self'", "")
 			if va != vb && (va != "" || c.why == "") && va != "" { append(out, "cabeçalho ${k}: ${va} contra ${vb}") }
 		}
 	}
@@ -191,8 +193,8 @@ fn cases() []Case {
 	append(c, get("/api/settings"))
 	append(c, on(post("/api/settings", "{quebrado"), "o texto do erro de JSON é da biblioteca de cada um"))
 	append(c, without(get("/api/settings"), []))
-	append(c, get("/"))
-	append(c, get("/app.js"))
+	append(c, on(get("/"), "a página deste ramo pergunta pela confiança na pasta"))
+	append(c, on(get("/app.js"), "a página deste ramo pergunta pela confiança na pasta"))
 	append(c, get("/instalar"))
 	append(c, get("/vendor/monaco/vs/loader.js"))
 	append(c, get("/../Cargo.toml"))
@@ -376,14 +378,14 @@ fn _run_on(s Side, what []str) !str {
 	if id == "" { fail "não começou" }
 	told := false
 	for i in 0..300 {
-		r := http_get("${s.url}/api/build/read?id=${id}&from=0")?.body
+		r := keyed_get("${s.url}/api/build/read?id=${id}&from=0")?.body
 		j := json_parse(r)?
 		if !told && what[1] == "<parar>" && contains(r, "comecou") {
-			http_post("${s.url}/api/build/stop?id=${id}", "text/plain", "")?
+			keyed_post("${s.url}/api/build/stop?id=${id}", "")?
 			told = true
 		}
 		if !told && what[1] != "" && what[1] != "<parar>" && contains(base.text_at(j, "prompt"), "Nome:") {
-			http_post("${s.url}/api/build/input", "text/plain", "{\"id\":\"${id}\",\"text\":\"${what[1]}\"}")?
+			keyed_post("${s.url}/api/build/input", "{\"id\":\"${id}\",\"text\":\"${what[1]}\"}")?
 			told = true
 		}
 		if base.text_at(j, "status") != "running" { return r }
@@ -449,7 +451,7 @@ fn big_cases() []Case {
 
 fn wait_index(s Side) {
 	for i in 0..100 {
-		r := http_get("${s.url}/api/big/info?project=${encode(base.slashes(s.dir))}&file=dados/grande.log") or return
+		r := keyed_get("${s.url}/api/big/info?project=${encode(base.slashes(s.dir))}&file=dados/grande.log") or return
 		if contains(r.body, "\"done\":true") { return }
 		sleep(20)
 	}
@@ -469,7 +471,10 @@ fn main() ! {
 	// a segunda pasta é cópia da primeira, com as mesmas datas
 	r := run(["robocopy", base.parent(sides[0].dir), base.parent(sides[1].dir), "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
 	if r.code > 7 { fail "robocopy: ${r.out}" }
-	for s in sides { s.app = base.slashes(base.parent(base.texts_at(json_parse(http_get(s.url + "/api/plugins")?.body)?, "dirs")[0])) }
+	// o núcleo novo pergunta se a pasta é de confiança; o de antes não conhece a rota
+	for s in sides { s.key = split(enter(s.url)?, ".")[0] }
+	for s in sides { ask(s, post("/api/trust?project={T}", "{\"trust\":true}")) catch e { println(e) } }
+	for s in sides { s.app = base.slashes(base.parent(base.texts_at(json_parse(keyed_get(s.url + "/api/plugins")?.body)?, "dirs")[0])) }
 	t := Tally{}
 	for c in cases() { compare(sides[0], sides[1], c, t, all_) }
 	for s in sides { wait_index(s) }

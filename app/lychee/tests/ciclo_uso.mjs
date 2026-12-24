@@ -1,18 +1,27 @@
 // Instalar, atualizar, falhar de várias maneiras, voltar e desinstalar. Tudo de mentira: servidor em 127.0.0.1, registro
 // e atalhos num canto à parte.   python estacao.py node ciclo_uso.mjs <instalador.exe> <porta> <lychee.exe> <chave> <pacote bom.zip> <versão boa>
 import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { page, until, api, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
+import { fresh, page, until, api, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
 const [, , , , LY, KEY, GOOD, GOODV] = process.argv; const tools = fileURLToPath(new URL('../ferramentas/', import.meta.url));
 const T = LABDIR + '\\ciclo'; fs.rmSync(T, { recursive: true, force: true }); fs.mkdirSync(T + '\\w', { recursive: true });
 const dir = T + '\\Blue Screen ção'; const home = T + '\\casa'; const exe = dir + '\\BlueScreen.exe'; const dbg = 9390;
-const env = { ...process.env, BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
+fs.mkdirSync(T + '\\temp');
+// a cópia que desinstala fica em TEMP: nos testes, numa pasta que o próprio teste apaga
+const env = { ...process.env, TEMP: T + '\\temp', TMP: T + '\\temp', BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: 'chave-de-teste-chave-de-teste-chave-de-teste', BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
 const ly = (f, ...a) => execFileSync(LY, ['run', tools + f, ...a], { encoding: 'utf8' });
 const reg = (...a) => spawnSync('reg', a, { encoding: 'latin1' }); const log = () => { try { return fs.readFileSync(home + '/bluescreen.log', 'utf8'); } catch { return ''; } };
 const snap = () => { const out = {}; const go = (d, r) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.bs-update') continue; if (e.isDirectory()) go(d + '\\' + e.name, r + e.name + '/'); else out[r + e.name] = fs.statSync(d + '\\' + e.name).size; } }; go(dir, ''); return JSON.stringify(out); };
 const setup = (...a) => spawnSync(EXE, ['--silencioso', ...a], { env, encoding: 'utf8' });
 // ---------- quem publica, de mentira ----------
 let now = null; const hits = [];
-const srv = http.createServer((q, r) => { hits.push(q.url); if (q.url === '/latest') return now ? r.end(JSON.stringify(now.json)) : (r.statusCode = 404, r.end()); const f = now?.files[decodeURIComponent(q.url.slice(1))]; if (!f) { r.statusCode = 404; return r.end(); } r.setHeader('content-length', f.length); r.end(f); }).listen(4850, '127.0.0.1');
+// `net`: como a rede se porta; 'cai' corta a cada 1,2 MB, 'surda' corta e não sabe continuar, 'para' fica muda uma vez
+let net = '', cuts = 0; const ranges = [];
+function serve(q, r, f) {
+  const big = f.length > 1e6; let from = +(/bytes=(\d+)-/.exec(q.headers.range || '')?.[1] || 0); if (net === 'surda') from = 0; if (q.headers.range) ranges.push(q.headers.range);
+  if (from) { r.statusCode = 206; r.setHeader('content-range', `bytes ${from}-${f.length - 1}/${f.length}`); } r.setHeader('content-length', f.length - from);
+  if (!big || !net || (net !== 'cai' && cuts >= 2)) return r.end(f.subarray(from)); cuts++; r.write(f.subarray(from, from + 1200000)); if (net === 'para') cuts = 9; else setTimeout(() => r.destroy(), 150);
+}
+const srv = http.createServer((q, r) => { hits.push(q.url); if (q.url === '/latest') return now ? r.end(JSON.stringify(now.json)) : (r.statusCode = 404, r.end()); const f = now?.files[decodeURIComponent(q.url.slice(1))]; if (!f) { r.statusCode = 404; return r.end(); } serve(q, r, f); }).listen(4850, '127.0.0.1');
 function publish(v, zip, o = {}) {
   const name = `BlueScreen-${v}-windows-x64.zip`, z = T + '\\w\\' + name; if (z !== zip) fs.copyFileSync(zip, z); ly('assinar.lych', 'pacote', z, o.signed || v, KEY);
   const files = { [name]: fs.readFileSync(z), [name + '.assinatura']: fs.readFileSync(z + '.assinatura') }; if (o.mangle) o.mangle(files, name);
@@ -33,9 +42,10 @@ try {
   const cut = T + '\\w\\cortado.exe'; fs.writeFileSync(cut, fs.readFileSync(EXE).subarray(0, -70000)); check('instalador cortado se recusa', spawnSync(cut, ['--silencioso', '--aceito-a-licenca', '--pasta', dir], { env }).status === 1 && !fs.existsSync(dir));
   const bent = fs.readFileSync(EXE); bent[bent.length - 200000] ^= 1; fs.writeFileSync(cut, bent); check('instalador com um bit trocado se recusa', spawnSync(cut, ['--silencioso', '--aceito-a-licenca', '--pasta', dir], { env }).status === 1 && !fs.existsSync(dir));
   let t = Date.now(); const s = setup('--aceito-a-licenca', '--pasta', dir); check('instala', s.status === 0 && fs.existsSync(exe) && fs.existsSync(dir + '\\wwwroot\\index.html'), `${Date.now() - t} ms ${s.stderr}`);
+  const acl = execFileSync('powershell', ['-NoProfile', '-Command', `foreach($f in '${dir}','${exe}','${dir}\\wwwroot\\index.html','${dir}\\atualizacao.json'){(Get-Acl -LiteralPath $f).Sddl}`], { encoding: 'utf8' }).trim().split(/\r?\n/); check('outra conta do PC não mexe no programa', acl.length === 4 && acl.every(a => !/;;;(AU|BU|WD)\)/.test(a)), acl[1]);
   check('atalhos', fs.existsSync(T + '\\win\\menu\\BlueScreen Lychee.lnk') && fs.existsSync(T + '\\win\\mesa\\BlueScreen Lychee.lnk'));
   const link = execFileSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8;(New-Object -ComObject WScript.Shell).CreateShortcut('${T}\\win\\menu\\BlueScreen Lychee.lnk').TargetPath`], { encoding: 'utf8' }).trim(); check('o atalho abre este programa', link === exe, link);
-  check('Aplicativos e "Abrir com"', reg('query', 'HKCU\\Software\\BlueScreenTeste\\Uninstall\\BlueScreenLychee', '/v', 'UninstallString').status === 0 && reg('query', 'HKCU\\Software\\BlueScreenTeste\\Classes\\.csv\\OpenWithProgids', '/v', 'BlueScreenLychee.Planilha').status === 0);
+  check('Aplicativos e "Abrir com"', reg('query', 'HKCU\\Software\\BlueScreenCiclo\\Uninstall\\BlueScreenLychee', '/v', 'UninstallString').status === 0 && reg('query', 'HKCU\\Software\\BlueScreenCiclo\\Classes\\.csv\\OpenWithProgids', '/v', 'BlueScreenLychee.Planilha').status === 0);
   check('o registro de verdade não foi tocado', reg('query', 'HKCU\\Software\\Classes\\BlueScreenLychee.Planilha').status !== 0 && reg('query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BlueScreenLychee').status !== 0);
   fs.writeFileSync(dir + '\\plugins\\meu.txt', 'da pessoa'); const first = snap();
   start(); const V = '3.0.0-lychee.1'; check('o instalado abre', await waitV(V) >= 0); let p = await target(); await until(() => p.js(`typeof S==='object'&&S.started===true`));
@@ -47,6 +57,12 @@ try {
     ['assinatura de outra versão (pacote antigo como novo)', '3.0.9', { signed: '3.0.1' }], ['assinatura inventada', '3.0.1', { mangle: (f, n) => f[n + '.assinatura'] = Buffer.from('MEUCIQ' + 'A'.repeat(90)) }],
     ['maior que o anunciado', '3.0.1', { size: (n, l) => l - 10 }], ['endereço sem https', '3.0.1', { base: 'http://exemplo.invalid/' }], ['endereço de arquivo', '3.0.1', { base: 'file:///C:/' }], ['versão com caminho', '../../x', { signed: '1.0.0', mangle: () => { } }]]) {
     if (v.includes('/')) { publish('3.0.1', GOOD); now.json.tag_name = 'v../../x'; } else publish(v, GOOD, o); const r = await apply(); check('recusa: ' + what, !!r.error && !r.done && snap() === first, r.error);
+  }
+  // ---------- uma rede ruim: continua de onde parou ----------
+  for (const [how, what] of [['cai', 'a rede cai a cada pedaço'], ['surda', 'cai, e quem publica não sabe continuar'], ['para', 'a rede fica muda']]) {
+    publish('3.0.1', GOOD); net = how; cuts = 0; ranges.length = 0; const t1 = Date.now(); let lines = new Set(), told = false; await api('update/apply', '');
+    let s; for (;;) { s = await (await api('update/status')).json(); lines.add(Math.round(s.progress * 100)); told ||= /Tentando continuar/.test(s.line); if (!s.running) break; await sleep(100); if (how === 'cai' && told && !p.seen) { p.seen = 1; } }
+    check(what, s.done === true && told && ranges.length > 0, `${Date.now() - t1} ms, ${ranges.length} continuações, ${lines.size} avanços, ${s.error || ''}`); net = ''; fs.rmSync(dir + '\\.bs-update\\novo', { recursive: true, force: true }); fs.rmSync(dir + '\\.bs-update\\pronta.txt', { force: true });
   }
   publish('2.9.9', GOOD); check('versão mais velha não é oferecida', (await (await api('update/check?fresh=1')).json()).behind === 0 && /Nada para/.test((await apply()).error));
   check('reiniciar sem versão pronta', (await api('update/restart', '')).status === 409); check('só por POST', (await api('update/apply')).status === 405 && (await api('update/restart')).status === 405);
@@ -63,11 +79,11 @@ try {
   await until(async () => { p = await target(); return await p.js(`S.started===true`); }, 15000); publish(GOODV, GOOD); const c = await (await api('update/check?fresh=1')).json(); check('a página recebe o que mudou', c.behind === 1 && c.commits[0].subject === 'Mudança um' && c.commits[0].hash === 'abc1234', JSON.stringify(c.commits));
   await p.js(`BS.update.check(true,false)`); await sleep(900); await p.shot('atualizar-1'); r = await apply(); check('boa: pronta', r.done === true, JSON.stringify(r).slice(0, 500)); t = Date.now(); await api('update/restart', '');
   check('a versão nova abre', await waitV(GOODV) >= 0, `${Date.now() - t} ms`); check('e fica, depois de a página responder', await until(() => /abriu bem e fica/.test(log()), 20000) >= 0); check('o arquivo da pessoa ficou', fs.readFileSync(dir + '\\plugins\\meu.txt', 'utf8') === 'da pessoa');
-  check('Aplicativos mostra a versão nova', reg('query', 'HKCU\\Software\\BlueScreenTeste\\Uninstall\\BlueScreenLychee', '/v', 'DisplayVersion').stdout.includes(GOODV)); check('a anterior continua guardada', fs.existsSync(dir + '\\.bs-update\\antes\\BlueScreen.exe')); check('um processo só', running().length === 1, running().join());
+  check('Aplicativos mostra a versão nova', reg('query', 'HKCU\\Software\\BlueScreenCiclo\\Uninstall\\BlueScreenLychee', '/v', 'DisplayVersion').stdout.includes(GOODV)); check('a anterior continua guardada', fs.existsSync(dir + '\\.bs-update\\antes\\BlueScreen.exe')); check('um processo só', running().length === 1, running().join());
   // ---------- desinstalar ----------
   await until(async () => { p = await target(); return await p.js(`S.started===true`); }, 15000); await api('quit', '', { 'x-bluescreen': 'takeover' }); await until(() => running().length === 0, 8000);
   spawnSync(exe, ['--desinstalar', '--silencioso'], { env }); check('desinstala, e só o que é dele', await until(() => !fs.existsSync(exe), 15000) >= 0 && await until(() => fs.readdirSync(dir).join() === 'plugins', 5000) >= 0 && fs.existsSync(dir + '\\plugins\\meu.txt') && !fs.existsSync(T + '\\win\\menu\\BlueScreen Lychee.lnk'), fs.existsSync(dir) ? fs.readdirSync(dir).join() : '');
-  check('registro limpo', reg('query', 'HKCU\\Software\\BlueScreenTeste\\Uninstall\\BlueScreenLychee').status !== 0 && reg('query', 'HKCU\\Software\\BlueScreenTeste\\Classes\\BlueScreenLychee.Planilha').status !== 0); check('os dados da pessoa ficam', fs.existsSync(home + '\\window.json'));
+  check('registro limpo', reg('query', 'HKCU\\Software\\BlueScreenCiclo\\Uninstall\\BlueScreenLychee').status !== 0 && reg('query', 'HKCU\\Software\\BlueScreenCiclo\\Classes\\BlueScreenLychee.Planilha').status !== 0); check('os dados da pessoa ficam', fs.existsSync(home + '\\window.json'));
 } catch (e) { check('sem erro no teste', false, e.stack); }
 for (const id of running()) try { execFileSync('taskkill', ['/PID', id, '/T', '/F'], { stdio: 'ignore' }); } catch { }
-reg('delete', 'HKCU\\Software\\BlueScreenTeste', '/f'); fs.writeFileSync(LABDIR + '\\ciclo.log', log()); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); srv.close(); await sleep(300); process.exit(failures() ? 1 : 0);
+reg('delete', 'HKCU\\Software\\BlueScreenCiclo', '/f'); fs.writeFileSync(LABDIR + '\\ciclo.log', log()); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); srv.close(); await fresh(home + '/WebView2'); process.exit(failures() ? 1 : 0);

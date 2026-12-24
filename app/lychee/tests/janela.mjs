@@ -4,14 +4,18 @@
 import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
 const LAB = (process.env.LAB || '').replaceAll('\\', '/'); if (!LAB) { console.error('defina LAB'); process.exit(2); }
 export const [,, EXE, PORT = '4830'] = process.argv;
-if (+PORT < 4830 || +PORT > 4859) { console.error('porta de testes: 4830 a 4859'); process.exit(2); }
+if (+PORT < 4800 || +PORT > 4859) { console.error('porta de testes: 4800 a 4859'); process.exit(2); }
+export const KEY=process.env.BLUESCREEN_CHAVE||'chave-de-teste-chave-de-teste-chave-de-teste';
+// a página entra por um endereço de uso único; sem a rota, abre direto
+export const enter=async(port,query='')=>{ const r=await fetch(`http://127.0.0.1:${port}/api/entrada`,{method:'POST',headers:{'x-bluescreen-token':KEY}}).then(r=>r.ok?r.json():{}).catch(()=>({})); return `http://127.0.0.1:${port}/${query}${r.entrar?(query?'&':'?')+'entrar='+r.entrar:''}`; };
+export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project=${encodeURIComponent(dir)}`,{method:'POST',headers:{'x-bluescreen-token':KEY},body:'{"trust":true}'}).then(r=>r.status).catch(()=>0);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const HOME = `${LAB}/casa-${PORT}`;
 fs.mkdirSync(LAB + '/prints', { recursive: true });
 let dbg = 9400 + process.pid % 400;
 export function open(args = [], env = {}, home = HOME) {
   dbg += 1;
-  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
+  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
   const o = { p, dbg, out: '', code: null, t0: Date.now() };
   p.stdout.on('data', d => o.out += d); p.stderr.on('data', d => o.out += d); p.on('exit', c => o.code = c);
   return o;
@@ -39,7 +43,8 @@ async function connect(url) {
 }
 export async function until(f, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return Date.now() - t; } catch { } await sleep(40); } return -1; }
 // uma segunda tentativa: a conexão guardada pode ser a de um programa que já saiu
-export async function api(name, body, headers = {}) {
+export async function api(name, body, more = {}) {
+  const headers = { 'x-bluescreen-token': KEY, ...more };
   const go = () => fetch(`http://127.0.0.1:${PORT}/api/${name}`, body === undefined ? { headers } : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers });
   try { return await go(); } catch { return await go(); }
 }
@@ -48,5 +53,7 @@ export function check(what, ok, extra = '') { if (!ok) bad++; console.log(`${ok 
 export const failures = () => bad;
 export const kill = o => { if (o.code === null) try { execFileSync('taskkill', ['/PID', String(o.p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } };
 // apaga a pasta de dados de antes; o navegador da janela anterior pode ainda estar saindo
-export async function fresh(dir) { for (let i = 0; i < 20; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(500); } }
+export async function fresh(dir) { for (let i = 0; ; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) { if (i > 50) throw e; await sleep(500); } }
+// no fim de um teste: encerra o que ele abriu e apaga as pastas do navegador
+export async function clean(list, homes = [HOME]) { for (const o of list) kill(o); await sleep(400); for (const h of homes) await fresh(h + '/WebView2'); }
 export const LABDIR = path.resolve(LAB);

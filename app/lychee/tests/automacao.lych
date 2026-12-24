@@ -9,6 +9,7 @@ import "../automator"
 import "../base"
 import "../win"
 import "apoio.lych"
+import "chave.lych"
 
 fn engine(a App, t Tally) {
 	wait_flow := "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":30}")}"
@@ -30,7 +31,7 @@ fn engine(a App, t Tally) {
 	r := api(a, "automator/flows", "{\"id\":\"${locked}\",\"name\":\"Outro nome\",\"locked\":true,\"nodes\":[${node("t", "trigger.manual", "{}")}],\"edges\":[]}")
 	check(t, "trancado não muda", r.status == 423, r.body)
 	check(t, "trancado não sai", api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${locked}\"}").status == 423, "")
-	check(t, "aviso de GET", send_to(a, "GET", "/api/automator/run", make(map[str]str), "").status == 405, "")
+	check(t, "aviso de GET", send_to(a, "GET", "/api/automator/run", {H_KEY: test_key()}, "").status == 405, "")
 }
 
 // Quatro fluxos ocupam as vagas; o da agenda espera na fila. Depois um processo cai no meio.

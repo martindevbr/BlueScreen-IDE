@@ -1,7 +1,7 @@
 // Maximizar, tela cheia, minimizar, voltar de uma tela que sumiu, e lixo vindo da página. Janela visível: rode sempre
 // numa estação à parte:   LAB=<pasta> python estacao.py node janela_tela.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT } from './janela.mjs';
+import { clean, LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT, trust } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url)); const py = (...a) => execFileSync('python', [PY, ...a.map(String)], { encoding: 'utf8' }).trim();
 await fresh(HOME); fs.mkdirSync(HOME, { recursive: true });
 fs.writeFileSync(HOME + '/window.json', JSON.stringify({ welcome: false, w: 900, h: 600, x: 30000, y: 30000, max: false, dark: false, caption: '#D9E3F5' }));
@@ -12,7 +12,7 @@ try {
   const say = m => p.js(`ipc.postMessage(${JSON.stringify(JSON.stringify(m))})`); const size = () => p.js(`innerWidth+'x'+innerHeight`);
   const is = async (f, v) => await until(async () => await f() === v, 5000) >= 0;
   const shape = () => rect().slice(0, 4).join(); // com um projeto aberto a página não volta sozinha às boas-vindas
-  await p.js(`openProject(${JSON.stringify(LABDIR)})`); await until(() => p.js(`!!S.project&&!document.body.classList.contains('welcome')`)); await sleep(900);
+  await trust(PORT, LABDIR); await p.js(`openProject(${JSON.stringify(LABDIR)})`); await until(() => p.js(`!!S.project&&!document.body.classList.contains('welcome')`)); await sleep(900);
   const screen = await p.js(`[screen.width,screen.height,screen.availHeight].join()`); const [sw, sh, ah] = screen.split(',').map(Number);
   const r0 = rect(); check('guardada numa tela que não existe mais, volta para a que existe', r0[0] >= 0 && r0[0] < sw && r0[1] < sh, r0.join() + ' tela ' + screen);
   await say({ type: 'theme', dark: true, caption: '#0F1A2E' });
@@ -39,4 +39,4 @@ try {
   await p.js(`document.title='BlueScreen'`); py(o.p.pid, 'posta', H, 0x10, 0, 0); await sleep(500); check('na bandeja', !+py(o.p.pid, 'lista').split('\n').find(l => l.includes('BlueScreenLychee|')).split('|')[2]);
   await api('quit', '', { 'x-bluescreen': 'takeover' }); check('sair', await until(() => o.code === 0, 6000) >= 0, String(o.code));
 } catch (e) { check('sem erro no teste', false, e.stack); }
-kill(o); console.log(failures() ? `${failures()} falhas` : 'tudo certo', o.out.slice(-300)); await sleep(300); process.exit(failures() ? 1 : 0);
+await clean([o], [HOME]); console.log(failures() ? `${failures()} falhas` : 'tudo certo', o.out.slice(-300)); await sleep(300); process.exit(failures() ? 1 : 0);

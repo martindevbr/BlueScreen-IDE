@@ -4,8 +4,8 @@
 import "../base"
 import "../nativo"
 
-// `photo`: a caixa pode sair em fotos da tela. Só o programa que faz as imagens da documentação liga isto.
-struct Look { dark bool  quiet bool  near int  photo bool }
+// `photo`: a caixa pode sair em fotos da tela; `scale` e `room`: outra escala e outra altura de tela. Só os testes usam.
+struct Look { dark bool  quiet bool  near int  photo bool  scale int  room int }
 
 // Um campo da caixa. `keep`: já tem valor, e vazio o mantém.
 struct Ask { label str  secret bool  optional bool  kind str  prefill str  keep bool }
@@ -21,7 +21,7 @@ const _PATIENCE = 300000
 // "Sim" só acorda depois de um segundo e o botão com o foco é o "Não": quem está digitando no editor quando a caixa
 // aparece não a aceita sem querer (nem um plugin que espere por esse momento).
 fn confirm_box(title str, text str, yes str, look Look) bool {
-	d := nativo.dialog_new("BlueScreen · Cofre", 460, look.dark, !look.photo) or return false
+	d := nativo.dialog_new(nativo.DialogOptions{title: "BlueScreen · Cofre", width: 460, dark: look.dark, secret: !look.photo, scale: look.scale, room: look.room}) or return false
 	nativo.add_title(d, title)
 	for p in split(text, "\n\n") { nativo.add_text(d, p) }
 	b := nativo.add_buttons(d, ["Não", yes], [nativo.DLG_CANCEL, nativo.DLG_OK])
@@ -34,6 +34,11 @@ fn confirm_box(title str, text str, yes str, look Look) bool {
 	while e := nativo.dialog_next(d, nativo.DLG_CANCEL) {
 		if e.kind == nativo.EV_TIMER {
 			if e.a == _T_GIVE_UP { break }
+			// a lista de destinos pode não caber na tela: enquanto o fim dela não foi visto, não há o que aceitar
+			if !nativo.dialog_at_end(d) {
+				nativo.timer(d.h, _T_WAKE, 200)
+				continue
+			}
 			nativo.timer(d.h, _T_WAKE, 0)
 			nativo.enable(b[1], true)
 		} else if e.kind == nativo.EV_COMMAND && e.b == 0 {
@@ -83,7 +88,7 @@ fn _starts(w []byte, m Wide, s str) bool {
 
 // Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com nativo.wipe.
 fn type_box(title str, text str, fields []Ask, look Look) ?[][]byte {
-	d := nativo.dialog_new("BlueScreen · Cofre", 460, look.dark, !look.photo) or return none
+	d := nativo.dialog_new(nativo.DialogOptions{title: "BlueScreen · Cofre", width: 460, dark: look.dark, secret: !look.photo, scale: look.scale, room: look.room}) or return none
 	nativo.add_title(d, title)
 	for p in split(text, "\n\n") { nativo.add_text(d, p) }
 	edits := make([]int, 0)

@@ -31,6 +31,9 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `tests/janela_tela.mjs` | maximizar, tela cheia, minimizar, tela que sumiu, escolher pasta, 1.500 mensagens de lixo |
 | `tests/cofre_uso.mjs` | as caixas de verdade, a área de transferência e a memória do programa depois |
 | `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa, desinstalar |
+| `tests/caixas.py` | todas as caixas, em 4 escalas, 3 alturas de tela, clara e escura: botões inteiros e pintados, molduras iguais, Tab sempre à vista |
+| `tests/meia_extracao.py` | 60 quedas em instantes ao acaso enquanto se extrai |
+| `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.py` | DLLs com nome do Windows ao lado do instalador |
 | `tests/captura_medir.mjs` | quadros por segundo e processador, contra o núcleo em Rust |
 | `tests/comparar_janela.lych`, `tests/seguranca.lych` | as rotas, contra o núcleo em Rust e contra pedidos hostis |
@@ -42,10 +45,15 @@ O pedido e a resposta são os do GitHub Releases. Onde procurar e a chave públi
 1. A IDE baixa o pacote e confere a assinatura (ECDSA P-256 da versão com a soma SHA-256). Depois extrai em `.bs-update\novo`. Nada em uso muda.
 2. Ao reiniciar (ou no próximo início), uma cópia da versão **antiga** espera a IDE sair, troca os arquivos e abre a nova.
 3. A nova fica quando a página dela fala com o núcleo. Se ela cair ao abrir, ou se em 90 segundos a tela não responder, a cópia desfaz tudo e abre a antiga com o motivo num aviso. Essa versão não é mais oferecida sozinha.
-4. Uma queda no meio da troca se desfaz no próximo início, pelo plano gravado antes do primeiro arquivo sair do lugar. O `BlueScreen.exe` é trocado num passo só: sempre há um que abre.
-5. A versão anterior fica em `.bs-update\antes` até a próxima.
+4. Uma queda ao baixar ou extrair não deixa nada dito "pronto": a versão nova nasce em `.bs-update\chegando` e só muda para `novo` inteira e conferida. A rede que cai é tentada de novo, de onde parou.
+5. Uma queda no meio da troca se desfaz no próximo início, pelo plano gravado antes do primeiro arquivo sair do lugar. O `BlueScreen.exe` é trocado num passo só: sempre há um que abre.
+6. A versão anterior fica em `.bs-update\antes` até a próxima.
 
 Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave <arquivo>`) e assinar cada zip (`... pacote <zip> <versão> <arquivo>`). Quem perde a chave não atualiza mais as instalações existentes: guarde uma cópia fora do PC.
+
+## Um segredo por início
+
+Feito em `entry/`, `srv/gate.lych` e `wwwroot/door.js`: veja Segurança em [LYCHEE.md](LYCHEE.md). `janela/` recebe em `Options.url` um endereço que vale uma vez. Ao voltar de uma queda da página ela abre o mesmo endereço, e a página usa o segredo que tinha guardado.
 
 ## O que um atacante tentaria
 
@@ -75,7 +83,9 @@ Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave 
 | Pedir `*.com` | recusado |
 | Trocar algo entre a pergunta e a gravação | a trava do cofre só abre depois de gravar |
 | Dizer que a senha é um campo aberto, para ela aparecer | o que já foi secreto não volta a aparecer |
-| Passar-se por outro plugin para **usar** um segredo | **possível, como na versão em Rust**: todos os scripts são a mesma página. O valor não sai, e só vai aos sites liberados |
+| Pedir o valor pela rota do cofre | recusado: só sai para o servidor de um plugin, com o token dele e com "pode ver" |
+| Conseguir o valor por outro caminho | **possível, como na versão em Rust**: o script tem a origem da página, e a página tem terminal e automações. Pelo terminal ele decifra o arquivo; por um fluxo ele manda uma credencial para onde quiser. As caixas do cofre evitam o descuido, não um plugin mal-intencionado: só instale os de confiança |
+| Passar-se por outro plugin para usar um segredo | **possível, como na versão em Rust**: todos os scripts são a mesma página. Por esta rota ele só vai aos sites liberados |
 | Apagar segredos | **possível, como na versão em Rust**: apagar não pergunta |
 
 ### Um programa na mesma conta do Windows
@@ -89,6 +99,13 @@ Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave 
 | Histórico da área de transferência (Win+V) | **fica lá**: a IDE limpa a área atual, não o histórico |
 | Trocar o pacote baixado | é conferido e extraído da memória, sem arquivo no meio |
 | Trocar arquivos da instalação | **possível**: a pasta é do usuário, como em todo programa sem administrador |
+
+### Outra conta do mesmo PC
+
+| Tentativa | O que acontece |
+|---|---|
+| Trocar o programa instalado em `D:\` | a pasta é fechada antes de receber arquivos: só o usuário, os administradores e o sistema mexem nela. **Era um furo real**: em `D:\` o Windows deixa todas as contas mexerem no que é novo |
+| Trocar uma pasta de cima, com tudo dentro | o instalador recusa e diz qual é a pasta; também recusa disco sem permissões (pendrive) e pasta criada por outra conta |
 
 ### Quem controla o servidor das atualizações
 
@@ -105,4 +122,6 @@ Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave 
 - As quatro primeiras letras ficam legíveis no arquivo só quando são um prefixo de fábrica (`ghp_`), nunca de uma senha.
 - A janela guardada numa tela que não existe mais volta para uma que existe.
 - Uma página travada ou que caiu não prende a pessoa: ela volta sozinha, e sair funciona.
+- As caixas do cofre rolam em telas baixas, com os botões sempre à vista. Uma pergunta que não cabe na tela só aceita "sim" depois de se ver o fim dela.
+- O WebView2 nasce com a entrada pela conta do Windows desligada, e só com a pasta de dados da IDE.
 - O instalador não escreve numa pasta com outras coisas, nem com o programa aberto.
