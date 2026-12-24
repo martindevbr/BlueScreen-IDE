@@ -19,19 +19,30 @@ fn view(h hub.Hub, home str, path str) !View {
 	return View{m: m, e: e, orig: line_count(m), stale: len(e.patches) > 0 && e.epoch != m.epoch}
 }
 
+// Faz `work` com o arquivo aberto e o fecha, dê certo ou não.
+fn _with[T](f int, work fn() !T) !T {
+	r := work() catch e {
+		win.close_handle(f)
+		fail e
+	}
+	win.close_handle(f)
+	return r
+}
+
 fn _valid(v View) []Patch {
 	if v.stale { return [] }
 	return v.e.patches
 }
 
+struct _About { size int  lines int  orig int  done bool  scanned int  progress float  error ?str  dirty bool  edits int  stale bool  undo int  redo int }
+
 fn info(h hub.Hub, home str, path str) !str {
 	v := view(h, home, path)?
-	progress := 1.0
-	if v.m.size > 0 { progress = float(v.m.scanned) / float(v.m.size) }
-	failed := "null"
-	if v.m.failed != "" { failed = base.quote(v.m.failed) }
+	m := v.m
 	p := _valid(v)
-	return base.object(["size", "${v.m.size}", "lines", "${total_lines(p, v.orig)}", "orig", "${v.orig}", "done", "${done(v.m)}", "scanned", "${v.m.scanned}", "progress", "${progress}", "error", failed, "dirty", "${len(v.e.patches) > 0}", "edits", "${len(p)}", "stale", "${v.stale}", "undo", "${len(v.e.undo)}", "redo", "${len(v.e.redo)}"])
+	a := _About{size: m.size, lines: total_lines(p, v.orig), orig: v.orig, done: done(m), scanned: m.scanned, progress: 1.0, error: base.opt(m.failed), dirty: len(v.e.patches) > 0, edits: len(p), stale: v.stale, undo: len(v.e.undo), redo: len(v.e.redo)}
+	if m.size > 0 { a.progress = float(m.scanned) / float(m.size) }
+	return base.json(a)
 }
 
 fn _shown(raw str, m Marks) str {
@@ -39,23 +50,21 @@ fn _shown(raw str, m Marks) str {
 	return base.lossy(raw)
 }
 
-struct _Out { lines []str  cut []str  edited []str  bytes int }
+// `cut`: [linha, letras que faltam] das que vieram cortadas. `edited`: [primeira, quantas] de cada trecho editado.
+struct _Out { from int  lines []str  cut [][]int  edited [][]int  total int  done bool }
 
-fn _put_line(o _Out, text str, more int, full bool) {
+struct _Room { out _Out  full bool  bytes int }
+
+fn _put_line(r _Room, text str, more int) {
 	extra := more
 	line := text
-	if !full && (len(line) > MAX_COL || more > 0) {
-		n := base.rune_count(line)
-		if n > MAX_COL {
-			at := 0
-			for i in 0..MAX_COL { at += max(1, base.rune_len(line, at)) }
-			extra += n - MAX_COL
-			line = line[..at]
-		}
+	if !r.full && len(line) > MAX_COL {
+		line = text[..base.walk(text, 0, MAX_COL)]
+		extra += base.rune_count(text[len(line)..])
 	}
-	if extra > 0 { append(o.cut, "[${len(o.lines)},${extra}]") }
-	o.bytes += len(line)
-	append(o.lines, base.quote(line))
+	if extra > 0 { append(r.out.cut, [len(r.out.lines), extra]) }
+	r.bytes += len(line)
+	append(r.out.lines, line)
 }
 
 fn lines_json(h hub.Hub, home str, path str, from int, want int, full bool) !str {
@@ -64,34 +73,32 @@ fn lines_json(h hub.Hub, home str, path str, from int, want int, full bool) !str
 	if full { limit = MAX_FULL_LINES }
 	n := min(max(0, want), limit)
 	patches := _valid(v)
-	o := _Out{}
+	r := _Room{out: _Out{from: from, total: total_lines(patches, v.orig), done: done(v.m)}, full: full}
 	f := win.open_read(path)?
-	for p in pieces(patches, v.orig, max(0, from), max(0, from) + n) {
-		if p.patch < 0 { _from_disk(f, v.m, o, p.from, p.n, full) } else {
-			append(o.edited, "[${len(o.lines)},${p.n}]")
-			for l in patches[p.patch].lines[p.from..p.from + p.n] { _put_line(o, l, 0, full) }
+	return _with(f, () => {
+		for p in pieces(patches, v.orig, max(0, from), max(0, from) + n) {
+			if p.patch < 0 { _from_disk(f, v.m, r, p.from, p.n) } else {
+				append(r.out.edited, [len(r.out.lines), p.n])
+				for l in patches[p.patch].lines[p.from..p.from + p.n] { _put_line(r, l, 0) }
+			}
+			if full && r.bytes > MAX_FULL_BYTES { fail base.oops(400, "Trecho grande demais para editar de uma vez (linhas enormes); edite menos linhas.") }
 		}
-		if full && o.bytes > MAX_FULL_BYTES {
-			win.close_handle(f)
-			fail base.oops(400, "Trecho grande demais para editar de uma vez (linhas enormes); edite menos linhas.")
-		}
-	}
-	win.close_handle(f)
-	return base.object(["from", "${from}", "lines", base.list_of(o.lines), "cut", base.list_of(o.cut), "edited", base.list_of(o.edited), "total", "${total_lines(patches, v.orig)}", "done", "${done(v.m)}"])
+		return base.json(r.out)
+	})?
 }
 
 // Lê `n` linhas do disco. De uma linha gigante guarda só o começo.
-fn _from_disk(f int, m Marks, o _Out, from int, n int, full bool) {
+fn _from_disk(f int, m Marks, r _Room, from int, n int) {
 	at := line_start(f, m, from)
 	cap := 4 * MAX_COL
-	if full { cap = MAX_FULL_BYTES }
+	if r.full { cap = MAX_FULL_BYTES }
 	cur := ""
 	dropped := 0
 	left := n
 	while left > 0 {
 		block := win.read_at(f, at, 262144)
 		if block == "" {
-			if cur != "" || dropped > 0 { _put_line(o, _shown(cur, m), dropped, full) }
+			if cur != "" || dropped > 0 { _put_line(r, _shown(cur, m), dropped) }
 			return
 		}
 		at += len(block)
@@ -106,15 +113,15 @@ fn _from_disk(f int, m Marks, o _Out, from int, n int, full bool) {
 				dropped += len(part) - room
 				part = part[..room]
 			}
-			if cur == "" { cur = part } else { cur = cur + part }
+			cur += part
 			if nl < 0 { break }
 			if ends_with(cur, "\r") { cur = cur[..len(cur) - 1] }
-			_put_line(o, _shown(cur, m), dropped, full)
+			_put_line(r, _shown(cur, m), dropped)
 			cur = ""
 			dropped = 0
 			left -= 1
 			pos = nl + 1
-			if o.bytes > MAX_FULL_BYTES { return }
+			if r.bytes > MAX_FULL_BYTES { return }
 		}
 	}
 }
@@ -125,11 +132,10 @@ fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool, gr
 	v := view(h, home, path)?
 	if !done(v.m) { fail base.oops(409, "Espere terminar de indexar o arquivo para editar.") }
 	if v.stale { fail base.oops(409, "O arquivo mudou no disco depois das suas edições; descarte-as para continuar.") }
-	new := make([]str, 0)
-	if !drop {
-		for l in split(text, "\n") {
-			if ends_with(l, "\r") { append(new, l[..len(l) - 1]) } else { append(new, l) }
-		}
+	new := split(text, "\n")
+	if drop { new = [] }
+	for i, l in new {
+		if ends_with(l, "\r") { new[i] = l[..len(l) - 1] }
 	}
 	e := v.e
 	before := e.patches
@@ -146,23 +152,21 @@ fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool, gr
 // "undo", "redo" ou "discard"; descartar também pode ser desfeito.
 fn history(h hub.Hub, home str, path str, what str) !str {
 	e := edits_load(home, path)
-	if what == "discard" {
-		if len(e.patches) > 0 {
-			append(e.undo, e.patches)
-			e.patches = []
-			e.redo = []
-		}
-	} else if what == "undo" {
-		if len(e.undo) > 0 {
-			append(e.redo, e.patches)
-			e.patches = pop(e.undo)
-		}
-	} else if what == "redo" {
-		if len(e.redo) > 0 {
-			append(e.undo, e.patches)
-			e.patches = pop(e.redo)
-		}
-	} else { fail base.oops(400, "a: undo, redo ou discard") }
+	if !contains(["undo", "redo", "discard"], what) { fail base.oops(400, "a: undo, redo ou discard") }
+	from := e.undo
+	to := e.redo
+	if what == "redo" {
+		from = e.redo
+		to = e.undo
+	}
+	if what == "discard" && len(e.patches) > 0 {
+		append(e.undo, e.patches)
+		e.patches = []
+		e.redo = []
+	} else if what != "discard" && len(from) > 0 {
+		append(to, e.patches)
+		e.patches = pop(from)
+	}
 	e.group = none
 	edits_save(home, path, e)?
 	return info(h, home, path)?
@@ -191,6 +195,8 @@ fn _segments(f int, v View) ![]_Seg {
 	return out
 }
 
+struct _Done { saved bool  mode str  ms int  size int  mtime float }
+
 fn save(h hub.Hub, home str, path str) !str {
 	t := time_ms()
 	v := view(h, home, path)?
@@ -200,12 +206,8 @@ fn save(h hub.Hub, home str, path str) !str {
 	now := win.stat(path) or win.Entry{}
 	if now.size != v.m.size || now.mtime != v.m.mtime { fail base.oops(409, "O arquivo mudou no disco agora há pouco; tente de novo.") }
 	src := win.open_read(path)?
-	mode := _write(src, v, path) catch e {
-		win.close_handle(src)
-		fail base.oops(base.oops_of(e).status, "Não deu para salvar: ${base.oops_of(e).text}")
-	}
 	first := line_start(src, v.m, v.e.patches[0].o0)
-	win.close_handle(src)
+	mode := _with(src, () => _write(src, v, path)) catch e { fail base.oops(base.oops_of(e).status, "Não deu para salvar: ${base.oops_of(e).text}") }
 	if mode == "rewrite" {
 		tmp := _beside(path)
 		win.put_in_place(tmp, path) catch e {
@@ -216,7 +218,7 @@ fn save(h hub.Hub, home str, path str) !str {
 	edits_save(home, path, Edits{})?
 	reindex(h, path, v.m, first, total_lines(v.e.patches, v.orig))?
 	after := win.stat(path) or win.Entry{}
-	return base.object(["saved", "true", "mode", base.quote(mode), "ms", "${time_ms() - t}", "size", "${after.size}", "mtime", "${after.mtime}"])
+	return base.json(_Done{saved: true, mode: mode, ms: time_ms() - t, size: after.size, mtime: after.mtime})
 }
 
 fn _beside(path str) str { return "${base.parent(path)}\\.${base.file_name(path)}.bs-save~" }
@@ -228,80 +230,59 @@ fn _write(src int, v View, path str) !str {
 		tmp := _beside(path)
 		win.erase(tmp)
 		out := win.create_new(tmp)?
-		_compose(src, 0, size, segs, out) catch e {
-			win.close_handle(out)
+		return _with(out, () => _compose(src, size, segs, out)) catch e {
 			win.erase(tmp)
 			fail e
 		}
-		win.close_handle(out)
-		return "rewrite"
 	}
 	// arquivo enorme: só os bytes trocados, quando o tamanho não muda
 	out := win.open_write(path)?
-	mode := "patch"
-	if any(segs, s => len(s.data) != s.to - s.from) { mode = "tail" }
-	_in_place(src, out, segs, size, mode) catch e {
-		win.close_handle(out)
-		fail e
-	}
-	win.close_handle(out)
-	return mode
+	return _with(out, () => _in_place(src, out, segs, size))?
 }
 
-fn _in_place(src int, out int, segs []_Seg, size int, mode str) ! {
-	if mode == "patch" {
+fn _in_place(src int, out int, segs []_Seg, size int) !str {
+	if all(segs, s => len(s.data) == s.to - s.from) {
 		for s in segs {
 			win.seek(out, s.from)?
 			win.write_all(out, s.data)?
 		}
 		win.sync(out)?
-		return
+		return "patch"
 	}
 	first := segs[0].from
 	if size - first > 67108864 { fail base.oops(409, "o arquivo passa de 1 GB e a mudança está longe do fim: ainda não dá para salvar assim") }
 	b := make([]byte, 0)
 	at := first
-	for s in segs {
-		push(b, _slice(src, at, s.from))
+	for s in append(segs[..], _Seg{from: size, to: size}) {
+		_each_part(src, at, s.from, part => push(b, part))?
 		push(b, s.data)
 		at = s.to
 	}
-	push(b, _slice(src, at, size))
 	win.seek(out, first)?
 	win.write_all(out, str(b))?
 	win.cut_here(out)?
 	win.sync(out)?
+	return "tail"
 }
 
-fn _slice(f int, from int, to int) str {
-	b := make([]byte, 0)
+// Lê de `from` a `to`, um bloco por vez.
+fn _each_part(f int, from int, to int, take fn(str) !) ! {
 	at := from
 	while at < to {
 		part := win.read_at(f, at, min(CHUNK, to - at))
-		if part == "" { break }
-		push(b, part)
+		if part == "" { fail "o arquivo encolheu enquanto era salvo" }
+		take(part)?
 		at += len(part)
 	}
-	return str(b)
 }
 
-fn _compose(src int, from int, end int, segs []_Seg, out int) ! {
-	at := from
-	for s in segs {
-		_copy(src, at, s.from, out)?
+fn _compose(src int, size int, segs []_Seg, out int) !str {
+	at := 0
+	for s in append(segs[..], _Seg{from: size, to: size}) {
+		_each_part(src, at, s.from, fn(part str) ! { win.write_all(out, part)? })?
 		win.write_all(out, s.data)?
 		at = s.to
 	}
-	_copy(src, at, end, out)?
 	win.sync(out)?
-}
-
-fn _copy(src int, from int, to int, out int) ! {
-	at := from
-	while at < to {
-		part := win.read_at(src, at, min(CHUNK, to - at))
-		if part == "" { fail "o arquivo encolheu enquanto era salvo" }
-		win.write_all(out, part)?
-		at += len(part)
-	}
+	return "rewrite"
 }

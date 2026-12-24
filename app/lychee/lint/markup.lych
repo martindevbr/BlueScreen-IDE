@@ -1,193 +1,96 @@
-// XML (bem formado), HTML e JSP, e os blocos das linguagens de templates.
+// XML (bem formado) e HTML com JSP.
+
+import "std/regex"
+import "../base"
 
 // Fechar é opcional, pela especificação do HTML.
 const _OPTIONAL_END = " p li td th tr dd dt option optgroup thead tbody tfoot colgroup rp rt rb rtc html head body "
 const _VOID = " area base br col embed hr img input link meta param source track wbr basefont frame isindex keygen "
 
-struct _Tag { name str  at int }
-
-// Trechos que não são marcação: o começo, o fim e o que dizer quando falta o fim.
-const _SKIPS = ["<!--¦-->¦Comentário não fechado", "<![CDATA[¦]]>¦CDATA não fechado", "<?¦?>¦Instrução <? não fechada"]
-
-struct _Read { out []Problem  open []_Tag  html bool  rule str  soft str }
-
-fn _new_read(html bool) _Read {
-	if html { return _Read{html: true, rule: "html", soft: WARNING} }
-	return _Read{rule: "xml", soft: ERROR}
-}
-
-fn _needs_end(r _Read, name str) bool { return !(r.html && contains(_OPTIONAL_END, " ${name} ")) }
+// O que não é marcação, e o que dizer quando falta o fim.
+const _ASIDE = "<!--.*?-->|<!\\[CDATA\\[.*?\\]\\]>|<\\?.*?\\?>"
 
 fn markup(s str, html bool) []Problem {
-	r := _new_read(html)
-	i := 0
-	while i >= 0 && i < len(s) && len(r.out) < MOST {
-		next := ahead(s, i, "<")
-		if next < 0 { break }
-		i = _one_tag(r, s, i + next)
+	c := Check{s: s, rule: "xml"}
+	plain := "[^\"'<>]"
+	raw := ""
+	if html {
+		c = Check{s: s, rule: "html", loose: true, free: _OPTIONAL_END}
+		plain = "[^\"'>]"
+		// o que há em <script> e <style> é texto até o fechamento
+		raw = join(map(["script", "style"], n => "|(?i:<${n}(?:[\\s\"'](?:[^\"'>]|\"[^\"]*\"|'[^']*')*(?:[^\"'>/]|\"[^\"]*\"|'[^']*'))?\\s*>.*?</${n}[^<>]*>)"), "")
+		raw = "|<%.*?%>|<%" + raw
 	}
-	for t in r.open {
-		if _needs_end(r, t.name) { put_at(r.out, s, t.at, r.soft, "<${t.name}> não fechada", r.rule) }
-	}
-	if !html {
-		if !_starts_with_root(s) { put(r.out, 1, 1, ERROR, "Conteúdo antes do elemento raiz", "xml") }
-		_loose_ampersands(r.out, s)
-	}
-	return r.out
-}
-
-// O que há em `lt`, que é um "<". Devolve de onde seguir; -1 quando não dá mais para entender o arquivo.
-fn _one_tag(r _Read, s str, lt int) int {
-	for k in _SKIPS {
-		p := split(k, "¦")
-		if !has_at(s, lt, p[0]) { continue }
-		return _skip_to(r, s, lt, p[1], p[2], "xml")
-	}
-	if has_at(s, lt, "<!") {
-		depth := 0
-		i := lt
-		while i < len(s) && (s[i] != '>' || depth > 0) {
-			if s[i] == '[' { depth += 1 }
-			if s[i] == ']' { depth -= 1 }
-			i += 1
-		}
-		return i + 1
-	}
-	if r.html && has_at(s, lt, "<%") { return _skip_to(r, s, lt, "%>", "Scriptlet <% não fechado", "jsp") }
-	from := lt + 1
-	closing := from < len(s) && s[from] == '/'
-	if closing { from += 1 }
-	if from >= len(s) || !(is_letter(s[from]) || s[from] == '_') {
-		if !r.html { put_at(r.out, s, lt, ERROR, "'<' sem nome de tag (use &lt;)", "xml") }
-		return lt + 1
-	}
-	end := word_end(s, from, ":.-")
-	name := s[from..end]
-	if r.html { name = lower(name) }
-	quote := 0
-	k := end
-	while k < len(s) {
-		c := int(s[k])
-		if quote != 0 {
-			if c == quote { quote = 0 }
-		} else if c == '"' || c == '\'' { quote = c } else if c == '>' { break } else if c == '<' && !r.html {
-			put_at(r.out, s, k, ERROR, "'<' dentro da tag <${name}>", "xml")
+	attributes := "(?:${plain}|\"[^\"]*\"|'[^']*')*"
+	loose := base.re("[${WORD}]=[^\\s\"']")
+	texts := base.re("\"[^\"]*\"|'[^']*'")
+	missing := {"<!--": "Comentário não fechado", "<![CDATA[": "CDATA não fechado", "<?": "Instrução <? não fechada", "<%": "Scriptlet <% não fechado"}
+	declared := "<![^\\[\\]>]*(?:\\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\][^\\[\\]>]*)*(?:>|$)"
+	for t in tokens("(?s)${_ASIDE}|<!--|<!\\[CDATA\\[|<\\?${raw}|${declared}|<(/?)([A-Za-z_][${WORD}:.-]*)(${attributes})([<>]?)|<", s) {
+		x := t.text
+		at := t.start
+		if why := missing[x] {
+			rule := "xml"
+			if x == "<%" { rule = "jsp" }
+			_with_rule(c, rule, at, why)
 			break
 		}
-		k += 1
-	}
-	if k >= len(s) {
-		put_at(r.out, s, lt, ERROR, "Tag <${name}> não fechada com '>'", "xml")
-		return -1
-	}
-	alone := s[k] == '>' && s[k - 1] == '/'
-	if !r.html && !closing && _bare_value(s[end..k]) { put_at(r.out, s, lt, ERROR, "Atributo sem aspas em <${name}>", "xml") }
-	if closing { _close_tag(r, s, lt, name) } else if !alone && !(r.html && contains(_VOID, " ${name} ")) { append(r.open, _Tag{name: name, at: lt}) }
-	if !r.html || closing || alone || (name != "script" && name != "style") { return k + 1 }
-	// o que há em <script> e <style> é texto até o fechamento
-	i := k + 1
-	while i < len(s) {
-		if s[i] == '<' && i + 2 + len(name) <= len(s) && s[i + 1] == '/' && lower(s[i + 2..i + 2 + len(name)]) == name { return i }
-		i += 1
-	}
-	remove(r.open, len(r.open) - 1)
-	put_at(r.out, s, lt, ERROR, "<${name}> não fechada", "html")
-	return -1
-}
-
-fn _skip_to(r _Read, s str, lt int, end str, missing str, rule str) int {
-	at := ahead(s, lt, end)
-	if at < 0 {
-		put_at(r.out, s, lt, ERROR, missing, rule)
-		return -1
-	}
-	return lt + at + len(end)
-}
-
-fn _close_tag(r _Read, s str, lt int, name str) {
-	at := len(r.open) - 1
-	while at >= 0 && r.open[at].name != name { at -= 1 }
-	if at < 0 {
-		put_at(r.out, s, lt, r.soft, "</${name}> sem abertura", r.rule)
-		return
-	}
-	while len(r.open) > at + 1 {
-		t := r.open[len(r.open) - 1]
-		if _needs_end(r, t.name) { put_at(r.out, s, t.at, r.soft, "<${t.name}> não fechada (fechou </${name}> antes)", r.rule) }
-		remove(r.open, len(r.open) - 1)
-	}
-	remove(r.open, at)
-}
-
-// nome=valor sem aspas; o "=" de dentro de um valor não conta.
-fn _bare_value(t str) bool {
-	quote := 0
-	for i in 0..len(t) {
-		c := int(t[i])
-		if quote != 0 {
-			if c == quote { quote = 0 }
+		name := t.groups[1]
+		if name == "" {
+			if x == "<" && !html { bad(c, at, "'<' sem nome de tag (use &lt;)") }
 			continue
 		}
-		if c == '"' || c == '\'' { quote = c }
-		if c == '=' && i > 0 && word_byte(t[i - 1]) && i + 1 < len(t) && !blank(t[i + 1]) && t[i + 1] != '"' && t[i + 1] != '\'' { return true }
+		if html { name = lower(name) }
+		if t.groups[3] == "" {
+			_with_rule(c, "xml", at, "Tag <${name}> não fechada com '>'")
+			break
+		}
+		if t.groups[3] == "<" { bad(c, t.end - 1, "'<' dentro da tag <${name}>") }
+		if t.groups[0] == "/" {
+			closes(c, name, at, "</${name}> sem abertura", "<{}> não fechada (fechou </${name}> antes)")
+			continue
+		}
+		if !html && contains(t.groups[2], "=") && regex_match(loose, regex_replace(texts, t.groups[2], "\"")) { bad(c, at, "Atributo sem aspas em <${name}>") }
+		if ends_with(x, "/>") || (html && contains(_VOID, " ${name} ")) { continue }
+		if html && (name == "script" || name == "style") {
+			bad(c, at, "<${name}> não fechada")
+			break
+		}
+		opens(c, name, at)
 	}
-	return false
-}
-
-// Antes da raiz só cabem espaços, comentários, <?...?> e <!DOCTYPE>.
-fn _starts_with_root(s str) bool {
-	i := skip_blank(s, 0)
-	return i >= len(s) || s[i] == '<'
-}
-
-// Um & que não começa uma entidade, fora de comentários, CDATA e <?...?>.
-fn _loose_ampersands(out []Problem, s str) {
-	b := bytes(s)
-	for k in _SKIPS {
-		p := split(k, "¦")
-		i := 0
-		while i < len(b) {
-			at := ahead(s, i, p[0])
-			if at < 0 { break }
-			end := ahead(s, i + at, p[1])
-			if end < 0 { break }
-			blank_out(b, i + at, i + at + end + len(p[1]))
-			i += at + end + len(p[1])
+	left_open(c, "<{}> não fechada")
+	if !html {
+		if trim(s) != "" && trim_start(s)[0] != '<' { put(c.out, 1, 1, ERROR, "Conteúdo antes do elemento raiz", "xml") }
+		for t in tokens("(?s)${_ASIDE}|&(?:#[${WORD}.-]+;|[A-Za-z][${WORD}.-]*;)?", s) {
+			if t.text == "&" { bad(c, t.start, "'&' sem entidade (use &amp;)") }
 		}
 	}
-	for i in 0..len(b) {
-		if b[i] == '&' && !_entity(b, i + 1) { put_at(out, s, i, ERROR, "'&' sem entidade (use &amp;)", "xml") }
-	}
+	return c.out
 }
 
-fn _entity(b []byte, from int) bool {
-	i := from
-	if i < len(b) && b[i] == '#' { i += 1 } else if i >= len(b) || !is_letter(b[i]) { return false }
-	n := i
-	while i < len(b) && (word_byte(b[i]) || b[i] == '.' || b[i] == '-') { i += 1 }
-	return i > n && i < len(b) && b[i] == ';'
+fn _with_rule(c Check, rule str, at int, msg str) {
+	was := c.rule
+	c.rule = rule
+	bad(c, at, msg)
+	c.rule = was
 }
 
 fn html(s str, ext str) []Problem {
 	out := markup(s, true)
-	if !contains(["jsp", "jspf"], ext) { return out }
+	if ext != "jsp" && ext != "jspf" { return out }
+	c := Check{s: s, rule: "jsp", out: out}
 	depth := 0
-	for i in 0..len(s) {
-		if s[i] == '\$' && i + 1 < len(s) && s[i + 1] == '{' { depth += 1 } else if s[i] == '}' && depth > 0 { depth -= 1 }
+	for t in tokens("\\$\\{|\\}", s) {
+		if t.text != "}" { depth += 1 } else if depth > 0 { depth -= 1 }
 	}
-	if depth > 0 { put(out, 1, 1, WARNING, "\${ } de EL possivelmente não fechado", "jsp") }
-	i := 0
-	while i < len(s) {
-		at := ahead(s, i, "<%")
-		if at < 0 { break }
-		from := i + at
-		end := ahead(s, from, "%>")
-		if end < 0 { break }
-		body := s[from + 2..from + end]
-		if !starts_with(body, "--") && !starts_with(body, "@") && !starts_with(body, "=") && len(split(body, "{")) != len(split(body, "}")) { put_at(out, s, from, WARNING, "Scriptlet com chaves desbalanceadas (abre/fecha em scriptlets diferentes?)", "jsp") }
-		i = from + end + 2
+	if depth > 0 { put(c.out, 1, 1, WARNING, "\${ } de EL possivelmente não fechado", "jsp") }
+	for t in tokens("(?s)<%(.*?)%>", s) {
+		body := t.groups[0]
+		if !starts_with(body, "--") && !starts_with(body, "@") && !starts_with(body, "=") && len(split(body, "{")) != len(split(body, "}")) {
+			warn(c, t.start, "Scriptlet com chaves desbalanceadas (abre/fecha em scriptlets diferentes?)")
+		}
 	}
-	return out
+	return c.out
 }
 
 test "marcação" {

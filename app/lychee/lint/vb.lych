@@ -1,101 +1,55 @@
 // VB, VBA e VBScript: o que abre precisa fechar.
 
-struct _Block { name str  line int }
+import "std/regex"
+import "../base"
 
-const _BEFORE = ["public", "private", "friend", "protected", "static", "shared", "overrides", "overridable", "overloads", "shadows", "notinheritable", "mustinherit", "partial", "default", "readonly", "writeonly", "async", "iterator"]
-const _ENDS = ["sub|Sub", "function|Function", "property|Property", "if|If", "with|With", "select|Select", "while|While", "interface|Interface"]
+const _BEFORE = "public|private|friend|protected|static|shared|overrides|overridable|overloads|shadows|notinheritable|mustinherit|partial|default|readonly|writeonly|async|iterator"
 
-fn _vb_close(out []Problem, open []_Block, want str, n int, said str) {
-	k := len(open) - 1
-	while k >= 0 && open[k].name != want { k -= 1 }
-	if k < 0 {
-		put(out, n, 1, ERROR, "${said} sem ${want} correspondente", "vb")
-		return
-	}
-	while len(open) > k + 1 {
-		put(out, open[len(open) - 1].line, 1, ERROR, "${open[len(open) - 1].name} não fechado (veio ${said} antes)", "vb")
-		remove(open, len(open) - 1)
-	}
-	remove(open, k)
-}
-
-// A linha sem o comentário e com os textos vazios; "aberta" se uma aspa ficou sem par.
-struct _Code { text str  open bool }
-
-fn _code_of(l str) _Code {
-	b := make([]byte, 0)
-	quoted := false
-	for c in l {
-		if c == '"' {
-			quoted = !quoted
-			append(b, c)
-			continue
-		}
-		if quoted { continue }
-		if c == '\'' { break }
-		append(b, c)
-	}
-	return _Code{text: trim_end(str(b)), open: quoted}
+fn _title(said str) str {
+	word := base.all_of("^(\\w+)", said)[0]
+	return upper(word[..1]) + word[1..]
 }
 
 fn vb(s str) []Problem {
-	out := make([]Problem, 0)
-	open := make([]_Block, 0)
+	c := Check{rule: "vb"}
+	noise := base.re("(\")[^\"]*(\")|'.*")
+	// o que vem depois das palavras de acesso: um fim, ou o começo de um bloco
+	line := base.re("^(?:(?:${_BEFORE})\\s+)*(?:end\\s+(sub|function|property|if|with|select|while|interface)\\b|(next|loop|wend)\\b|(sub|function|for|do|while|with|interface|property\\s+(?:get|let|set)|select\\s+case|if\\b.*\\sthen$)(?:\\s|$|\\W))")
+	ends := {"next": "For", "loop": "Do", "wend": "While"}
 	joined := ""
 	start := 0
 	for i, l in rows(s) {
 		if joined == "" { start = i + 1 }
-		c := _code_of(l)
-		if c.open { put(out, i + 1, 1, ERROR, "String não fechada nesta linha", "vb") }
+		// a linha sem o comentário e com os textos vazios
+		code := trim_end(regex_replace(noise, l, "$1$2"))
+		if len(split(code, "\"")) % 2 == 0 { bad(c, i + 1, "String não fechada nesta linha") }
 		// " _" no fim continua na linha de baixo
-		if ends_with(c.text, " _") {
-			joined += c.text[..len(c.text) - 1]
+		if ends_with(code, " _") {
+			joined += code[..len(code) - 1]
 			continue
 		}
-		t := trim(joined + c.text)
+		t := lower(trim(joined + code))
 		joined = ""
-		if t == "" || t[0] == '#' || lower(t) == "rem" || starts_with(lower(t), "rem ") { continue }
-		for one in split(t, ":") { _vb_line(out, open, words(lower(one)), start) }
-	}
-	for b in open[..min(20, len(open))] { put(out, b.line, 1, ERROR, "${b.name} sem fechamento", "vb") }
-	return out
-}
-
-fn _vb_line(out []Problem, open []_Block, said []str, n int) {
-	w := said
-	while len(w) > 0 && contains(_BEFORE, w[0]) { w = w[1..] }
-	if len(w) == 0 { return }
-	a := w[0][..max(1, word_end(w[0], 0, ""))]
-	b := ""
-	if len(w) > 1 { b = w[1] }
-	// dentro de Interface, Sub e Function são só assinaturas
-	contract := any(open, x => x.name == "Interface")
-	if contains(["declare", "mustoverride", "delegate", "exit", "event"], a) { return }
-	if a == "end" {
-		for e in _ENDS {
-			p := split(e, "|")
-			if p[0] != b { continue }
-			// a Property do VB.NET pode ser automática
-			if b == "property" && !any(open, x => x.name == "Property") { return }
-			_vb_close(out, open, p[1], n, "End ${p[1]}")
+		if t == "" || t[0] == '#' || t == "rem" || starts_with(t, "rem ") { continue }
+		for one in split(t, ":") {
+			m := regex_find(line, trim(one)) or continue
+			has_open := fn(name str) bool { return any(c.open, o => o.name == name) }
+			if m.groups[0] != "" {
+				name := _title(m.groups[0])
+				// a Property do VB.NET pode ser automática
+				if name != "Property" || has_open(name) { closes(c, name, start, "End ${name} sem ${name} correspondente", "{} não fechado (veio End ${name} antes)") }
+			} else if name := ends[m.groups[1]] {
+				said := _title(m.groups[1])
+				closes(c, name, start, "${said} sem ${name} correspondente", "{} não fechado (veio ${said} antes)")
+			} else {
+				name := _title(m.groups[2])
+				// dentro de Interface, Sub e Function são só assinaturas
+				if !(contains(["Sub", "Function", "Property"], name) && has_open("Interface")) { opens(c, name, start) }
+			}
 		}
-		return
 	}
-	if a == "next" { _vb_close(out, open, "For", n, "Next") } else if a == "loop" { _vb_close(out, open, "Do", n, "Loop") } else if a == "wend" { _vb_close(out, open, "While", n, "Wend") }
-	name := ""
-	if a == "interface" { name = "Interface" }
-	if !contract {
-		if a == "sub" { name = "Sub" }
-		if a == "function" { name = "Function" }
-		if a == "property" && contains(["get", "let", "set"], b) { name = "Property" }
-	}
-	if a == "if" && w[len(w) - 1] == "then" { name = "If" }
-	if a == "for" { name = "For" }
-	if a == "do" { name = "Do" }
-	if a == "while" { name = "While" }
-	if a == "with" { name = "With" }
-	if a == "select" && b == "case" { name = "Select" }
-	if name != "" { append(open, _Block{name: name, line: n}) }
+	left_open(c, "{} sem fechamento")
+	return c.out
 }
 
 test "Visual Basic" {

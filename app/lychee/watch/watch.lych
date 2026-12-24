@@ -2,6 +2,7 @@
 // depois de 25 s sem novidade. Uma thread cuida de todos os projetos; cada pasta vigiada tem outra que só espera o
 // Windows. Quem ficou muito para trás recebe `all` e confere tudo.
 
+import "std/regex"
 import "../base"
 import "../win"
 
@@ -10,15 +11,6 @@ const MAX_FILES = 400
 const IDLE = 90000
 const WAIT = 25000
 const GATHER = 150
-const IGNORED = ["node_modules", "target", ".gradle", "__pycache__", ".vs", ".idea", ".mypy_cache", ".pytest_cache", ".next", ".turbo"]
-
-const NOTHING = 0
-const CHANGE = 1
-const ADD = 2
-const REMOVE = 3
-const VCS = 4
-const OVERFLOW = 5
-
 enum Msg {
 	Ask(str, int, chan str)
 	News(int, []win.Change)
@@ -27,7 +19,13 @@ enum Msg {
 
 struct Watcher { inbox chan Msg }
 
-struct _Event { seq int  kind int  path str }
+// `kind`: change, add, remove, vcs (mudou o estado do repositório) ou all (perderam-se avisos).
+struct _Event { seq int  kind str  path str }
+
+struct _File { p str  k str }
+
+// Os nomes são os da página.
+struct _Answer { seq int  native bool  all bool  vcs bool  files []_File }
 
 struct _Poll { since int  due int  ripe int  reply chan str }
 
@@ -45,7 +43,7 @@ fn watch_start() Watcher {
 fn poll(w Watcher, root str, since int) str {
 	reply := make(chan str)
 	send(w.inbox, Ask(root, since, reply))
-	return recv(reply) or "{\"native\":false,\"seq\":0,\"files\":[]}"
+	return recv(reply) or base.json(_Answer{})
 }
 
 fn _listen(id int, h int, inbox chan Msg) {
@@ -57,24 +55,13 @@ fn _listen(id int, h int, inbox chan Msg) {
 	send(inbox, Gone(id))
 }
 
-// O que interessa à página: do .git só o que muda o estado do repositório; nada de pastas geradas.
-fn classify(path str) int {
-	if starts_with(path, ".git/") {
-		g := path[5..]
-		if g == "HEAD" || g == "index" || g == "MERGE_HEAD" || g == "packed-refs" || starts_with(g, "refs/") { return VCS }
-		return NOTHING
-	}
-	if path == ".git" { return NOTHING }
-	if starts_with(path, ".svn/") {
-		if path == ".svn/wc.db" { return VCS }
-		return NOTHING
-	}
-	for part in split(path, "/") {
-		if contains(IGNORED, part) { return NOTHING }
-	}
-	// os temporários do próprio salvar
-	if ends_with(path, ".bs-save~") || (ends_with(path, ".tmp") && contains(path, ".bs-")) { return NOTHING }
-	return CHANGE
+// O que interessa à página: do .git e do .svn só o que muda o estado do repositório ("vcs"); nada ("") de pastas geradas
+// nem dos temporários do próprio salvar.
+fn classify(path str) str {
+	if regex_match(base.re("^\\.git/(?:HEAD$|index$|MERGE_HEAD$|packed-refs$|refs/)|^\\.svn/wc\\.db$"), path) { return "vcs" }
+	if regex_match(base.re("^\\.git(?:/|$)|^\\.svn/|\\.bs-save~$|\\.bs-.*\\.tmp$"), path) { return "" }
+	if regex_match(base.re("(?:^|/)(?:node_modules|target|\\.gradle|__pycache__|\\.vs|\\.idea|\\.mypy_cache|\\.pytest_cache|\\.next|\\.turbo)(?:/|$)"), path) { return "" }
+	return "change"
 }
 
 fn _run(inbox chan Msg) {
@@ -125,7 +112,7 @@ fn _ask(s _State, root str, since int, reply chan str) {
 	}
 	w.last = time_ms()
 	if since < 0 {
-		send(reply, "{\"seq\":${_seq(w)},\"native\":${!w.dead},\"files\":[]}")
+		send(reply, base.json(_Answer{seq: _seq(w), native: !w.dead}))
 		return
 	}
 	append(w.polls, _Poll{since: since, due: time_ms() + WAIT, reply: reply})
@@ -139,14 +126,11 @@ fn _seq(w _Watch) int {
 fn _news(s _State, id int, list []win.Change) {
 	for k, w in s.watches {
 		if w.id != id { continue }
-		if len(list) == 0 { _push(s, w, OVERFLOW, "") }
+		if len(list) == 0 { _push(s, w, "all", "") }
 		for c in list {
 			kind := classify(c.path)
-			if kind == NOTHING { continue }
-			if kind == CHANGE {
-				if c.action == 1 || c.action == 5 { kind = ADD }
-				if c.action == 2 || c.action == 4 { kind = REMOVE }
-			}
+			if kind == "" { continue }
+			if kind == "change" { kind = {1: "add", 2: "remove", 4: "remove", 5: "add"}[c.action] or kind }
 			_push(s, w, kind, c.path)
 		}
 		if len(w.events) > 2 * KEEP {
@@ -156,7 +140,7 @@ fn _news(s _State, id int, list []win.Change) {
 	}
 }
 
-fn _push(s _State, w _Watch, kind int, path str) {
+fn _push(s _State, w _Watch, kind str, path str) {
 	s.seq += 1
 	append(w.events, _Event{seq: s.seq, kind: kind, path: path})
 }
@@ -170,7 +154,7 @@ fn _tick(s _State) {
 			rest := make([]_Poll, 0)
 			for p in w.polls {
 				if p.ripe == 0 && !w.dead && _has_news(w, p.since) { p.ripe = now + GATHER }
-				if p.ripe > 0 && now >= p.ripe { send(p.reply, _collect(w, p.since)) } else if p.ripe == 0 && (w.dead || now >= p.due) { send(p.reply, "{\"seq\":${p.since},\"native\":${!w.dead},\"files\":[]}") } else { append(rest, p) }
+				if p.ripe > 0 && now >= p.ripe { send(p.reply, _collect(w, p.since)) } else if p.ripe == 0 && (w.dead || now >= p.due) { send(p.reply, base.json(_Answer{seq: p.since, native: !w.dead})) } else { append(rest, p) }
 			}
 			w.polls = rest
 			w.last = now
@@ -187,30 +171,27 @@ fn _has_news(w _Watch, since int) bool { return _seq(w) != since || since < w.dr
 
 fn _collect(w _Watch, since int) str {
 	seq := _seq(w)
-	if since > seq || since < w.first || since < w.dropped { return "{\"seq\":${seq},\"native\":true,\"all\":true,\"vcs\":true,\"files\":[]}" }
-	everything := false
-	vcs := false
-	files := make(map[str]int)
+	a := _Answer{seq: seq, native: true}
+	files := make(map[str]str)
 	for e in w.events {
 		if e.seq <= since { continue }
-		if e.kind == OVERFLOW { everything = true } else if e.kind == VCS { vcs = true } else if (files[e.path] or CHANGE) == CHANGE { files[e.path] = e.kind }
+		if e.kind == "all" { a.all = true } else if e.kind == "vcs" { a.vcs = true } else if (files[e.path] or "change") == "change" { files[e.path] = e.kind }
 	}
-	if len(files) > MAX_FILES {
-		everything = true
-		files = make(map[str]int)
+	if since > seq || since < w.first || since < w.dropped || len(files) > MAX_FILES { a.all = true } else {
+		names := keys(files)
+		sort_strs(names)
+		a.files = map(names, n => _File{p: n, k: files[n]})
 	}
-	names := keys(files)
-	sort_strs(names)
-	out := map(names, n => "{\"p\":${base.quote(n)},\"k\":\"${["", "change", "add", "remove"][files[n]]}\"}")
-	return "{\"seq\":${seq},\"native\":true,\"all\":${everything},\"vcs\":${vcs || everything},\"files\":${base.list_of(out)}}"
+	a.vcs = a.vcs || a.all
+	return base.json(a)
 }
 
 test "o que interessa" {
-	assert classify("src/main.rs") == CHANGE
-	assert classify(".git/index") == VCS && classify(".git/refs/heads/main") == VCS && classify(".git/HEAD") == VCS
-	assert classify(".git/objects/ab/cdef") == NOTHING && classify(".git") == NOTHING && classify(".git/index.lock") == NOTHING
-	assert classify("web/node_modules/x/index.js") == NOTHING && classify("target/debug/app.exe") == NOTHING
-	assert classify("src/.a.txt.bs-12ab34cd.tmp") == NOTHING && classify("a.tmp") == CHANGE
+	assert classify("src/main.rs") == "change"
+	assert classify(".git/index") == "vcs" && classify(".git/refs/heads/main") == "vcs" && classify(".git/HEAD") == "vcs"
+	assert classify(".git/objects/ab/cdef") == "" && classify(".git") == "" && classify(".git/index.lock") == ""
+	assert classify("web/node_modules/x/index.js") == "" && classify("target/debug/app.exe") == ""
+	assert classify("src/.a.txt.bs-12ab34cd.tmp") == "" && classify("a.tmp") == "change"
 }
 
 test "vigia uma pasta" {

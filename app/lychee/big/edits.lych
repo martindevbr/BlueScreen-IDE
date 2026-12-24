@@ -52,11 +52,11 @@ fn apply(patches []Patch, orig int, v0 int, v1 int, new []str) ![]Patch {
 		o0 = patches[a].o0
 		text = patches[a].lines[..v0 - starts[a]]
 	}
-	for l in new { append(text, l) }
+	base.add(text, new)
 	b := _inside(patches, starts, v1)
 	if b >= 0 {
 		o1 = patches[b].o1
-		for l in patches[b].lines[v1 - starts[b]..] { append(text, l) }
+		base.add(text, patches[b].lines[v1 - starts[b]..])
 	}
 	out := filter(patches, p => p.o1 < o0 || p.o0 > o1)
 	if o0 == o1 && len(text) == 0 { return out }
@@ -73,36 +73,31 @@ fn _inside(patches []Patch, starts []int, v int) int {
 }
 
 fn _to_orig(patches []Patch, starts []int, v int) int {
-	d := 0
+	moved := 0
 	for i, p in patches {
-		if starts[i] + len(p.lines) <= v { d += _grow(p) }
+		if starts[i] + len(p.lines) <= v { moved += _grow(p) }
 	}
-	return v - d
+	return v - moved
 }
 
 // Um pedaço do arquivo editado: `n` linhas do disco a partir de `from`, ou do remendo `patch`.
 struct Piece { patch int  from int  n int }
 
 fn pieces(patches []Patch, orig int, from int, to int) []Piece {
+	all_ := make([]Piece, 0)
+	o := 0
+	for i, p in patches {
+		append(all_, Piece{patch: -1, from: o, n: p.o0 - o}, Piece{patch: i, n: len(p.lines)})
+		o = p.o1
+	}
+	append(all_, Piece{patch: -1, from: o, n: orig - o})
 	out := make([]Piece, 0)
 	v := 0
-	o := 0
-	for i in 0..len(patches) + 1 {
-		if v >= to { break }
-		stop := orig
-		if i < len(patches) { stop = patches[i].o0 }
-		n := max(0, stop - o)
-		a := max(v, from)
-		b := min(v + n, to)
-		if a < b { append(out, Piece{patch: -1, from: o + a - v, n: b - a}) }
-		v += n
-		if i == len(patches) { break }
-		n = len(patches[i].lines)
-		a = max(v, from)
-		b = min(v + n, to)
-		if a < b { append(out, Piece{patch: i, from: a - v, n: b - a}) }
-		v += n
-		o = patches[i].o1
+	for x in all_ {
+		skip := max(0, from - v)
+		n := min(x.n, to - v) - skip
+		if n > 0 { append(out, Piece{patch: x.patch, from: x.from + skip, n: n}) }
+		v += max(0, x.n)
 	}
 	return out
 }

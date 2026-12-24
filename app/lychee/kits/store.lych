@@ -4,6 +4,7 @@ import "std/json"
 import "../base"
 import "../hub"
 import "../win"
+import "../work"
 
 struct Kind { id str  name str  desc str  bins []str  probe str  flatten bool }
 
@@ -30,9 +31,7 @@ fn _kind(row str) Kind {
 }
 
 fn kind_of(id str) !Kind {
-	for k in kinds() {
-		if k.id == id { return k }
-	}
+	for k in filter(kinds(), k => k.id == id) { return k }
 	fail base.oops(400, "tipo de SDK desconhecido")
 }
 
@@ -52,16 +51,10 @@ fn chosen(home str, kind str) str {
 	return ""
 }
 
-// Para mudar e gravar: um arquivo estragado é erro, porque gravar por cima perderia as outras escolhas.
-fn _edit(home str) !map[str]Json {
-	file := home + "\\sdks.json"
-	return base.kept_map(home, file) catch e { fail base.oops(400, base.oops_of(e).text) }
-}
-
 fn set_default(h hub.Hub, home str, kind str, path str) ! {
 	kind_of(kind)?
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
-	m := _edit(home)?
+	m := base.json_file(home, home + "\\sdks.json", 400)?
 	if path == "" { delete(m, kind) } else { m[kind] = JStr(path) }
 	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
 	apply_path(h, home, true)
@@ -71,14 +64,9 @@ fn set_default(h hub.Hub, home str, kind str, path str) ! {
 fn set_path(h hub.Hub, home str, name str, path str) ! {
 	if name == "" || error_of(kind_of(name)) == none { fail base.oops(400, "use sdk/default para os SDKs que a IDE baixa") }
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
-	m := _edit(home)?
+	m := base.json_file(home, home + "\\sdks.json", 400)?
 	extra := make(map[str]Json)
-	if p := m["paths"] {
-		match p {
-			JObj(x) { extra = x }
-			else { }
-		}
-	}
+	for n in base.names_at(JObj(m), "paths") { extra[n] = json_get(m["paths"], n) or JNull }
 	if path == "" { delete(extra, name) } else { extra[name] = JStr(path) }
 	m["paths"] = JObj(extra)
 	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
@@ -106,18 +94,10 @@ fn sdk_dirs(home str) []str {
 	for k in kinds() {
 		d := default_of(home, k.id)
 		if d == "" { continue }
-		for b in k.bins {
-			at := d
-			if b != "" { at = "${d}\\${b}" }
-			if win.folder(at) { append(out, at) }
-		}
+		base.add(out, filter(map(k.bins, b => base.join(d, b)), win.folder))
 	}
 	paths := json_get(_defaults(home), "paths") or JNull
-	for n in base.names_at(_defaults(home), "paths") {
-		p := base.text_at(paths, n)
-		if win.folder(p) { append(out, p) }
-	}
-	return out
+	return base.joined(out, filter(map(base.names_at(_defaults(home), "paths"), n => base.text_at(paths, n)), win.folder))
 }
 
 // Os SDKs entram na frente do PATH do próprio processo, e assim valem para o terminal, o build, os servidores de
@@ -125,11 +105,8 @@ fn sdk_dirs(home str) []str {
 fn apply_path(h hub.Hub, home str, registry bool) {
 	first := env("PATH") or ""
 	if p := hub.get(h, "path-original") { first = p } else { hub.put(h, "path-original", first, 31536000000) }
-	dirs := sdk_dirs(home)
-	for d in split(first, ";") { append(dirs, d) }
-	if registry {
-		for d in win.reg_path() { append(dirs, d) }
-	}
+	dirs := base.joined(sdk_dirs(home), split(first, ";"))
+	if registry { base.add(dirs, win.reg_path()) }
 	win.set_env("PATH", join(_unique(map(dirs, d => trim(d))), ";"))
 	net := default_of(home, "dotnet")
 	if net != "" { win.set_env("DOTNET_ROOT", net) }

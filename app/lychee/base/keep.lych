@@ -101,6 +101,9 @@ fn kept_map(home str, path str) !map[str]Json {
 	}
 }
 
+// Para mudar e gravar de novo: estragado é erro, com este código, porque gravar por cima perderia o que há nele.
+fn json_file(home str, path str, code int) !map[str]Json { return kept_map(home, path) catch e { fail oops(code, oops_of(e).text) } }
+
 // Sobras de quem morreu entre gravar e trocar o nome; as de há pouco podem ser de outra janela que está gravando.
 fn keep_sweep(home str) {
 	for e in win.list(home) {

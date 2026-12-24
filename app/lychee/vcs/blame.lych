@@ -5,32 +5,28 @@ import "../hub"
 import "../win"
 import "../work"
 
+struct _Blame { commit ?Commit  line int }
+
 // `text` é o que está no editor, com o que ainda não foi salvo, quando `edited`.
 fn blame(h hub.Hub, dir str, file str, line int, edited bool, text str) str {
-	at := max(1, line)
-	nobody := "{\"commit\":null,\"line\":${at}}"
-	if work.vcs_of(h, dir) == "svn" { return _svn_blame(dir, file, at) }
-	if work.vcs_of(h, dir) != "git" || !base.within(dir, base.absolute(file, dir)) { return nobody }
-	args := ["blame", "--no-textconv", "--porcelain", "-L", "${at},${at}"]
+	b := _Blame{line: max(1, line)}
+	kind := work.vcs_of(h, dir)
+	if kind == "svn" { b.commit = _blame_svn(dir, file, b.line) }
+	if kind != "git" || !base.within(dir, base.absolute(file, dir)) { return base.slim(b) }
+	args := ["blame", "--no-textconv", "--porcelain", "-L", "${b.line},${b.line}"]
 	tmp := ""
 	if edited {
 		tmp = "${env("TEMP") or dir}\\bs-blame-${win.unique()}"
-		win.save(tmp, text) catch e { return nobody }
-		append(args, "--contents")
-		append(args, tmp)
+		win.save(tmp, text) catch e { return base.slim(b) }
+		base.add(args, ["--contents", tmp])
 	}
-	append(args, "--")
-	append(args, file)
-	out := lines(git(dir, args).out)
+	out := git(dir, base.joined(args, ["--", file])).out
 	if tmp != "" { win.erase(tmp) }
-	if len(out) == 0 { return nobody }
-	head := split(out[0], " ")
-	if len(head) < 3 || replace(head[0], "0", "") == "" { return nobody }
-	c := Commit{id: head[0], hash: head[0][..min(7, len(head[0]))]}
-	for l in out {
-		if starts_with(l, "author ") { c.author = l[7..] }
-		if starts_with(l, "author-time ") { c.ts = parse_int(trim(l[12..])) or 0 }
-		if starts_with(l, "summary ") { c.subject = l[8..] }
-	}
-	return "{\"commit\":${_commit_json(c)},\"line\":${parse_int(head[1]) or at}}"
+	head := split(split(out, "\n")[0], " ")
+	if len(head) < 3 || replace(head[0], "0", "") == "" { return base.slim(b) }
+	said := fn(key str) str { return base.first(base.all_of("(?m)^${key} (.*?)\\r?$", out)) }
+	c := Commit{id: head[0], hash: head[0][..min(7, len(head[0]))], author: said("author"), subject: said("summary")}
+	b.commit = _dated(c, parse_int(trim(said("author-time"))) or 0)
+	b.line = parse_int(head[1]) or b.line
+	return base.slim(b)
 }

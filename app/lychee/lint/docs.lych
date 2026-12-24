@@ -1,223 +1,113 @@
 // CSS, SQL, Markdown, LaTeX, Dockerfile e Makefile.
 
-fn css(s str, ext str) []Problem {
-	out := make([]Problem, 0)
-	open := make([]int, 0)
-	i := 0
-	// o fim da última declaração sem ';', para o aviso
-	last := -1
-	while i < len(s) {
-		c := s[i]
-		if has_at(s, i, "/*") {
-			e := ahead(s, i + 2, "*/")
-			if e < 0 {
-				put_at(out, s, i, ERROR, "Comentário /* não fechado", "css")
-				return out
-			}
-			i += e + 4
-			continue
-		}
-		if ext != "css" && has_at(s, i, "//") && (i == 0 || s[i - 1] != ':') {
-			while i < len(s) && s[i] != '\n' { i += 1 }
-			continue
-		}
-		if c == '"' || c == '\'' {
-			k := i + 1
-			while k < len(s) && s[k] != c && s[k] != '\n' {
-				if s[k] == '\\' {
-					k += 1
-					if k + 1 < len(s) && s[k] == '\r' { k += 1 }
-				}
-				k += 1
-			}
-			if k >= len(s) || s[k] == '\n' { put_at(out, s, i, ERROR, "String não fechada", "css") }
-			i = k + 1
-			last = -1
-			continue
-		}
-		if c == '{' {
-			append(open, i)
-			last = -1
-		} else if c == '}' {
-			if len(open) == 0 { put_at(out, s, i, ERROR, "'}' sem '{' correspondente", "css") } else { remove(open, len(open) - 1) }
-			if ext == "css" && last >= 0 && _breaks(s, last, i) { put_at(out, s, last, INFO, "Sem ';' na última declaração (válido, mas fácil de esquecer ao acrescentar outra)", "css") }
-			last = -1
-		} else if c == ';' { last = -1 } else if c == ':' && last < 0 && len(open) > 0 { last = i }
-		i += 1
-	}
-	if len(open) > 0 { put_at(out, s, open[len(open) - 1], ERROR, "'{' não fechado (${len(open)})", "css") }
-	return out
+import "std/regex"
+import "../base"
+
+// Acusa só o último que ficou aberto.
+fn _last_open(c Check, what str) {
+	n := len(c.open)
+	if n > 0 { bad(c, c.open[n - 1].at, "'${what}' não fechado (${n})") }
 }
 
-// Há uma quebra de linha entre a declaração e o fecho?
-fn _breaks(s str, from int, to int) bool {
-	k := to - 1
-	while k > from && blank(s[k]) {
-		if s[k] == '\n' { return true }
-		k -= 1
+fn css(s str, ext str) []Problem {
+	c := Check{s: s, rule: "css"}
+	line := "//[^\n]*|"
+	if ext == "css" { line = "" }
+	body := fn(q str) str { return "${q}(?:[^${q}\\\\\n]|\\\\\r?\n|\\\\.)*(${q}?)" }
+	// o começo da última declaração sem ';', para o aviso
+	last := -1
+	for t in tokens("(?s)/\\*.*?\\*/|/\\*|://|${line}${body("\"")}|${body("'")}|\\s*\\}|[{:;]", s) {
+		x := trim(t.text)
+		if x == "/*" {
+			bad(c, t.start, "Comentário /* não fechado")
+			return c.out
+		}
+		if x[0] == '/' { continue }
+		if x[0] == ':' {
+			if last < 0 && len(c.open) > 0 { last = t.start }
+			continue
+		}
+		if x == "{" { opens(c, x, t.start) } else if x == "}" {
+			closes_last(c, t.end - 1, "'}' sem '{' correspondente")
+			if ext == "css" && last >= 0 && contains(t.text, "\n") { say(c, last, INFO, "Sem ';' na última declaração (válido, mas fácil de esquecer ao acrescentar outra)") }
+		} else if x != ";" && t.groups[0] + t.groups[1] == "" { bad(c, t.start, "String não fechada") }
+		last = -1
 	}
-	return false
+	_last_open(c, "{")
+	return c.out
 }
 
 fn sql(s str) []Problem {
-	out := make([]Problem, 0)
-	open := make([]int, 0)
-	i := 0
-	while i < len(s) {
-		c := s[i]
-		if has_at(s, i, "--") {
-			while i < len(s) && s[i] != '\n' { i += 1 }
-			continue
+	c := Check{s: s, rule: "sql"}
+	for t in tokens("--[^\n]*|(?s:/\\*.*?\\*/)|/\\*|'(?:[^']|'')*('?)|\"(?:[^\"]|\"\")*(\"?)|[()]", s) {
+		x := t.text
+		if x == "/*" {
+			bad(c, t.start, "Comentário /* não fechado")
+			break
 		}
-		if has_at(s, i, "/*") {
-			e := ahead(s, i, "*/")
-			if e < 0 {
-				put_at(out, s, i, ERROR, "Comentário /* não fechado", "sql")
-				break
-			}
-			i += e + 2
-			continue
+		if x == "(" { opens(c, x, t.start) } else if x == ")" { closes_last(c, t.start, "')' sem '('") }
+		if (x[0] == '\'' || x[0] == '"') && t.groups[0] + t.groups[1] == "" {
+			bad(c, t.start, "String não fechada")
+			return c.out
 		}
-		if c == '\'' || c == '"' {
-			k := i + 1
-			while k < len(s) && (s[k] != c || (k + 1 < len(s) && s[k + 1] == c)) {
-				if s[k] == c { k += 1 }
-				k += 1
-			}
-			if k >= len(s) {
-				put_at(out, s, i, ERROR, "String não fechada", "sql")
-				return out
-			}
-			i = k + 1
-			continue
-		}
-		if c == '(' { append(open, i) }
-		if c == ')' {
-			if len(open) == 0 { put_at(out, s, i, ERROR, "')' sem '('", "sql") } else { remove(open, len(open) - 1) }
-		}
-		i += 1
 	}
-	if len(open) > 0 { put_at(out, s, open[len(open) - 1], ERROR, "'(' não fechado (${len(open)})", "sql") }
-	return out
+	_last_open(c, "(")
+	return c.out
 }
 
 // A cerca de um bloco de código fecha com o mesmo sinal e pelo menos o mesmo tamanho.
 fn markdown(s str) []Problem {
-	out := make([]Problem, 0)
-	fence := ""
-	line := 0
+	c := Check{rule: "markdown"}
+	line := base.re("^(\\s*)(`{3,}|~{3,})(.*)$")
+	fence := Open{}
 	for i, l in rows(s) {
-		indent := skip_blank(l, 0)
-		if indent >= len(l) || (l[indent] != '`' && l[indent] != '~') || (indent > 3 && fence == "") { continue }
-		k := indent
-		while k < len(l) && l[k] == l[indent] { k += 1 }
-		mark := l[indent..k]
-		if len(mark) < 3 { continue }
-		if fence == "" {
-			if mark[0] != '`' || !contains(l[k..], "`") {
-				fence = mark
-				line = i + 1
-			}
-		} else if starts_with(mark, fence) && trim(l[k..]) == "" { fence = "" }
+		m := regex_find(line, l) or continue
+		mark := m.groups[1]
+		if fence.name != "" {
+			if starts_with(mark, fence.name) && trim(m.groups[2]) == "" { fence = Open{} }
+		} else if len(m.groups[0]) <= 3 && (mark[0] == '~' || !contains(m.groups[2], "`")) { fence = Open{name: mark, at: i + 1} }
 	}
-	if fence != "" { put(out, line, 1, WARNING, "Bloco de código ${fence} não fechado", "markdown") }
-	return out
+	if fence.name != "" { warn(c, fence.at, "Bloco de código ${fence.name} não fechado") }
+	return c.out
 }
 
 const _AS_IS = ["verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim", "alltt", "filecontents", "filecontents*"]
 
-struct _Env { name str  at int }
-
 fn latex(s str) []Problem {
-	out := make([]Problem, 0)
-	braces := make([]int, 0)
-	envs := make([]_Env, 0)
-	i := 0
-	while i < len(s) && len(out) < MOST {
-		c := s[i]
-		if c == '%' {
-			while i < len(s) && s[i] != '\n' { i += 1 }
-			continue
+	// `braces` só guarda as chaves; `c`, os ambientes
+	c := Check{s: s, rule: "latex"}
+	braces := Check{s: s, rule: "latex", out: c.out}
+	raw := map(map(_AS_IS, base.literal), n => "\\\\begin\\s*\\{${n}\\}.*?\\\\end\\{${n}\\}")
+	verb := map(bytes("|+!/=@#~^.,:;\"'`-$&()[]<>?"), d => "\\\\verb\\*?\\${chr(d)}[^\\${chr(d)}]*\\${chr(d)}")
+	for t in tokens("(?s)%[^\n]*|${join(raw, "|")}|${join(verb, "|")}|\\\\verb\\*?[^A-Za-z]|\\\\(begin|end)\\s*\\{([^}]*)\\}|\\\\.|[{}]", s) {
+		name := t.groups[1]
+		if t.text == "{" { opens(braces, "{", t.start) }
+		if t.text == "}" { closes_last(braces, t.start, "'}' sem '{'") }
+		if t.groups[0] == "end" { closes(c, name, t.start, "\\end{${name}} sem \\begin", "\\begin{{}} não fechado (fechou ${name} antes)") }
+		if t.groups[0] == "begin" {
+			opens(c, name, t.start)
+			// texto cru que não fecha: daqui em diante nada se entende
+			if contains(_AS_IS, name) { break }
 		}
-		if c == '{' { append(braces, i) }
-		if c == '}' {
-			if len(braces) == 0 { put_at(out, s, i, ERROR, "'}' sem '{'", "latex") } else { remove(braces, len(braces) - 1) }
-		}
-		if c != '\\' {
-			i += 1
-			continue
-		}
-		begin := has_at(s, i, "\\begin")
-		if begin || has_at(s, i, "\\end") {
-			k := i + 4
-			if begin { k = i + 6 }
-			k = skip_blank(s, k)
-			e := -1
-			if k < len(s) && s[k] == '{' { e = ahead(s, k, "}") }
-			if e > 0 {
-				i = _environment(out, s, envs, i, s[k + 1..k + e], k + e + 1, begin)
-				if i < 0 { break }
-				continue
-			}
-		}
-		if has_at(s, i, "\\verb") && i + 5 < len(s) && !is_letter(s[i + 5]) {
-			k := i + 5
-			if s[k] == '*' { k += 1 }
-			if k < len(s) {
-				e := ahead(s, k + 1, chr(s[k]))
-				i = k + 1
-				if e >= 0 { i += e + 1 }
-				continue
-			}
-		}
-		i += 2
 	}
-	for at in braces[..min(20, len(braces))] { put_at(out, s, at, ERROR, "'{' não fechado", "latex") }
-	for e in envs { put_at(out, s, e.at, ERROR, "\\begin{${e.name}} sem \\end", "latex") }
-	return out
+	left_open(braces, "'{' não fechado")
+	left_open(c, "\\begin{{}} sem \\end")
+	return c.out
 }
 
-// \begin ou \end em `at`, que acaba em `after`. Devolve de onde seguir; -1 quando um bloco de texto cru não fecha.
-fn _environment(out []Problem, s str, envs []_Env, at int, name str, after int, begin bool) int {
-	if begin {
-		if contains(_AS_IS, name) {
-			e := ahead(s, after, "\\end{${name}}")
-			if e >= 0 { return after + e + len(name) + 6 }
-			put_at(out, s, at, ERROR, "\\begin{${name}} sem \\end", "latex")
-			return -1
-		}
-		append(envs, _Env{name: name, at: at})
-		return after
-	}
-	k := len(envs) - 1
-	while k >= 0 && envs[k].name != name { k -= 1 }
-	if k < 0 {
-		put_at(out, s, at, ERROR, "\\end{${name}} sem \\begin", "latex")
-		return after
-	}
-	while len(envs) > k + 1 {
-		x := envs[len(envs) - 1]
-		put_at(out, s, x.at, ERROR, "\\begin{${x.name}} não fechado (fechou ${name} antes)", "latex")
-		remove(envs, len(envs) - 1)
-	}
-	remove(envs, k)
-	return after
-}
-
-const _DOCKER = ["FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"]
+const _DOCKER = " FROM RUN CMD LABEL MAINTAINER EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR ARG ONBUILD STOPSIGNAL HEALTHCHECK SHELL "
 
 fn dockerfile(s str) []Problem {
-	out := make([]Problem, 0)
+	c := Check{rule: "dockerfile"}
+	document := base.re("<<[-\"']*([A-Za-z_]\\w*)")
+	// só vale nas primeiras linhas, antes de qualquer instrução
+	escape := "\\"
+	if regex_match(base.re("(?i)^(?:#.*\n)*# *escape *= *`"), s) { escape = "`" }
 	more := false
 	heredoc := ""
 	from := false
-	escape := "\\"
-	for l in rows(s) {
-		// só vale nas primeiras linhas, antes de qualquer instrução
-		if !starts_with(l, "#") { break }
-		if replace(lower(l), " ", "") == "#escape=`" { escape = "`" }
-	}
 	for i, l in rows(s) {
+		n := i + 1
 		t := trim(l)
 		if heredoc != "" {
 			if t == heredoc { heredoc = "" }
@@ -227,86 +117,50 @@ fn dockerfile(s str) []Problem {
 		if !more {
 			w := words(t)
 			up := upper(w[0])
-			if !contains(_DOCKER, up) { put(out, i + 1, 1, ERROR, "Instrução desconhecida: ${w[0]}", "dockerfile") } else {
-				if up == "MAINTAINER" { put(out, i + 1, 1, WARNING, "MAINTAINER está obsoleto: use LABEL maintainer=\"...\"", "dockerfile") }
-				if up == "FROM" { from = true } else if up != "ARG" && !from {
-					put(out, i + 1, 1, ERROR, "${up} antes do primeiro FROM", "dockerfile")
-					from = true
-				}
-				if len(w) < 2 { put(out, i + 1, 1, ERROR, "${up} sem argumentos", "dockerfile") }
+			if !contains(_DOCKER, " ${up} ") { bad(c, n, "Instrução desconhecida: ${w[0]}") } else {
+				if up == "MAINTAINER" { warn(c, n, "MAINTAINER está obsoleto: use LABEL maintainer=\"...\"") }
+				if up != "FROM" && up != "ARG" && !from { bad(c, n, "${up} antes do primeiro FROM") }
+				from = from || up != "ARG"
+				if len(w) < 2 { bad(c, n, "${up} sem argumentos") }
 			}
 		}
-		at := find(t, "<<")
-		if at >= 0 {
-			k := at + 2
-			while k < len(t) && one_of("-\"'", t[k]) { k += 1 }
-			e := word_end(t, k, "")
-			if e > k && !is_digit(t[k]) { heredoc = t[k..e] }
-		}
+		if m := regex_find(document, t) { heredoc = m.groups[0] }
 		more = ends_with(t, escape)
 	}
-	if !from && trim(s) != "" { put(out, 1, 1, ERROR, "Nenhum FROM no arquivo", "dockerfile") }
-	return out
-}
-
-// "NOME = valor", com os sinais que o make aceita antes do "=".
-fn _assigns(l str) bool {
-	k := skip_blank(l, 0)
-	e := word_end(l, k, ".\$(){}-")
-	i := skip_blank(l, e)
-	while i < len(l) && one_of("?+:!", l[i]) { i += 1 }
-	return e > k && i < len(l) && l[i] == '='
+	if !from && trim(s) != "" { bad(c, 1, "Nenhum FROM no arquivo") }
+	return c.out
 }
 
 fn makefile(s str) []Problem {
-	out := make([]Problem, 0)
-	open := make([]int, 0)
+	c := Check{rule: "make"}
+	// "NOME = valor", com os sinais que o make aceita antes do "="
+	assigns := base.re("^\\s*[${WORD}.$(){}-]+\\s*[?+:!]*=")
+	rule := base.re("^[^:=#]+:(?:[^:=]|:?$|:[^=])")
 	define := 0
 	in_rule := false
 	more := false
 	for i, l in rows(s) {
+		n := i + 1
 		was := more
 		more = ends_with(l, "\\")
-		if was { continue }
 		t := trim(l)
-		w := ""
-		if t != "" { w = words(t)[0] }
+		if was || t == "" { continue }
+		w := words(t)[0]
 		if define > 0 {
 			if w == "endef" { define = 0 }
 			continue
 		}
-		if t == "" || l[0] == '\t' || t[0] == '#' { continue }
+		if l[0] == '\t' || t[0] == '#' { continue }
 		if w[0] == '-' { w = w[1..] }
-		if contains(["ifeq", "ifneq", "ifdef", "ifndef", "if"], w) {
-			append(open, i + 1)
-			continue
-		}
-		if w == "else" {
-			if len(open) == 0 { put(out, i + 1, 1, ERROR, "else sem if", "make") }
-			continue
-		}
-		if w == "endif" {
-			if len(open) == 0 { put(out, i + 1, 1, ERROR, "endif sem if", "make") } else { remove(open, len(open) - 1) }
-			continue
-		}
-		if w == "define" {
-			define = i + 1
-			continue
-		}
-		if w == "endef" {
-			put(out, i + 1, 1, ERROR, "endef sem define", "make")
-			continue
-		}
-		if l[0] == ' ' {
-			if in_rule && !_assigns(l) { put(out, i + 1, 1, ERROR, "Receita recuada com espaços: o make exige TAB (\"missing separator\")", "make") }
-			continue
-		}
-		c := find(t, ":")
-		in_rule = c > 0 && !contains(t[..c], "=") && !contains(t[..c], "#") && !has_at(t, c, ":=") && !has_at(t, c, "::=") && !_assigns(t)
+		if contains(["ifeq", "ifneq", "ifdef", "ifndef", "if"], w) { opens(c, "if", n) } else if w == "else" {
+			if len(c.open) == 0 { bad(c, n, "else sem if") }
+		} else if w == "endif" { closes_last(c, n, "endif sem if") } else if w == "define" { define = n } else if w == "endef" { bad(c, n, "endef sem define") } else if l[0] == ' ' {
+			if in_rule && !regex_match(assigns, l) { bad(c, n, "Receita recuada com espaços: o make exige TAB (\"missing separator\")") }
+		} else { in_rule = regex_match(rule, t) && !regex_match(assigns, t) }
 	}
-	if define > 0 { put(out, define, 1, ERROR, "define sem endef", "make") }
-	for n in open { put(out, n, 1, ERROR, "if sem endif", "make") }
-	return out
+	if define > 0 { bad(c, define, "define sem endef") }
+	left_open(c, "if sem endif")
+	return c.out
 }
 
 test "documentos e estilos" {

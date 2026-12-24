@@ -1,71 +1,57 @@
 // Vários repositórios numa pasta, a situação de cada um com o remoto e a linha do tempo dos commits.
 
+import "std/regex"
 import "std/time"
 import "../base"
 import "../hub"
 import "../win"
 import "../work"
 
-struct Upstream { name str  ahead int  behind int  last ?Commit  fetched int }
-
-fn _upstream_pairs(u Upstream) []str {
-	last := ""
-	if c := u.last { last = _commit_json(c) }
-	fetched := ""
-	if u.fetched > 0 { fetched = "${u.fetched}" }
-	return ["upstream", _opt(u.name), "ahead", "${u.ahead}", "behind", "${u.behind}", "remote_last", last, "fetched", fetched]
-}
-
 // Quando o remoto foi consultado pela última vez: a data do FETCH_HEAD.
 fn _fetch_time(dir str) int {
-	at := dir
-	while at != "" {
-		g := at + "\\.git"
-		if win.folder(g) {
-			e := win.stat(g + "\\FETCH_HEAD") or return 0
-			return int(e.mtime / 1000.0)
-		}
-		if win.exists(g) { return 0 }
-		up := base.parent(at)
-		if up == at { return 0 }
-		at = up
-	}
-	return 0
+	g := dir + "\\.git"
+	up := base.parent(dir)
+	if !win.exists(g) && up != dir && up != "" { return _fetch_time(up) }
+	e := win.stat(g + "\\FETCH_HEAD") or return 0
+	return int(e.mtime / 1000.0)
 }
 
 // A branch atual em relação à remota que ela acompanha, só com o que já está no PC.
-fn _upstream(dir str) Upstream {
-	r := _together(dir, [["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], ["rev-list", "--left-right", "--count", "HEAD...@{u}", "--", "."], ["log", "-1", "--format=" + LINE, "@{u}", "--", "."]])
-	if r[0].code != 0 { return Upstream{} }
-	n := split(replace(trim(r[1].out), "\t", " "), " ")
-	u := Upstream{name: trim(r[0].out), last: _commit(r[2].out), fetched: _fetch_time(dir)}
+fn _upstream(dir str, s State) State {
+	r := _together(dir, ["rev-parse --abbrev-ref --symbolic-full-name @{u}", "rev-list --left-right --count HEAD...@{u} -- .", "log -1 --format=${LINE} @{u} -- ."])
+	s.ahead = 0
+	s.behind = 0
+	if r[0].code != 0 { return s }
+	n := map(regex_find_all(base.re("\\d+"), r[1].out), m => parse_int(m.text) or 0)
 	if len(n) == 2 {
-		u.ahead = parse_int(n[0]) or 0
-		u.behind = parse_int(n[1]) or 0
+		s.ahead = n[0]
+		s.behind = n[1]
 	}
-	return u
+	s.upstream = trim(r[0].out)
+	s.remote_last = _commit(r[2].out)
+	at := _fetch_time(dir)
+	if at > 0 { s.fetched = at }
+	return s
 }
 
 // Pergunta ao remoto de verdade: no Git busca as novidades; no SVN lê o que o servidor tem depois da cópia local.
 fn remote(h hub.Hub, dir str) !str {
 	kind := work.vcs_of(h, dir)
 	if kind == "git" {
-		if trim(git(dir, ["remote"]).out) == "" { fail "sem remoto configurado" }
-		r := git_ask_remote(dir, ["fetch", "--upload-pack=git-upload-pack", "--prune", "--quiet"], 90000)
-		if r.code != 0 { fail _complaint(r, "Git") }
-		u := _upstream(dir)
-		if u.name == "" { fail "a branch atual não acompanha nenhuma remota" }
-		return base.object(_upstream_pairs(u))
+		if _word(dir, "remote") == "" { fail "sem remoto configurado" }
+		_must(git_ask_remote(dir, ["fetch", "--upload-pack=git-upload-pack", "--prune", "--quiet"], 90000), "Git", [])?
+		s := _upstream(dir, State{})
+		if s.upstream == none { fail "a branch atual não acompanha nenhuma remota" }
+		return base.slim(s)
 	}
 	if kind != "svn" { fail "esta pasta não é um repositório Git nem SVN" }
 	here := parse_int(trim(svn(dir, ["info", "--show-item", "revision"]).out)) or 0
-	r := svn_long(dir, ["log", "-r", "HEAD:BASE", "-l", "200", "--xml"], 60000)
-	if r.code != 0 { fail _complaint(r, "SVN") }
-	list := map(_entries(r.out), _svn_commit)
-	u := Upstream{name: "servidor", fetched: unix_time()}
-	u.behind = len(filter(list, c => (parse_int(c.hash) or 0) > here))
-	if len(list) > 0 { u.last = _named(list[0]) }
-	return base.object(_upstream_pairs(u))
+	r := svn_long(dir, split("log -r HEAD:BASE -l 200 --xml", " "), 60000)
+	_must(r, "SVN", [])?
+	list := map(_entries(r.out), _commit_svn)
+	s := State{upstream: "servidor", ahead: 0, fetched: unix_time(), behind: len(filter(list, c => (parse_int(c.id or "") or 0) > here))}
+	if len(list) > 0 { s.remote_last = list[0] }
+	return base.slim(s)
 }
 
 struct Repo { path str  kind str }
@@ -89,48 +75,31 @@ fn _find_repos(s _Search, dir str, depth int, top bool) {
 	}
 }
 
-struct _Job { at int  repo Repo }
-
-struct _Done { at int  json str }
-
-fn _describe(h hub.Hub, root str, jobs chan _Job, done chan _Done) {
-	for j in jobs { send(done, _Done{at: j.at, json: _repo_json(h, root, j.repo)}) }
+fn _describe(h hub.Hub, r Repo) State {
+	s := _state(h, r.path)
+	s.path = r.path
+	s.name = base.opt(base.file_name(r.path)) or r.path
+	if r.kind == "git" { return _upstream(r.path, s) }
+	s.ahead = 0
+	s.behind = 0
+	return s
 }
-
-fn _repo_json(h hub.Hub, root str, r Repo) str {
-	rel := base.relative(root, r.path)
-	if rel == "." { rel = "" }
-	name := base.file_name(r.path)
-	if name == "" { name = r.path }
-	u := Upstream{}
-	if r.kind == "git" { u = _upstream(r.path) }
-	first := base.object(["path", base.quote(r.path), "rel", base.quote(rel), "name", base.quote(name)])
-	return "{${_inside(first)},${_inside(base.object(_upstream_pairs(u)))},${_inside(summary(h, r.path))}}"
-}
-
-// O que há entre as chaves de um objeto, para juntar vários num só.
-fn _inside(json str) str { return json[1..len(json) - 1] }
 
 // Os repositórios de uma pasta (ela mesma, se for um) com o resumo de cada um, até seis por vez.
 fn repos(h hub.Hub, root str, depth int) str {
 	s := _Search{}
 	_find_repos(s, root, min(6, max(0, depth)), true)
-	jobs := make(chan _Job)
-	done := make(chan _Done)
-	for i in 0..min(6, len(s.found)) { spawn(_describe, h, root, jobs, done) }
-	for i, r in s.found { send(jobs, _Job{at: i, repo: r}) }
-	close(jobs)
-	out := map(s.found, _ => "")
-	for i in 0..len(out) {
-		d := recv(done) or break
-		out[d.at] = d.json
+	out := base.together(h, s.found, 6, _describe)
+	for r in out {
+		r.rel = base.relative(root, r.path or "")
+		if r.rel == "." { r.rel = "" }
 	}
-	return base.list_of(filter(out, x => x != ""))
+	return base.slim(out)
 }
 
 fn _names_of(out str) map[str]bool {
 	m := make(map[str]bool)
-	for l in lines(out) { m[trim(l)] = true }
+	for l in _said(out) { m[l] = true }
 	return m
 }
 
@@ -139,79 +108,67 @@ fn _names_of(out str) map[str]bool {
 fn timeline(h hub.Hub, dir str, since int, until int, n int) str {
 	most := "${min(2000, max(1, n))}"
 	kind := work.vcs_of(h, dir)
-	if kind == "svn" { return _svn_timeline(dir, since, until, most) }
+	if kind == "svn" { return base.slim(_timeline_svn(dir, since, until, most)) }
 	if kind != "git" { return "[]" }
-	tracked := git(dir, ["rev-parse", "--verify", "-q", "@{u}"]).code == 0
 	from := "--since=@${since}"
-	args := ["log", "-n", most, from]
+	args := ["log", "-n", most, from, "--format=%x1e%D%x1f%P%x1f" + LINE, "--no-ext-diff", "--no-textconv", "--raw", "--numstat"]
 	if until > 0 { append(args, "--until=@${until}") }
-	args = _with(args, ["--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%P%x1f%s", "--no-ext-diff", "--no-textconv", "--raw", "--numstat"])
 	mine := make(map[str]bool)
 	theirs := make(map[str]bool)
-	if tracked {
-		args = _with(args, ["HEAD", "@{u}"])
-		r := _together(dir, [["rev-list", from, "HEAD", "^@{u}"], ["rev-list", from, "@{u}", "^HEAD"]])
+	if git(dir, ["rev-parse", "--verify", "-q", "@{u}"]).code == 0 {
+		base.add(args, ["HEAD", "@{u}"])
+		r := _together(dir, ["rev-list ${from} HEAD ^@{u}", "rev-list ${from} @{u} ^HEAD"])
 		mine = _names_of(r[0].out)
 		theirs = _names_of(r[1].out)
 	}
 	prefix := _prefix(h, dir)
-	out := make([]str, 0)
-	for chunk in split(git_long(dir, _with(args, ["--", "."]), 45000).out, "\x1e") {
-		nl := find(chunk, "\n")
-		if nl < 0 { nl = len(chunk) }
-		f := split(chunk[..nl], "\x1f")
-		if len(f) < 7 || f[0] == "" { continue }
-		c := Commit{id: f[0], hash: f[1], author: f[2], ts: parse_int(f[3]) or 0, subject: join(f[6..], "\x1f")}
-		refs := make([]str, 0)
-		for x in split(f[4], ", ") {
-			t := trim(x)
-			if starts_with(t, "HEAD -> ") { t = t[8..] }
-			if t != "" && t != "HEAD" { append(refs, base.quote(t)) }
-		}
-		place := ""
-		if has(mine, f[0]) { place = "\"local\"" } else if has(theirs, f[0]) { place = "\"remote\"" }
-		append(out, _moment(c, refs, contains(trim(f[5]), " "), _raw(chunk[nl..], prefix), place))
+	out := make([]Commit, 0)
+	for chunk in split(git_long(dir, base.joined(args, ["--", "."]), 45000).out, "\x1e") {
+		head := split(chunk, "\n")[0]
+		f := split(head, "\x1f")
+		c := _commit(join(f[min(2, len(f))..], "\x1f")) or continue
+		c.refs = filter(map(split(f[0], ", "), x => replace(trim(x), "HEAD -> ", "")), x => x != "" && x != "HEAD")
+		c.merge = contains(trim(f[1]), " ")
+		c.files = _raw(chunk[len(head)..], prefix)
+		if has(mine, c.id or "") { c.place = "local" } else if has(theirs, c.id or "") { c.place = "remote" }
+		append(out, c)
 	}
-	return base.list_of(out)
+	return base.slim(out)
 }
 
-fn _moment(c Commit, refs []str, merge bool, files []Changed, place str) str { return base.object(_with(_commit_pairs(c), ["refs", base.list_of(refs), "merge", "${merge}", "files", _files_json(files), "place", place])) }
-
-fn _svn_timeline(dir str, since int, until int, most str) str {
+fn _timeline_svn(dir str, since int, until int, most str) []Commit {
 	to := "HEAD"
 	if until > 0 { to = "{${iso_text(until, zone_fixed(0))}}" }
 	r := svn_long(dir, ["log", "-r", "${to}:{${iso_text(since, zone_fixed(0))}}", "-l", most, "--xml", "-v"], 45000)
 	// "^/trunk/projeto": os caminhos do registro contam da raiz do repositório
 	top := trim(svn(dir, ["info", "--show-item", "relative-url"]).out)
-	while starts_with(top, "^") { top = top[1..] }
-	while ends_with(top, "/") { top = top[..len(top) - 1] }
-	return base.list_of(_svn_moments(r.out, top, since, until))
+	return _moments_svn(r.out, regex_replace(base.re("^\\^+|/+$"), top, ""), since, until)
 }
 
-fn _svn_moments(xml str, top str, since int, until int) []str {
-	out := make([]str, 0)
+fn _moments_svn(xml str, top str, since int, until int) []Commit {
+	out := make([]Commit, 0)
 	for e in _entries(xml) {
-		c := _svn_commit(e)
+		c := _commit_svn(e)
+		ts := c.ts or continue
 		// uma data sem commit no dia devolve o anterior a ela
-		if c.ts == 0 || c.ts < since || (until > 0 && c.ts > until) { continue }
+		if ts < since || (until > 0 && ts > until) { continue }
 		files := make([]Changed, 0)
-		for p in split(e, "<path")[1..] {
-			end := find(p, ">")
-			if end < 0 || p[0] == 's' { continue }
-			full := _unescape(trim(split(p[end + 1..], "</path>")[0]))
-			if !starts_with(full, top + "/") { continue }
-			code := _attribute(p[..end], "action")
-			if code == "" { code = "M" }
-			append(files, Changed{path: full[len(top) + 1..], code: code[..1]})
+		for m in regex_find_all(base.re("(?s)<path(\\s[^>]*)?>(.*?)</path>"), e) {
+			full := _unescape(trim(m.groups[1]))
+			code := base.opt(_attribute(m.groups[0], "action")) or "M"
+			if starts_with(full, top + "/") { append(files, Changed{path: full[len(top) + 1..], code: code[..1]}) }
 		}
-		append(out, _moment(_named(c), [], false, files, ""))
+		c.refs = []
+		c.merge = false
+		c.files = files
+		append(out, c)
 	}
 	return out
 }
 
 test "linha do tempo do SVN" {
 	xml := "<log><logentry revision=\"7\"><author>a</author><date>2026-01-02T03:04:05.0Z</date><paths><path action=\"M\" kind=\"file\">/trunk/p/a&amp;b.txt</path>\n<path\n   action=\"A\">/trunk/p/c.txt</path><path action=\"D\">/outro/x</path></paths><msg>m</msg></logentry></log>"
-	m := _svn_moments(xml, "/trunk/p", 1, 0)
+	m := map(_moments_svn(xml, "/trunk/p", 1, 0), c => base.slim(c))
 	assert len(m) == 1 && contains(m[0], "\"path\":\"a&b.txt\",\"code\":\"M\"") && contains(m[0], "\"path\":\"c.txt\",\"code\":\"A\"") && !contains(m[0], "outro")
-	assert len(_svn_moments(xml, "", 1, 1000)) == 0
+	assert len(_moments_svn(xml, "", 1, 1000)) == 0
 }

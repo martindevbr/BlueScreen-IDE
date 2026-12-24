@@ -1,0 +1,10 @@
+# Os shells que se procuram: id | nome | tipo | argumentos | variáveis | onde, separados por ";" (o primeiro que existir)
+# Sem barra, é um programa do PATH. {git} é a pasta do Git achado nele, e {cwd}, nos argumentos, a do projeto.
+pwsh | PowerShell 7 | ps | -NoLogo | | pwsh;%ProgramFiles%\PowerShell\7\pwsh.exe
+powershell | Windows PowerShell | ps | -NoLogo | | %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe
+cmd | Prompt de Comando | cmd | | | %ComSpec%;%SystemRoot%\System32\cmd.exe
+gitbash | Git Bash | bash | --login -i | CHERE_INVOKING=1 | %ProgramFiles%\Git\bin\bash.exe;%ProgramFiles(x86)%\Git\bin\bash.exe;%LOCALAPPDATA%\Programs\Git\bin\bash.exe;{git}\bin\bash.exe
+wsl | WSL | wsl | --cd {cwd} | | %SystemRoot%\System32\wsl.exe
+msys2 | MSYS2 (UCRT64) | bash | --login -i | CHERE_INVOKING=1 MSYSTEM=UCRT64 | C:\msys64\usr\bin\bash.exe
+cygwin | Cygwin | bash | --login -i | CHERE_INVOKING=1 | C:\cygwin64\bin\bash.exe;C:\cygwin\bin\bash.exe
+nu | Nushell | nu | | | nu

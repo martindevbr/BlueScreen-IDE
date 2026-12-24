@@ -18,7 +18,7 @@ fn _file(s Site, id str, name str) str { return "${data_dir(s, id)}\\${name}" }
 // Lê, muda e grava um dos JSON, um por vez. null apaga a chave.
 fn _edit(s Site, path str, clear bool, changes map[str]Json) ! {
 	hub.alone(s.hub, "plugin-data:${lower(path)}", 15000, () => {
-		now := object_in(s, path, 500)?
+		now := base.json_file(s.home, path, 500)?
 		if clear { now = make(map[str]Json) }
 		for k, v in changes {
 			if v == JNull { delete(now, k) } else { now[k] = v }

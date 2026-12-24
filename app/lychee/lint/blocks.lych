@@ -1,138 +1,40 @@
 // Os blocos das linguagens de templates: {% if %}...{% endif %} (Twig, Jinja, Django, Liquid), {{#if}}...{{/if}}
 // (Handlebars, Mustache) e {{if}}...{{end}} (Go).
 
-struct _Mark { name str  args str  at int }
-
-// {% nome resto %}, com ou sem o "-" que corta espaços.
-fn _percent_tags(s str) []_Mark {
-	out := make([]_Mark, 0)
-	i := 0
-	while i < len(s) {
-		at := ahead(s, i, "{%")
-		if at < 0 { break }
-		from := i + at
-		end := ahead(s, from, "%}")
-		if end < 0 { break }
-		k := from + 2
-		if k < len(s) && s[k] == '-' { k += 1 }
-		k = skip_blank(s, k)
-		e := word_end(s, k, "")
-		if e > k && e <= from + end { append(out, _Mark{name: s[k..e], args: s[e..from + end], at: from}) }
-		i = from + end + 2
-	}
-	return out
-}
-
-// O que não é lógica some: {# #}, {{! }}, {{!-- --}} e o que há entre raw, comment ou verbatim e o fim deles.
+// O que não é lógica: {# #}, {{! }}, {{!-- --}} e o que há entre raw, comment ou verbatim e o fim deles. {{# abre um bloco
+// do Handlebars, não um comentário.
 fn _only_logic(s str) str {
-	b := bytes(s)
-	for p in [["{#", "#}"], ["{{!--", "--}}"], ["{{!", "}}"]] {
-		i := 0
-		while i < len(s) {
-			at := ahead(s, i, p[0])
-			if at < 0 { break }
-			if p[0] == "{#" && i + at > 0 && s[i + at - 1] == '{' {
-				// {{#if: abre um bloco do Handlebars, não um comentário
-				i += at + 2
-				continue
-			}
-			end := ahead(s, i + at, p[1])
-			if end < 0 { break }
-			blank_out(b, i + at, i + at + end + len(p[1]))
-			i += at + end + len(p[1])
-		}
-	}
-	t := str(b)
-	from := -1
-	inside := ""
-	for m in _percent_tags(t) {
-		if inside == "" && contains(["raw", "comment", "verbatim"], m.name) {
-			inside = m.name
-			from = m.at
-		} else if inside != "" && m.name == "end" + inside {
-			blank_out(b, from, m.at + 2 + ahead(t, m.at, "%}"))
-			inside = ""
-		}
-	}
-	return str(b)
-}
-
-// Fecha o bloco `name`; os que ficaram abertos por dentro dele são acusados. `inner` tem {} no lugar do nome.
-fn _shut(out []Problem, s str, open []_Mark, name str, at int, missing str, inner str) {
-	k := len(open) - 1
-	while k >= 0 && open[k].name != name { k -= 1 }
-	if k < 0 {
-		put_at(out, s, at, ERROR, missing, "template")
-		return
-	}
-	while len(open) > k + 1 {
-		o := open[len(open) - 1]
-		put_at(out, s, o.at, ERROR, replace(inner, "{}", o.name), "template")
-		remove(open, len(open) - 1)
-	}
-	remove(open, k)
+	raw := map(["raw", "comment", "verbatim"], n => "\\{%-?\\s*${n}\\b.*?\\{%-?\\s*end${n}\\b.*?%\\}")
+	return blank_out(s, "(?s)\\{\\{#|(\\{#.*?#\\}|\\{\\{!--.*?--\\}\\}|\\{\\{!.*?\\}\\}|${join(raw, "|")})")
 }
 
 fn template_blocks(text str) []Problem {
-	out := make([]Problem, 0)
-	s := _only_logic(text)
-	tags := _percent_tags(s)
+	c := Check{s: _only_logic(text), rule: "template"}
+	tags := tokens("(?s)\\{%-?\\s*([${WORD}]+)(.*?)%\\}", c.s)
 	// um nome abre bloco se o arquivo tem o "end" dele
-	ends := map(filter(tags, m => starts_with(m.name, "end")), m => m.name[3..])
-	open := make([]_Mark, 0)
-	for m in tags {
-		if starts_with(m.name, "end") && len(m.name) > 3 { _shut(out, s, open, m.name[3..], m.at, "{% ${m.name} %} sem {% ${m.name[3..]} %}", "{% {} %} não fechado (veio ${m.name} antes)") } else if contains(ends, m.name) && !(m.name == "set" && contains(m.args, "=")) { append(open, m) }
+	ends := map(tags, t => t.groups[0])
+	for t in tags {
+		name := t.groups[0]
+		if starts_with(name, "end") && len(name) > 3 {
+			closes(c, name[3..], t.start, "{% ${name} %} sem {% ${name[3..]} %}", "{% {} %} não fechado (veio ${name} antes)")
+		} else if contains(ends, "end" + name) && !(name == "set" && contains(t.groups[1], "=")) { opens(c, name, t.start) }
 	}
-	for m in open { put_at(out, s, m.at, ERROR, "{% ${m.name} %} sem {% end${m.name} %}", "template") }
-	open = make([]_Mark, 0)
-	for m in _brace_tags(s) {
-		if m.args != "/" { append(open, m) } else { _shut(out, s, open, m.name, m.at, "{{/${m.name}}} sem abertura", "{{#{}}} não fechado") }
+	left_open(c, "{% {} %} sem {% end{} %}")
+	for t in tokens("\\{\\{~?\\s*([#^/])\\s*[>*]?\\s*([${WORD}./-]+)", c.s) {
+		name := t.groups[1]
+		if t.groups[0] == "/" { closes(c, name, t.start, "{{/${name}}} sem abertura", "{{#{}}} não fechado") } else { opens(c, name, t.start) }
 	}
-	for m in open { put_at(out, s, m.at, ERROR, "{{#${m.name}}} sem {{/${m.name}}}", "template") }
-	return out
-}
-
-// {{#nome, {{^nome e {{/nome; o sinal vai em `args`.
-fn _brace_tags(s str) []_Mark {
-	out := make([]_Mark, 0)
-	i := 0
-	while i < len(s) {
-		at := ahead(s, i, "{{")
-		if at < 0 { break }
-		from := i + at
-		i = from + 2
-		k := i
-		if k < len(s) && s[k] == '~' { k += 1 }
-		k = skip_blank(s, k)
-		if k >= len(s) || !one_of("#^/", s[k]) { continue }
-		sign := chr(s[k])
-		k = skip_blank(s, k + 1)
-		if k < len(s) && (s[k] == '>' || s[k] == '*') { k = skip_blank(s, k + 1) }
-		e := word_end(s, k, "./-")
-		if e > k { append(out, _Mark{name: s[k..e], args: sign, at: from}) }
-	}
-	return out
+	left_open(c, "{{#{}}} sem {{/{}}}")
+	return c.out
 }
 
 fn go_template(s str) []Problem {
-	out := make([]Problem, 0)
-	open := make([]_Mark, 0)
-	i := 0
-	while i < len(s) {
-		at := ahead(s, i, "{{")
-		if at < 0 { break }
-		from := i + at
-		i = from + 2
-		k := i
-		if k < len(s) && s[k] == '-' { k += 1 }
-		k = skip_blank(s, k)
-		name := s[k..word_end(s, k, "")]
-		if name == "end" {
-			if len(open) == 0 { put_at(out, s, from, ERROR, "{{end}} sem abertura", "gotemplate") } else { remove(open, len(open) - 1) }
-		} else if contains(["if", "range", "with", "define", "block"], name) { append(open, _Mark{name: name, at: from}) }
+	c := Check{s: s, rule: "gotemplate"}
+	for t in tokens("\\{\\{-?\\s*(end|if|range|with|define|block)\\b", s) {
+		if t.groups[0] == "end" { closes_last(c, t.start, "{{end}} sem abertura") } else { opens(c, t.groups[0], t.start) }
 	}
-	for m in open { put_at(out, s, m.at, ERROR, "{{${m.name}}} sem {{end}}", "gotemplate") }
-	return out
+	left_open(c, "{{{}}} sem {{end}}")
+	return c.out
 }
 
 test "blocos de templates" {
