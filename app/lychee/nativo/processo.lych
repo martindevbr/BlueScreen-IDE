@@ -21,3 +21,13 @@ fn console() {
 }
 
 fn error_box(text str) { _message_box(0, win.wide(text), win.wide("BlueScreen"), 0x10010) }
+
+extern "kernel32.dll" "MoveFileExW" fn _move_file(from ptr, to ptr, flags int) i32
+
+// Num passo só, por cima do que houver, e já no disco ao voltar. Falha com o programa de destino rodando.
+fn move_over(from str, to str) ! {
+	if _move_file(win.wide_path(from), win.wide_path(to), 9) == 0 { fail win.why(win.error_code()) }
+}
+
+// O programa deste processo, pelo caminho inteiro; "" quando ele já saiu ou é de outro usuário.
+fn program_of(pid int) str { return _process_file(pid) }

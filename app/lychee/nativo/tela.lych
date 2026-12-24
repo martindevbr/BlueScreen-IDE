@@ -68,7 +68,7 @@ fn _title_of(h int) str {
 	return win.narrow(b, _get_text(h, b, n + 1))
 }
 
-fn _program_of(pid int) str {
+fn _process_file(pid int) str {
 	p := _open_process(0x1000, 0, pid)
 	if p == 0 { return "" }
 	b := make([]byte, 65536, 0)
@@ -77,8 +77,7 @@ fn _program_of(pid int) str {
 	ok := _process_path(p, 0, b, n)
 	win.close_handle(p)
 	if ok == 0 { return "" }
-	path := win.narrow(b, win.get32(n, 0))
-	return path[find_last(path, "\\") + 1..]
+	return win.narrow(b, win.get32(n, 0))
 }
 
 // Sem a borda invisível de esticar que o Windows põe em volta.
@@ -106,7 +105,8 @@ fn open_windows() []Seen {
 		if !small && (r.w < 80 || r.h < 60) { continue }
 		pid := make([]byte, 4, 0)
 		_owner(h, pid)
-		program := _program_of(win.get32(pid, 0))
+		path := _process_file(win.get32(pid, 0))
+		program := path[find_last(path, "\\") + 1..]
 		if win.get32(pid, 0) == _my_pid() || (lower(program) == "explorer.exe" && title == "Program Manager") { continue }
 		append(out, Seen{h: h, title: title, program: program, minimized: small})
 	}

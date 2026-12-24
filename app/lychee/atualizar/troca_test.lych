@@ -1,0 +1,130 @@
+// A troca de arquivos numa instalação de mentira, com quedas em todos os passos.
+
+import "std/fs"
+import "../win"
+
+fn _install(names map[str]str, stage map[str]str) !str {
+	d := "${env("TEMP") or "."}\\bs-troca-${win.unique()}"
+	for k, v in names {
+		win.make_dirs(_parent(_at(d, k)))?
+		win.save(_at(d, k), v)?
+	}
+	_stage(d, stage)?
+	return d
+}
+
+fn _stage(d str, files map[str]str) ! {
+	for k, v in files {
+		at := _at("${work_dir(d)}\\novo", k)
+		win.make_dirs(_parent(at))?
+		win.save(at, v)?
+	}
+}
+
+fn _parent(p str) str { return p[..find_last(p, "\\")] }
+
+fn _picture(d str) str {
+	return join(map(filter(files_below(d), r => !starts_with(r, FOLDER)), r => "${r}=${win.read_all_of(_at(d, r)) or "?"}"), ";")
+}
+
+const _OLD = "BlueScreen.exe=um;plugins/meu/ui.js=meu;wwwroot/app.js=a1;wwwroot/velho/v.js=v1"
+
+fn _first() map[str]str { return {"BlueScreen.exe": "um", "wwwroot/app.js": "a1", "wwwroot/velho/v.js": "v1", "plugins/meu/ui.js": "meu", ".bluescreen-lychee": "BlueScreen.exe\nwwwroot/app.js\nwwwroot/velho/v.js\n../fora\nC:/x\n"} }
+
+fn _second() map[str]str { return {"BlueScreen.exe": "dois", "wwwroot/app.js": "a2", "wwwroot/novo/n.js": "n2"} }
+
+test "troca, confirma e volta" {
+	d := _install(_first(), _second())?
+	was := _picture(d)
+	swap(d, "1.0.0", "2.0.0")?
+	now := _picture(d)
+	assert contains(now, "BlueScreen.exe=dois") && contains(now, "app.js=a2") && contains(now, "n.js=n2") && contains(now, "ui.js=meu") && !contains(now, "velho")
+	assert !win.exists(d + "\\wwwroot\\velho") && !win.exists("${work_dir(d)}\\novo")
+	assert confirm(d) && !confirm(d) && recover(d) == ""
+	undo(d)?
+	assert _picture(d) == was && error_of(undo(d)) != none
+	delete_tree(d)?
+}
+
+test "queda em cada passo: o próximo início volta a versão inteira" {
+	for step in 0..14 {
+		d := _install(_first(), _second())?
+		was := _picture(d)
+		// a troca até o passo `step`, e o programa morre
+		p := _planned(d)?
+		_cut(d, p, step)?
+		assert win.exists(d + "\\BlueScreen.exe")
+		said := recover(d)
+		assert contains(said, "parou no meio") && _picture(d) == was && recover(d) == ""
+		delete_tree(d)?
+	}
+}
+
+// O plano que `swap` escreveria, gravado, com nada trocado ainda.
+fn _planned(d str) !Plan {
+	names := filter(files_below("${work_dir(d)}\\novo"), r => r != LIST)
+	win.save("${work_dir(d)}\\novo\\${LIST}", join(names, "\n") + "\n")?
+	p := Plan{state: SWAPPING, from: "1.0.0", to: "2.0.0", fresh: ["wwwroot/novo/n.js"], replaced: ["wwwroot/app.js", LIST, EXE], gone: ["wwwroot/velho/v.js"]}
+	win.make_dirs("${work_dir(d)}\\antes")?
+	_write_plan(d, p)?
+	return p
+}
+
+// Os mesmos passos de `_do`, parando depois de `steps`.
+fn _cut(d str, p Plan, steps int) ! {
+	todo := make([][]str, 0)
+	before := "${work_dir(d)}\\antes"
+	stage := "${work_dir(d)}\\novo"
+	for r in p.gone { append(todo, [_at(d, r), _at(before, r)]) }
+	for r in p.replaced {
+		if r == EXE {
+			append(todo, ["copia", _at(d, r), _at(before, r) + ".parte"])
+			append(todo, [_at(before, r) + ".parte", _at(before, r)])
+		} else { append(todo, [_at(d, r), _at(before, r)]) }
+		append(todo, [_at(stage, r), _at(d, r)])
+	}
+	for r in p.fresh { append(todo, [_at(stage, r), _at(d, r)]) }
+	for t in todo[..min(steps, len(todo))] {
+		if t[0] == "copia" { copy_file(t[1], t[2])? } else { _move(t[0], t[1])? }
+	}
+}
+
+test "um arquivo preso no meio desfaz tudo" {
+	d := _install(_first(), _second())?
+	was := _picture(d)
+	h := win.open_write(d + "\\wwwroot\\app.js")?
+	assert contains(error_of(swap(d, "1", "2")) or "", "app.js")
+	win.close_handle(h)
+	assert win.exists(d + "\\wwwroot\\velho\\v.js")
+	if read_plan(d)? != none { recover(d) }
+	assert _picture(d) == was
+	delete_tree(d)?
+}
+
+test "duas tentativas sem abrir, e volta" {
+	d := _install(_first(), _second())?
+	was := _picture(d)
+	swap(d, "1.0.0", "2.0.0")?
+	assert recover(d) == "" && recover(d) == "" && contains(_picture(d), "exe=dois")
+	assert contains(recover(d), "não abriu") && _picture(d) == was && refused(d) == "2.0.0"
+	delete_tree(d)?
+}
+
+test "planos e listas hostis não saem da pasta" {
+	for bad in ["", "../x", "a/../b", "/etc", "C:/x", "a\\b", ".bs-update/trava", ".BS-Update/x", "a//b", "a/.", "x.", "a:b", "a/b "] { assert !safe_rel(bad) }
+	assert safe_rel("wwwroot/app.js") && safe_rel(".bluescreen-lychee")
+	d := _install(_first(), _second())?
+	win.save(d + "-fora.txt", "fica")?
+	name := d[find_last(d, "\\") + 1..]
+	win.save(_plan_file(d), "{\"state\":\"trocando\",\"from\":\"1\",\"to\":\"2\",\"tries\":0,\"fresh\":[\"../${name}-fora.txt\"],\"replaced\":[],\"gone\":[]}")?
+	assert contains(recover(d), "inválidos") && win.exists(d + "-fora.txt")
+	win.save(_plan_file(d), "{estragado")?
+	assert contains(recover(d), "estragado") && contains(_picture(d), "exe=um")
+	win.erase(_plan_file(d))
+	// quem segura a trava está atualizando: os outros não mexem
+	l := lock(d)?
+	assert contains(error_of(lock(d)) or "", "outra janela")
+	unlock_file(l)
+	delete_tree(d)?
+	delete_file(d + "-fora.txt")?
+}
