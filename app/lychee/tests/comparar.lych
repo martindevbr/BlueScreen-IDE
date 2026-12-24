@@ -1,5 +1,5 @@
 // Compara dois núcleos pedido a pedido. Cada um recebe uma cópia igual do projeto de exemplo.
-//   lychee run comparar.lych http://127.0.0.1:4781 http://127.0.0.1:4791 <pasta de trabalho> [--tudo]
+// Quem abre os dois e chama este programa é o comparar.py.
 // Sai com código 1 quando há diferença que não está na lista das esperadas (cada uma com o motivo).
 
 import "std/fs"

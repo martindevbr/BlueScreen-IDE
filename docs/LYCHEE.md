@@ -96,13 +96,22 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `work/` | modelo do projeto, árvore, índice, busca, visão geral, lint geral |
 | `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git |
 | `srv/` | porteiro e rotas |
-| `tests/` | `comparar.lych` (os dois núcleos, pedido a pedido) e `seguranca.lych` |
+| `tests/` | comparação dos dois núcleos, pedidos hostis e a página no navegador (veja Testes) |
 | `provas/` | provas de coisas difíceis para as próximas etapas |
 
 Duas regras que a linguagem impõe:
 
 - **Conta se faz no pedido, não nas threads de apoio.** Um erro dentro de um pedido vira um 500; numa thread solta, encerra o programa inteiro. Por isso `hub/` e `watch/` são pequenos e só guardam.
 - **Threads não dividem memória.** O que passa de uma para outra é copiado. Valor grande vai como um texto só, já pronto.
+
+## Testes
+
+- **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
+- **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
+- **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
+- **A página de verdade:** `node app/lychee/tests/uso.mjs`, com o Edge escondido.
+
+**Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só pelo `comparar.py` ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
 ## Medidas
 
