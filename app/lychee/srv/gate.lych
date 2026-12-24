@@ -9,8 +9,11 @@ import "../entry"
 const H_TOKEN = "x-bluescreen-token"
 const H_KEY = "x-bluescreen-chave"
 
-// O segredo no endereço, para o que não leva cabeçalho: imagens, scripts, WebSocket e eventos.
+// No endereço, para imagens e scripts, que não levam cabeçalho: a chave que só lê arquivos.
 const P_KEY = "chave"
+
+// Um WebSocket não leva cabeçalho, mas propõe subprotocolos: este nome e, depois dele, o segredo. A resposta só diz o nome.
+const WS_NAME = "bluescreen"
 
 fn host_ok(host str, port int) bool {
 	h := lower(trim(host))
@@ -47,10 +50,8 @@ struct Lock { port int  token str  key str }
 
 fn _key_ok(l Lock, req Request) bool {
 	if entry.same_secret(req.headers[H_KEY] or "", l.key) { return true }
-	if req.method != "GET" { return false }
-	given := parse_query(req.query)[P_KEY] or ""
-	if ends_with(req.path, "/ws") || contains(req.headers["accept"] or "", "text/event-stream") { return entry.same_secret(given, l.key) }
-	return (contains(_FILES, req.path) || starts_with(req.path, "/plugins/")) && entry.same_secret(given, entry.files_key(l.key))
+	if ends_with(req.path, "/ws") { return entry.same_secret(req.headers["sec-websocket-protocol"] or "", "${WS_NAME}, ${l.key}") }
+	return req.method == "GET" && (contains(_FILES, req.path) || starts_with(req.path, "/plugins/")) && entry.same_secret(parse_query(req.query)[P_KEY] or "", entry.files_key(l.key))
 }
 
 fn admit(l Lock, req Request) No {
@@ -86,11 +87,12 @@ test "sem o segredo ninguém entra" {
 	none_ := fn() map[str]str { return make(map[str]str) }
 	files := "?chave=" + entry.files_key(l.key)
 	all := "?chave=" + l.key
-	for shut in ["/api/config", "/api/terminal/ws", "/plugins/x.js", "/api/raw", "/api/config" + all, "/api/raw" + all, "/api/config" + files, "/api/terminal/ws" + files, "/api/automator/hook/../config"] { assert ask(l, shut, none_()) == 401 }
-	for open in ["/", "/api/automator/hook", "/api/raw" + files, "/api/plugin/files" + files, "/plugins/x.js" + files, "/api/terminal/ws" + all] { assert ask(l, open, none_()) == 0 }
+	for shut in ["/api/config", "/api/terminal/ws", "/plugins/x.js", "/api/raw", "/api/config" + all, "/api/raw" + all, "/api/config" + files, "/api/terminal/ws" + files, "/api/terminal/ws" + all, "/api/automator/hook/../config"] { assert ask(l, shut, none_()) == 401 }
+	for open in ["/", "/api/automator/hook", "/api/raw" + files, "/api/plugin/files" + files, "/plugins/x.js" + files] { assert ask(l, open, none_()) == 0 }
 	assert ask(l, "/api/config", {H_KEY: l.key}) == 0 && ask(l, "/api/config", {H_TOKEN: l.token}) == 0
 	assert ask(l, "/api/config", {H_KEY: l.token}) == 401 && ask(l, "/api/config", {H_TOKEN: l.key}) == 401 && ask(l, "/api/config", {H_KEY: ""}) == 401
-	assert ask(l, "/api/plugin/files" + files, {"método": "POST"}) == 401 && ask(l, "/api/x/eventos" + all, {"accept": "text/event-stream"}) == 0
+	assert ask(l, "/api/plugin/files" + files, {"método": "POST"}) == 401
+	assert ask(l, "/api/terminal/ws", {"sec-websocket-protocol": "bluescreen, " + l.key}) == 0 && ask(l, "/api/terminal/ws", {"sec-websocket-protocol": "bluescreen, 0"}) == 401 && ask(l, "/api/config", {"sec-websocket-protocol": "bluescreen, " + l.key}) == 401
 	// com o segredo, a página de outro lugar continua de fora
 	assert ask(l, "/api/config", {H_KEY: l.key, "origin": "http://127.0.0.1:5173"}) == 403
 }

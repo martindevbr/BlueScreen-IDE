@@ -33,7 +33,7 @@ fn _pass(r Req, o plugins.Owner) !Response {
 		if held(r, arg(r, k)) { fail base.oops(403, WHY) }
 	}
 	h := r.http.headers
-	a := plugins.Ask{method: r.http.method, route: r.name, query: _unkeyed(r.http.query), body: body_of(r)?, type: h["content-type"] or "", internal: entry.same_secret(h[H_TOKEN] or "", r.app.token)}
+	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: entry.same_secret(h[H_TOKEN] or "", r.app.token)}
 	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
 }
 
@@ -158,6 +158,3 @@ fn _service(r Req, n str) !Response {
 	if what == "input" { plugins.proc_input(ps, c.plugin, id, base.text_at(b, "text"), base.flag_at(b, "close"))? } else if what == "kill" { plugins.proc_kill(ps, c.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
 	return ok(_DONE)
 }
-
-// O servidor de um plugin não recebe o segredo da página, que os eventos trazem no endereço.
-fn _unkeyed(query str) str { return join(filter(split(query, "&"), p => !starts_with(p, P_KEY + "=")), "&") }
