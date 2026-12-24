@@ -28,6 +28,21 @@ fn _tell(app App, what int) bool {
 	return h != 0 && nativo.post(h, what, 0)
 }
 
+// Este programa tem janela, ou vai ter assim que ela abrir.
+const HAS_WINDOW = "com-janela"
+
+// Volta quando a janela atendeu. 409 é "aqui não há janela"; 503, "ainda não há, ou já não há, ou está ocupada".
+fn _to_front(app App) ! {
+	before := hub.count(app.hub, janela.CAME)
+	if _tell(app, janela.ASK_FRONT) {
+		for i in 0..60 {
+			if hub.count(app.hub, janela.CAME) != before { return }
+			sleep(25)
+		}
+	} else if hub.get(app.hub, HAS_WINDOW) == none { fail base.oops(409, "sem janela") }
+	fail base.oops(503, "a janela não atendeu")
+}
+
 // Um aviso no canto da tela, pelo ícone da bandeja.
 fn notify(app App, title str, text str) {
 	hub.put(app.hub, "janela-aviso", "${replace(title, "\n", " ")}\n${text}", 60000)
@@ -58,7 +73,7 @@ fn native(r Req) !?Response {
 	if n == "shutdown" { fail base.oops(409, "este BlueScreen só sai por ele mesmo: feche a janela ou use --quit") }
 	if n == "activate" {
 		if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
-		if !_tell(r.app, janela.ASK_FRONT) { fail base.oops(409, "sem janela") }
+		_to_front(r.app)?
 		return ok("{\"ok\":true}")
 	}
 	return none
@@ -159,7 +174,9 @@ fn _open_request(r Req) !Response {
 	}
 	b := body_json(r)?
 	path := _folder_asked(b)?
-	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")},\"other\":${base.flag_at(b, "other")}}", 600000)
-	_tell(r.app, janela.ASK_FRONT)
+	other := ""
+	if base.flag_at(b, "other") { other = ",\"other\":true" }
+	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}${other}}", 600000)
+	if other != "" { _to_front(r.app)? } else { _tell(r.app, janela.ASK_FRONT) }
 	return ok("{\"ok\":true}")
 }

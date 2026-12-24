@@ -37,8 +37,8 @@ const target = async () => { const o = { dbg, code: null, out: '' }; return awai
 // o segredo de teste vale só para o primeiro início; o programa que volta de uma troca tem o dele, e quem pede é a página
 const api = async (name, body, more) => {
   const r = await direct(name, body, more); if (r.status !== 401) return r;
-  const p = await target(), x = await p.js(`fetch(${JSON.stringify('/api/' + name)}, ${JSON.stringify(body === undefined ? { headers: more } : { method: 'POST', body, headers: more })}).then(async r => ({ status: r.status, text: await r.text() }))`); p.close();
-  return { status: x.status, text: async () => x.text, json: async () => JSON.parse(x.text) };
+  const p = await target(), x = await p.js(`fetch(${JSON.stringify('/api/' + name)}, ${JSON.stringify(body === undefined ? { headers: more } : { method: 'POST', body, headers: more })}).then(async r => ({ status: r.status, text: await r.text() }))`) || {}; p.close(); // {}: o programa saiu antes de responder
+  return { status: x.status, text: async () => x.text, json: async () => JSON.parse(x.text || '{}') };
 };
 const running = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object Path -like '${T}*').Id -join ' '`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
 const { spawn } = await import('node:child_process'); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();

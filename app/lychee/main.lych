@@ -73,7 +73,7 @@ fn _serve(port int, app srv.App, out chan str) {
 	close(out)
 }
 
-struct Running { pid int  desktop bool }
+struct Running { pid int }
 
 // Quem atende na porta, perguntado com o segredo dele.
 fn _running(port int, token str) ?Running {
@@ -97,13 +97,7 @@ fn _start(port int, app srv.App) str {
 	return "o servidor não respondeu"
 }
 
-fn _post(port int, name str, token str) ?str { return _post_json(port, name, token, "") }
-
-fn _post_json(port int, name str, token str, body str) ?str {
-	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, body) or return none
-	if r.status != 200 { return none }
-	return r.body
-}
+fn _ask(port int, name str, token str, body str) Response { return http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, body) or Response{} }
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
@@ -139,25 +133,56 @@ fn _document(x Start, file str) {
 }
 
 // Uma entrada pedida a quem já está aberto.
-fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_post(x.port, "entrada", t.token) or "") or JNull, "entrar") }
+fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_ask(x.port, "entrada", t.token, "").body) or JNull, "entrar") }
 
-// O BlueScreen já está aberto. Nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
-// programa vira só a janela dele.
-fn _join(x Start, h hub.Hub, t entry.Twin, dir str, window bool, web bool) {
-	c := _running(x.port, t.token) or Running{pid: t.pid}
+// Uma pasta de dados, um BlueScreen: volta quando este programa é o dono dela. Se já há outro, passa a ele o que se pediu
+// e sai. O outro pode estar ainda abrindo, sem porta nem janela, ou já fechando: nesses casos espera por ele.
+fn _alone(x Start, dir str, window bool, web bool) {
+	mark := x.home + "\\aberto.trava"
+	started := time_ms()
+	met := false
+	while true {
+		mine := true
+		win.hold_file(mark) catch e { mine = false }
+		if mine { return }
+		if t := entry.twin(x.port, x.home) {
+			met = true
+			if _join(x, t, dir, window, web) {
+				// quem estava de saída não conta
+				for i in 0..16 {
+					sleep(50)
+					if !win.in_use(mark) { break }
+				}
+				if win.in_use(mark) { exit(0) }
+			}
+		}
+		if met && time_ms() - started > 8000 {
+			base.note(x.home, "o BlueScreen aberto está ocupado e não veio para a frente")
+			exit(0)
+		}
+		if time_ms() - started > 20000 { _fatal(x.home, "Outro BlueScreen usa estes dados (${x.home}), mas não atende na porta ${x.port}.") }
+		sleep(50)
+	}
+}
+
+// O BlueScreen já está aberto, e nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
+// programa vira só a janela dele. `false` quando ele ainda não tem, ou não tem mais, como atender.
+fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
 	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
+	if window {
+		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
+		nativo.let_front(t.pid)
+		got := _ask(x.port, "activate", t.token, "")
+		if dir != "" { got = _ask(x.port, "ide/open", t.token, "{\"path\":${base.quote(dir)},\"other\":true}") }
+		if got.status != 409 { return got.status == 200 }
+	} else if !web { return true }
 	query := ""
 	if dir != "" { query = "?projeto=${url_encode(dir)}" }
-	o := _window(x, h, "ide", "BlueScreen", query, _ticket_from(x, t))
-	if window && c.desktop {
-		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
-		nativo.let_front(c.pid)
-		if dir != "" { _post_json(x.port, "ide/open", t.token, "{\"path\":${base.quote(dir)},\"other\":true}") } else { _post(x.port, "activate", t.token) }
-	} else if window {
-		o.guest = true
-		if janela.run(o) != "" { win.open_with_shell(o.url, "") }
-	} else if web { win.open_with_shell(o.url, "") }
+	o := _window(x, hub.hub_start(), "ide", "BlueScreen", query, _ticket_from(x, t))
+	o.guest = true
+	if !window || janela.run(o) != "" { win.open_with_shell(o.url, "") }
 	exit(0)
+	return true
 }
 
 // Quem carrega os plugins é um pedido como outro qualquer: a página abre sem esperar por eles.
@@ -166,14 +191,18 @@ fn _wake_plugins(port int, token str) {
 	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token}, "") catch e { }
 }
 
-fn _ide(x Start, dir str, window bool, web bool) {
+fn _ide(x Start, window bool, web bool) {
 	started := time_ms()
 	app := _app(x.dir, x.root, x.home, x.port, x.home)
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, x.home, false)
+	if window { hub.put(app.hub, srv.HAS_WINDOW, "1", hub.ALWAYS) }
 	why := _start(x.port, app)
-	if why != "" {
-		if c := entry.twin(x.port, x.home) { _join(x, app.hub, c, dir, window, web) }
+	for i in 0..20 {
+		if why == "" { break }
+		// a porta de quem acabou de sair pode levar um instante para ficar livre
+		sleep(100)
+		why = _start(x.port, app)
 	}
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
 	if !entry.open_door(x.port, x.home, app.token) { base.note(x.home, "o cano deste BlueScreen já tem dono: um segundo início não vai achá-lo") }
@@ -220,7 +249,7 @@ fn _settle(home str, a []str) {
 			proc_start(cmd, RunOptions{detached: true, env: {"BLUESCREEN_AVISO": said}}) catch e { return }
 			exit(0)
 		}
-	} else if atualizar.ready(dir) != "" && entry.twin(parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, home) == none {
+	} else if atualizar.ready(dir) != "" {
 		atualizar.hand_over(dir, home, a) catch e {
 			base.note(home, "atualização: ${e}")
 			return
@@ -253,7 +282,7 @@ fn main() {
 	if contains(a, "--quit") {
 		t := entry.twin(x.port, x.home)
 		done := false
-		if who := t { done = _post(x.port, "quit", who.token) != none }
+		if who := t { done = _ask(x.port, "quit", who.token, "").status == 200 }
 		if !done { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
 		return
 	}
@@ -292,8 +321,9 @@ fn main() {
 		if contains(a, "--doc") || win.regular(x.root) { _document(x, x.root) }
 		if win.folder(x.root) { folder = x.root }
 	}
-	_settle(x.home, a)
 	quiet := contains(a, "--no-open") || (env("BLUESCREEN_NO_OPEN") or "") != ""
 	web := contains(a, "--web")
-	_ide(x, folder, !quiet && !web, web && !quiet)
+	_alone(x, folder, !quiet && !web, web && !quiet)
+	_settle(x.home, a)
+	_ide(x, !quiet && !web, web && !quiet)
 }

@@ -19,6 +19,8 @@ const WELCOME_H = 620
 
 // O que as rotas pedem à janela.
 const ASK_FRONT = 1
+// contado no hub a cada vez que a janela atende um ASK_FRONT
+const CAME = "janela-veio"
 const ASK_QUIT = 2
 const ASK_NOTIFY = 3
 const ASK_LEAVE = 4
@@ -233,6 +235,7 @@ fn _tray(w _Win, what int) bool {
 fn _posted(w _Win, what int) bool {
 	if what == ASK_FRONT {
 		_front(w)
+		hub.bump(w.o.hub, CAME)
 		// já na frente, a página não veria a volta do foco e o pedido esperaria
 		nativo.view_run(w.s, "typeof ideInbox==='function'&&ideInbox()")
 	}

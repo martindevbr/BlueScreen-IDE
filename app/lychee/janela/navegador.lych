@@ -27,7 +27,10 @@ fn run_browser(o Options, why str) {
 			if e.kind == nativo.EV_TRAY && e.a == -1 { nativo.tray_add(h, "BlueScreen — clique para abrir") }
 			if e.kind == nativo.EV_TRAY && (e.a == nativo.TRAY_CLICK || e.a == nativo.TRAY_BALLOON) { n = 1 }
 			if e.kind == nativo.EV_TRAY && (e.a == nativo.TRAY_RIGHT || e.a == nativo.TRAY_MENU) { n = nativo.tray_menu(h, ["Abrir BlueScreen", "Sair do BlueScreen"]) }
-			if e.kind == nativo.EV_POSTED && e.a == ASK_FRONT { n = 1 }
+			if e.kind == nativo.EV_POSTED && e.a == ASK_FRONT {
+				n = 1
+				hub.bump(o.hub, CAME)
+			}
 			if e.kind == nativo.EV_POSTED && (e.a == ASK_QUIT || e.a == ASK_LEAVE) { n = 2 }
 			if n == 1 { _browse(o) }
 			if n == 2 {
