@@ -17,6 +17,9 @@ extern "kernel32.dll" "ReplaceFileW" fn _replace(to ptr, from ptr, backup int, f
 extern "kernel32.dll" "DeleteFileW" fn _delete(path ptr) i32
 extern "kernel32.dll" "CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
 extern "kernel32.dll" "SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
+extern "kernel32.dll" "QueryPerformanceCounter" fn _ticks(out ptr) i32
+extern "kernel32.dll" "GetCurrentProcessId" fn _process() i32
+extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
 extern "kernel32.dll" "SetEndOfFile" fn _cut(h int) i32
 
 const _DIR = 16
@@ -178,13 +181,31 @@ fn open_write(path str) !int {
 	return h
 }
 
+// Outro programa com o arquivo aberto (o antivírus olhando o que acabou de nascer) solta em instantes.
+fn _held(code int) bool { return code == 5 || code == 32 || code == 33 || code == 1175 || code == 1176 || code == 1224 }
+
 // Troca `path` pelo arquivo `from`. Um arquivo que já existia mantém as permissões, os atributos e a data de criação.
 fn put_in_place(from str, path str) ! {
-	if _replace(wide_path(path), wide_path(from), 0, 2, 0, 0) != 0 { return }
-	if _move(wide_path(from), wide_path(path), 1) == 0 { fail why(error_code()) }
+	wait := 1
+	while true {
+		if _replace(wide_path(path), wide_path(from), 0, 2, 0, 0) != 0 { return }
+		if _move(wide_path(from), wide_path(path), 1) != 0 { return }
+		code := error_code()
+		if !_held(code) || wait > 300 { fail why(code) }
+		sleep(wait)
+		wait *= 2
+	}
 }
 
-fn erase(path str) bool { return _delete(wide_path(path)) != 0 }
+fn erase(path str) bool {
+	wait := 1
+	while _delete(wide_path(path)) == 0 {
+		if !_held(error_code()) || wait > 300 { return false }
+		sleep(wait)
+		wait *= 2
+	}
+	return true
+}
 
 fn move(from str, to str) ! {
 	if _move(wide_path(from), wide_path(to), 0) == 0 { fail why(error_code()) }
@@ -206,10 +227,12 @@ fn make_one_dir(path str) ! {
 	if _create_dir(wide_path(path), 0) == 0 { fail why(error_code()) }
 }
 
-fn _suffix() str {
-	out := ""
-	for i in 0..8 { out += chr(bytes("0123456789abcdef")[random(16)]) }
-	return out
+// Um nome que nenhum outro processo ou thread desta máquina está usando. Números ao acaso não servem: dois programas
+// que começam no mesmo instante sorteiam os mesmos.
+fn unique() str {
+	t := make([]byte, 8, 0)
+	_ticks(t)
+	return "${_process()}-${_thread()}-${get64(t, 0)}"
 }
 
 // Grava num arquivo ao lado e troca: quem lê no meio, ou uma queda de energia, encontra o antigo ou o novo inteiro.
@@ -220,7 +243,7 @@ fn save(path str, data str) ! {
 	if e := old { link = e.link }
 	if !link {
 		cut := max(find_last(path, "\\"), find_last(path, "/"))
-		tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${_suffix()}.tmp"
+		tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${unique()}.tmp"
 		_save_beside(path, tmp, data) catch e {
 			erase(tmp)
 			_save_direct(path, data)?
@@ -260,7 +283,7 @@ fn _save_direct(path str, data str) ! {
 }
 
 test "arquivos" {
-	import_dir := "${env("TEMP") or "."}\\bs-lych-${_suffix()}"
+	import_dir := "${env("TEMP") or "."}\\bs-lych-${unique()}"
 	make_dirs("${import_dir}\\a\\ação 日本")?
 	f := "${import_dir}\\a\\ação 日本\\x.txt"
 	save(f, "um")?

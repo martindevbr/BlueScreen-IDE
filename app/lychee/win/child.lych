@@ -311,10 +311,10 @@ fn _cut_later(pipe int) {
 }
 
 test "argumentos num .cmd" {
-	d := "${env("TEMP") or "."}\\bs child ${random(1000000000)}"
+	d := "${env("TEMP") or "."}\\bs child ${unique()}"
 	make_dirs(d)?
 	save(d + "\\eco teste.cmd", "@echo off\r\necho [%1][%2][%3]\r\n")?
-	c := child_start(d + "\\eco teste.cmd", ["a b", "100% %PATH%", "x&echo|y^z"], ChildOptions{no_input: true})?
+	c := child_start(d + "\\eco teste.cmd", ["a b", "100% %PATH%", "x&echo|y^z"], ChildOptions{no_input: true, joined: true})?
 	assert trim(_all(c)[0]) == "[\"a b\"][\"100% %PATH%\"][\"x&echo|y^z\"]"
 	child_free(c, false)
 	assert error_of(child_start(d + "\\eco teste.cmd", ["a\nb"], ChildOptions{})) != none

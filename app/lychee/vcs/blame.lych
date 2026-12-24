@@ -13,7 +13,7 @@ fn blame(h hub.Hub, dir str, file str, line int, edited bool, text str) str {
 	args := ["blame", "--porcelain", "-L", "${at},${at}"]
 	tmp := ""
 	if edited {
-		tmp = "${env("TEMP") or dir}\\bs-blame-${random(1000000000)}"
+		tmp = "${env("TEMP") or dir}\\bs-blame-${win.unique()}"
 		win.save(tmp, text) catch e { return nobody }
 		append(args, "--contents")
 		append(args, tmp)

@@ -214,7 +214,7 @@ test "o que interessa" {
 }
 
 test "vigia uma pasta" {
-	d := "${env("TEMP") or "."}\\bs-watch-${time_ms()}-${random(1000000)}"
+	d := "${env("TEMP") or "."}\\bs-watch-${win.unique()}"
 	win.make_dirs(d + "\\sub")?
 	w := watch_start()
 	first := poll(w, d, -1)
