@@ -160,13 +160,15 @@ try { const r = document.documentElement; r.dataset.theme = JSON.parse(localStor
   <div id="netInfo" hidden>
     <p>Abra no celular ou conecte de outro PC da mesma rede:</p>
     <div id="netUrls"></div>
-    <p>PIN de acesso</p><div class="pin" id="netPin"></div>
+    <p id="netPinFor">PIN de acesso</p><div class="pin" id="netPin"></div>
     <p class="net-lock" id="netLock" role="status" hidden></p>
     <div class="net-app" id="netApp" hidden>
       <div class="qr" id="netQr"></div>
       <div class="txt"><b>Instalar no celular</b><p>Aponte a câmera do celular para o código. No iPhone, ele vira um app na Tela de Início; no Android, baixa o app daqui mesmo.</p><a id="netAppUrl" target="_blank" rel="noopener"></a></div>
     </div>
-    <p class="net-warn">Sem criptografia (HTTP): na mesma rede, dá para ver o código e o PIN passando. Ligue só em redes de confiança.</p>
+    <p class="net-warn" id="netClear">Sem criptografia (HTTP): na mesma rede, dá para ver o código e o PIN passando. Ligue só em redes de confiança.</p>
+    <div id="netTls" hidden><p>Na primeira vez, o celular avisa que não conhece este PC. Siga em frente só se a impressão do certificado (SHA-256) for esta:</p><code id="netPrint"></code></div>
+    <label class="toggle" id="netPlain" hidden><span class="sw"></span><span>Sem criptografia, para o app do Android</span></label>
     <div class="pop-sec" id="netDevs" hidden><h4>Aparelhos conectados</h4><div id="netDevList"></div></div>
   </div>
   <div class="pop-sec" id="netJoin" hidden>

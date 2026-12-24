@@ -33,7 +33,7 @@ fn _pass(r Req, o plugins.Owner) !Response {
 		if held(r, arg(r, k)) { fail base.oops(403, WHY) }
 	}
 	h := r.http.headers
-	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: entry.same_secret(h[H_TOKEN] or "", r.app.token)}
+	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: !r.far && has_token(r.app, r.http), far: r.far}
 	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
 }
 

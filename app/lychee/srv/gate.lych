@@ -5,6 +5,7 @@
 import "std/http"
 import "../base"
 import "../entry"
+import "../win"
 
 const H_TOKEN = "x-bluescreen-token"
 const H_KEY = "x-bluescreen-chave"
@@ -23,9 +24,11 @@ fn host_ok(host str, port int) bool {
 	return false
 }
 
-fn origin_ok(headers map[str]str, host str) bool {
+fn origin_ok(headers map[str]str, host str) bool { return same_site(headers, "http://", host) }
+
+fn same_site(headers map[str]str, way str, host str) bool {
 	if o := headers["origin"] {
-		if lower(o) != "http://" + lower(trim(host)) { return false }
+		if lower(o) != way + lower(trim(host)) { return false }
 	}
 	site := headers["sec-fetch-site"] or ""
 	return site != "cross-site" && site != "same-site"
@@ -64,6 +67,12 @@ fn admit(l Lock, req Request) No {
 	if !origin_ok(req.headers, host) { return No{status: 403, why: "origem não permitida"} }
 	if _key_ok(l, req) || contains(_OWN_LOCK, req.path) || starts_with(req.path, "/api/automator/inner/") { return No{} }
 	return No{status: 401, why: _LOCKED}
+}
+
+// Pela rede, só um endereço escrito em números, na porta da rede: um nome pode mudar de dono no meio do caminho.
+fn lan_host_ok(host str, port int) bool {
+	p := split(trim(host), ":")
+	return len(p) == 2 && p[1] == "${port}" && port > 0 && win.ip_parts(p[0]) != none
 }
 
 // WebSocket não passa pelas regras do navegador entre sites: a origem é obrigatória.
@@ -105,5 +114,7 @@ test "porteiro" {
 	assert origin_ok({"origin": "http://127.0.0.1:4747", "sec-fetch-site": "same-origin"}, h)
 	assert origin_ok({"sec-fetch-site": "none"}, h)
 	for bad in [{"origin": "http://evil.com"}, {"origin": "null", "sec-fetch-site": "cross-site"}, {"sec-fetch-site": "cross-site"}, {"origin": "http://127.0.0.1:4747.evil.com"}, {"origin": "http://127.0.0.1:5173", "sec-fetch-site": "same-site"}] { assert !origin_ok(bad, h) }
+	assert lan_host_ok("192.168.0.10:4791", 4791)
+	for bad in ["pc:4791", "192.168.0.10", "192.168.0.10:80", "evil.com:4791", "192.168.0.10.nip.io:4791", "", "127.0.0.1:4791:1"] { assert !lan_host_ok(bad, 4791) }
 	assert !paths_ok({"project": "\\\\srv\\x"}) && !paths_ok({"path": " //srv/x"}) && paths_ok({"project": "C:\\x"})
 }

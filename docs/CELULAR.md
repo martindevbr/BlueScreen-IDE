@@ -8,6 +8,8 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 | Android | **APK** baixado do próprio PC (ou do Release) | um app leve (155 KB) que acha o PC na rede, guarda o endereço e abre a IDE em tela cheia |
 | Qualquer um | só abrir o endereço no navegador | o mesmo de sempre |
 
+> No núcleo em Lychee a rede usa **HTTPS** (`https://<ip-do-pc>:4748`) com um certificado do próprio PC: na primeira vez o navegador avisa, e a pessoa compara a impressão com a das Configurações. O app do Android ainda só fala HTTP; para ele, ligue **Sem criptografia, para o app do Android**. No iPhone, o app da Tela de Início ainda não foi testado com esse certificado.
+
 ## Instalar
 
 1. No PC: **Configurações** (engrenagem) › **Rede local** › ligue **Permitir acesso pela rede**.
