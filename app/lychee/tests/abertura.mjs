@@ -33,7 +33,8 @@ const inside = `(${String(async (proj) => {
   window.__typed = new Promise(r => editor.getModel().onDidChangeContent(() => requestAnimationFrame(() => r(now()))));
   return at;
 })})(${JSON.stringify(PROJ)})`;
-const seed = `try { if (!localStorage.getItem('bs.project')) { localStorage.setItem('bs.project', ${JSON.stringify(JSON.stringify(PROJ))}); localStorage.setItem('bs.recents', ${JSON.stringify(JSON.stringify([PROJ]))}); } } catch {}`;
+// bs.espelho: sem ele, um navegador novo traz do núcleo o que a página lembrava e abre de novo; não é isso que se mede
+const seed = `try { if (!localStorage.getItem('bs.project')) { localStorage.setItem('bs.project', ${JSON.stringify(JSON.stringify(PROJ))}); localStorage.setItem('bs.espelho', '1'); localStorage.setItem('bs.recents', ${JSON.stringify(JSON.stringify([PROJ]))}); } } catch {}`;
 
 async function browser() {
   const dir = `${LAB}\\edge-abertura-${process.pid}`; for (let i = 0; i < 20; i++) try { fs.rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(200); }
@@ -59,7 +60,7 @@ async function tab(b) {
     if (d.method === 'Network.loadingFinished') { r.bytes = q.encodedDataLength; r.to = q.timestamp; }
   };
   const cmd = (method, params = {}) => new Promise(r => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-  const js = async x => { const r = await cmd('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true }); if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'erro na página'); return r.result.result.value; };
+  const js = async x => { const r = await cmd('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true }); if (!r.result) return undefined; if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'erro na página'); return r.result.result.value; };
   return { cmd, js, reqs, close: () => ws.close() };
 }
 const ps = x => execFileSync('powershell', ['-NoProfile', '-Command', x], { encoding: 'utf8' });
@@ -67,7 +68,7 @@ function memory(c, b) {
   const all = JSON.parse(ps(`Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'bluescreen.exe','msedge.exe','python.exe' } | Select-Object ProcessId,ParentProcessId,Name,PrivatePageCount,CommandLine | ConvertTo-Json -Compress`));
   const under = (p, root) => { for (let i = 0; p && i < 9; i++) { if (p.ProcessId === root) return true; p = all.find(x => x.ProcessId === p.ParentProcessId); } return false; };
   const sum = l => l.reduce((n, p) => n + p.PrivatePageCount, 0) / 1048576;
-  return { nucleo: sum(all.filter(p => p.Name === 'bluescreen.exe' && under(p, c.pid))), pagina: sum(all.filter(p => p.Name === 'msedge.exe' && under(p, b.pid) && /--type=renderer/.test(p.CommandLine || ''))), navegador: sum(all.filter(p => p.Name === 'msedge.exe' && under(p, b.pid))) };
+  return { nucleo: sum(all.filter(p => p.Name.toLowerCase() === 'bluescreen.exe' && under(p, c.pid))), pagina: sum(all.filter(p => p.Name === 'msedge.exe' && under(p, b.pid) && /--type=renderer/.test(p.CommandLine || ''))), navegador: sum(all.filter(p => p.Name === 'msedge.exe' && under(p, b.pid))) };
 }
 async function one(b, c, rest) {
   const t = await tab(b);
