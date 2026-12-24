@@ -31,6 +31,10 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 		v := _body(a)?
 		return _ok(edit(d, b => _change_events(b, v))?)
 	}
+	if n == "automator/pick" {
+		_post(a)?
+		return _ok(pick_path(a.q)?)
+	}
 	if n == "automator/catalog" { return _ok(catalog_text(list(), clis(load(d)?))) }
 	plugins := list()
 	need(plugins, "automator")?
@@ -64,6 +68,14 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 	}
 	if n == "automator/generate" { return _ok(generate_route(d, a, plugins, false)?) }
 	if n == "automator/script" { return _ok(generate_route(d, a, plugins, true)?) }
+	if n == "automator/record" {
+		_post(a)?
+		return _ok(record_route(d, _body(a)?, specs_of(plugins, clis(load(d)?)))?)
+	}
+	if n == "automator/export" {
+		_post(a)?
+		return _ok(export_flows(_body(a)?)?)
+	}
 	if n == "automator/settings" { return _settings(d, a)? }
 	if n == "automator/creds" {
 		if a.method == "POST" { change_cred(d, _body(a)?)? }
@@ -180,3 +192,37 @@ fn _open_made(v Val, a Ask) !Response {
 	win.open_with_shell(path, "")
 	return _ok("{\"ok\":true}")
 }
+
+fn _path_answer(p ?str) str { return "{\"path\":${quoted(p or return "{\"path\":null}")}}" }
+
+// O seletor do Windows: ?kind=file|folder|save|program&start=&title=. Começa na pasta do que já estava no campo.
+fn pick_path(q map[str]str) !str {
+	start := bare_path(q["start"] or "")
+	if !win.folder(start) { start = base.parent(start) }
+	if !base.is_absolute(start) || base.is_unc(start) || !win.folder(start) { start = "" }
+	title := q["title"] or "Escolher"
+	kind := q["kind"] or "file"
+	if kind == "folder" { return _path_answer(win.pick_folder(title, start)?) }
+	filters := make([]str, 0)
+	if kind == "program" { filters = ["Programas", "*.exe;*.cmd;*.bat;*.com;*.ps1;*.lnk", "Todos os arquivos", "*.*"] }
+	return _path_answer(win.pick_file(win.FileAsk{save: kind == "save", title: title, start: start, filters: filters})?)
+}
+
+fn export_name(wanted str) str {
+	kept := str(filter(bytes(clean(wanted)), c => (c >= 32 && c != 127 && !contains("\\/:*?\"<>|", chr(c)))))
+	name := clean(_cut(kept, 80))
+	if name == "" { return "fluxos" }
+	return name
+}
+
+// Grava os fluxos onde a pessoa escolher. O caminho vem só da janela do Windows: a página não diz onde gravar.
+fn export_flows(v Val) !str {
+	if !is_txt(get(v, "content")) { fail base.oops(400, "nada para exportar") }
+	data := txt(get(v, "content"))
+	if len(data) > 67108864 { fail base.oops(400, "arquivo grande demais para exportar") }
+	path := win.pick_file(win.FileAsk{save: true, title: "Exportar fluxos", name: export_name(txt(get(v, "name"))) + ".json", filters: ["Fluxos do Automator (JSON)", "*.json"], extension: "json"})? or return "{\"path\":null}"
+	win.save(path, data) catch e { fail base.oops(500, "não deu para gravar em ${path}: ${e}") }
+	return "{\"path\":${quoted(path)}}"
+}
+
+test "nome do arquivo exportado" { assert export_name(" a/b:c*\"<ção>\n ") == "abcção" && export_name("???") == "fluxos" && len(export_name(repeat("x", 200))) == 80 }

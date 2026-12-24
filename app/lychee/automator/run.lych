@@ -203,7 +203,14 @@ fn steps(r Run, list []int) Step {
 		got := Nil
 		own := true
 		port := body_port(n.kind)
-		if port != "" {
+		if is_stream(r.w.specs, n.kind) {
+			body := body_of(r, n, "")
+			for j in body { inner[j] = true }
+			t := stream(r, n, body, a.v, note)
+			own = t.own
+			s = t.step
+			got = t.v
+		} else if port != "" {
 			body := body_of(r, n, port)
 			for j in body { inner[j] = true }
 			t := container(r, n, body, a.v, note)
@@ -281,6 +288,7 @@ fn _work(r Run, n Node, input Val, first bool) !Val {
 }
 
 fn _run_kind(r Run, n Node, p Val, input Val) !Val {
+	if starts_with(n.kind, "plugin.") { return run_plugin(r, n, p, input)? }
 	f := r.w.nodes[n.kind] or fail base.oops(501, "${node_title(r.w.specs, n)}: este nó ainda não existe no núcleo em Lychee")
 	return f(Job{node: n, p: p, input: input, w: r.w, run: r.id})?
 }

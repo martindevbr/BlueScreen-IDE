@@ -16,8 +16,8 @@ const TEXT_OF = "String(/^(INPUT|TEXTAREA|SELECT)\$/.test(el.tagName) ? el.value
 struct Frame { session str  context int  id str }
 
 // Uma aba. `loaded` e `built` contam os avisos de página carregada e montada; `errors` e `bad` são os erros de
-// JavaScript e os pedidos que voltaram com erro, para o relatório do teste.
-struct Tab { ws ?Ws  inbox chan str  seq int  open bool  main str  frames []Frame  answers map[int]Val  loaded int  built int  errors []str  bad []Val }
+// JavaScript e os pedidos que voltaram com erro, para o relatório do teste. `calls`: o que o gravador de passos mandou.
+struct Tab { ws ?Ws  inbox chan str  seq int  open bool  main str  frames []Frame  answers map[int]Val  loaded int  built int  errors []str  bad []Val  calls []Val }
 
 fn closed_text() str { return base.oops(409, "o navegador foi fechado no meio do caminho") }
 
@@ -93,6 +93,11 @@ fn _heard(t Tab, method str, session str, p Val) {
 	} else if method == "Target.detachedFromTarget" {
 		child := txt(get(p, "sessionId"))
 		t.frames = filter(t.frames, f => (f.session != child || child == ""))
+	} else if method == "Runtime.bindingCalled" {
+		if get(p, "name") == Txt("bsRec") && len(t.calls) < 2000 { append(t.calls, val_parse(txt(get(p, "payload"))) or return) }
+	} else if method == "Page.frameNavigated" {
+		f := get(p, "frame")
+		if session == "" && txt(get(f, "parentId")) == "" && len(t.calls) < 2000 { append(t.calls, Obj({"opened": Txt(txt(get(f, "url")))})) }
 	} else if method == "Runtime.executionContextCreated" {
 		c := get(p, "context")
 		about := get(c, "auxData")
@@ -265,14 +270,18 @@ fn _port_in(profile str) int {
 	return n
 }
 
-// Abre o navegador naquele perfil, ou aproveita o que já está aberto nele: o perfil só aceita um por vez. Quem abre é o
-// núcleo, para a janela poder ficar depois do fluxo quando o nó pede.
-fn launch_browser(w Worker, profile str, hidden bool, d Device) !int {
+// Quem abre é o núcleo, para a janela poder ficar depois do fluxo quando o nó pede.
+fn launch_browser(w Worker, profile str, hidden bool, d Device) !int { return open_profile(profile, hidden, d, v => _ask_open(w, v)?)? }
+
+fn _ask_open(w Worker, v Val) ! { ask_core(w, v)? }
+
+// Abre o navegador naquele perfil, ou aproveita o que já está aberto nele: o perfil só aceita um por vez.
+fn open_profile(profile str, hidden bool, d Device, launch fn(Val) !) !int {
 	win.make_dirs(profile)?
 	n := _port_in(profile)
 	if n > 0 { return n }
 	win.erase(profile + "\\DevToolsActivePort")
-	ask_core(w, Obj({"what": Txt("browser"), "profile": Txt(profile), "hidden": Yes(hidden), "w": Int(d.w), "h": Int(d.h)}))?
+	launch(Obj({"what": Txt("browser"), "profile": Txt(profile), "hidden": Yes(hidden), "w": Int(d.w), "h": Int(d.h)}))?
 	until := time_ms() + 20000
 	while time_ms() < until {
 		n = _port_in(profile)

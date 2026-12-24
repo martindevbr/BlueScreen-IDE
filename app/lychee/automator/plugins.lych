@@ -1,0 +1,171 @@
+// Os nós que um plugin traz: quem trabalha é o programa dele, na pasta dele. Pela entrada vai um JSON
+// { node, params, input, data, secrets }; a saída (JSON, ou texto) é o que o nó entrega. {{cred:nome}} não vai no JSON:
+// o valor chega numa variável de ambiente, e `secrets` diz qual.
+
+import "../base"
+import "../win"
+
+fn _plugin_spec(r Run, kind str) !Val { return r.w.specs.of[kind] or fail base.oops(409, "o plugin deste nó está desligado ou foi removido") }
+
+fn is_stream(x Specs, kind str) bool {
+	if !starts_with(kind, "plugin.") { return false }
+	return flag(get(x.of[kind] or Nil, "run"), "stream")
+}
+
+fn _plugin_job(s Val, kind str, p Val, input Val, secrets Val) Val { return Obj({"node": Txt(kind[find_last(kind, ".") + 1..]), "params": p, "input": input, "data": get(s, "data"), "secrets": secrets}) }
+
+fn _plugin_program(s Val) str {
+	p := txt(get(get(s, "run"), "program"))
+	if p == "" { return "node" }
+	return p
+}
+
+fn _word_list(v Val) []str { return map(filter(items(v), x => is_txt(x)), x => txt(x)) }
+
+fn run_plugin(r Run, n Node, p Val, input Val) !Val {
+	s := _plugin_spec(r, n.kind)?
+	text := val_text(p)
+	if contains(text, "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}") }
+	vars := make(map[str]str)
+	names_ := nothing()
+	for i, c in resolve_creds(r.w.file, text)? {
+		vars["BS_SECRET_${i}"] = c.value
+		put(names_, c.mark, Txt("BS_SECRET_${i}"))
+	}
+	run := get(s, "run")
+	ms := millis(get(run, "timeout"), 120000)
+	// um serviço que segura o fluxo até ele ser parado não tem prazo
+	if flag(run, "hold") { ms = 1 << 52 }
+	got := said(execute(_plugin_program(s), _word_list(get(run, "args")), Exec{dir: txt(get(s, "dir")), vars: vars, input: val_text(_plugin_job(s, n.kind, p, input, names_)), ms: ms})?)?
+	v := val_parse(trim(got)) or Txt(trim(got))
+	ports := _word_list(get(s, "outputs"))
+	if ports == ["out"] { return out(v) }
+	// mais de uma saída: o programa escolhe a porta
+	at := txt(get(v, "port"))
+	if at == "" || !contains(ports, at) { fail base.oops(422, "o programa do nó não disse por qual saída seguir ({\"port\":\"nome\",\"value\":...})") }
+	return port(at, get(v, "value"))
+}
+
+// ---------- o nó que é um serviço ----------
+
+const _LIVE_KEPT = 200
+
+// O que a tela mostra do serviço enquanto ele roda.
+struct _Service { note Val  live []Val  seen int  status str  events int  dirty bool  shown int }
+
+fn _say(v _Service, text str, level str) {
+	v.seen += 1
+	append(v.live, Obj({"n": Int(v.seen), "t": Int(win.now_ms()), "s": Txt(_cut(text, 500)), "l": Txt(level)}))
+	if len(v.live) > _LIVE_KEPT { v.live = v.live[len(v.live) - _LIVE_KEPT..] }
+	v.dirty = true
+}
+
+fn _show(r Run, v _Service) {
+	v.dirty = false
+	v.shown = time_ms()
+	if v.note == Nil { return }
+	put(v.note, "live", hide(Arr(v.live[..]), r.w.secrets))
+	put(v.note, "live_n", Int(v.seen))
+	put(v.note, "rounds", Txt(v.status))
+	put(v.note, "events", Int(v.events))
+	update_note(r, v.note)
+}
+
+// O programa fica ligado (um servidor, um vigia) e fala por linhas de JSON na saída:
+//   { "log": "texto", "level": "info" | "ok" | "warn" | "error" }   uma linha no registro ao vivo do nó
+//   { "status": "texto curto" }                                     o estado, ao lado do nome do nó
+//   { "port": "nome", "value": ... }                                um evento: roda o que está ligado nessa porta
+// Os eventos rodam um de cada vez, na ordem. Um trecho que falha não derruba o serviço. Quem o encerra é o Parar do
+// fluxo, que leva o programa junto, ou ele mesmo, saindo.
+fn stream(r Run, n Node, body []int, input Val, note Val) Turn {
+	r.seen.input = input
+	return _stream(r, n, body, input, note) catch e {
+		o := base.oops_of(e)
+		return Turn{step: Failed(base.oops(o.status, friendly(n.kind, o.text))), v: Nil, own: true}
+	}
+}
+
+fn _stream(r Run, n Node, body []int, input Val, note Val) !Turn {
+	p := fill(n.params, r.seen)?
+	s := _plugin_spec(r, n.kind)?
+	if contains(val_text(p), "{{vault:") || contains(val_text(p), "{{cred:") { fail base.oops(400, "um nó que fica ligado ainda não recebe segredos ({{vault:...}} ou {{cred:...}})") }
+	job := _plugin_job(s, n.kind, p, input, nothing())
+	ports := make([]str, 0)
+	for e in r.f.edges {
+		if e.from == n.id && !contains(ports, e.from_port) { append(ports, e.from_port) }
+	}
+	sort_by(ports, p => p)
+	// para o programa não mandar evento que ninguém ouve
+	put(job, "ports", strs(ports))
+	program := _plugin_program(s)
+	if win.which(program) == "" { fail base.oops(500, "não deu para iniciar o programa do nó (${program}): não encontrado. Instale ou adicione ao PATH.") }
+	c := win.child_start(program, _word_list(get(get(s, "run"), "args")), win.ChildOptions{dir: txt(get(s, "dir"))}) catch e { fail base.oops(500, "não deu para iniciar o programa do nó (${program}): ${e}") }
+	said_ := make(chan str)
+	err := make(chan str)
+	spawn(win.child_pump, c.output, said_)
+	spawn(_drain, c.errors, err)
+	spawn(_feed, c, val_text(job))
+	v := _Service{note: note, live: make([]Val, 0), dirty: true, shown: time_ms() - 1000}
+	last := Nil
+	b := make([]byte, 0)
+	open := true
+	while open {
+		// o registro ao vivo vai para o histórico no máximo três vezes por segundo
+		if v.dirty && time_ms() - v.shown >= 330 { _show(r, v) }
+		piece := recv(said_, 200) catch e {
+			// saiu e deixou alguém segurando a saída: não há mais o que esperar
+			if e == "timeout" && win.child_wait(c, 0) == none { continue }
+			open = false
+			"\n"
+		}
+		push(b, piece)
+		if find(piece, "\n") < 0 {
+			if len(b) > 8388608 { b = make([]byte, 0) }
+			continue
+		}
+		rows := split(str(b), "\n")
+		b = bytes(rows[len(rows) - 1])
+		for row in rows[..len(rows) - 1] {
+			line := clean(base.lossy(row))
+			if line == "" { continue }
+			m := val_parse(line) or Txt("")
+			if !is_obj(m) { m = Obj({"log": Txt(line)}) }
+			if is_txt(get(m, "log")) {
+				level := txt(get(m, "level"))
+				if level == "" { level = "info" }
+				_say(v, txt(get(m, "log")), level)
+			}
+			if is_txt(get(m, "status")) {
+				v.status = _cut(txt(get(m, "status")), 80)
+				v.dirty = true
+			}
+			if !is_txt(get(m, "port")) { continue }
+			v.events += 1
+			last = get(m, "value")
+			v.dirty = true
+			if len(body) == 0 { continue }
+			_show(r, v)
+			_service_event(r, n, body, txt(get(m, "port")), last, v)
+		}
+	}
+	code := win.child_wait(c, 10000) or -1
+	_show(r, v)
+	why := clean(win.console_text(recv(err, 2000) or ""))
+	win.child_free(c, false)
+	if code != 0 {
+		if why == "" { why = "o programa do nó terminou com o código ${code}" }
+		fail base.oops(422, _cut(why, 1200))
+	}
+	return done(Obj({"done": last, "events": Int(v.events)}))
+}
+
+// Um evento do serviço: roda o que está ligado na porta dele.
+fn _service_event(r Run, n Node, body []int, at str, value Val, v _Service) {
+	_forget(r, body)
+	r.seen.out[n.id] = Obj({at: value, "index": Int(v.events)})
+	t := _round(r, body, v.events, v.events <= LOUD_ROUNDS)
+	match t.step {
+		Failed(why) { _say(v, "O que está ligado em \"${at}\" falhou: ${base.oops_of(why).text}", "error") }
+		else { }
+	}
+}

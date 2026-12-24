@@ -1,0 +1,194 @@
+// Nós de plugin e o gravador de passos: um plugin de mentira, e o navegador sem janela com os cliques vindos daqui.
+//   plugins <bluescreen.exe> <pasta de trabalho> [URL_RUST]
+// Com URL_RUST, os mesmos fluxos rodam também lá (o plugin da pasta tem que estar na pasta de plugins dele) e a saída é
+// comparada. Só `preparar` no lugar do programa monta o plugin e sai.
+
+import "std/fs"
+import "std/http"
+import "std/proc"
+import "../automator"
+import "../win"
+import "apoio.lych"
+
+fn _j(s str) automator.Val { return automator.val_parse(s) or automator.Nil }
+
+fn _node(kind str, more str) str { return "{\"type\":\"${kind}\",\"name\":\"Nó ${kind}\",\"desc\":\"d\",\"params\":{\"a\":\"\"}${more}}" }
+
+fn prepare(dir str) ! {
+	at := dir + "\\casa\\plugins\\provador"
+	win.make_dirs(at)?
+	exe := at + "\\falso.exe"
+	r := run([env("BLUESCREEN_LYCHEE") or "lychee", "build", "app/lychee/tests/plugin_falso.lych", "-o", exe])?
+	if r.code != 0 { fail r.err }
+	go := (what str) => ",\"run\":{\"program\":${automator.quoted(exe)},\"args\":[\"${what}\"]}"
+	serve := (what str) => ",\"outputs\":[\"pedido\",\"done\"],\"run\":{\"program\":${automator.quoted(exe)},\"args\":[\"${what}\"],\"stream\":true}"
+	nodes := [_node("eco", go("eco") + ",\"record\":{\"args\":[\"grava\"]}"), _node("texto", go("texto")), _node("porta", go("porta") + ",\"outputs\":[\"sim\",\"nao\"]"), _node("falha", go("falha")), _node("dorme", ",\"run\":{\"program\":${automator.quoted(exe)},\"args\":[\"dorme\"],\"timeout\":700}"), _node("vigia", serve("vigia")), _node("cai", serve("vigia-cai")), _node("fica", serve("vigia-fica")), _node("teimoso", go("texto") + ",\"record\":{\"args\":[\"teimoso\"]}"), "{\"type\":\"ruim tipo\",\"name\":\"x\",\"run\":{\"program\":\"cmd\"}}"]
+	win.save(at + "\\automator.json", "{\"nodes\":[${join(nodes, ",")}]}")?
+	win.save(at + "\\plugin.json", "{\"id\":\"provador\",\"name\":\"Provador\"}")?
+	win.save(at + "\\ui.js", "// nada\n")?
+}
+
+fn _with(kind str, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"{\\\"port\\\":\\\"nao\\\",\\\"value\\\":7}\"}")},${node("n", "plugin.provador.${kind}", params)}" }
+
+// O que ficou no histórico, sem o que muda a cada vez (hora, duração, onde fica a pasta).
+fn _steady(v automator.Val) automator.Val {
+	match v {
+		automator.Obj(m) {
+			o := make(map[str]automator.Val)
+			for k, x in m {
+				if !contains(["t", "ms", "started_at", "ended_at", "id_run", "data"], k) { o[k] = _steady(x) }
+			}
+			return automator.Obj(o)
+		}
+		automator.Arr(xs) { return automator.Arr(map(xs, x => _steady(x))) }
+		else { return v }
+	}
+}
+
+fn _nodes(run automator.Val) str { return automator.val_text(_steady(automator.get(run, "nodes"))) }
+
+struct Case { name str  nodes str  edges []str  want []str }
+
+fn cases() []Case {
+	parse := node("j", "json.parse", "{\"text\":\"{{input}}\"}")
+	return [
+		Case{name: "eco", nodes: _with("eco", "{\"a\":\"x {{input}} ção\"}"), edges: ["t:out>n"], want: ["\"node\":\"eco\"", "ção", "\"secrets\":{}"]},
+		Case{name: "segredo por variável", nodes: _with("eco", "{\"a\":\"{{cred:prova}}\"}"), edges: ["t:out>n"], want: ["{{cred:prova}}\":\"BS_SECRET_0", "••••"]},
+		Case{name: "texto", nodes: _with("texto", "{}"), edges: ["t:out>n"], want: ["{\"out\":\"olá, ação\"}"]},
+		Case{name: "duas saídas", nodes: "${node("t", "trigger.manual", "{\"sample\":\"{\\\"port\\\":\\\"nao\\\",\\\"value\\\":7}\"}")},${parse},${node("n", "plugin.provador.porta", "{}")},${node("a", "util.text", "{\"text\":\"foi {{input}}\"}")},${node("b", "util.text", "{\"text\":\"errado\"}")}", edges: ["t:out>j", "j:out>n", "n:nao>a", "n:sim>b"], want: ["foi 7", "\"skipped\""]},
+		Case{name: "saída que não existe", nodes: _with("porta", "{}"), edges: ["t:out>n"], want: ["não disse por qual saída"]},
+		Case{name: "programa que falha", nodes: _with("falha", "{}"), edges: ["t:out>n"], want: ["a peça quebrou"]},
+		Case{name: "tempo limite", nodes: _with("dorme", "{}"), edges: ["t:out>n"], want: ["tempo limite"]},
+		Case{name: "serviço que acaba", nodes: "${_with("vigia", "{}")},${node("x", "math.calc", "{\"a\":\"{{input.n}}\",\"b\":\"2\",\"op\":\"add\"}")},${node("d", "util.text", "{\"text\":\"volta {{nodes.n.index}}\"}")}", edges: ["t:out>n", "n:pedido>x", "x:out>d"], want: ["\"events\":3", "começou", "uma linha solta", "no ar", "falhou", "\"out\":5", "volta 3"]},
+		Case{name: "serviço que cai", nodes: _with("cai", "{}"), edges: ["t:out>n"], want: ["caiu a rede", "\"failed\""]},
+		Case{name: "serviço não recebe segredo", nodes: _with("vigia", "{\"a\":\"{{cred:prova}}\"}"), edges: ["t:out>n"], want: ["ainda não recebe segredos"]}
+	]
+}
+
+fn plugin_part(a App, t Tally, rust str) {
+	sides := [a]
+	if rust != "" { append(sides, App{url: rust}) }
+	for c in cases() {
+		said := make([]str, 0)
+		for s in sides {
+			flow := save(s, "Prova: ${c.name}", c.nodes, c.edges, false)
+			append(said, _nodes(run_flow(s, flow, 20000)))
+			api(s, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
+		}
+		check(t, c.name, all(c.want, w => contains(said[0], w)) && !contains(said[0], "valor-da-prova"), said[0])
+		if len(said) > 1 { check(t, "${c.name}: igual ao Rust", said[0] == said[1], "\n  lychee: ${said[0]}\n  rust:   ${said[1]}") }
+	}
+	// parar um serviço encerra o programa dele
+	flow := save(a, "fica", _with("fica", "{}"), ["t:out>n"], false)
+	api(a, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	until := time_ms() + 5000
+	while time_ms() < until && !contains(automator.val_text(last_run(a, flow)), "\"events\":1") { sleep(50) }
+	check(t, "o serviço aparece rodando", contains(automator.val_text(last_run(a, flow)), "\"events\":1") && status(last_run(a, flow)) == "running", automator.val_text(last_run(a, flow)))
+	api(a, "automator/run", "{\"flow_id\":\"${flow}\",\"action\":\"stop\"}")
+	check(t, "parar encerra", status(settled(a, flow, 5000)) == "cancelled", "")
+	sleep(300)
+	check(t, "e o programa do plugin sai junto", !any(win.processes(), p => lower(p.name) == "falso.exe"), "")
+}
+
+fn _poll(a App, id str, from int, what str) automator.Val { return j(api(a, "automator/record", "{\"action\":\"${what}\",\"id\":\"${id}\",\"from\":${from}}")) }
+
+// Pergunta até as linhas terem `want`; devolve o texto da resposta.
+fn _until(a App, id str, want str, ms int) str {
+	end := time_ms() + ms
+	text := ""
+	while time_ms() < end {
+		text = automator.val_text(_poll(a, id, 0, "poll"))
+		if contains(text, want) { return text }
+		sleep(100)
+	}
+	return text
+}
+
+fn program_recorder(a App, t Tally) {
+	r := api(a, "automator/record", "{\"action\":\"start\",\"type\":\"plugin.provador.eco\",\"params\":{\"alvo\":\"#ok\"}}")
+	id := field(r, "id")
+	text := _until(a, id, "#ok", 5000)
+	check(t, "gravador do plugin", contains(text, "{\"ready\":true}") && !contains(text, "não é JSON") && contains(text, "\"done\":false"), text)
+	_poll(a, id, 0, "stop")
+	sleep(500)
+	check(t, "parar fecha a entrada e o programa sai", !any(win.processes(), p => lower(p.name) == "falso.exe"), "")
+	id = field(api(a, "automator/record", "{\"action\":\"start\",\"type\":\"plugin.provador.teimoso\",\"params\":{}}"), "id")
+	sleep(300)
+	_poll(a, id, 0, "stop")
+	sleep(5000)
+	check(t, "o que não sai é encerrado", !any(win.processes(), p => lower(p.name) == "falso.exe"), "")
+	for w in ["util.text", "nada"] { check(t, "nó sem gravador: ${w}", api(a, "automator/record", "{\"action\":\"start\",\"type\":\"${w}\"}").status >= 400, "") }
+}
+
+fn _site(req Request) !Response { return Response{status: 200, type: "text/html; charset=utf-8", body: "<title>Loja</title><h1>Loja</h1><input id=nome name=nome><button id=ok>Salvar</button><a href='/outra' id=vai>Outra</a>"} }
+
+fn _serve() { http_serve(4898, _site) catch e { eprintln(e) } }
+
+fn _click(tab automator.Tab, sel str) ! {
+	at := automator.js(tab, "(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")?
+	for what in ["mousePressed", "mouseReleased"] { automator.cdp(tab, "Input.dispatchMouseEvent", automator.Obj({"type": automator.Txt(what), "x": automator.get(at, "x"), "y": automator.get(at, "y"), "button": automator.Txt("left"), "clickCount": automator.Int(1)}))? }
+}
+
+fn _page_of(port int) !automator.Tab {
+	for p in automator.pages(port) {
+		if contains(automator.text_of(p, "url"), "4898") { return automator.tab_open(automator.text_of(p, "webSocketDebuggerUrl"))? }
+	}
+	fail "a página não está aberta"
+}
+
+fn site_recorder(a App, t Tally) ! {
+	id := field(api(a, "automator/record", "{\"action\":\"start\",\"type\":\"browser.run\",\"params\":{\"url\":\"http://127.0.0.1:4898/\"}}"), "id")
+	text := _until(a, id, "\"ready\":true", 20000)
+	check(t, "o gravador abre o site", contains(text, "\"ready\":true") && !contains(text, "warn"), text)
+	port := parse_int(trim(split(win.read_all_of(a.dir + "\\casa\\automator-navegador\\perfil\\DevToolsActivePort")?, "\n")[0]))?
+	tab := _page_of(port)?
+	_click(tab, "#nome")?
+	automator.cdp(tab, "Input.insertText", automator.Obj({"text": automator.Txt("Ana")}))?
+	_click(tab, "#ok")?
+	text = _until(a, id, "#ok", 5000)
+	check(t, "digitar e clicar viram passos", contains(text, "#nome") && contains(text, "Ana") && contains(text, "#ok"), text)
+	_click(tab, "#vai")?
+	text = _until(a, id, "#vai", 5000)
+	sleep(1500)
+	check(t, "segue na página nova, com a contagem", contains(text, "#vai") && automator.js(tab, "location.pathname + (window.__bsRec === true)")? == automator.Txt("/outratrue"), text)
+	n := len(automator.items(automator.get(_poll(a, id, 0, "poll"), "lines")))
+	check(t, "só o que é novo", len(automator.items(automator.get(_poll(a, id, n, "poll"), "lines"))) == 0 && n >= 4, "${n}")
+	_poll(a, id, n, "stop")
+	sleep(3000)
+	check(t, "parar fecha o navegador", len(automator.pages(port)) == 0, "")
+	check(t, "acabou", automator.get(_poll(a, id, 0, "poll"), "done") == automator.Yes(true), "")
+	// sem endereço: o primeiro site aberto vira o endereço, e a barra encerra quando a pessoa conclui
+	id = field(api(a, "automator/record", "{\"action\":\"start\",\"type\":\"browser.run\",\"params\":{}}"), "id")
+	_until(a, id, "\"ready\":true", 20000)
+	port = parse_int(trim(split(win.read_all_of(a.dir + "\\casa\\automator-navegador\\perfil\\DevToolsActivePort")?, "\n")[0]))?
+	blank := automator.pages(port)
+	other := automator.tab_open(automator.text_of(blank[0], "webSocketDebuggerUrl"))?
+	automator.go_to(other, "http://127.0.0.1:4898/")?
+	text = _until(a, id, "\"url\"", 5000)
+	check(t, "o primeiro site vira o endereço", contains(text, "{\"url\":\"http://127.0.0.1:4898/\"}"), text)
+	automator.js(other, "window.bsRec(JSON.stringify({ done: true }))") or automator.Nil
+	text = _until(a, id, "\"done\":true", 5000)
+	check(t, "concluir na página encerra", contains(text, "\"done\":true"), text)
+}
+
+fn main() ! {
+	dir := args()[1]
+	win.make_dirs(dir + "\\casa")?
+	prepare(dir)?
+	automator.add_cred(automator.test_desk(dir + "\\casa", dir + "\\casa\\automation.json"), "prova", "", "valor-da-prova", "", "") catch e { }
+	if args()[0] == "preparar" { return }
+	t := Tally{}
+	a := App{url: "http://127.0.0.1:4896", dir: dir, port: 4896, exe: args()[0], env: {"BLUESCREEN_PROVA_NAVEGADOR": "1"}}
+	p := start_app(a)?
+	rust := ""
+	if len(args()) > 2 { rust = args()[2] }
+	plugin_part(a, t, rust)
+	program_recorder(a, t)
+	spawn(_serve)
+	site_recorder(a, t) catch e { check(t, "gravador do site", false, e) }
+	check(t, "o BlueScreen continua de pé", api(a, "session", "").status == 200, "")
+	proc_stop(p, 0)
+	println("${t.good} certos, ${t.bad} errados")
+	if t.bad > 0 { exit(1) }
+	exit(0)
+}
