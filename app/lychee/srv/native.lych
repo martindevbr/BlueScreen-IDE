@@ -6,6 +6,7 @@ import "std/proc"
 import "std/ws"
 import "../atualizar"
 import "../base"
+import "../entry"
 import "../captura"
 import "../hub"
 import "../janela"
@@ -43,6 +44,11 @@ fn native(r Req) !?Response {
 	if n == "capture/ws" {
 		if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
 		return ws_accept(r.http, captura.session, captura.Wanted{source: arg(r, "src"), fps: min(60, max(1, number(r, "fps", 15))), most: min(3840, max(160, number(r, "max", 1920)))})
+	}
+	if n == "entrada" {
+		// um endereço de uso único, para outra janela deste mesmo programa ou para um teste
+		if !is_post(r) || !has_token(r.app, r.http) { fail base.oops(403, "só para o próprio BlueScreen") }
+		return ok("{\"entrar\":\"${entry.ticket(r.app.hub)}\"}")
 	}
 	if n == "studio" { return _studio(r)? }
 	if n == "ide/open" { return _open_request(r)? }

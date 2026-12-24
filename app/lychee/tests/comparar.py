@@ -39,7 +39,7 @@ def start(exe, port, home, lab, env):
     shutil.rmtree(home, ignore_errors=True)
     os.makedirs(home)
     prepare(home)
-    env = dict(env, BLUESCREEN_PORT=str(port), BLUESCREEN_LAN_PORT=str(port + 1), BLUESCREEN_HOME=home,
+    env = dict(env, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(port), BLUESCREEN_LAN_PORT=str(port + 1), BLUESCREEN_HOME=home,
                BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"))
     log = open(home + ".log", "wb")
     p = subprocess.Popen([exe, lab, "--no-open", "--web"], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)

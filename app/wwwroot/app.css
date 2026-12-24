@@ -636,7 +636,7 @@ body.ly-dragging, body.ly-dragging * { cursor: grabbing !important; user-select:
 .vt-pi { width: 26px !important; height: 26px !important; border-radius: 7px !important; font-size: 11px !important; flex: none; }
 .vt-tx { min-width: 0; }
 .vt-why { color: var(--muted); font-size: 12px; margin-top: 3px; line-height: 1.45; }
-.vt-warn { color: var(--warn, #d9a441); font-size: 12px; margin-top: 4px; }
+.vt-warn { color: var(--warn); font-size: 12px; margin-top: 4px; }
 .vt-row { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .vt-chip { font: 11.5px var(--mono); color: var(--fg-2); background: color-mix(in srgb, var(--fg) 8%, transparent); border: 1px solid var(--line); padding: 1px 7px; border-radius: 6px; }
 .vt-none { color: var(--muted); font-size: 12px; font-style: italic; }
@@ -2122,3 +2122,9 @@ html.lite #strip::after { display: none; }
 .tm-busy li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .tm-busy b { flex: none; font-weight: 600; }
 .tm-busy span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11.5px var(--mono); }
+
+/* confiar numa pasta (trust.js) */
+.trust-dir { font-family: var(--mono); overflow-wrap: anywhere; }
+.trust-p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; color: var(--fg-2); }
+.trust-l { margin: 0 0 12px; padding: 10px 12px 10px 28px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.s.trust-off { color: var(--warn); }

@@ -1,0 +1,112 @@
+// Em que pastas a pessoa confia. Uma pasta que veio de fora pode trazer, na configuração dela, programas para rodar: até
+// a pessoa dizer que sim, a IDE só lê e edita, sem Git, servidores de linguagem, ferramentas nem tarefas. A resposta
+// fica na pasta da IDE, nunca dentro do projeto, e vale para tudo o que há dentro da pasta.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Answers { trusted []str  edit_only []str }
+
+const YES = "sim"
+const NO = "nao"
+const ASK = "perguntar"
+
+fn _file(home str) str { return home + "\\pastas.json" }
+
+fn answers(home str) Answers {
+	j := json_parse(win.read_all_of(_file(home)) or "{}") or JNull
+	return Answers{trusted: base.texts_at(j, "trusted"), edit_only: base.texts_at(j, "edit_only")}
+}
+
+// A pasta que manda: a do repositório inteiro, porque é a configuração dela que o Git segue numa subpasta. Com atalhos e
+// junções resolvidos, para que um outro nome não valha por outra pasta. "" quando ela não existe.
+fn folder_of(dir str) str {
+	at := win.real_path(dir) or return ""
+	top := at
+	while true {
+		if win.exists(at + "\\.git") || win.folder(at + "\\.svn") { return at }
+		up := base.parent(at)
+		if up == "" || up == at { return top }
+		at = up
+	}
+	return top
+}
+
+// A resposta mais próxima manda: dá para confiar na pasta de projetos e não em uma delas.
+fn _nearest(list []str, dir str) int {
+	most := -1
+	for x in list {
+		if base.within(x, dir) { most = max(most, len(x)) }
+	}
+	return most
+}
+
+fn answer(home str, dir str) str {
+	d := folder_of(dir)
+	if d == "" { return ASK }
+	a := answers(home)
+	y := _nearest(a.trusted, d)
+	n := _nearest(a.edit_only, d)
+	if y < 0 && n < 0 { return ASK }
+	if y > n { return YES }
+	return NO
+}
+
+fn trusted(home str, dir str) bool { return answer(home, dir) == YES }
+
+fn set_answer(h hub.Hub, home str, dir str, yes bool) ! {
+	d := folder_of(dir)
+	if d == "" { fail base.oops(404, "a pasta não existe: ${dir}") }
+	turn := hub.claim(h, "pastas", 10000)
+	a := answers(home)
+	a.trusted = filter(a.trusted, x => !base.same(x, d))
+	a.edit_only = filter(a.edit_only, x => !base.same(x, d))
+	if yes { append(a.trusted, d) } else { append(a.edit_only, d) }
+	why := ""
+	win.save(_file(home), json_encode(a)) catch e { why = e }
+	hub.free(h, "pastas", turn)
+	if why != "" { fail base.oops(500, "não deu para guardar a resposta: ${why}") }
+	hub.drop(h, _asked(d))
+}
+
+fn _asked(d str) str { return "pasta-perguntada:${base.fold_case(d)}" }
+
+// Um projeto aberto e ainda sem resposta. Vale também para o que se abre dentro dele por outros caminhos.
+fn mark_open(h hub.Hub, dir str) {
+	d := folder_of(dir)
+	if d != "" { hub.put(h, _asked(d), "1", hub.ALWAYS) }
+}
+
+// Um programa não pode começar aqui: a pessoa disse que só edita, ou a pergunta está na tela.
+fn held(h hub.Hub, home str, dir str) bool {
+	a := answer(home, dir)
+	return a == NO || (a == ASK && hub.get(h, _asked(folder_of(dir))) != none)
+}
+
+test "respostas" {
+	home := "${env("TEMP") or "."}\\bs-trust-${win.unique()}"
+	d := home + "\\proj"
+	win.make_dirs(d + "\\repo\\.git")?
+	win.make_dirs(d + "\\repo\\src")?
+	win.make_dirs(home + "\\outro")?
+	h := hub.hub_start()
+	assert answer(home, d) == ASK && !trusted(home, d) && !held(h, home, d)
+	mark_open(h, d + "\\repo\\src")
+	assert held(h, home, d + "\\repo") && !held(h, home, home + "\\outro")
+	set_answer(h, home, d, true)?
+	assert trusted(home, d) && trusted(home, d + "\\repo\\src") && !trusted(home, home + "\\outro") && !held(h, home, d + "\\repo")
+	// numa subpasta, quem responde é o repositório
+	set_answer(h, home, d + "\\repo\\src", false)?
+	assert answer(home, d + "\\repo") == NO && trusted(home, d) && held(h, home, d + "\\repo\\src")
+	assert len(answers(home).edit_only) == 1 && base.same(answers(home).edit_only[0], win.real_path(d + "\\repo") or "")
+	set_answer(h, home, d + "\\repo", true)?
+	assert trusted(home, d + "\\repo") && len(answers(home).edit_only) == 0
+	assert answer(home, home + "\\nada") == ASK && error_of(set_answer(h, home, home + "\\nada", true)) != none
+	// uma junção não empresta a confiança de onde está
+	run(["cmd", "/c", "mklink", "/J", d + "\\ponte", home + "\\outro"])?
+	assert !trusted(home, d + "\\ponte")
+	run(["cmd", "/c", "rmdir", d + "\\ponte"])?
+	win.delete_all(home)
+}

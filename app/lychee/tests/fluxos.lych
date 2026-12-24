@@ -9,6 +9,7 @@ import "std/json"
 import "../automator"
 import "../base"
 import "../win"
+import "chave.lych"
 import "mentira.lych"
 
 struct Side { name str  url str  dir str }
@@ -16,7 +17,7 @@ struct Side { name str  url str  dir str }
 struct Got { text str  ms int }
 
 fn api(s Side, method str, route str, body str) !automator.Val {
-	r := http_fetch(method, "${s.url}/api/${route}", {"content-type": "application/json"}, body)?
+	r := http_fetch(method, "${s.url}/api/${route}", {"content-type": "application/json", H_KEY: test_key()}, body)?
 	if r.status != 200 { fail "${route}: ${r.status} ${r.body[..min(300, len(r.body))]}" }
 	return automator.val_parse(r.body)?
 }

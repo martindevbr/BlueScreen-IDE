@@ -5,8 +5,6 @@
 //   bluescreen --quit              pede à IDE aberta que saia
 // Os dados ficam em BLUESCREEN_HOME ou, sem ela, em ~/.bluescreen-lychee: nunca na pasta da versão em Rust.
 
-import "std/crypto"
-import "std/encoding"
 import "std/http"
 import "std/json"
 import "std/proc"
@@ -14,6 +12,7 @@ import "std/url"
 import "atualizar"
 import "automator"
 import "base"
+import "entry"
 import "hub"
 import "instalar"
 import "janela"
@@ -73,21 +72,14 @@ fn _serve(port int, app srv.App, out chan str) {
 	close(out)
 }
 
-struct Running { pid int  desktop bool  engine str  home str }
+struct Running { pid int  desktop bool }
 
-fn _running(port int) ?Running {
+// Quem atende na porta, perguntado com o segredo dele.
+fn _running(port int, token str) ?Running {
 	http_timeout(3000)
-	r := http_get("http://127.0.0.1:${port}/api/config") or return none
-	c := json_decode[Running](r.body) or return none
-	return c
-}
-
-// Outra instância deste mesmo programa, com a mesma pasta de dados. A nenhuma outra este programa manda nada: na porta
-// pode estar o BlueScreen em Rust, com trabalho aberto.
-fn _twin(port int, home str) ?Running {
-	c := _running(port) or return none
-	if c.engine == "lychee" && base.same(c.home, home) { return c }
-	return none
+	r := http_fetch("GET", "http://127.0.0.1:${port}/api/config", {srv.H_TOKEN: token}, "") or return none
+	if r.status != 200 { return none }
+	return json_decode[Running](r.body) or return none
 }
 
 // Começa a atender. "" quando deu certo; senão, por que não.
@@ -97,21 +89,22 @@ fn _start(port int, app srv.App) str {
 	for i in 0..400 {
 		e := recv(out, 5) or ""
 		if e != "" { return e }
-		if c := _running(port) {
+		if c := _running(port, app.token) {
 			if c.pid == proc_id() { return "" }
 		}
 	}
 	return "o servidor não respondeu"
 }
 
-fn _post(port int, name str) bool {
-	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover"}, "") or return false
-	return r.status == 200
+fn _post(port int, name str, token str) ?str {
+	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, "") or return none
+	if r.status != 200 { return none }
+	return r.body
 }
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
-	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), desk: automator.open_desk(flows, port)}
+	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, home, false)
 	return app
@@ -119,8 +112,9 @@ fn _app(dir str, root str, home str, port int, flows str) srv.App {
 
 struct Start { home str  dir str  root str  port int  devtools bool }
 
-fn _window(x Start, h hub.Hub, mode str, title str, query str) janela.Options {
-	return janela.Options{url: "http://127.0.0.1:${x.port}/${query}", home: x.home, loader: base.parent(base.absolute(exe_path(), x.dir)) + "\\WebView2Loader.dll", data: x.home + "\\WebView2", devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
+// `ticket`: a entrada da página (entry/).
+fn _window(x Start, h hub.Hub, mode str, title str, query str, ticket str) janela.Options {
+	return janela.Options{url: entry.with_ticket("http://127.0.0.1:${x.port}/${query}", ticket), home: x.home, loader: base.parent(base.absolute(exe_path(), x.dir)) + "\\WebView2Loader.dll", data: x.home + "\\WebView2", devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
 }
 
 // Um documento aberto pelo Windows: um processo à parte, numa porta livre qualquer, sem mexer na IDE que estiver aberta.
@@ -133,7 +127,7 @@ fn _document(x Start, file str) {
 		app := _app(x.dir, x.root, x.home, x.port, x.home + "\\tmp\\documento")
 		app.light = true
 		if _start(x.port, app) != "" { continue }
-		o := _window(x, app.hub, "doc", "${base.file_name(file)} - BlueScreen", "?doc=${url_encode(file)}")
+		o := _window(x, app.hub, "doc", "${base.file_name(file)} - BlueScreen", "?doc=${url_encode(file)}", entry.ticket(app.hub))
 		why := janela.run(o)
 		if why != "" { janela.run_browser(o, why) }
 		exit(0)
@@ -141,15 +135,19 @@ fn _document(x Start, file str) {
 	_fatal(x.home, "Não foi possível abrir o documento: nenhuma porta livre.")
 }
 
+// Uma entrada pedida a quem já está aberto.
+fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_post(x.port, "entrada", t.token) or "") or JNull, "entrar") }
+
 // O BlueScreen já está aberto. Nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
 // programa vira só a janela dele.
-fn _join(x Start, h hub.Hub, c Running, window bool, web bool) {
+fn _join(x Start, h hub.Hub, t entry.Twin, window bool, web bool) {
+	c := _running(x.port, t.token) or Running{pid: t.pid}
 	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
-	o := _window(x, h, "ide", "BlueScreen", "")
+	o := _window(x, h, "ide", "BlueScreen", "", _ticket_from(x, t))
 	if window && c.desktop {
 		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
 		nativo.let_front(c.pid)
-		_post(x.port, "activate")
+		_post(x.port, "activate", t.token)
 	} else if window {
 		o.guest = true
 		if janela.run(o) != "" { win.open_with_shell(o.url, "") }
@@ -158,9 +156,9 @@ fn _join(x Start, h hub.Hub, c Running, window bool, web bool) {
 }
 
 // Quem carrega os plugins é um pedido como outro qualquer: a página abre sem esperar por eles.
-fn _wake_plugins(port int) {
+fn _wake_plugins(port int, token str) {
 	http_timeout(120000)
-	http_get("http://127.0.0.1:${port}/api/plugins") catch e { }
+	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token}, "") catch e { }
 }
 
 fn _ide(x Start, window bool, web bool) {
@@ -170,17 +168,18 @@ fn _ide(x Start, window bool, web bool) {
 	kits.apply_path(app.hub, x.home, false)
 	why := _start(x.port, app)
 	if why != "" {
-		if c := _twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
+		if c := entry.twin(x.port, x.home) { _join(x, app.hub, c, window, web) }
 	}
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
-	spawn(_wake_plugins, x.port)
+	if !entry.open_door(x.port, x.home, app.token) { base.note(x.home, "o cano deste BlueScreen já tem dono: um segundo início não vai achá-lo") }
+	spawn(_wake_plugins, x.port, app.token)
 	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
 	base.note(x.home, "pasta: ${x.root}")
 	here := base.parent(base.absolute(exe_path(), x.dir))
 	if atualizar.on_trial(here) { hub.put(app.hub, "em-prova", "1", 1000000000000) }
 	atualizar.tidy(here)
 	instalar.note_version(here, VERSION)
-	o := _window(x, app.hub, "ide", "BlueScreen", "")
+	o := _window(x, app.hub, "ide", "BlueScreen", "", entry.ticket(app.hub))
 	o.notice = env("BLUESCREEN_AVISO") or ""
 	win.unset_env("BLUESCREEN_AVISO")
 	if window {
@@ -216,7 +215,7 @@ fn _settle(home str, a []str) {
 			proc_start(cmd, RunOptions{detached: true, env: {"BLUESCREEN_AVISO": said}}) catch e { return }
 			exit(0)
 		}
-	} else if atualizar.ready(dir) != "" && _twin(parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, home) == none {
+	} else if atualizar.ready(dir) != "" && entry.twin(parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, home) == none {
 		atualizar.hand_over(dir, home, a) catch e {
 			base.note(home, "atualização: ${e}")
 			return
@@ -247,7 +246,10 @@ fn main() {
 	x := Start{home: _home(here), dir: _app_dir() or "", port: parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, devtools: contains(a, "--devtools")}
 	if x.dir == "" { _fatal(x.home, "Não achei a pasta wwwroot ao lado do programa.") }
 	if contains(a, "--quit") {
-		if _twin(x.port, x.home) == none || !_post(x.port, "quit") { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
+		t := entry.twin(x.port, x.home)
+		done := false
+		if who := t { done = _post(x.port, "quit", who.token) != none }
+		if !done { eprintln("O BlueScreen não está aberto na porta ${x.port}.") }
 		return
 	}
 	win.make_dirs("${x.home}\\tmp") catch e { _fatal(x.home, "Não deu para criar ${x.home}: ${e}") }
@@ -262,7 +264,9 @@ fn main() {
 	if len(words) > 0 { first = words[0] }
 	if contains(a, "--studio") {
 		if !all(bytes(first), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) || first == "" { first = "1" }
-		o := _window(x, hub.hub_start(), "studio", "Estúdio - BlueScreen", "?studio=${first}")
+		t := entry.twin(x.port, x.home) or entry.Twin{}
+		if t.token == "" { _fatal(x.home, "O Estúdio não abriu: o BlueScreen não está aberto.") }
+		o := _window(x, hub.hub_start(), "studio", "Estúdio - BlueScreen", "?studio=${first}", _ticket_from(x, t))
 		why := janela.run(o)
 		if why != "" { _fatal(x.home, "O Estúdio não abriu: ${why}") }
 		exit(0)

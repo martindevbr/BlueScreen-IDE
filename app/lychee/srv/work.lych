@@ -39,7 +39,14 @@ fn workspace(r Req) !?Response {
 	if n == "lint" {
 		p := in_project(r, "file")?
 		x := _lint_asker(r.app, p)
-		if is_post(r) { return ok(lint.result_json(lint.lint_live(p.rel, body_of(r)?, x))) }
+		if is_post(r) || !trusted(r, p.project) {
+			text := body_of(r)?
+			if !is_post(r) { text = base.decode_text(win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }).text }
+			if !trusted(r, p.project) { x = lint.no_plugin() }
+			out := lint.lint_live(p.rel, text, x)
+			if out.quiet && !is_post(r) { out = lint.Result{note: "Só edição: as ferramentas desta linguagem não rodam nesta pasta"} }
+			return ok(lint.result_json(out))
+		}
 		data := win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }
 		return ok(lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x)))
 	}
@@ -124,6 +131,7 @@ fn _new_project(r Req) !Response {
 	if base.flag_at(b, "readme") { win.save(dir + "\\README.md", "# ${name}\n")? }
 	warn := "null"
 	if base.flag_at(b, "git") && vcs.git(dir, ["init"]).code != 0 { warn = "\"Projeto criado, mas o git init falhou (o Git está instalado?)\"" }
+	trust_new(r, dir)
 	return ok("{\"path\":${base.quote(dir)},\"warning\":${warn}}")
 }
 

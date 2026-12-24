@@ -4,36 +4,50 @@ import "../win"
 
 const QUERY = 20000
 
-// --no-optional-locks: uma consulta não mexe na pasta .git, senão a vigia veria a mudança e a página perguntaria de novo.
+// Um repositório sem pasta de trabalho pode estar escondido em arquivos comuns: só vale o que se abre por uma pasta .git.
+const _NO_BARE = "safe.bareRepository=explicit"
+
+const _ALWAYS = ["--no-optional-locks", "-c", _NO_BARE, "-c", "core.quotepath=off"]
+
+// Uma consulta: não mexe na pasta .git (senão a vigia veria a mudança e a página perguntaria de novo) e não roda nada do
+// projeto (tame.lych).
 fn git(dir str, args []str) RunResult { return git_long(dir, args, QUERY) }
 
-fn git_long(dir str, args []str, ms int) RunResult { return _tool("git", ["--no-optional-locks", "-c", "core.quotepath=off"], dir, args, ms) }
+fn git_long(dir str, args []str, ms int) RunResult { return _tool_in("git", _ALWAYS, dir, args, ms, _quiet_env(dir, false)) }
 
-// Para mudar o repositório: um nome com * ou [ ] é só um nome, e sem terminal o Git não fica esperando uma senha.
-fn git_write(dir str, args []str, ms int) RunResult { return _tool("git", ["-c", "core.quotepath=off", "--literal-pathspecs"], dir, args, ms) }
+// Uma consulta ao remoto.
+fn git_ask_remote(dir str, args []str, ms int) RunResult { return _tool_in("git", _ALWAYS, dir, args, ms, _quiet_env(dir, true)) }
+
+// O que a pessoa mandou fazer no repositório: um nome com * ou [ ] é só um nome, e sem terminal o Git não espera uma senha.
+fn git_write(dir str, args []str, ms int) RunResult { return _tool("git", ["-c", _NO_BARE, "-c", "core.quotepath=off", "--literal-pathspecs"], dir, args, ms) }
 
 fn svn(dir str, args []str) RunResult { return svn_long(dir, args, QUERY) }
 
 fn svn_long(dir str, args []str, ms int) RunResult { return _tool("svn", ["--non-interactive"], dir, args, ms) }
 
 // Código -1: o programa não rodou ou passou do prazo. -2: não está instalado.
-fn _tool(name str, first []str, dir str, args []str, ms int) RunResult {
+fn _tool(name str, first []str, dir str, args []str, ms int) RunResult { return _tool_in(name, first, dir, args, ms, make(map[str]str)) }
+
+fn _tool_in(name str, first []str, dir str, args []str, ms int, more map[str]str) RunResult {
 	exe := win.which(name)
 	if exe == "" { return RunResult{code: -2} }
 	cmd := [exe]
 	for a in first { append(cmd, a) }
 	for a in args { append(cmd, a) }
-	r := run(cmd, RunOptions{dir: dir, timeout: ms, env: {"LC_ALL": "C.UTF-8", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}}) or RunResult{code: -1}
+	vars := {"LC_ALL": "C.UTF-8", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0"}
+	for k, v in more { vars[k] = v }
+	r := run(cmd, RunOptions{dir: dir, timeout: ms, env: vars}) or RunResult{code: -1}
 	if r.timed_out { return RunResult{code: -1, out: r.out, err: "tempo esgotado"} }
 	return r
 }
 
-fn _ask(dir str, args []str, out chan RunResult) { send(out, git(dir, args)) }
+fn _ask(dir str, args []str, vars map[str]str, out chan RunResult) { send(out, _tool_in("git", _ALWAYS, dir, args, QUERY, vars)) }
 
 // Várias perguntas ao Git ao mesmo tempo; as respostas na ordem em que foram feitas.
 fn _together(dir str, asks [][]str) []RunResult {
 	outs := map(asks, _ => make(chan RunResult))
-	for i, a in asks { spawn(_ask, dir, a, outs[i]) }
+	vars := _quiet_env(dir, false)
+	for i, a in asks { spawn(_ask, dir, a, vars, outs[i]) }
 	return map(outs, c => (recv(c) or RunResult{code: -1}))
 }
 

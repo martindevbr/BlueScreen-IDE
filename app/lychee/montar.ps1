@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = 'lychee' }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }
 if ($Testes) {
-  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'kits', 'tasks', 'term', 'lang', 'lint', 'plugins', 'automator', 'nativo', 'janela', 'cofre', 'captura', 'atualizar', 'instalar', 'srv') {
+  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'kits', 'tasks', 'term', 'lang', 'lint', 'plugins', 'automator', 'nativo', 'janela', 'cofre', 'captura', 'atualizar', 'instalar', 'trust', 'entry', 'srv') {
     & $Lychee test (Join-Path $PSScriptRoot $p)
     Feito "teste falhou: $p"
   }

@@ -7,6 +7,7 @@ import "../hub"
 import "../kits"
 import "../plugins"
 import "../tasks"
+import "../trust"
 import "../win"
 import "../work"
 
@@ -64,6 +65,7 @@ fn _build_info(r Req, dir str, fresh bool) str {
 
 // O que os plugins acrescentam ao build (gancho "build.info"). Um que falha aparece com o erro dele, sem levar os outros.
 fn contributions(app App, dir str) []tasks.Contribution {
+	if !trust.trusted(app.home, dir) { return [] }
 	s := site(app)
 	hooks := plugins.hooked(s, "build.info")
 	if len(hooks) == 0 { return [] }

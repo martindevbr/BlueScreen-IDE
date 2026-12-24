@@ -3,6 +3,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/net"
+import "chave.lych"
 
 struct Client { c NetConn  ended bool }
 
@@ -10,7 +11,7 @@ fn client_open(url str, path str) !Client {
 	host := url[7..]
 	c := net_connect("127.0.0.1", parse_int(split(host, ":")[1])?)?
 	net_timeout(c, 20000)?
-	net_write(c, "GET ${path} HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${url}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${base64_encode(random_bytes(16))}\r\n\r\n")?
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${url}\r\n${H_KEY}: ${test_key()}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${base64_encode(random_bytes(16))}\r\n\r\n")?
 	first := net_read_line(c)?
 	while net_read_line(c)? != "" { }
 	if !contains(first, " 101 ") {

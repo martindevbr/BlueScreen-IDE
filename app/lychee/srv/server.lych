@@ -3,6 +3,7 @@
 import "std/http"
 import "std/ws"
 import "../base"
+import "../entry"
 import "../term"
 import "../win"
 
@@ -10,8 +11,29 @@ import "../win"
 const LATER = ["network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"]
 
 fn handle(req Request, app App) !Response {
-	why := gate(app, req)
-	if why != "" { return refuse(403, why) }
+	out := _answer(req, app)?
+	if out.status != 101 && !starts_with(req.path, "/api/preview/") { _unframed(req, out) }
+	return out
+}
+
+// Nenhum outro site põe a IDE dentro de uma moldura para enganar um clique. Dos nossos, só um arquivo do projeto (o PDF)
+// aparece numa; o preview tem a chave dele.
+fn _unframed(req Request, out Response) {
+	who := "'none'"
+	out.headers["X-Frame-Options"] = "DENY"
+	if req.path == "/api/raw" || req.path == "/api/plugin/files" {
+		who = "'self'"
+		out.headers["X-Frame-Options"] = "SAMEORIGIN"
+	}
+	policy := out.headers["Content-Security-Policy"] or ""
+	if policy != "" { policy += "; " }
+	out.headers["Content-Security-Policy"] = "${policy}frame-ancestors ${who}"
+}
+
+fn _answer(req Request, app App) !Response {
+	no := gate(app, req)
+	if no.status != 0 { return refuse(no.status, no.why) }
+	if req.path == "/" || req.path == "/index.html" { return _front_door(app, req) }
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
 	if starts_with(req.path, "/plugins/") && ends_with(req.path, ".js") {
 		b := plugin_bundle(app, req.path[9..max(9, len(req.path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
@@ -28,7 +50,26 @@ fn handle(req Request, app App) !Response {
 	}
 }
 
+// A página: com a entrada no endereço, recebe o cookie e volta sem ela; sem uma coisa nem outra, diz como entrar.
+fn _front_door(app App, req Request) Response {
+	q := parse_query(req.query)
+	inside := has_key(app, req)
+	if t := q[entry.PARAM] {
+		if inside || entry.redeem(app.hub, t) {
+			rest := join(filter(split(req.query, "&"), p => !starts_with(p, entry.PARAM + "=")), "&")
+			to := "/"
+			if rest != "" { to = "/?${rest}" }
+			out := Response{status: 303, headers: {"Location": to, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}}
+			if !inside { out.headers["Set-Cookie"] = entry.set_cookie(app.port, app.key) }
+			return out
+		}
+	}
+	if !inside { return Response{status: 401, type: "text/html; charset=utf-8", body: embed("fora.html"), headers: {"Cache-Control": "no-store"}} }
+	return page(app, req)
+}
+
 fn _route(r Req) !Response {
+	if x := trust_gate(r)? { return x }
 	if x := files(r)? { return x }
 	if x := workspace(r)? { return x }
 	if x := native(r)? { return x }
@@ -62,6 +103,7 @@ fn _terminal(r Req) Response {
 		if s.id == arg(r, "shell") { shell = s }
 	}
 	dir := arg(r, "cwd")
+	if held(r, dir) { return ws_accept(r.http, term.refused, WHY) }
 	if !win.folder(dir) { dir = env("USERPROFILE") or "C:\\" }
 	return ws_accept(r.http, term.session, term.Open{shell: shell, dir: base.absolute(dir, r.app.root), cols: _side(r, "cols", 120), rows: _side(r, "rows", 30)})
 }
