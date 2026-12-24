@@ -1,7 +1,7 @@
 // O caminho de quem usa, dentro da janela, com fotos: abrir, editar, Estúdio, tela cheia, documento, fechar sem salvar.
 //   LAB=<pasta> python estacao.py node passeio.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT } from './janela.mjs';
+import { clean, LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url)); const py = (...a) => execFileSync('python', [PY, ...a.map(String)], { encoding: 'utf8' }).trim();
 const win = pid => py(pid, 'lista').split('\n').find(l => l.includes('BlueScreenLychee|'))?.split('|'); const up = { 'x-bluescreen': 'takeover' };
 const P = LABDIR + '\\passeio'; await fresh(P); fs.mkdirSync(P + '\\src', { recursive: true }); fs.writeFileSync(P + '\\README.md', '# Passeio\n\nUm projeto [de mentira](https://exemplo.invalid).\n'); fs.writeFileSync(P + '\\src\\app.js', 'function soma(a, b) {\n  return a + b;\n}\n'); fs.writeFileSync(P + '\\notas.txt', 'um\ndois\n'); fs.writeFileSync(P + '\\contas.csv', 'mês,valor\njan,10\nfev,20\n');
@@ -27,4 +27,4 @@ try {
   py(pid, 'posta', H, 0x10, 0, 0); await sleep(900); console.log('       fechar pelo X:', win(pid)[2] === '0' ? 'some para a bandeja' : 'continua', '| ainda sem salvar:', await p.js(`S.tabs.filter(t=>t.dirty).length`));
   await api('studio?dirty=0'); await api('quit', '', up); await sleep(1500); console.log('       sair: visível', win(pid)?.[2], 'código', o.code); if (o.code === null) { await both(p, '7-sair'); console.log('       pergunta:', await p.js(`document.querySelector('#quitAppDlg:not([hidden])')?.innerText`)); check('pergunta antes de perder', await p.js(`!!document.querySelector('#quitSave')`)); await p.js(`document.querySelector('#quitSave').click()`); check('salvar e sair', await until(() => o.code === 0, 8000) >= 0 && fs.readFileSync(P + '\\src\\app.js', 'utf8').includes('não salvo')); }
 } catch (e) { check('sem erro', false, e.stack); }
-for (const x of all) kill(x); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); await sleep(300); process.exit(failures() ? 1 : 0);
+await clean(all, [HOME]); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); await sleep(300); process.exit(failures() ? 1 : 0);

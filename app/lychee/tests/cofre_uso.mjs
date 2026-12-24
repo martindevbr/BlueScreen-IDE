@@ -1,7 +1,7 @@
 // O cofre com as caixas de verdade, numa estação de janelas à parte (não toca na tela nem na área de transferência):
 //   LAB=<pasta> python estacao.py node cofre_uso.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync, execFile } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { fresh, open, until, api, check, kill, sleep, failures, HOME } from './janela.mjs';
+import { clean, fresh, open, until, api, check, kill, sleep, failures, HOME } from './janela.mjs';
 const here = f => fileURLToPath(new URL('./' + f, import.meta.url));
 const run = (f, ...a) => execFileSync('python', [here(f), ...a.map(String)], { encoding: 'utf8' }).trim();
 await fresh(HOME);
@@ -71,4 +71,4 @@ try {
   check('apagar', (await post({ action: 'delete', name: 'gh' })).status === 200 && !file().includes('"gh"'));
   check('o programa segue de pé', o.code === null && !/runtime error/.test(o.out)); check('registro sem valores', !fs.readFileSync(HOME + '/bluescreen.log', 'utf8').match(/segredo|Colado/));
 } catch (e) { check('sem erro no teste', false, e.stack); }
-kill(o); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); await sleep(300); process.exit(failures() ? 1 : 0);
+await clean([o], [HOME]); console.log(failures() ? `${failures()} falhas` : 'tudo certo'); await sleep(300); process.exit(failures() ? 1 : 0);

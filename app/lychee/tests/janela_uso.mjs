@@ -1,7 +1,7 @@
 // O que a janela tem de fazer, e o que não pode deixar uma página hostil fazer.
 //   LAB=<pasta de trabalho> node janela_uso.mjs <bluescreen.exe> [porta]
-import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { fresh, open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT } from './janela.mjs';
+import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { clean, fresh, open, page, until, api, check, kill, sleep, failures, LABDIR, HOME, PORT } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url));
 const py = (pid, ...a) => execFileSync('python', [PY, String(pid), ...a.map(String)], { encoding: 'utf8' }).trim();
 const windows = pid => py(pid, 'lista').split('\n').filter(Boolean).map(l => { const [h, c, v, x, y, w, hh, t] = l.trim().split('|'); return { h, c, v: v === '1', x: +x, y: +y, w: +w, hh: +hh, t }; });
@@ -18,6 +18,9 @@ async function basics(o, p) {
   check('a página sabe que está na janela', await p.js(`BS_DESKTOP===true&&BS_DOC===false&&document.documentElement.classList.contains('desktop')`));
   check('config diz que há janela', (await (await api('config')).json()).desktop === true);
   check('uma janela só', windows(o.p.pid).filter(w => w.v && w.c === 'BlueScreenLychee').length === 1);
+  // o navegador de dentro usa só a pasta da IDE e não entra em conta nenhuma
+  const lines = execFileSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*--webview-exe-name=bluescreen.exe*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "$($_.ParentProcessId)|$($_.CommandLine)" }`], { encoding: 'latin1' }).split('\n').filter(l => l.startsWith(o.p.pid + '|'));
+  check('só a pasta de dados da IDE', lines.length === 1 && lines[0].replaceAll('/', '\\').toLowerCase().includes(`--user-data-dir="${path.resolve(HOME)}\\WebView2\\EBWebView"`.toLowerCase()), lines.map(l => /--user-data-dir="[^"]*"/.exec(l)?.[0]).join());
   await sleep(500); await p.shot('janela-boas-vindas');
   const second = start();
   check('o segundo início sai logo', await until(() => second.code === 0, 5000) >= 0, `${Date.now() - second.t0} ms`);
@@ -83,6 +86,8 @@ async function studio(o) {
   check('Estúdio fecha a pedido', await until(() => !open2(), 9000) >= 0);
   await sleep(300); await api('quit', '', program);
   check('sair', await until(() => o.code === 0, 6000) >= 0, 'código ' + o.code);
+  await until(() => fs.existsSync(HOME + '/WebView2/EBWebView/Default/Preferences'), 5000); const pref = JSON.parse(fs.readFileSync(HOME + '/WebView2/EBWebView/Default/Preferences', 'utf8'));
+  check('sem conta nem sincronização', !(pref.account_info || []).length && !pref.google?.services?.account_id && !pref.google?.services?.username && !pref.edge?.sync?.account && !pref.sync?.has_setup_completed, JSON.stringify([pref.account_info, pref.signin]).slice(0, 200));
   check('nenhum erro na saída', !/runtime error|panic/.test(o.out)); fs.writeFileSync(LABDIR + '\\saida.log', o.out);
 }
 
@@ -123,5 +128,5 @@ try {
   check('a página volta depois de cair', await started(p2) >= 0 && o.code === null);
   await studio(o); await tray(); await others();
 } catch (e) { check('sem erro no teste', false, e.stack); }
-for (const o of all) kill(o);
+await clean(all, [HOME, HOME + '-outra']);
 console.log(failures() ? `${failures()} falhas` : 'tudo certo'); await sleep(300); process.exit(failures() ? 1 : 0);

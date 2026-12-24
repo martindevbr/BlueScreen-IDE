@@ -49,4 +49,6 @@ export const failures = () => bad;
 export const kill = o => { if (o.code === null) try { execFileSync('taskkill', ['/PID', String(o.p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } };
 // apaga a pasta de dados de antes; o navegador da janela anterior pode ainda estar saindo
 export async function fresh(dir) { for (let i = 0; i < 20; i++) try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await sleep(500); } }
+// no fim de um teste: encerra o que ele abriu e apaga as pastas do navegador
+export async function clean(list, homes = [HOME]) { for (const o of list) kill(o); await sleep(400); for (const h of homes) await fresh(h + '/WebView2'); }
 export const LABDIR = path.resolve(LAB);

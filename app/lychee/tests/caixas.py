@@ -38,7 +38,7 @@ def one(kind, theme, scale, room, screen=False):
         port = client(panel[0])
         for k in kids:
             t = time.time()
-            if k[4] == panel[0] and (k[3][1] >= port[3] or k[3][3] <= port[1]): continue  # rolada para fora: ainda não se vê
+            if k[4] == panel[0] and (k[3][1] >= port[3] - 8 * scale // 96 or k[3][3] <= port[1]): continue  # rolada para fora: só a beirada dela, ou nada, se vê
             while k[1] == 'Button' and not j.u.GetWindowLongPtrW(P(k[0]), -21) & 128 and time.time() - t < 1: time.sleep(.01)
             if k[1] == 'Button' and not j.u.GetWindowLongPtrW(P(k[0]), -21) & 128: errs.append(f'peça "{k[2]}" nunca se desenhou')
         for k in foot:
