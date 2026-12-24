@@ -1033,6 +1033,8 @@ html:not(.desktop) .wel-top { padding-right: 8px; }
 #mon > #extBar[hidden] { display: none; }
 #extBar .xi { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--warn); color: #1C1F26; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
 #extBar .xt { flex: 1; min-width: 0; line-height: 1.45; } #extBar .xt b { color: var(--fg); font-weight: 600; }
+/* janela estreita (celular): o texto em cima, na largura toda, e os botões embaixo */
+@media (max-width: 700px) { #extBar { flex-wrap: wrap; } #extBar .xt { flex: 1 1 calc(100% - 40px); } }
 #extBar .xs { display: block; color: var(--muted); font-size: 11px; }
 #extBar .chip { flex: none; height: 26px; white-space: nowrap; }
 .ext-flash { background: rgba(76,141,255,.16); transition: background .4s; } .ext-flash-gut { border-left: 3px solid var(--accent-2); margin-left: 3px; }
