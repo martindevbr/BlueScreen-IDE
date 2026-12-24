@@ -44,9 +44,9 @@ O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets
 
 | | Rotas | WebSockets |
 |---|---|---|
-| Prontas | 42 | 2 |
+| Prontas | 43 | 2 |
 | Prontas em parte (o que falta está na tabela) | 9 | 0 |
-| Faltam (respondem 501 com aviso) | 65 | 2 |
+| Faltam (respondem 501 com aviso) | 64 | 2 |
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
