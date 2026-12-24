@@ -218,7 +218,7 @@ test "expressões" {
 	assert _show("i:AÇÃO", "fez a ação") == "ação"
 	assert _show("(?i)foo", "FOO") == "FOO"
 	assert _show("(?mi)^b.*\$", "a\nBc\nd") == "Bc" && _show("(?s)a.c", "a\nc") == "a\nc" && _show("a.c", "a\nc") == "-" && _show("^b", "a\nb") == "-"
-	assert _show("\\p{L}+", "12 é_") == "é" && _show("b\\z", "b\nb") == "b"
+	assert _show("[\\p{L}\\d-]+", "_é-1 x") == "é-1" && _show("\\p{L}+", "12 é_") == "é" && _show("b\\z", "b\nb") == "b"
 	assert _show("foo(?=bar)", "foo foobar") == "foo"
 	assert _show("foo(?!bar)\\w+", "foobar foobaz") == "foobaz"
 	assert _show("(?<=\\\$)\\d+", "a1 \$42") == "42"

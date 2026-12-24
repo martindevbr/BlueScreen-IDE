@@ -1,6 +1,6 @@
 ﻿# Compila o núcleo em Lychee e põe o programa em app\target\lychee\bluescreen.exe (de lá ele acha app\wwwroot).
 #   .\montar.ps1 [-Lychee <lychee.exe>] [-Testes]
-param([string]$Lychee = $env:LYCHEE_EXE, [switch]$Testes)
+param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes)
 $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = 'lychee' }
 if ($Testes) {

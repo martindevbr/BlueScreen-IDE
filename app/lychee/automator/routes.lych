@@ -62,6 +62,8 @@ fn route(d Desk, a Ask, list fn() []Plugin) !Response {
 		v := _body(a)?
 		return _ok(json_encode(edit(d, b => change_folders(b, v))?))
 	}
+	if n == "automator/generate" { return _ok(generate_route(d, a, plugins, false)?) }
+	if n == "automator/script" { return _ok(generate_route(d, a, plugins, true)?) }
 	if n == "automator/settings" { return _settings(d, a)? }
 	if n == "automator/creds" {
 		if a.method == "POST" { change_cred(d, _body(a)?)? }

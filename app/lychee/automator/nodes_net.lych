@@ -149,11 +149,11 @@ fn _chat(j Job) !Val {
 }
 
 // O token vinha do Cofre da IDE, que aqui ainda não existe: vale a credencial do Automator com o mesmo nome.
-fn named_secret(w Worker, name str) !str {
+fn named_secret(file str, name str) !str {
 	if name == "" || !all(bytes(name), c => (is_letter(c) || is_digit(c) || contains("._-/", chr(c)))) { fail base.oops(400, "nome do segredo inválido") }
 	why := base.oops(404, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4). Guarde o token em Credenciais, no Automator, com o nome \"${name}\".")
 	if !cred_name_ok(name) { fail why }
-	s := resolve_creds(w.file, "{{cred:${name}}}") catch e {
+	s := resolve_creds(file, "{{cred:${name}}}") catch e {
 		if base.oops_of(e).status == 404 { fail why }
 		fail e
 	}
@@ -166,7 +166,7 @@ fn _dynatrace(j Job, method str, path str, body Val) !Val {
 	if !starts_with(site, "https://") { fail base.oops(400, "informe o ambiente do Dynatrace, começando com https://") }
 	name := clean(txt(get(j.p, "secret")))
 	if name == "" { name = "dynatrace" }
-	token := named_secret(j.w, name)?
+	token := named_secret(j.w.file, name)?
 	return hide(_dynatrace_call(site, method, path, body, token) catch e { fail hide_text(e, [token]) }, [token])
 }
 

@@ -64,7 +64,7 @@ fn _clis(d Desk, a Ask) !Response {
 	if a.method != "POST" { return _ok(base.list_of(map(clis(load(d)?), c => cli_text(c)))) }
 	v := _body(a)?
 	what := txt(get(v, "action"))
-	if what == "test" { fail base.oops(501, "testar um agente ainda não existe no núcleo em Lychee") }
+	if what == "test" { return _ok(test_agent(d, txt(get(v, "id")))?) }
 	if what == "delete" { return _ok(edit(d, b => _drop_cli(b, txt(get(v, "id"))))?) }
 	c := cli_of(v)
 	if has_key(v, "cli") { c = cli_of(get(v, "cli")) }

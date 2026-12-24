@@ -189,4 +189,4 @@ fn main() ! {
 	exit(0)
 }
 
-fn args_lychee() str { return env("LYCHEE_EXE") or "lychee" }
+fn args_lychee() str { return env("BLUESCREEN_LYCHEE") or "lychee" }

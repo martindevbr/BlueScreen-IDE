@@ -27,6 +27,7 @@ enum Keep {
 	Leave(str)
 	Await(str, chan int)
 	Calls(str, int, int, int, chan int)
+	Slot(str, bool, chan bool)
 }
 
 // Uma execução em andamento. `head` é o registro dela no histórico, sem os nós; `job` o que o processo do fluxo recebe;
@@ -34,7 +35,7 @@ enum Keep {
 // `over` o registro pronto de uma que já terminou e só espera ser gravada.
 struct Live { run str  flow str  head str  job str  key str  parent str  proc str  nodes []str  halted bool  began int  saved int  over str  status str }
 
-struct _Desk { live map[str]Live  waiting map[str][]chan int  calls map[str][]int }
+struct _Desk { live map[str]Live  waiting map[str][]chan int  calls map[str][]int  slots map[str]int }
 
 fn open_desk(home str, port int) Desk {
 	file := env("BLUESCREEN_AUTOMATION_FILE") or ""
@@ -47,7 +48,7 @@ fn open_desk(home str, port int) Desk {
 
 // Só guarda e entrega: um erro aqui encerraria o programa.
 fn _keeper(asks chan Keep) {
-	s := _Desk{live: make(map[str]Live), waiting: make(map[str][]chan int), calls: make(map[str][]int)}
+	s := _Desk{live: make(map[str]Live), waiting: make(map[str][]chan int), calls: make(map[str][]int), slots: make(map[str]int)}
 	for a in asks {
 		match a {
 			Enter(l, reply) { send(reply, _enter(s, l)) }
@@ -95,6 +96,12 @@ fn _keeper(asks chan Keep) {
 					append(s.waiting[run], reply)
 				}
 			}
+			Slot(name, on, reply) {
+				if on { send(reply, _slot(s, name)) } else {
+					delete(s.slots, name)
+					send(reply, true)
+				}
+			}
 			Calls(key, now, window, limit, reply) { send(reply, _calls(s, key, now, window, limit)) }
 		}
 	}
@@ -110,11 +117,28 @@ fn _wake(s _Desk, run str) {
 	delete(s.waiting, run)
 }
 
+// Um pedido à IA ocupa uma vaga como um fluxo. Se ele cair no meio, a vaga volta sozinha depois de 45 minutos.
+fn _slot(s _Desk, name str) bool {
+	if _busy(s) >= SLOTS { return false }
+	s.slots[name] = win.now_ms() + 2700000
+	return true
+}
+
+fn _busy(s _Desk) int {
+	n := 0
+	for k in keys(s.slots) {
+		if s.slots[k] < win.now_ms() { delete(s.slots, k) } else { n += 1 }
+	}
+	for _, x in s.live {
+		if x.parent == "" && x.over == "" { n += 1 }
+	}
+	return n
+}
+
 fn _enter(s _Desk, l Live) str {
-	busy := 0
+	busy := _busy(s)
 	for _, x in s.live {
 		if x.parent != "" || x.over != "" { continue }
-		busy += 1
 		if x.flow == l.flow { return "running" }
 	}
 	if busy >= SLOTS { return "full" }
@@ -134,6 +158,18 @@ fn _calls(s _Desk, key str, now int, window int, limit int) int {
 	if len(list) >= limit && len(list) > 0 { left = max(1, list[0] + window - now) } else { append(list, now) }
 	s.calls[key] = list
 	return left
+}
+
+fn take_slot(d Desk, name str) bool {
+	reply := make(chan bool)
+	send(d.keep, Slot(name, true, reply))
+	return recv(reply) or false
+}
+
+fn give_slot(d Desk, name str) {
+	reply := make(chan bool)
+	send(d.keep, Slot(name, false, reply))
+	recv(reply) or false
 }
 
 fn enter(d Desk, l Live) str {

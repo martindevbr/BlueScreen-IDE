@@ -1,0 +1,1 @@
+{"name":"Nome","description":"Para que serve","notes":["o que o usuário ainda precisa preencher ou conferir"],"secrets":[],"nodes":[{"id":"n1","type":"trigger.manual","title":"nome do passo","params":{"sample":""},"position":[60,100]}],"edges":[{"from":"n1","from_port":"out","to":"n2","to_port":"in"}]}

@@ -7,9 +7,10 @@ import "../base"
 import "../win"
 
 // `raw` são os bytes da saída, como vieram.
-struct Ran { code int  out str  raw str  err str  late bool }
+struct Ran { code int  out str  raw str  err str  late bool  stopped bool }
 
-struct Exec { dir str  vars map[str]str  input str  ms int }
+// `stop`: perguntado cinco vezes por segundo; quando vale, o programa é encerrado.
+struct Exec { dir str  vars map[str]str  input str  ms int  stop ?fn() bool }
 
 fn _feed(c win.Child, text str) {
 	win.child_write(c, text)
@@ -40,17 +41,30 @@ fn execute(program str, args []str, x Exec) !Ran {
 	// noutra thread: um programa que não lê a entrada seguraria tudo
 	if x.input != "" { spawn(_feed, c, x.input) }
 	until := time_ms() + x.ms
-	code := win.child_wait(c, x.ms)
-	r := Ran{code: code or -1, late: code == none}
-	if r.late { win.child_stop(c) }
+	r := _wait_for(c, x, until)
+	if r.late || r.stopped { win.child_stop(c) }
 	left := max(3000, until - time_ms())
-	if r.late { left = 3000 }
+	if r.late || r.stopped { left = 3000 }
 	r.raw = _last(c, out, left)
 	r.out = win.console_text(r.raw)
 	r.err = win.console_text(_last(c, err, 3000))
 	win.close_handle(c.job)
 	win.close_handle(c.process)
 	return r
+}
+
+fn _wait_for(c win.Child, x Exec, until int) Ran {
+	if x.stop == none {
+		code := win.child_wait(c, x.ms)
+		return Ran{code: code or -1, late: code == none}
+	}
+	while time_ms() < until {
+		if code := win.child_wait(c, 200) { return Ran{code: code} }
+		if ask := x.stop {
+			if ask() { return Ran{code: -1, stopped: true} }
+		}
+	}
+	return Ran{code: -1, late: true}
 }
 
 // A saída inteira. Um neto que ficou vivo segura o cano: passado o prazo, ele é encerrado.

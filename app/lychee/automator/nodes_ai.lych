@@ -8,7 +8,7 @@ fn ai_nodes(t map[str]fn(Job) !Val) {
 }
 
 // Pergunta a um agente. `over`: o que o nó pediu (model, effort, access, timeout_min) no lugar do que é do agente.
-fn ask_agent(list []Cli, id str, prompt str, dir str, over Val) !Ran {
+fn ask_agent(list []Cli, id str, prompt str, dir str, over Val, stop fn() bool) !Ran {
 	c := Cli{}
 	for x in list {
 		if x.id == id { c = x }
@@ -23,7 +23,7 @@ fn ask_agent(list []Cli, id str, prompt str, dir str, over Val) !Ran {
 	if n := whole(get(over, "timeout_min")) { ms = min(60, max(1, n)) * 60000 }
 	input := ""
 	if x.stdin { input = prompt }
-	return execute(x.program, x.args, Exec{dir: dir, input: input, ms: ms})?
+	return execute(x.program, x.args, Exec{dir: dir, input: input, ms: ms, stop: stop})?
 }
 
 fn _end_of(s str, n int) str {
@@ -41,16 +41,16 @@ fn _agent(j Job) !Val {
 	id := txt(get(j.p, "provider"))
 	if id == "" { id = "codex" }
 	// o pedido pode ser só {{input}} com um objeto chegando: vai como texto
-	r := ask_agent(j.w.clis, id, text_of(j.p, "prompt"), txt(get(j.p, "cwd")), j.p)?
+	r := ask_agent(j.w.clis, id, text_of(j.p, "prompt"), txt(get(j.p, "cwd")), j.p, () => false)?
 	if r.code == 0 && !r.late { return out(Txt(trim_end(r.out))) }
 	why := _end_of(clean(r.err), 1500)
 	if r.late { why = "passou do tempo limite" } else if why == "" { why = "saiu com código ${r.code}" }
 	fail base.oops(422, "o agente falhou: ${why}")
 }
 
-fn ask_openrouter(w Worker, model str, prompt Val, secret str, most int) !str {
+fn ask_openrouter(file str, model str, prompt Val, secret str, most int) !str {
 	if clean(model) == "" { fail base.oops(400, "informe o modelo do OpenRouter") }
-	token := named_secret(w, secret)?
+	token := named_secret(file, secret)?
 	body := Obj({"model": Txt(model), "messages": Arr([Obj({"role": Txt("user"), "content": prompt})]), "max_tokens": Int(min(32768, max(1, most)))})
 	return hide_text(_openrouter_call(token, body) catch e { fail hide_text(e, [token]) }, [token])
 }
@@ -66,11 +66,11 @@ fn _openrouter_call(token str, body Val) !str {
 fn _openrouter(j Job) !Val {
 	secret := txt(get(j.p, "secret"))
 	if secret == "" { secret = "openrouter" }
-	return out(Txt(ask_openrouter(j.w, txt(get(j.p, "model")), get(j.p, "prompt"), secret, whole(get(j.p, "max_tokens")) or 2048)?))
+	return out(Txt(ask_openrouter(j.w.file, txt(get(j.p, "model")), get(j.p, "prompt"), secret, whole(get(j.p, "max_tokens")) or 2048)?))
 }
 
 test "agentes" {
 	list := [Cli{id: "eco", name: "Eco", kind: "custom", program: "findstr", args: ["^"]}]
-	assert trim(ask_agent(list, "eco", "olá mundo", "", Nil)?.out) == "olá mundo"
-	assert contains(error_of(ask_agent(list, "nada", "", "", Nil)) or "", "não encontrado") && _end_of("ação", 3) == "ção" && _end_of("a", 9) == "a"
+	assert trim(ask_agent(list, "eco", "olá mundo", "", Nil, () => false)?.out) == "olá mundo"
+	assert contains(error_of(ask_agent(list, "nada", "", "", Nil, () => false)) or "", "não encontrado") && _end_of("ação", 3) == "ção" && _end_of("a", 9) == "a"
 }
