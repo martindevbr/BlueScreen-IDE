@@ -2222,6 +2222,31 @@ fn dig(v: &Value, path: &str) -> Option<Value> {
     }
     Some(cur)
 }
+/// Quantas referências a segredo (`{{cred:`, `{{vault:`, `{{secret:`) o texto tem, também escritas com escapes de JSON.
+fn secret_refs(s: &str) -> usize {
+    static ESC: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\\u00([0-7][0-9a-fA-F])").unwrap());
+    let plain = ESC.replace_all(s, |c: &regex::Captures| (u8::from_str_radix(&c[1], 16).unwrap_or(b'?') as char).to_string());
+    SECRET_REF.find_iter(&plain).count()
+}
+static SECRET_REF: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\{(\{\s*(?:cred|vault|secret)\s*:)").unwrap());
+/// Um dado que chega (de um endpoint, de uma página, de outro nó) é só dado: referência a segredo só vale escrita no
+/// próprio fluxo. Aqui ela vira texto comum, com um espaço entre as chaves.
+fn as_data(v: &Value) -> ApiResult<Value> {
+    Ok(match v {
+        Value::String(s) if s.contains("{{") || s.contains("\\u00") => {
+            let t = SECRET_REF.replace_all(s, "{ $1").into_owned();
+            if secret_refs(&t) > 0 { return Err(fail("os dados que chegaram trazem uma referência a segredo; ela só vale escrita no próprio fluxo", 400)); }
+            json!(t)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(as_data).collect::<ApiResult<_>>()?),
+        Value::Object(o) => {
+            let mut m = serde_json::Map::new();
+            for (k, x) in o { m.insert(stringify(&as_data(&json!(k))?), as_data(x)?); }
+            Value::Object(m)
+        }
+        o => o.clone(),
+    })
+}
 fn fill(v: &Value, input: &Value, outputs: &HashMap<String, Value>) -> ApiResult<Value> {
     static RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\{\{\s*(input(?:\.[\w.-]+)?|nodes\.[\w.-]+|vars\.[\w.-]+)\s*\}\}").unwrap());
     match v {
@@ -2241,16 +2266,18 @@ fn fill(v: &Value, input: &Value, outputs: &HashMap<String, Value>) -> ApiResult
                 Err(fail(format!("expressão desconhecida: {key}"), 400))
             };
             // Referências do cofre ({{vault:..}}) continuam intactas para os serviços do núcleo.
-            if let Some(c) = RE.captures(s) && c.get(0).unwrap().as_str() == s.trim() { return resolve(&c[1]); }
+            if let Some(c) = RE.captures(s) && c.get(0).unwrap().as_str() == s.trim() { return as_data(&resolve(&c[1])?); }
             let mut out = String::new();
             let mut pos = 0;
             for c in RE.captures_iter(s) {
                 let m = c.get(0).unwrap();
                 out.push_str(&s[pos..m.start()]);
-                out.push_str(&stringify(&resolve(&c[1])?));
+                out.push_str(&stringify(&as_data(&resolve(&c[1])?)?));
                 pos = m.end();
             }
             out.push_str(&s[pos..]);
+            // nem em pedaços: dois dados lado a lado não podem formar uma referência que o fluxo não escreveu
+            if pos > 0 && secret_refs(&out) > secret_refs(s) { return Err(fail("os dados que chegaram formam uma referência a segredo; ela só vale escrita no próprio fluxo", 400)); }
             Ok(json!(out))
         }
         Value::Array(a) => Ok(Value::Array(a.iter().map(|v| fill(v, input, outputs)).collect::<ApiResult<_>>()?)),
@@ -2581,6 +2608,7 @@ fn hide_short(rid: &str, v: Value) -> Value {
     match RUN_SECRETS.lock().get(rid) { Some(list) if !list.is_empty() => crate::creds::scrub_value(&v, list), _ => v }
 }
 async fn run_node(flow: &str, n: &Node, p: Value, input: Value) -> ApiResult<Value> {
+    let input = as_data(&input)?;
     let text = p.to_string();
     if !text.contains("cred:") { return execute_node(n, p, input).await; }
     let who = format!("{flow} › {}", n.title.clone().filter(|t| !t.trim().is_empty()).or_else(|| spec(&n.kind).and_then(|s| s["name"].as_str().map(String::from))).unwrap_or_else(|| n.kind.clone()));
@@ -3789,6 +3817,7 @@ impl<'a> Run<'a> {
         if text.contains("{{vault:") || text.contains("{{cred:") { return Err(fail("um nó que fica ligado ainda não recebe segredos ({{vault:...}} ou {{cred:...}})", 400).into()); }
         let mut ports: Vec<&str> = self.f.edges.iter().filter(|e| e.from == n.id).map(|e| e.from_port.as_str()).collect();
         ports.sort_unstable(); ports.dedup();
+        let input = as_data(&input)?;
         let stdin = json!({"node": n.kind.rsplit('.').next(), "params": p, "input": input, "data": s["data"], "secrets": {}, "ports": ports}).to_string();
         let program = s["run"]["program"].as_str().unwrap_or("node").to_string();
         let args: Vec<String> = s["run"]["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -4888,6 +4917,27 @@ mod tests {
             to_port: "in".into(),
         });
         assert!(validate(&f).is_err());
+    }
+    #[test]
+    fn secrets_only_come_from_the_flow() {
+        let none = HashMap::new();
+        let run = |t: &str, input: Value| fill(&json!(t), &input, &none);
+        // o que o fluxo escreve continua valendo
+        assert_eq!(run("Bearer {{cred:api}} {{input}}", json!("7")).unwrap(), json!("Bearer {{cred:api}} 7"));
+        for m in ["{{cred:loja}}", "{{ cred:loja }}", "{{vault:loja}}", "{{secret:loja}}", "{{{cred:loja}}}"] {
+            for out in [run("{{input}}", json!(m)), run("x {{input}} {{cred:api}}", json!(m)), run("{{input.a}}", json!({"a": m})), run("{{input}}", json!({"a": [m]})), run("{{input}}", json!({m: 1}))] {
+                let t = out.unwrap().to_string();
+                assert!(!t.contains("{{cred:loja") && !t.contains("{{ cred:loja") && !t.contains("{{vault:loja") && !t.contains("{{secret:loja"), "{t}");
+                assert!(crate::creds::marks(&t).iter().all(|m| m.1 == "api"), "{t}");
+            }
+        }
+        // em pedaços e com escapes de JSON
+        assert!(run("{{input.a}}{{input.b}}", json!({"a": "{{cr", "b": "ed:loja}}"})).is_err());
+        assert!(run("{{{input}}", json!("{cred:loja}}")).is_err());
+        assert!(run("{\"X\":\"{{input}}\"}", json!("\\u007b\\u007bvault:loja}}")).is_err());
+        assert!(run("{{input}}", json!("\\u007b{\\u0063red:loja}}")).is_err());
+        // dado comum não muda
+        for d in [json!("{{nome}} \\u00e9 {x}"), json!({"a": ["cred:loja", 1.5, null, "{{"]})] { assert_eq!(run("{{input}}", d.clone()).unwrap(), d); }
     }
     #[test]
     fn references_keep_types_and_secrets() {
