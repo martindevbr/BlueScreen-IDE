@@ -33,7 +33,7 @@ fn _all(c _Case) ![]str {
 fn _hits(c _Case, q str, case bool, re bool) !_SearchJson { return json_decode[_SearchJson](search(c.h, c.home, c.f, work.Query{text: q, case: case, regex: re})?)? }
 
 fn _new(name str, text str) !_Case {
-	d := "${env("TEMP") or "."}\\bs-big-${win.unique()}"
+	d := win.temp_dir("big")
 	win.make_dirs(d)?
 	c := _Case{h: hub.hub_start(), home: d + "\\home", f: "${d}\\${name}.log"}
 	win.save(c.f, text)?
@@ -68,7 +68,7 @@ test "índice, linhas e busca" {
 }
 
 fn _change(c _Case, model []str, from int, to int, text str) ![]str {
-	edit(c.h, c.home, c.f, from, to, text, false)?
+	edit(c.h, c.home, c.f, from, to, text, false, "")?
 	out := model[..from]
 	for l in split(text, "\n") { append(out, l) }
 	for l in model[to..] { append(out, l) }
@@ -93,7 +93,7 @@ test "editar, buscar e salvar" {
 			model = _change(c, model, 10, 12, "trocada A\ntrocada B\nextra")?
 			model = _change(c, model, 2050, 2050, "inserida")?
 			model = _change(c, model, len(model), len(model), "no fim")?
-			edit(c.h, c.home, c.f, 2000, 2100, "", true)?
+			edit(c.h, c.home, c.f, 2000, 2100, "", true, "")?
 			rest := model[..2000]
 			for l in model[2100..] { append(rest, l) }
 			model = rest
@@ -121,11 +121,11 @@ test "editar, buscar e salvar" {
 test "arquivo em Windows-1252 continua assim" {
 	c := _new("latin", "a\xE7\xE3o\nfim\n")?
 	assert _all(c)? == ["ação", "fim"]
-	edit(c.h, c.home, c.f, 1, 2, "é o fim", false)?
+	edit(c.h, c.home, c.f, 1, 2, "é o fim", false, "")?
 	save(c.h, c.home, c.f)?
 	assert win.read_all_of(c.f)? == "a\xE7\xE3o\n\xE9 o fim\n"
 	_ready(c)?
-	edit(c.h, c.home, c.f, 1, 2, "日", false)?
+	edit(c.h, c.home, c.f, 1, 2, "日", false, "")?
 	assert error_of(save(c.h, c.home, c.f)) != none
 	win.delete_all(base.parent(c.f))
 }

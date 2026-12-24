@@ -44,7 +44,7 @@ fn remember(d Desk, seen Val) ! {
 		sort_by(ks, k => -int_at(get(all, k), "at"))
 		kept := nothing()
 		for k in ks[..min(_MEMORY_MOST, len(ks))] { put(kept, k, get(all, k)) }
-		save_file(memory_file(d.file), val_pretty(kept))?
+		base.keep(memory_file(d.file), val_pretty(kept))?
 		return true
 	})?
 }

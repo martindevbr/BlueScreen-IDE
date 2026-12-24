@@ -8,11 +8,9 @@ import "../win"
 import "chave.lych"
 
 // `bare`: sem o segredo da página. Os outros vão com ele, para provar que a segunda cerca segura sozinha.
-struct Try { what str  method str  path str  headers []str  body str  want int  bare bool }
+struct Try { what str  method str  path str  headers []str  body str  want int  bare bool  has str }
 
-struct Seen { status int  headers str }
-
-fn _ask(port int, key str, t Try) !int { return _look(port, key, t)?.status }
+struct Seen { status int  headers str  body str }
 
 fn _look(port int, key str, t Try) !Seen {
 	c := net_connect("127.0.0.1", port)?
@@ -30,8 +28,11 @@ fn _look(port int, key str, t Try) !Seen {
 		if l == "" { break }
 		h += "${l}\n"
 	}
+	// o corpo não acaba em linha: net_read_line o daria como cortado
+	text := ""
+	if t.has != "" { text = net_read_some(c) or "" }
 	net_close(c)
-	return Seen{status: parse_int(split(line, " ")[1])?, headers: h}
+	return Seen{status: parse_int(split(line, " ")[1])?, headers: h, body: text}
 }
 
 fn main() ! {
@@ -117,18 +118,29 @@ fn main() ! {
 		Try{what: "outro site atualiza", method: "POST", path: "/api/update/apply", headers: evil, want: 403},
 		Try{what: "rota interna da atualização", method: "POST", path: "/api/update/run", want: 403},
 		Try{what: "tomar a porta de quem tem trabalho aberto", method: "POST", path: "/api/shutdown", headers: ["X-BlueScreen: takeover"], want: 409},
+		Try{what: "sem segredo, os rascunhos", method: "POST", path: "/api/draft/take?win=janela01", bare: true, want: 401},
+		Try{what: "outro site guarda um rascunho", method: "POST", path: "/api/draft/put?win=janela01&project=${p}&file=a.txt", headers: evil, body: "x", bare: true, want: 403},
+		Try{what: "rascunho com caminho no nome da janela", method: "POST", path: "/api/draft/put?win=..%5C..%5Cxxxx&project=${p}&file=a.txt", body: "x", want: 400},
+		Try{what: "rascunho fora do projeto", method: "POST", path: "/api/draft/put?win=janela01&project=${p}&file=../segredo.txt", body: "x", want: 400},
+		Try{what: "rascunho num compartilhamento", method: "POST", path: "/api/draft/base?win=janela01&project=//servidor/x&file=a.txt", body: "x", want: 403},
+		Try{what: "rascunhos por GET", method: "GET", path: "/api/draft/take?win=janela01", want: 405},
+		Try{what: "rascunho grande demais", method: "POST", path: "/api/draft/put?win=janela01&project=${p}&file=a.txt", body: repeat("a", 8388609), want: 200, has: "grande"},
+		Try{what: "rascunho de um arquivo de senhas", method: "POST", path: "/api/draft/put?win=janela01&project=${p}&file=.env", body: "SENHA=1", want: 200, has: "segredo"},
+		Try{what: "a memória da página não é um objeto", method: "POST", path: "/api/page/state", body: "[1]", want: 400},
+		Try{what: "outra janela num compartilhamento", method: "POST", path: "/api/ide/window", body: "{\"path\":\"//servidor/x\"}", want: 403},
 		Try{what: "abrir projeto num compartilhamento", method: "POST", path: "/api/ide/open", body: "{\"path\":\"//servidor/x\"}", want: 403},
 		Try{what: "opção no lugar da versão", method: "GET", path: "/api/changes?project=${p}&mode=last&rev=--output=x", want: 200}]
 	bad := 0
 	for t in list {
-		got := _ask(port, key, t) catch e {
+		seen := _look(port, key, t) catch e {
 			println("  (${e})")
-			0
+			Seen{}
 		}
+		got := seen.status
 		// sem Host a biblioteca pode recusar antes, com 400
-		if got == t.want || (t.what == "sem Host" && got == 400) { println("ok     ${t.want} ${t.what}") } else {
+		if (got == t.want && contains(seen.body, t.has)) || (t.what == "sem Host" && got == 400) { println("ok     ${t.want} ${t.what}") } else {
 			bad += 1
-			println("FALHOU ${t.what}: veio ${got}, devia ${t.want}")
+			println("FALHOU ${t.what}: veio ${got}, devia ${t.want} ${t.has}")
 		}
 	}
 	for f in [["/", "DENY", "frame-ancestors 'none'"], ["/api/config", "DENY", "frame-ancestors 'none'"], [file[1..] + "a.txt", "DENY", "'none'"], ["/api/raw?project=${p}&file=a.txt", "SAMEORIGIN", "frame-ancestors 'self'"]] {

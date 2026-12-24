@@ -40,7 +40,7 @@ fn _payload() !Setup {
 fn _install(s Setup, c instalar.Choices) ! {
 	why := instalar.dir_problem(c.dir)
 	if why != "" { fail why }
-	if instalar.running(c.dir) { fail "O BlueScreen está aberto. Saia dele pelo ícone ao lado do relógio e tente de novo." }
+	if atualizar.running(c.dir) { fail "O BlueScreen está aberto. Saia dele pelo ícone ao lado do relógio e tente de novo." }
 	instalar.make_dir(c.dir)?
 	l := atualizar.lock(c.dir)?
 	_place(s, c) catch e {
@@ -84,34 +84,29 @@ fn _silent(s Setup) {
 
 // As escolhas; none quando se cancela.
 fn _ask(s Setup) ?instalar.Choices {
-	d := nativo.dialog_new(nativo.DialogOptions{title: "Instalar o BlueScreen", width: 520, dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}) or return none
-	nativo.add_title(d, "BlueScreen ${s.version}")
-	nativo.add_text(d, "A instalação é só para o seu usuário e não pede administrador.")
-	nativo.add_label(d, "Pasta")
-	field := nativo.add_field(d, _FIELD, instalar.default_dir(), false, false)
-	nativo.add_side_buttons(d, ["Escolher pasta…", "Ler a licença"], [_BROWSE, _LICENSE])
-	desktop := nativo.add_check(d, _DESKTOP, "Atalho na área de trabalho", true)
-	types := nativo.add_check(d, _TYPES, "Aparecer em \"Abrir com\" para planilhas (csv, xlsx)", true)
-	accept := nativo.add_check(d, _ACCEPT, "Li e aceito a licença", false)
-	bad := nativo.add_error(d)
-	nativo.add_buttons(d, ["Instalar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
-	nativo.dialog_show(d, 0, false)
-	nativo.focus(field)
+	look := nativo.Look{dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}
+	parts := [
+		nativo.Part{text: "A instalação é só para o seu usuário e não pede administrador."},
+		nativo.Part{kind: nativo.FIELD, id: _FIELD, text: "Pasta", value: instalar.default_dir()},
+		nativo.Part{kind: nativo.BUTTONS, id: _BROWSE, text: "Escolher pasta…|Ler a licença"},
+		nativo.Part{kind: nativo.CHECK, id: _DESKTOP, text: "Atalho na área de trabalho", on: true},
+		nativo.Part{kind: nativo.CHECK, id: _TYPES, text: "Aparecer em \"Abrir com\" para planilhas (csv, xlsx)", on: true},
+		nativo.Part{kind: nativo.CHECK, id: _ACCEPT, text: "Li e aceito a licença"}]
+	d := nativo.dialog_open(nativo.Form{caption: "Instalar o BlueScreen", title: "BlueScreen ${s.version}", parts: parts, yes: "Instalar", no: "Cancelar", tells: true, wide: 520, look: look}) or return none
+	field := d.at[_FIELD] or 0
+	nativo.SetFocus(field)
 	while e := nativo.dialog_next(d, nativo.DLG_OK) {
-		if e.kind != nativo.EV_COMMAND || e.b != 0 { continue }
 		if e.a == nativo.DLG_CANCEL { break }
-		if e.a == _DESKTOP { nativo.toggle(desktop) }
-		if e.a == _TYPES { nativo.toggle(types) }
-		if e.a == _ACCEPT { nativo.toggle(accept) }
 		dir := trim(win.narrow_at(nativo.field_wide(field), 0, 16384))
 		if e.a == _BROWSE {
 			start := base.parent(dir)
 			if !win.folder(start) { start = env("LOCALAPPDATA") or "C:\\" }
 			if p := win.pick_folder("Onde instalar", start, d.h) or none {
 				// uma pasta que já tem coisas vira a de cima da nossa
-				if instalar.dir_problem(p) != "" && len(p) > 3 { nativo.field_put(field, "${p}\\${instalar.TITLE}") } else { nativo.field_put(field, p) }
+				if instalar.dir_problem(p) != "" && len(p) > 3 { p += "\\${instalar.TITLE}" }
+				nativo.SetWindowTextW(field, win.wide(p))
 			}
-			nativo.focus(field)
+			nativo.SetFocus(field)
 		}
 		if e.a == _LICENSE {
 			at := "${env("TEMP") or "."}\\licenca-bluescreen-${win.unique()}.txt"
@@ -119,19 +114,18 @@ fn _ask(s Setup) ?instalar.Choices {
 			win.open_with_shell(at, "")
 		}
 		if e.a != nativo.DLG_OK { continue }
-		c := instalar.Choices{dir: base.absolute(dir, "C:\\"), desktop: nativo.is_checked(desktop), open_with: nativo.is_checked(types), version: s.version}
+		c := instalar.Choices{dir: base.absolute(dir, "C:\\"), desktop: nativo.is_checked(d, _DESKTOP), open_with: nativo.is_checked(d, _TYPES), version: s.version}
 		why := instalar.dir_problem(dir)
-		if why == "" && !nativo.is_checked(accept) { why = "Para instalar, é preciso aceitar a licença." }
+		if why == "" && !nativo.is_checked(d, _ACCEPT) { why = "Para instalar, é preciso aceitar a licença." }
 		if why == "" {
-			nativo.field_put(bad, "Instalando…")
-			nativo.dialog_paint(d)
+			nativo.dialog_say(d, "Instalando…")
 			_install(s, c) catch x { why = x }
 		}
 		if why == "" {
 			nativo.dialog_close(d)
 			return c
 		}
-		nativo.field_put(bad, why)
+		nativo.dialog_say(d, why)
 	}
 	nativo.dialog_close(d)
 	return none
@@ -140,7 +134,7 @@ fn _ask(s Setup) ?instalar.Choices {
 fn _done(c instalar.Choices) bool {
 	text := c.dir
 	if nativo.view_version("${c.dir}\\WebView2Loader.dll") == "" { text += "\n\nEste Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador." }
-	return nativo.ask(nativo.Question{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", text: text, yes: "Abrir o BlueScreen", no: "Fechar", dark: true})
+	return nativo.ask(nativo.Form{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", parts: [nativo.Part{text: text}], yes: "Abrir o BlueScreen", no: "Fechar", look: nativo.Look{dark: true}})
 }
 
 fn main() {

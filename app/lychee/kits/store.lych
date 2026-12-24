@@ -42,7 +42,7 @@ fn root_of_kind(home str, kind str) str {
 	return "${home}\\sdks\\${kind}"
 }
 
-fn _defaults(home str) Json { return json_parse(win.read_all_of(home + "\\sdks.json") or "{}") or JNull }
+fn _defaults(home str) Json { return base.kept_json(home, home + "\\sdks.json") or JNull }
 
 // O escolhido à mão para um tipo; "" quando não há (ou a pasta sumiu).
 fn chosen(home str, kind str) str {
@@ -54,9 +54,9 @@ fn chosen(home str, kind str) str {
 fn set_default(h hub.Hub, home str, kind str, path str) ! {
 	kind_of(kind)?
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
-	m := work.json_file(home + "\\sdks.json", 400)?
+	m := base.json_file(home, home + "\\sdks.json", 400)?
 	if path == "" { delete(m, kind) } else { m[kind] = JStr(path) }
-	win.save(home + "\\sdks.json", json_text(JObj(m)))?
+	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
 	apply_path(h, home, true)
 }
 
@@ -64,12 +64,12 @@ fn set_default(h hub.Hub, home str, kind str, path str) ! {
 fn set_path(h hub.Hub, home str, name str, path str) ! {
 	if name == "" || error_of(kind_of(name)) == none { fail base.oops(400, "use sdk/default para os SDKs que a IDE baixa") }
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
-	m := work.json_file(home + "\\sdks.json", 400)?
+	m := base.json_file(home, home + "\\sdks.json", 400)?
 	extra := make(map[str]Json)
 	for n in base.names_at(JObj(m), "paths") { extra[n] = json_get(m["paths"], n) or JNull }
 	if path == "" { delete(extra, name) } else { extra[name] = JStr(path) }
 	m["paths"] = JObj(extra)
-	win.save(home + "\\sdks.json", json_text(JObj(m)))?
+	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
 	apply_path(h, home, true)
 }
 
@@ -116,7 +116,7 @@ fn apply_path(h hub.Hub, home str, registry bool) {
 
 test "padrões e PATH" {
 	h := hub.hub_start()
-	home := "${env("TEMP") or "."}\\bs-kits-${win.unique()}"
+	home := win.temp_dir("kits")
 	before := env("PATH") or ""
 	win.make_dirs(home + "\\sdks\\node\\20.1.0")?
 	win.make_dirs(home + "\\sdks\\node\\9.9.9")?
@@ -130,6 +130,7 @@ test "padrões e PATH" {
 	set_path(h, home, "ruby", home + "\\ruby\\bin")?
 	assert contains(env("PATH") or "", "\\ruby\\bin;") && chosen(home, "node") != ""
 	assert error_of(set_path(h, home, "node", home)) != none && error_of(set_default(h, home, "node", home + "\\nada")) != none
+	win.erase(home + "\\sdks.json.antes")
 	win.save(home + "\\sdks.json", "{estragado")?
 	assert error_of(set_default(h, home, "node", "")) != none
 	win.set_env("PATH", before)

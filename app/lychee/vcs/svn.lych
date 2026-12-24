@@ -47,8 +47,9 @@ fn _state_svn(dir str) State {
 // Uma linha de arquivo de `svn status`: sete colunas de estado, um espaço e o caminho. As outras são avisos.
 fn _status_files(dir str, out str) []Changed {
 	files := make([]Changed, 0)
+	file := base.re("^[ACDIMRX?!~ ][\\x00-\\x7f]{6} .*\\S")
 	for l in lines(out) {
-		if starts_with(l, "Status against") || !regex_match(base.re("^[ACDIMRX?!~ ][\\x00-\\x7f]{6} .*\\S"), l) { continue }
+		if starts_with(l, "Status against") || !regex_match(file, l) { continue }
 		p := base.slashes(trim(l[8..]))
 		if base.is_absolute(p) { p = base.relative(dir, base.absolute(p, dir)) }
 		append(files, Changed{path: p, code: chr(l[0])})

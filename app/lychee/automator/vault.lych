@@ -14,7 +14,7 @@ struct Shell {
 	lan fn(bool) !str
 	notify fn(str, str)
 	boxed fn(fn() !) !
-	look cofre.Look
+	look nativo.Look
 }
 
 fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, seed: d.seed, bell: d.bell, secret: d.secret, shell: s} }

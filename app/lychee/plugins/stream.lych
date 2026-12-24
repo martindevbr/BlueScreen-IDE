@@ -6,7 +6,6 @@ import "std/crypto"
 import "std/encoding"
 import "std/http"
 import "std/net"
-import "../base"
 import "../hub"
 
 const _DOOR = "plugins-corrente"

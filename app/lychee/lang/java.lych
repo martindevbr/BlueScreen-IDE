@@ -103,14 +103,14 @@ fn _look_java_debug(home str, t Tool, j Jdtls) {
 	t.command = _jar(tools_dir(home) + "\\java-debug", "com.microsoft.java.debug.plugin")
 	ready := j.missing == "" && j.home != ""
 	t.installed = t.command != "" && ready
-	if t.command == "" { t.auto_ = how(t.id) }
+	if t.command == "" { t.auto = how(t.id) }
 	if !ready { t.needs = "precisa do Eclipse JDT LS (jdtls), o servidor de linguagem do Java" }
 }
 
 test "jdtls" {
 	assert _declared_java("Bundle-RequiredExecutionEnvironment: Java\r\n SE-25\r\nRequire: osgi.ee;filter:=\"(&(osgi.ee=JavaSE)(version=21))\"") == 25
 	assert _declared_java("nada") == 21
-	home := "${env("TEMP") or "."}\\bs-jdtls-${win.unique()}"
+	home := win.temp_dir("jdtls")
 	win.make_dirs(home + "\\tools\\jdtls\\plugins")?
 	win.save(home + "\\tools\\jdtls\\plugins\\org.eclipse.equinox.launcher_1.7.jar", "x")?
 	assert _jdtls_home(home) == home + "\\tools\\jdtls"

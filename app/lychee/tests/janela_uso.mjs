@@ -17,7 +17,9 @@ const start = (...a) => { const o = open(...a); all.push(o); return o; };
 async function basics(o, p) {
   check('a página sabe que está na janela', await p.js(`BS_DESKTOP===true&&BS_DOC===false&&document.documentElement.classList.contains('desktop')`));
   check('config diz que há janela', (await (await api('config')).json()).desktop === true);
-  check('uma janela só', windows(o.p.pid).filter(w => w.v && w.c === 'BlueScreenLychee').length === 1);
+  // a página começa antes de a janela aparecer
+  const seen = () => windows(o.p.pid).filter(w => w.v && w.c === 'BlueScreenLychee').length;
+  check('uma janela só', await until(() => seen() === 1, 5000) >= 0, seen());
   // o navegador de dentro usa só a pasta da IDE e não entra em conta nenhuma
   const lines = execFileSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*--webview-exe-name=bluescreen.exe*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "$($_.ParentProcessId)|$($_.CommandLine)" }`], { encoding: 'latin1' }).split('\n').filter(l => l.startsWith(o.p.pid + '|'));
   check('só a pasta de dados da IDE', lines.length === 1 && lines[0].replaceAll('/', '\\').toLowerCase().includes(`--user-data-dir="${path.resolve(HOME)}\\WebView2\\EBWebView"`.toLowerCase()), lines.map(l => /--user-data-dir="[^"]*"/.exec(l)?.[0]).join());

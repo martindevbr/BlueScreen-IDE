@@ -7,7 +7,7 @@ import "../hub"
 import "../cofre"
 import "../win"
 
-struct _Chunk { n int  stream str  text str }
+struct _Chunk { n int  s str  t str }
 
 struct _Proc { id int  plugin str  label str  chunks []_Chunk  size int  next int  done bool  code int  ended int  child win.Child  input bool }
 
@@ -44,18 +44,19 @@ fn _find_proc(a _All, id int) ?_Proc {
 	return none
 }
 
-fn _state_json(p _Proc) str {
-	code := "null"
-	if p.done { code = "${p.code}" }
-	return "\"id\":${p.id},\"label\":${base.quote(p.label)},\"done\":${p.done},\"code\":${code}"
+struct _ProcShown { id int  label str  done bool  code ?int  chunks ?[]_Chunk  next ?int }
+
+fn _told(p _Proc) _ProcShown {
+	t := _ProcShown{id: p.id, label: p.label, done: p.done}
+	if p.done { t.code = p.code }
+	return t
 }
 
 fn _since(p _Proc, n int) str {
-	parts := make([]str, 0)
-	for c in p.chunks {
-		if c.n >= n { append(parts, "{\"s\":\"${c.stream}\",\"t\":${base.quote(c.text)}}") }
-	}
-	return "{${_state_json(p)},\"chunks\":${base.list_of(parts)},\"next\":${p.next}}"
+	t := _told(p)
+	t.chunks = filter(p.chunks, c => c.n >= n)
+	t.next = p.next
+	return base.json(t)
 }
 
 // Responde a quem esperava notícia deste programa, ou já esperou o bastante.
@@ -91,11 +92,11 @@ fn _keep(inbox chan _Msg) {
 			}
 			Said(id, stream, text) {
 				if p := _find_proc(a, id) {
-					append(p.chunks, _Chunk{n: p.next, stream: stream, text: text})
+					append(p.chunks, _Chunk{n: p.next, s: stream, t: text})
 					p.next += 1
 					p.size += len(text)
 					while p.size > _MOST && len(p.chunks) > 1 {
-						p.size -= len(p.chunks[0].text)
+						p.size -= len(p.chunks[0].t)
 						remove(p.chunks, 0)
 					}
 				}
@@ -124,7 +125,7 @@ fn _keep(inbox chan _Msg) {
 				}
 				if mine { append(a.readers, _Reader{id: id, since: since, until: until, reply: reply}) } else { send(reply, "") }
 			}
-			List(plugin, reply) { send(reply, "{\"procs\":${base.list_of(map(filter(a.list, p => p.plugin == plugin), p => "{${_state_json(p)}}"))}}") }
+			List(plugin, reply) { send(reply, "{\"procs\":${base.json(map(filter(a.list, p => p.plugin == plugin), _told))}}") }
 			Find(id, plugin, reply) {
 				l := Look{child: win.Child{}}
 				if p := _find_proc(a, id) {

@@ -86,10 +86,7 @@ fn _terminal(r Req) !Response {
 	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
 	list := term.shells(r.app.hub, false)
 	if len(list) == 0 { return refuse(404, "nenhum shell encontrado") }
-	shell := list[0]
-	for s in list {
-		if s.id == arg(r, "shell") { shell = s }
-	}
+	shell := base.joined(filter(list, s => s.id == arg(r, "shell")), list)[0]
 	dir := arg(r, "cwd")
 	if held(r, dir) { return ws_accept(r.http, term.refused, WHY) }
 	if !win.folder(dir) { dir = env("USERPROFILE") or "C:\\" }

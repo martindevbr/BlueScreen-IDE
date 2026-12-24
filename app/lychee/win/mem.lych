@@ -70,6 +70,17 @@ fn get32(b []byte, at int) int { return get_u32_le(b, at) }
 
 fn get64(b []byte, at int) int { return get_u64_le(b, at) }
 
+// Um bloco de `size` bytes com números em lugares certos: [lugar, número, lugar, número...], em ordem. Um número só de 32
+// bits vale do mesmo jeito: o que ele escreve a mais é zero, ou é coberto pelo seguinte.
+fn filled(size int, fields []int) []byte {
+	b := make([]byte, size + 8, 0)
+	for i in 0..len(fields) / 2 { put64(b, fields[2 * i], fields[2 * i + 1]) }
+	return b[..size]
+}
+
+// O lugar de uma resposta de até 64 bits.
+fn cell() []byte { return make([]byte, 8, 0) }
+
 // Memória do Windows, zerada, para o que precisa de um endereço que não muda. Devolver com `release`.
 fn reserve(n int) int { return _heap_alloc(_heap(), 8, n) }
 
@@ -87,10 +98,20 @@ fn poke(p int, b []byte) {
 	if len(b) > 0 { _copy_in(p, b, len(b)) }
 }
 
-fn poke64(p int, v int) {
-	b := make([]byte, 8, 0)
-	put64(b, 0, v)
-	poke(p, b)
+fn poke64(p int, v int) { poke(p, filled(8, [0, v])) }
+
+fn read64(p int) int { return get64(peek(p, 8), 0) }
+
+fn signed32(v int) int {
+	n := v & 0xffffffff
+	if n > 0x7fffffff { return n - 0x100000000 }
+	return n
+}
+
+// "Sim" e "não" como o Windows os conta.
+fn bit(on bool) int {
+	if on { return 1 }
+	return 0
 }
 
 fn close_handle(h int) {

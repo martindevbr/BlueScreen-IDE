@@ -46,24 +46,23 @@ fn _plugins(r Req) str {
 
 fn _running(pids str) str {
 	now := win.processes()
-	pairs := make([]str, 0)
+	out := make(map[str][]str)
 	for p in split(pids, ",") {
 		id := parse_int(trim(p)) or continue
-		append(pairs, "${id}")
-		append(pairs, json_encode(win.running_below(now, id)))
-		if len(pairs) >= 128 { break }
+		out["${id}"] = win.running_below(now, id)
+		if len(out) >= 64 { break }
 	}
-	return base.object(pairs)
+	return json_encode(out)
 }
 
 fn _settings(r Req) !str {
 	file := "${r.app.home}\\settings.json"
 	if is_post(r) {
-		win.save(file, json_text(body_json(r)?))?
+		base.keep(file, json_text(body_json(r)?))?
 		return "{\"saved\":true}"
 	}
-	text := win.read_all_of(file) or return "{}"
-	if error_of(json_parse(text)) != none { return "{}" }
+	text := base.kept(r.app.home, file) or ""
+	if text == "" { return "{}" }
 	return text
 }
 

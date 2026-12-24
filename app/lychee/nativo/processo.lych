@@ -1,47 +1,48 @@
-// O programa visto de fora: a saída no terminal de quem o abriu e a caixa de erro quando não há onde escrever.
+// O programa visto de fora: a saída no terminal de quem o abriu, a caixa de erro quando não há onde escrever, e quem é
+// o programa de um processo.
 
 import "../win"
 
-extern "kernel32.dll" "AttachConsole" fn _attach(pid int) i32
-extern "kernel32.dll" "GetStdHandle" fn _std(which int) int
-extern "kernel32.dll" "SetStdHandle" fn _set_std(which int, h int) i32
-extern "kernel32.dll" "GetFileType" fn _file_type(h int) i32
-extern "kernel32.dll" "CreateFileW" fn _open_file(path ptr, mode int, share int, sec int, how int, flags int, t int) int
-extern "user32.dll" "MessageBoxW" fn _message_box(h int, text ptr, title ptr, kind int) i32
-
-extern "kernel32.dll" "SetDefaultDllDirectories" fn _dll_dirs(where int) i32
+extern "kernel32.dll" fn AttachConsole(pid int) i32
+extern "kernel32.dll" fn GetStdHandle(which int) int
+extern "kernel32.dll" fn SetStdHandle(which int, h int) i32
+extern "kernel32.dll" fn GetFileType(h int) i32
+extern "kernel32.dll" fn CreateFileW(path ptr, mode int, share int, sec int, how int, flags int, t int) int
+extern "kernel32.dll" fn SetDefaultDllDirectories(where int) i32
+extern "kernel32.dll" fn OpenProcess(access int, inherit int, pid int) int
+extern "kernel32.dll" fn QueryFullProcessImageNameW(h int, how int, b ptr, n ptr) i32
+extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
+extern "shell32.dll" fn SHGetFolderPathW(owner int, which int, token int, flags int, out ptr) i32
 
 // Daqui em diante, uma DLL pedida pelo nome só vem da pasta do Windows. As de antes do início ficam com o manifesto.
-fn system_dlls_only() { _dll_dirs(0x800) }
+fn system_dlls_only() { SetDefaultDllDirectories(0x800) }
 
 // O programa instalado não tem console. Aberto num terminal, escreve nele; aberto pelo Explorer, escreve no vazio
 // (sem isto, as saídas ficariam sem dono e a primeira escrita falharia).
 fn console() {
-	if _file_type(_std(-11)) != 0 { return }
+	if GetFileType(GetStdHandle(-11)) != 0 { return }
 	name := "NUL"
-	if _attach(-1) != 0 { name = "CONOUT$" }
-	h := _open_file(win.wide(name), 0x40000000, 3, 0, 3, 0, 0)
-	_set_std(-11, h)
-	_set_std(-12, h)
+	if AttachConsole(-1) != 0 { name = "CONOUT$" }
+	h := CreateFileW(win.wide(name), 0x40000000, 3, 0, 3, 0, 0)
+	for which in [-11, -12] { SetStdHandle(which, h) }
 }
 
-fn error_box(text str) { _message_box(0, win.wide(text), win.wide("BlueScreen"), 0x10010) }
+fn error_box(text str) { MessageBoxW(0, win.wide(text), win.wide("BlueScreen"), 0x10010) }
 
-extern "kernel32.dll" "MoveFileExW" fn _move_file(from ptr, to ptr, flags int) i32
-
-// Num passo só, por cima do que houver, e já no disco ao voltar. Falha com o programa de destino rodando.
-fn move_over(from str, to str) ! {
-	if _move_file(win.wide_path(from), win.wide_path(to), 9) == 0 { fail win.why(win.error_code()) }
+// O programa de um processo, pelo caminho inteiro; "" quando ele já saiu ou é de outro usuário.
+fn program_of(pid int) str {
+	p := OpenProcess(0x1000, 0, pid)
+	if p == 0 { return "" }
+	b := make([]byte, 65536, 0)
+	ok := QueryFullProcessImageNameW(p, 0, b, win.filled(4, [0, 32000]))
+	win.close_handle(p)
+	if ok == 0 { return "" }
+	return win.narrow_at(b, 0, 32000)
 }
-
-// O programa deste processo, pelo caminho inteiro; "" quando ele já saiu ou é de outro usuário.
-fn program_of(pid int) str { return _process_file(pid) }
-
-extern "shell32.dll" "SHGetFolderPathW" fn _folder(owner int, which int, token int, flags int, out ptr) i32
 
 // As pastas do usuário onde o Windows as pôs (a área de trabalho pode estar no OneDrive): 2 é o menu Iniciar, 16 a mesa.
 fn special_folder(which int) str {
 	b := make([]byte, 1024, 0)
-	if _folder(0, which, 0, 0, b) != 0 { return "" }
+	if SHGetFolderPathW(0, which, 0, 0, b) != 0 { return "" }
 	return win.narrow_at(b, 0, 500)
 }

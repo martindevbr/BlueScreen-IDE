@@ -11,27 +11,40 @@ fn _last_open(c Check, what str) {
 
 fn css(s str, ext str) []Problem {
 	c := Check{s: s, rule: "css"}
-	line := "//[^\n]*|"
-	if ext == "css" { line = "" }
-	body := fn(q str) str { return "${q}(?:[^${q}\\\\\n]|\\\\\r?\n|\\\\.)*(${q}?)" }
 	// o começo da última declaração sem ';', para o aviso
 	last := -1
-	for t in tokens("(?s)/\\*.*?\\*/|/\\*|://|${line}${body("\"")}|${body("'")}|\\s*\\}|[{:;]", s) {
-		x := trim(t.text)
-		if x == "/*" {
-			bad(c, t.start, "Comentário /* não fechado")
-			return c.out
-		}
-		if x[0] == '/' { continue }
-		if x[0] == ':' {
-			if last < 0 && len(c.open) > 0 { last = t.start }
+	i := 0
+	while i < len(s) {
+		x := s[i]
+		if x == '/' && has_at(s, i, "/*") {
+			end := after(s, i + 2, "*/")
+			if end < 0 {
+				bad(c, i, "Comentário /* não fechado")
+				return c.out
+			}
+			i = end
 			continue
 		}
-		if x == "{" { opens(c, x, t.start) } else if x == "}" {
-			closes_last(c, t.end - 1, "'}' sem '{' correspondente")
-			if ext == "css" && last >= 0 && contains(t.text, "\n") { say(c, last, INFO, "Sem ';' na última declaração (válido, mas fácil de esquecer ao acrescentar outra)") }
-		} else if x != ";" && t.groups[0] + t.groups[1] == "" { bad(c, t.start, "String não fechada") }
-		last = -1
+		if x == '/' && ext != "css" && has_at(s, i, "//") && (i == 0 || s[i - 1] != ':') {
+			i = find_from(s, "\n", i)
+			if i < 0 { break }
+		}
+		if x == ':' && last < 0 && len(c.open) > 0 { last = i }
+		if x == '{' { opens(c, "{", i) }
+		if x == '}' {
+			closes_last(c, i, "'}' sem '{' correspondente")
+			if ext == "css" && last >= 0 {
+				line := s[last..i]
+				if contains(line[len(trim_end(line))..], "\n") { say(c, last, INFO, "Sem ';' na última declaração (válido, mas fácil de esquecer ao acrescentar outra)") }
+			}
+		}
+		if x == '"' || x == '\'' {
+			end := text_end(s, i, true)
+			if end >= len(s) || s[end] != x { bad(c, i, "String não fechada") }
+			i = end
+		}
+		if one_of("{};\"'", x) { last = -1 }
+		i += 1
 	}
 	_last_open(c, "{")
 	return c.out
@@ -39,17 +52,33 @@ fn css(s str, ext str) []Problem {
 
 fn sql(s str) []Problem {
 	c := Check{s: s, rule: "sql"}
-	for t in tokens("--[^\n]*|(?s:/\\*.*?\\*/)|/\\*|'(?:[^']|'')*('?)|\"(?:[^\"]|\"\")*(\"?)|[()]", s) {
-		x := t.text
-		if x == "/*" {
-			bad(c, t.start, "Comentário /* não fechado")
-			break
+	i := 0
+	while i >= 0 && i < len(s) {
+		x := s[i]
+		if x == '-' && has_at(s, i, "--") {
+			i = find_from(s, "\n", i)
+			continue
 		}
-		if x == "(" { opens(c, x, t.start) } else if x == ")" { closes_last(c, t.start, "')' sem '('") }
-		if (x[0] == '\'' || x[0] == '"') && t.groups[0] + t.groups[1] == "" {
-			bad(c, t.start, "String não fechada")
-			return c.out
+		if x == '/' && has_at(s, i, "/*") {
+			end := after(s, i + 2, "*/")
+			if end < 0 { bad(c, i, "Comentário /* não fechado") }
+			i = end
+			continue
 		}
+		if x == '\'' || x == '"' {
+			// a aspa dobrada é uma aspa dentro do texto
+			end := after(s, i + 1, chr(x))
+			while end > 0 && end < len(s) && s[end] == x { end = after(s, end + 1, chr(x)) }
+			if end < 0 {
+				bad(c, i, "String não fechada")
+				return c.out
+			}
+			i = end
+			continue
+		}
+		if x == '(' { opens(c, "(", i) }
+		if x == ')' { closes_last(c, i, "')' sem '('") }
+		i += 1
 	}
 	_last_open(c, "(")
 	return c.out
@@ -58,14 +87,16 @@ fn sql(s str) []Problem {
 // A cerca de um bloco de código fecha com o mesmo sinal e pelo menos o mesmo tamanho.
 fn markdown(s str) []Problem {
 	c := Check{rule: "markdown"}
-	line := base.re("^(\\s*)(`{3,}|~{3,})(.*)$")
 	fence := Open{}
 	for i, l in rows(s) {
-		m := regex_find(line, l) or continue
-		mark := m.groups[1]
+		from := skip_blank(l, 0)
+		if !has_at(l, from, "```") && !has_at(l, from, "~~~") { continue }
+		k := from
+		while k < len(l) && l[k] == l[from] { k += 1 }
+		mark := l[from..k]
 		if fence.name != "" {
-			if starts_with(mark, fence.name) && trim(m.groups[2]) == "" { fence = Open{} }
-		} else if len(m.groups[0]) <= 3 && (mark[0] == '~' || !contains(m.groups[2], "`")) { fence = Open{name: mark, at: i + 1} }
+			if starts_with(mark, fence.name) && trim(l[k..]) == "" { fence = Open{} }
+		} else if from <= 3 && (mark[0] == '~' || !contains(l[k..], "`")) { fence = Open{name: mark, at: i + 1} }
 	}
 	if fence.name != "" { warn(c, fence.at, "Bloco de código ${fence.name} não fechado") }
 	return c.out
@@ -77,18 +108,40 @@ fn latex(s str) []Problem {
 	// `braces` só guarda as chaves; `c`, os ambientes
 	c := Check{s: s, rule: "latex"}
 	braces := Check{s: s, rule: "latex", out: c.out}
-	raw := map(map(_AS_IS, base.literal), n => "\\\\begin\\s*\\{${n}\\}.*?\\\\end\\{${n}\\}")
-	verb := map(bytes("|+!/=@#~^.,:;\"'`-$&()[]<>?"), d => "\\\\verb\\*?\\${chr(d)}[^\\${chr(d)}]*\\${chr(d)}")
-	for t in tokens("(?s)%[^\n]*|${join(raw, "|")}|${join(verb, "|")}|\\\\verb\\*?[^A-Za-z]|\\\\(begin|end)\\s*\\{([^}]*)\\}|\\\\.|[{}]", s) {
-		name := t.groups[1]
-		if t.text == "{" { opens(braces, "{", t.start) }
-		if t.text == "}" { closes_last(braces, t.start, "'}' sem '{'") }
-		if t.groups[0] == "end" { closes(c, name, t.start, "\\end{${name}} sem \\begin", "\\begin{{}} não fechado (fechou ${name} antes)") }
-		if t.groups[0] == "begin" {
-			opens(c, name, t.start)
-			// texto cru que não fecha: daqui em diante nada se entende
-			if contains(_AS_IS, name) { break }
+	i := 0
+	while i >= 0 && i < len(s) && len(c.out) < MOST {
+		x := s[i]
+		if x == '%' {
+			i = find_from(s, "\n", i)
+			continue
 		}
+		if x == '{' { opens(braces, "{", i) }
+		if x == '}' { closes_last(braces, i, "'}' sem '{'") }
+		if x != '\\' {
+			i += 1
+			continue
+		}
+		begin := has_at(s, i, "\\begin")
+		k := i + 4
+		if begin { k = i + 6 }
+		if begin || has_at(s, i, "\\end") { k = skip_blank(s, k) } else { k = len(s) }
+		end := -1
+		if k < len(s) && s[k] == '{' { end = find_from(s, "}", k) }
+		if end > 0 {
+			name := s[k + 1..end]
+			if begin { opens(c, name, i) } else { closes(c, name, i, "\\end{${name}} sem \\begin", "\\begin{{}} não fechado (fechou ${name} antes)") }
+			i = end + 1
+			if begin && contains(_AS_IS, name) {
+				// texto cru; se não fecha, daqui em diante nada se entende
+				i = after(s, i, "\\end{${name}}")
+				if i > 0 { pop(c.open) }
+			}
+			continue
+		}
+		// \verb|texto|: qualquer sinal serve de aspa
+		k = i + 5
+		if has_at(s, i, "\\verb*") { k += 1 }
+		if has_at(s, i, "\\verb") && k < len(s) && !is_letter(s[k]) { i = max(k + 1, after(s, k + 1, s[k..k + 1])) } else { i += 2 }
 	}
 	left_open(braces, "'{' não fechado")
 	left_open(c, "\\begin{{}} sem \\end")
@@ -124,7 +177,9 @@ fn dockerfile(s str) []Problem {
 				if len(w) < 2 { bad(c, n, "${up} sem argumentos") }
 			}
 		}
-		if m := regex_find(document, t) { heredoc = m.groups[0] }
+		if contains(t, "<<") {
+			if m := regex_find(document, t) { heredoc = m.groups[0] }
+		}
 		more = ends_with(t, escape)
 	}
 	if !from && trim(s) != "" { bad(c, 1, "Nenhum FROM no arquivo") }

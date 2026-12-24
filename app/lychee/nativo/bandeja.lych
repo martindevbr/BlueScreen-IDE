@@ -2,22 +2,19 @@
 
 import "../win"
 
-extern "shell32.dll" "Shell_NotifyIconW" fn _notify(what int, d ptr) i32
-extern "user32.dll" "CreatePopupMenu" fn _menu() int
-extern "user32.dll" "AppendMenuW" fn _menu_item(m int, flags int, id int, text ptr) i32
-extern "user32.dll" "TrackPopupMenu" fn _menu_show(m int, flags int, x int, y int, zero int, h int, r int) i32
-extern "user32.dll" "DestroyMenu" fn _menu_drop(m int) i32
-extern "user32.dll" "SetMenuDefaultItem" fn _menu_default(m int, id int, by int) i32
-extern "user32.dll" "GetCursorPos" fn _mouse(p ptr) i32
+extern "shell32.dll" fn Shell_NotifyIconW(what int, d ptr) i32
+extern "user32.dll" fn CreatePopupMenu() int
+extern "user32.dll" fn AppendMenuW(m int, flags int, id int, text ptr) i32
+extern "user32.dll" fn TrackPopupMenu(m int, flags int, x int, y int, zero int, h int, r int) i32
+extern "user32.dll" fn DestroyMenu(m int) i32
+extern "user32.dll" fn SetMenuDefaultItem(m int, id int, by int) i32
+extern "user32.dll" fn GetCursorPos(p ptr) i32
 
-fn _icon_data(h int, flags int) []byte {
-	d := make([]byte, 976, 0)
-	win.put32(d, 0, 976)
-	win.put64(d, 8, h)
-	win.put32(d, 16, 1)
-	win.put32(d, 20, flags)
-	return d
-}
+// Os cliques que chegam em EV_TRAY: no ícone ou no aviso, e com o botão direito.
+const _CLICKS = [0x202, 0x405]
+const _RIGHT = [0x205, 0x7b]
+
+fn _icon_data(h int, flags int) []byte { return win.filled(976, [0, 976, 8, h, 16, 1, 20, flags, 24, EV_TRAY, 32, app_icon()]) }
 
 // O texto dentro da estrutura, cortado no que cabe (sem partir uma letra de dois pedaços).
 fn _put_text(d []byte, at int, s str, letters int) {
@@ -29,39 +26,35 @@ fn _put_text(d []byte, at int, s str, letters int) {
 
 fn tray_add(h int, tip str) bool {
 	d := _icon_data(h, 7)
-	win.put32(d, 24, TRAY)
-	win.put64(d, 32, app_icon())
 	_put_text(d, 40, tip, 128)
-	return _notify(0, d) != 0
+	return Shell_NotifyIconW(0, d) != 0
 }
 
-fn tray_remove(h int) { _notify(2, _icon_data(h, 0)) }
+fn tray_remove(h int) { Shell_NotifyIconW(2, _icon_data(h, 0)) }
 
 fn tray_notify(h int, title str, text str) {
 	d := _icon_data(h, 0x10)
 	_put_text(d, 304, text, 256)
 	_put_text(d, 820, title, 64)
-	win.put32(d, 948, 1)
-	_notify(1, d)
+	d[948] = byte(1)
+	Shell_NotifyIconW(1, d)
 }
 
-const TRAY_CLICK = 0x202
-const TRAY_BALLOON = 0x405
-const TRAY_RIGHT = 0x205
-const TRAY_MENU = 0x7b
-
-// O item escolhido (o primeiro é 1); 0 quando se clica fora.
-fn tray_menu(h int, items []str) int {
-	m := _menu()
-	for i, t in items { _menu_item(m, 0, i + 1, win.wide(t)) }
-	_menu_default(m, 1, 0)
-	p := make([]byte, 8, 0)
-	_mouse(p)
+// O que a pessoa quer de um clique no ícone: o item do menu (o primeiro é 1, e vale também para o clique simples); 0
+// quando nada.
+fn tray_wish(h int, click int, items []str) int {
+	if contains(_CLICKS, click & 0xffff) { return 1 }
+	if !contains(_RIGHT, click & 0xffff) { return 0 }
+	m := CreatePopupMenu()
+	for i, t in items { AppendMenuW(m, 0, i + 1, win.wide(t)) }
+	SetMenuDefaultItem(m, 1, 0)
+	p := win.cell()
+	GetCursorPos(p)
 	// sem isto o menu não fecha ao clicar fora (regra do TrackPopupMenu)
-	_front(h)
-	n := _menu_show(m, 0x180, signed32(win.get32(p, 0)), signed32(win.get32(p, 4)), 0, h, 0)
-	_post(h, 0, 0, 0)
-	_menu_drop(m)
+	SetForegroundWindow(h)
+	n := TrackPopupMenu(m, 0x180, win.signed32(win.get32(p, 0)), win.signed32(win.get32(p, 4)), 0, h, 0)
+	PostMessageW(h, 0, 0, 0)
+	DestroyMenu(m)
 	return n
 }
 

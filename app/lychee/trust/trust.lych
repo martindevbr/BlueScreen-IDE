@@ -16,7 +16,7 @@ const ASK = "perguntar"
 fn _file(home str) str { return home + "\\pastas.json" }
 
 fn answers(home str) Answers {
-	j := json_parse(win.read_all_of(_file(home)) or "{}") or JNull
+	j := base.kept_json(home, _file(home)) or JNull
 	return Answers{trusted: base.texts_at(j, "trusted"), edit_only: base.texts_at(j, "edit_only")}
 }
 
@@ -64,7 +64,8 @@ fn set_answer(h hub.Hub, home str, dir str, yes bool) ! {
 		a.trusted = filter(a.trusted, x => !base.same(x, d))
 		a.edit_only = filter(a.edit_only, x => !base.same(x, d))
 		if yes { append(a.trusted, d) } else { append(a.edit_only, d) }
-		win.save(_file(home), json_encode(a)) catch e { fail base.oops(500, "não deu para guardar a resposta: ${e}") }
+		// a cópia é igual ao arquivo: uma confiança retirada nunca volta por ela
+		base.keep_only(_file(home), json_encode(a)) catch e { fail base.oops(500, "não deu para guardar a resposta: ${e}") }
 		return true
 	})?
 	hub.drop(h, _asked(d))
@@ -85,7 +86,7 @@ fn held(h hub.Hub, home str, dir str) bool {
 }
 
 test "respostas" {
-	home := "${env("TEMP") or "."}\\bs-trust-${win.unique()}"
+	home := win.temp_dir("trust")
 	d := home + "\\proj"
 	win.make_dirs(d + "\\repo\\.git")?
 	win.make_dirs(d + "\\repo\\src")?

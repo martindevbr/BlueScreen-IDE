@@ -195,7 +195,7 @@ test "o que interessa" {
 }
 
 test "vigia uma pasta" {
-	d := "${env("TEMP") or "."}\\bs-watch-${win.unique()}"
+	d := win.temp_dir("watch")
 	win.make_dirs(d + "\\sub")?
 	w := watch_start()
 	first := poll(w, d, -1)

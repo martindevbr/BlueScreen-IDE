@@ -9,7 +9,6 @@ import "../plugins"
 import "../rede"
 import "../tasks"
 import "../watch"
-import "../win"
 
 // `token`: o segredo dos programas; `key`: o da página (entry/).
 struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool  desk automator.Desk  key str  room rede.Room }
@@ -42,11 +41,7 @@ fn parse_query(q str) map[str]str {
 
 fn arg(r Req, key str) str { return r.q[key] or "" }
 
-fn arg_or(r Req, key str, other str) str {
-	v := arg(r, key)
-	if v == "" { return other }
-	return v
-}
+fn arg_or(r Req, key str, other str) str { return base.opt(arg(r, key)) or other }
 
 fn number(r Req, key str, other int) int { return parse_int(arg(r, key)) or other }
 

@@ -127,10 +127,8 @@ fn _entry(st Store, id str) !Listed {
 	m := _manifest(dir)
 	s := _sum(st, dir)?
 	icon := plugins.icon_name(m, f => win.regular("${dir}\\${f}"))
-	name := base.text_at(m, "name")
-	if name == "" { name = id }
 	at := win.stat(dir) or win.Entry{}
-	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: name, description: base.text_at(m, "description"), author: base.text_at(m, "author"), requires: json_get(m, "requires") or JNull, icon: base.opt(_icon(dir, icon))}
+	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: base.text_or(m, "name", id), description: base.text_at(m, "description"), author: base.text_at(m, "author"), requires: json_get(m, "requires") or JNull, icon: base.opt(_icon(dir, icon))}
 }
 
 fn _icon(dir str, name str) str {
@@ -139,6 +137,8 @@ fn _icon(dir str, name str) str {
 	if e.link || e.size > 65536 { return "" }
 	return plugins.icon_uri(name, win.read_all_of("${dir}\\${name}") or "")
 }
+
+struct _Index { server str  version str  name str  plugins []Listed }
 
 fn _index(st Store) []Listed {
 	file_drops(st)
@@ -156,7 +156,9 @@ fn _index(st Store) []Listed {
 
 fn _json(status int, body str) Response { return Response{status: status, type: "application/json", body: body, headers: {"X-Content-Type-Options": "nosniff"}} }
 
-fn _no(status int, text str) Response { return _json(status, base.object(["error", base.quote(text)])) }
+fn _no(status int, text str) Response { return _json(status, "{\"error\":${base.quote(text)}}") }
+
+struct _Bundle { id str  version str  sha256 str  size int  manifest Json  files []plugins.Item }
 
 fn _bundle(st Store, id str, wanted str) Response {
 	if !plugins.valid_id(id) { return _no(400, "id inválido") }
@@ -166,8 +168,8 @@ fn _bundle(st Store, id str, wanted str) Response {
 	dir := "${st.dir}\\${id}\\${wanted}"
 	p := _read(dir) catch e { return _no(500, e) }
 	sha := plugins.bundle_hash(p.items) catch e { return _no(500, e) }
-	files := map(p.items, x => base.object(["path", base.quote(x.path), "data", "\"${base64_encode(bytes(x.data))}\""]))
-	return _json(200, base.object(["id", base.quote(id), "version", base.quote(wanted), "sha256", base.quote(sha), "size", "${p.size}", "manifest", json_encode(_manifest(dir)), "files", base.list_of(files)]))
+	files := map(p.items, x => plugins.Item{path: x.path, data: base64_encode(bytes(x.data))})
+	return _json(200, base.json(_Bundle{id: id, version: wanted, sha256: sha, size: p.size, manifest: _manifest(dir), files: files}))
 }
 
 fn _page(st Store, host str) Response {
@@ -185,7 +187,7 @@ fn handle(req Request, st Store) !Response {
 	if req.method != "GET" && req.method != "HEAD" { return _no(405, "este servidor é só de leitura") }
 	if req.path == "/" { return _page(st, req.headers["host"] or "localhost") }
 	if req.path == "/api/index" {
-		return _json(200, base.object(["server", "\"bluescreen-plugin-server\"", "version", base.quote(VERSION), "name", base.quote(st.name), "plugins", base.json(_index(st))]))
+		return _json(200, base.json(_Index{server: "bluescreen-plugin-server", version: VERSION, name: st.name, plugins: _index(st)}))
 	}
 	if starts_with(req.path, "/api/plugins/") { return _bundle(st, url_decode(req.path[13..]), query_get(req.query, "version") or "") }
 	return _no(404, "não encontrado")

@@ -3,18 +3,16 @@
 
 import "../win"
 
-extern "advapi32.dll" "ConvertStringSecurityDescriptorToSecurityDescriptorW" fn _sd_of(text ptr, version int, out ptr, size int) i32
-extern "advapi32.dll" "ConvertSidToStringSidW" fn _sid_text(sid int, out ptr) i32
-extern "advapi32.dll" "ConvertStringSidToSidW" fn _sid_of(text ptr, out ptr) i32
-extern "advapi32.dll" "GetSecurityDescriptorDacl" fn _dacl_of(sd int, present ptr, dacl ptr, default_ ptr) i32
-extern "advapi32.dll" "SetNamedSecurityInfoW" fn _set_security(name ptr, kind int, what int, owner int, group int, dacl int, sacl int) i32
-extern "advapi32.dll" "GetNamedSecurityInfoW" fn _get_security(name ptr, kind int, what int, owner ptr, group int, dacl ptr, sacl int, sd ptr) i32
-extern "advapi32.dll" "GetEffectiveRightsFromAclW" fn _effective(acl int, trustee ptr, mask ptr) i32
-extern "advapi32.dll" "OpenProcessToken" fn _token(process int, access int, out ptr) i32
-extern "advapi32.dll" "GetTokenInformation" fn _token_info(t int, class int, out int, n int, got ptr) i32
-extern "advapi32.dll" "EqualSid" fn _same_sid(a int, b int) i32
-extern "kernel32.dll" "GetVolumeInformationW" fn _volume(root ptr, name int, n int, serial int, longest int, flags ptr, fs int, m int) i32
-extern "kernel32.dll" "GetCurrentProcess" fn _this_process() int
+extern "advapi32.dll" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text ptr, version int, out ptr, size int) i32
+extern "advapi32.dll" fn ConvertSidToStringSidW(sid int, out ptr) i32
+extern "advapi32.dll" fn ConvertStringSidToSidW(text ptr, out ptr) i32
+extern "advapi32.dll" fn GetSecurityDescriptorDacl(sd int, present ptr, dacl ptr, default_ ptr) i32
+extern "advapi32.dll" fn SetNamedSecurityInfoW(name ptr, kind int, what int, owner int, group int, dacl int, sacl int) i32
+extern "advapi32.dll" fn GetNamedSecurityInfoW(name ptr, kind int, what int, owner ptr, group int, dacl ptr, sacl int, sd ptr) i32
+extern "advapi32.dll" fn GetEffectiveRightsFromAclW(acl int, trustee ptr, mask ptr) i32
+extern "advapi32.dll" fn OpenProcessToken(process int, access int, out ptr) i32
+extern "advapi32.dll" fn GetTokenInformation(t int, class int, out int, n int, got ptr) i32
+extern "kernel32.dll" fn GetVolumeInformationW(root ptr, name int, n int, serial int, longest int, flags ptr, fs int, m int) i32
 
 // Usuários autenticados, usuários e todos.
 const _OTHERS = ["S-1-5-11", "S-1-5-32-545", "S-1-1-0"]
@@ -23,24 +21,22 @@ const _OTHERS = ["S-1-5-11", "S-1-5-32-545", "S-1-1-0"]
 const _CHANGE = 0xd0156
 
 fn _user_sid() str {
-	t := make([]byte, 8, 0)
-	if _token(_this_process(), 8, t) == 0 { return "" }
-	n := make([]byte, 4, 0)
+	t := win.cell()
+	if OpenProcessToken(-1, 8, t) == 0 { return "" }
 	p := win.reserve(512)
-	ok := _token_info(win.get64(t, 0), 1, p, 512, n)
-	win.close_handle(win.get64(t, 0))
 	s := ""
-	if ok != 0 { s = _sid_name(read64(p)) }
+	if GetTokenInformation(win.get64(t, 0), 1, p, 512, win.cell()) != 0 { s = _sid_name(win.read64(p)) }
+	win.close_handle(win.get64(t, 0))
 	win.release(p)
 	return s
 }
 
 fn _sid_name(sid int) str {
-	out := make([]byte, 8, 0)
-	if _sid_text(sid, out) == 0 { return "" }
+	out := win.cell()
+	if ConvertSidToStringSidW(sid, out) == 0 { return "" }
 	p := win.get64(out, 0)
 	s := text_at(p)
-	_local_free(p)
+	LocalFree(p)
 	return s
 }
 
@@ -48,15 +44,13 @@ fn _sid_name(sid int) str {
 fn close_folder(dir str) ! {
 	me := _user_sid()
 	if me == "" { fail "o Windows não disse quem é o usuário" }
-	out := make([]byte, 8, 0)
-	if _sd_of(win.wide("D:P(A;OICI;FA;;;${me})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"), 1, out, 0) == 0 { fail win.why(win.error_code()) }
+	out := win.cell()
+	if ConvertStringSecurityDescriptorToSecurityDescriptorW(win.wide("D:P(A;OICI;FA;;;${me})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"), 1, out, 0) == 0 { fail win.why(win.error_code()) }
 	sd := win.get64(out, 0)
-	dacl := make([]byte, 8, 0)
-	some := make([]byte, 4, 0)
-	other := make([]byte, 4, 0)
-	_dacl_of(sd, some, dacl, other)
-	code := _set_security(win.wide(dir), 1, 0x80000004, 0, 0, win.get64(dacl, 0), 0)
-	_local_free(sd)
+	dacl := win.cell()
+	GetSecurityDescriptorDacl(sd, win.cell(), dacl, win.cell())
+	code := SetNamedSecurityInfoW(win.wide(dir), 1, 0x80000004, 0, 0, win.get64(dacl, 0), 0)
+	LocalFree(sd)
 	if code != 0 { fail win.why(code) }
 }
 
@@ -65,38 +59,35 @@ struct Guard { owner str  others int }
 // O dono e o que as outras contas podem fazer ali (a máscara do Windows). Sem resposta conta como "tudo".
 fn guard_of(path str) Guard {
 	g := Guard{others: 0x1f01ff}
-	owner := make([]byte, 8, 0)
-	dacl := make([]byte, 8, 0)
-	sd := make([]byte, 8, 0)
-	if _get_security(win.wide(path), 1, 5, owner, 0, dacl, 0, sd) != 0 { return g }
+	owner := win.cell()
+	dacl := win.cell()
+	sd := win.cell()
+	if GetNamedSecurityInfoW(win.wide(path), 1, 5, owner, 0, dacl, 0, sd) != 0 { return g }
 	g.owner = _sid_name(win.get64(owner, 0))
 	if win.get64(dacl, 0) != 0 {
 		g.others = 0
 		for who in _OTHERS { g.others = g.others | _rights(win.get64(dacl, 0), who) }
 	}
-	_local_free(win.get64(sd, 0))
+	LocalFree(win.get64(sd, 0))
 	return g
 }
 
 fn _rights(acl int, who str) int {
-	out := make([]byte, 8, 0)
-	if _sid_of(win.wide(who), out) == 0 { return 0x1f01ff }
+	out := win.cell()
+	if ConvertStringSidToSidW(win.wide(who), out) == 0 { return 0x1f01ff }
 	sid := win.get64(out, 0)
 	// TRUSTEE: nenhum outro, sem encadear, por SID, grupo, e o SID
-	t := make([]byte, 32, 0)
-	win.put32(t, 16, 2)
-	win.put64(t, 24, sid)
-	mask := make([]byte, 4, 0)
-	code := _effective(acl, t, mask)
-	_local_free(sid)
+	mask := win.cell()
+	code := GetEffectiveRightsFromAclW(acl, win.filled(32, [16, 2, 24, sid]), mask)
+	LocalFree(sid)
 	if code != 0 { return 0x1f01ff }
 	return win.get32(mask, 0)
 }
 
 // O disco sabe guardar permissões? Pendrives e cartões (FAT, exFAT) não.
 fn keeps_rights(path str) bool {
-	flags := make([]byte, 4, 0)
-	return len(path) > 2 && _volume(win.wide(path[..2] + "\\"), 0, 0, 0, 0, flags, 0, 0) != 0 && win.get32(flags, 0) & 8 != 0
+	flags := win.cell()
+	return len(path) > 2 && GetVolumeInformationW(win.wide(path[..2] + "\\"), 0, 0, 0, 0, flags, 0, 0) != 0 && win.get32(flags, 0) & 8 != 0
 }
 
 fn others_change(path str) bool { return guard_of(path).others & _CHANGE != 0 }
@@ -113,7 +104,7 @@ fn owned_by_us(path str) bool {
 }
 
 test "fechar uma pasta" {
-	d := "${env("TEMP") or "."}\\bs-direitos-${win.unique()}"
+	d := win.temp_dir("direitos")
 	win.make_dirs(d + "\\sub")?
 	win.save(d + "\\sub\\antes.txt", "x")?
 	assert starts_with(_user_sid(), "S-1-") && owned_by_us(d) && keeps_rights(d) && !keeps_rights("?:\\")

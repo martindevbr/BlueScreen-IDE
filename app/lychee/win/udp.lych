@@ -70,16 +70,17 @@ fn udp_hear(s int) Heard {
 fn udp_end(s int) { _udp_close(s) }
 
 test "recados" {
+	port := 20000 + proc_id() % 28000 // outro teste pode rodar ao mesmo tempo
 	assert ip_parts("192.168.0.10") == [192, 168, 0, 10]
 	for bad in ["", "1.2.3", "1.2.3.256", "a.b.c.d", "1.2.3.4.5", "1..2.3", "01234.1.1.1"] { assert ip_parts(bad) == none }
-	s := udp_new("127.0.0.1", 4828)
+	s := udp_new("127.0.0.1", port)
 	assert s != 0
 	t := udp_new("", 0)
-	udp_say(t, "127.0.0.1", 4828, "olá")
+	udp_say(t, "127.0.0.1", port, "olá")
 	h := udp_hear(s)
 	assert h.ip == "127.0.0.1" && h.text == "olá"
-	udp_say(t, "127.0.0.1", 4828, repeat("x", 5000))
-	udp_say(t, "127.0.0.1", 4828, "depois")
+	udp_say(t, "127.0.0.1", port, repeat("x", 5000))
+	udp_say(t, "127.0.0.1", port, "depois")
 	assert udp_hear(s).text == "" && udp_hear(s).text == "depois"
 	udp_end(s)
 	udp_end(t)

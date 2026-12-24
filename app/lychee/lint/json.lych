@@ -1,115 +1,172 @@
 // JSON conferido pedaço por pedaço, para dizer em português o que está errado e onde. Também o que aceita comentários
 // (tsconfig, configurações do VS Code) e o de um valor por linha.
 
-import "std/json"
-import "std/regex"
-import "../base"
-
 struct _Wrong { at int  why str }
 
-// Um texto certo, até antes da aspa final.
-const _TEXT = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*"
+// Até onde vão, a partir de `i`, as letras de `set`.
+fn _run_of(s str, i int, set str) int {
+	k := i
+	while k < len(s) && one_of(set, s[k]) { k += 1 }
+	return k
+}
+
+const _DIGITS = "0123456789"
+
+// Onde para o texto que abre em `at`: na aspa que o fecha ou no que há de errado nele.
+fn _text_stop(s str, at int) int {
+	k := at + 1
+	while k < len(s) && s[k] != '"' && s[k] >= 32 {
+		if s[k] != '\\' { k += 1 } else if has_at(s, k, "\\u") {
+			if _run_of(s[k..min(k + 6, len(s))], 2, "0123456789abcdefABCDEF") < 6 { return k }
+			k += 6
+		} else {
+			if k + 1 >= len(s) || !one_of("\"\\/bfnrt", s[k + 1]) { return k }
+			k += 2
+		}
+	}
+	return k
+}
+
+// Onde acaba o número que começa em `at`; -1 se ele está errado.
+fn _number_end(s str, at int) int {
+	from := at
+	if s[at] == '-' { from += 1 }
+	k := _run_of(s, from, _DIGITS)
+	if k == from || (s[from] == '0' && k > from + 1) { return -1 }
+	for mark in [".", "eE"] {
+		if k >= len(s) || !one_of(mark, s[k]) { continue }
+		from = k + 1
+		if mark == "eE" && from < len(s) && one_of("+-", s[from]) { from += 1 }
+		k = _run_of(s, from, _DIGITS)
+		if k == from { return -1 }
+	}
+	if k < len(s) && (s[k] == '.' || word_byte(s[k])) { return -1 }
+	return k
+}
 
 // O que há de errado em `s`; none quando é um JSON certo.
 fn _wrong(s str) ?_Wrong {
-	json_parse(s) catch e { return _look(s) }
-	// o leitor da linguagem deixa passar um escape que não existe, uma tabulação no texto e um 0 na frente do número
-	rest := regex_replace(base.re(_TEXT + "\""), s, "")
-	if contains(rest, "\"") || regex_match(base.re("(?:^|[^\\w.+-])-?0\\d"), rest) { return _look(s) }
+	// onde abriram os que ainda não fecharam
+	open := make([]int, 0)
+	// o que se espera agora: 'v' um valor, 'n' um nome, ':' ou ',' (o que vem depois de um valor)
+	want := byte('v')
+	at := 0
+	if starts_with(s, "\xef\xbb\xbf") { at = 3 }
+	// onde acabou o último valor e onde ficou a vírgula depois dele; `opened`: logo depois de abrir
+	end := 0
+	comma := -1
+	opened := false
+	while true {
+		at = skip_blank(s, at)
+		top := -1
+		if len(open) > 0 { top = open[len(open) - 1] }
+		if at >= len(s) {
+			if want == ',' && top < 0 { return none }
+			if want == ',' || want == 'n' { return _Wrong{at: top, why: "'${chr(s[top])}' não fechado"} }
+			if want == ':' { return _Wrong{at: at, why: "falta ':' depois do nome"} }
+			return _Wrong{at: at, why: "o arquivo acaba onde faltava um valor"}
+		}
+		x := s[at]
+		if want == ',' && top < 0 { return _Wrong{at: at, why: "sobrou texto depois do fim do JSON"} }
+		// em ASCII, '}' e ']' vêm duas letras depois de '{' e '['
+		if top >= 0 && x == s[top] + 2 && (want == ',' || opened || comma >= 0) {
+			if want != ',' && !opened { return _Wrong{at: comma, why: "vírgula sobrando antes de '${chr(x)}'"} }
+			pop(open)
+			want = ','
+			opened = false
+			at += 1
+			end = at
+			continue
+		}
+		if want == ',' {
+			if x == '}' || x == ']' { return _Wrong{at: at, why: "'${chr(x)}' no lugar de '${chr(s[top] + 2)}'"} }
+			if x != ',' { return _Wrong{at: end, why: "falta ',' entre um item e outro"} }
+			comma = at
+			want = 'v'
+			if s[top] == '{' { want = 'n' }
+			at += 1
+			continue
+		}
+		if want == ':' {
+			if x != ':' { return _Wrong{at: at, why: "falta ':' depois do nome"} }
+			want = 'v'
+			at += 1
+			continue
+		}
+		if want == 'n' && x == '\'' { return _Wrong{at: at, why: "nome entre aspas simples: use aspas duplas"} }
+		if want == 'n' && x != '"' { return _Wrong{at: at, why: "esperava um nome entre aspas duplas"} }
+		opened = x == '{' || x == '['
+		comma = -1
+		if opened {
+			if len(open) >= 500 { return _Wrong{at: at, why: "níveis demais, um dentro do outro"} }
+			append(open, at)
+			want = 'v'
+			if x == '{' { want = 'n' }
+			at += 1
+			continue
+		}
+		if x == '"' {
+			end = _text_stop(s, at)
+			if end >= len(s) || s[end] != '"' { return _bad_text(s, at, end) }
+			end += 1
+		} else if x == '-' || is_digit(x) {
+			end = _number_end(s, at)
+			if end < 0 { return _Wrong{at: at, why: "número inválido"} }
+		} else {
+			end = word_end(s, at, "")
+			if !contains(["true", "false", "null"], s[at..end]) { return _Wrong{at: at, why: _no_value(x, s[at..end])} }
+		}
+		if want == 'n' { want = ':' } else { want = ',' }
+		at = end
+	}
 	return none
 }
 
-fn _look(s str) _Wrong {
-	number := base.re("^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$")
-	all_ := tokens("${_TEXT}(\"?)|-?[\\d](?:[eE][+-]|[${WORD}.])*|[${WORD}]+|\\S", s)
-	append(all_, Match{start: len(s), end: len(s), text: "", groups: [""]})
-	open := make([]Match, 0)
-	// o que se espera agora: "valor", "nome", ":" ou "," (o que vem depois de um valor)
-	want := "valor"
-	end := 0
-	comma := -1
-	for t in all_ {
-		at := t.start
-		x := t.text
-		top := Match{}
-		if len(open) > 0 { top = open[len(open) - 1] }
-		close := {"{": "}", "[": "]"}[top.text] or ""
-		if want == "," && len(open) == 0 { return _Wrong{at: at, why: "sobrou texto depois do fim do JSON"} }
-		if want == ":" {
-			if x != ":" { return _Wrong{at: at, why: "falta ':' depois do nome"} }
-			want = "valor"
-			continue
-		}
-		if x == close && x != "" && (want == "," || comma >= 0 || end == top.end) {
-			// logo depois de abrir ou de um valor, fecha; depois de uma vírgula, ela sobrou
-			if want != "," && comma >= 0 { return _Wrong{at: comma, why: "vírgula sobrando antes de '${close}'"} }
-			pop(open)
-			end = t.end
-			want = ","
-			continue
-		}
-		if x == "" && (want == "," || want == "nome") { return _Wrong{at: top.start, why: "'${top.text}' não fechado"} }
-		if want == "," {
-			if x == "}" || x == "]" { return _Wrong{at: at, why: "'${x}' no lugar de '${close}'"} }
-			if x != "," { return _Wrong{at: end, why: "falta ',' entre um item e outro"} }
-			comma = at
-			want = "valor"
-			if close == "}" { want = "nome" }
-			continue
-		}
-		if want == "nome" && x[0] == '\'' { return _Wrong{at: at, why: "nome entre aspas simples: use aspas duplas"} }
-		if want == "nome" && x[0] != '"' { return _Wrong{at: at, why: "esperava um nome entre aspas duplas"} }
-		if x == "" { return _Wrong{at: at, why: "o arquivo acaba onde faltava um valor"} }
-		if x[0] == '"' && t.groups[0] == "" { return _bad_text(s, t) }
-		if x == "{" || x == "[" {
-			if len(open) >= 500 { return _Wrong{at: at, why: "níveis demais, um dentro do outro"} }
-			append(open, t)
-			end = t.end
-			comma = -1
-			want = "valor"
-			if x == "{" { want = "nome" }
-			continue
-		}
-		if x[0] == '-' || is_digit(x[0]) {
-			if !regex_match(number, x) { return _Wrong{at: at, why: "número inválido"} }
-		} else if x[0] != '"' && !contains(["true", "false", "null"], x) { return _Wrong{at: at, why: _no_value(x)} }
-		end = t.end
-		comma = -1
-		if want == "nome" { want = ":" } else { want = "," }
-	}
-	return _Wrong{why: "não dá para ler"}
-}
-
-fn _no_value(x str) str {
-	if x == "'" { return "texto entre aspas simples: use aspas duplas" }
-	if x == "/" { return "JSON não aceita comentários" }
-	if contains(",}]:", x) { return "'${x}' onde devia haver um valor" }
-	if regex_match(base.re("^[${WORD}]"), x) { return "\"${x}\" não é um valor (texto precisa de aspas duplas)" }
+fn _no_value(x byte, word str) str {
+	if x == '\'' { return "texto entre aspas simples: use aspas duplas" }
+	if x == '/' { return "JSON não aceita comentários" }
+	if one_of(",}]:", x) { return "'${chr(x)}' onde devia haver um valor" }
+	if word != "" { return "\"${word}\" não é um valor (texto precisa de aspas duplas)" }
 	return "caractere inesperado"
 }
 
-// Um texto que parou antes da aspa final: o motivo está na letra em que ele parou.
-fn _bad_text(s str, t Match) _Wrong {
-	if t.end >= len(s) { return _Wrong{at: t.start, why: "texto não fechado"} }
-	if s[t.end] == '\n' || s[t.end] == '\r' { return _Wrong{at: t.start, why: "texto não fechado nesta linha"} }
-	if s[t.end] != '\\' { return _Wrong{at: t.end, why: "caractere de controle dentro do texto: use \\t ou \\u"} }
-	if starts_with(s[t.end..], "\\u") { return _Wrong{at: t.end, why: "\\u pede quatro dígitos hexadecimais"} }
-	return _Wrong{at: t.end, why: "escape inválido no texto"}
+// Um texto que parou em `k`, antes da aspa final: o motivo está na letra em que ele parou.
+fn _bad_text(s str, at int, k int) _Wrong {
+	if k >= len(s) { return _Wrong{at: at, why: "texto não fechado"} }
+	if s[k] == '\n' || s[k] == '\r' { return _Wrong{at: at, why: "texto não fechado nesta linha"} }
+	if s[k] != '\\' { return _Wrong{at: k, why: "caractere de controle dentro do texto: use \\t ou \\u"} }
+	if has_at(s, k, "\\u") { return _Wrong{at: k, why: "\\u pede quatro dígitos hexadecimais"} }
+	return _Wrong{at: k, why: "escape inválido no texto"}
 }
 
 fn json(s str) []Problem {
 	c := Check{s: s, rule: "json"}
-	if w := _wrong(replace(s, "\xef\xbb\xbf", "   ")) { bad(c, w.at, "JSON inválido: ${w.why}") }
+	if w := _wrong(s) { bad(c, w.at, "JSON inválido: ${w.why}") }
 	return c.out
 }
 
 // Comentários e vírgulas finais viram espaços: as posições continuam certas.
 fn jsonc(s str) []Problem {
-	quoted := "\"(?:[^\"\\\\\n]|\\\\.)*\"?"
-	plain := blank_out(s, "(?s)${quoted}|(//[^\n]*|/\\*.*?(?:\\*/|$))")
-	b := bytes(plain)
-	for m in tokens("(?s)${quoted}|(,)\\s*[}\\]]", plain) {
-		if m.groups[0] != "" { b[m.start] = ' ' }
+	b := bytes(s)
+	comma := -1
+	i := 0
+	while i < len(s) {
+		x := s[i]
+		end := i + 1
+		if x == '/' && (has_at(s, i, "//") || has_at(s, i, "/*")) {
+			if s[i + 1] == '/' { end = find_from(s, "\n", i) } else { end = after(s, i + 2, "*/") }
+			if end < 0 { end = len(s) }
+			for k in i..end {
+				if b[k] != '\n' { b[k] = ' ' }
+			}
+		} else if !blank(x) {
+			if (x == '}' || x == ']') && comma >= 0 { b[comma] = ' ' }
+			comma = -1
+			if x == ',' { comma = i }
+			if x == '"' { end = text_end(s, i, true) }
+			if x == '"' && end < len(s) && s[end] == '"' { end += 1 }
+		}
+		i = end
 	}
 	return json(str(b))
 }

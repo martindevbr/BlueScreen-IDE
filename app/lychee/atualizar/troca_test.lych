@@ -4,7 +4,7 @@ import "std/fs"
 import "../win"
 
 fn _sample(names map[str]str, stage map[str]str) !str {
-	d := "${env("TEMP") or "."}\\bs-troca-${win.unique()}"
+	d := win.temp_dir("troca")
 	for k, v in names {
 		win.make_dirs(_parent(_at(d, k)))?
 		win.save(_at(d, k), v)?
