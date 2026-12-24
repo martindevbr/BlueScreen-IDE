@@ -34,8 +34,7 @@ fn _script(dir str, rel str) Launch {
 	return Launch{failed: "não sei rodar o servidor ${rel} (use .exe, .js, .py ou .ps1, ou um comando no campo server)"}
 }
 
-// O campo `server` do plugin.json (um arquivo da pasta, ou {command, args}); sem ele, um server.* da pasta; no
-// desenvolvimento, o programa que o cargo compilou.
+// O campo `server` do plugin.json (um arquivo da pasta, ou {command, args}); sem ele, um server.* da pasta.
 fn launch_of(s Site, p Plugin) ?Launch {
 	named := base.slashes(trim(base.text_at(p.json, "server")))
 	if named != "" {
@@ -54,17 +53,6 @@ fn launch_of(s Site, p Plugin) ?Launch {
 	for f in ["server.exe", "server.js", "server.mjs", "server.py", "server.ps1"] {
 		if win.regular("${p.dir}\\${f}") { return _script(p.dir, f) }
 	}
-	built := ""
-	newest := 0.0
-	for prof in ["release", "debug"] {
-		if e := win.stat("${s.dir}\\target\\${prof}\\bluescreen-${p.id}.exe") {
-			if e.mtime > newest {
-				newest = e.mtime
-				built = "${s.dir}\\target\\${prof}\\bluescreen-${p.id}.exe"
-			}
-		}
-	}
-	if built != "" { return Launch{program: built} }
 	return none
 }
 
@@ -75,7 +63,7 @@ fn sdk_dir(s Site) str {
 	d := s.home + "\\sdk"
 	win.make_dirs(d) catch e { return d }
 	for f in ["bluescreen.js", "bluescreen_plugin.py"] {
-		text := win.read_all_of("${s.dir}\\sdk\\scripts\\${f}") or continue
+		text := win.read_all_of("${s.dir}\\sdk\\${f}") or continue
 		if (win.read_all_of("${d}\\${f}") or "") != text { win.save("${d}\\${f}", text) catch e { base.note(s.home, "${f}: ${e}") } }
 	}
 	return d

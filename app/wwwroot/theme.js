@@ -1,6 +1,6 @@
 /* BlueScreen: Aparência. Temas (cores da interface, do código e da sintaxe), fontes, tamanho da interface e forma.
    Vem com predefinições prontas; tudo pode ser editado ao vivo e salvo como predefinição própria (exportável em JSON).
-   O tema atual e as predefinições do usuário ficam em ~/.bluescreen/settings.json (rota /api/settings) e numa cópia
+   O tema atual e as predefinições do usuário ficam em ~/.bluescreen-lychee/settings.json (rota /api/settings) e numa cópia
    local para pintar a tela já na abertura, sem piscar. */
 (function () {
 'use strict';
@@ -290,7 +290,7 @@ BS.appearance = { open, close, mounted, toggle: toggleMode, use: usePreset, pres
 BS.keys.add('Ctrl+Alt+S', () => open());
 BS.actions.add([{ label: 'Aparência: temas e fontes', k: 'Ctrl+Alt+S', run: () => open(), icon: I.edit }, ...PRESETS.map(p => ({ label: 'Tema: ' + p.name, k: '', run: () => usePreset(p.id), icon: I.edit }))]);
 
-// carrega: cópia local (já aplicada pelo index.html) e depois o que está salvo em ~/.bluescreen/settings.json
+// carrega: cópia local (já aplicada pelo index.html) e depois o que está salvo em ~/.bluescreen-lychee/settings.json
 (async () => {
   let s = {};
   try { s = await api('settings'); } catch {}

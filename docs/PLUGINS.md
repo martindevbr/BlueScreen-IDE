@@ -2,9 +2,9 @@
 
 Um plugin acrescenta coisas ao BlueScreen sem mexer no núcleo: painéis, atalhos, ações do Buscar em tudo, itens da status bar, cards do resumo do projeto, tarefas de build. Boa parte do que antes pedia um servidor próprio o núcleo já faz pelo plugin: guardar atributos, tokens e arquivos, mostrar uma tela de configurações, rodar programas e fazer HTTP de qualquer site (veja [Sem servidor próprio](#sem-servidor-próprio)). Quando precisar mesmo de lógica fora da página, o servidor pode ser um script em Node.js, Python ou PowerShell, sem compilar nada, ou um programa à parte em qualquer linguagem.
 
-O padrão é o plugin sem compilação (`ui.js`, e `server.js` / `server.py` quando precisar). Servidor compilado (`server.exe`) é para os casos em que o nativo faz diferença: veja [PLUGINS-NATIVOS.md](PLUGINS-NATIVOS.md). Para levar um plugin antigo com `server.exe` para a arquitetura sem compilação, ou decidir que ele fica nativo, veja [MIGRACAO-PLUGINS.md](MIGRACAO-PLUGINS.md).
+O padrão é o plugin sem compilação: `ui.js` e, quando precisar, `server.js` ou `server.py`. Um servidor compilado também roda: veja [Compilado](#compilado-serverexe).
 
-Plugins ligam e desligam em **Plugins** (`Alt+7`) › **Instalados**, sem recompilar o BlueScreen. Desligado, um plugin some por inteiro: painel, atalhos, status bar, card, marcas na árvore, ações, contribuições ao build, rotas da API e o processo do servidor. A escolha fica em `~/.bluescreen/plugins.json`.
+Plugins ligam e desligam em **Plugins** (`Alt+7`) › **Instalados**, sem recompilar o BlueScreen. Desligado, um plugin some por inteiro: painel, atalhos, status bar, card, marcas na árvore, ações, contribuições ao build, rotas da API e o processo do servidor. A escolha fica em `~/.bluescreen-lychee/plugins.json`.
 
 Os plugins da sua pasta também podem ser **removidos**: a lixeira no cartão (ou botão direito › **Remover…**) manda a pasta para a Lixeira do Windows, e dá para restaurar de lá. Se você marcar a opção, a pasta de dados do plugin vai junto. Os plugins que vêm com o BlueScreen só desligam. O IAMaker nunca altera nem sobrepõe um deles: ao editar, cria uma versão sua, um plugin à parte com id próprio (`<id>-meu`), e desliga o original. Remover essa versão faz o IAMaker ligar o original de novo. Uma cópia com o mesmo id do original (de versões antigas do IAMaker) vale no lugar dele, e removê-la devolve a versão original. Pela API: `POST plugins/uninstall { id, data }`.
 
@@ -17,16 +17,16 @@ Tudo o que a IDE pode. O `ui.js` roda na página da IDE, com o mesmo acesso dela
 ## Onde ficam
 
 - `app/plugins/<id>/`: os que vêm com o BlueScreen.
-- `~/.bluescreen/plugins/<id>/`: os seus. Com o mesmo id, o seu ganha.
+- `~/.bluescreen-lychee/plugins/<id>/`: os seus. Com o mesmo id, o seu ganha.
 
 Um lugar para cada coisa, e nenhum outro:
 
 | O quê | Onde |
 |---|---|
-| código dos seus plugins (inclusive os criados pelo IAMaker) | `~/.bluescreen/plugins/<id>/` |
-| dados de cada plugin (`plugin.data`, `plugin.files`, `plugin.secrets`, configurações) | `~/.bluescreen/plugin-data/<id>/` |
-| plugins desligados | `~/.bluescreen/plugins.json` |
-| catálogo da loja guardado para abrir sem rede | `~/.bluescreen/store-cache/` |
+| código dos seus plugins (inclusive os criados pelo IAMaker) | `~/.bluescreen-lychee/plugins/<id>/` |
+| dados de cada plugin (`plugin.data`, `plugin.files`, `plugin.secrets`, configurações) | `~/.bluescreen-lychee/plugin-data/<id>/` |
+| plugins desligados | `~/.bluescreen-lychee/plugins.json` |
+| catálogo da loja guardado para abrir sem rede | `~/.bluescreen-lychee/store-cache/` |
 
 Não guarde dados de plugin em `localStorage`, `bs.store`, IndexedDB nem cookies: ficam presos à janela e sobram depois de remover o plugin. Remover com **Apagar também os dados do plugin** manda a pasta de dados junto para a Lixeira. Se um painel continua na barra depois de remover, ele é de outro plugin: o botão direito no ícone mostra de qual.
 
@@ -45,7 +45,7 @@ Cada pasta tem:
 
 ## Pasta de dados
 
-Cada plugin tem uma pasta só sua em `~/.bluescreen/plugin-data/<id>/`, fora da pasta do plugin: atualizar, reinstalar ou desinstalar o plugin não apaga o que ele guardou. Em Plugins › Instalados, botão direito no plugin › **Pasta de dados** abre a pasta e **Apagar dados do plugin…** zera tudo.
+Cada plugin tem uma pasta só sua em `~/.bluescreen-lychee/plugin-data/<id>/`, fora da pasta do plugin: atualizar, reinstalar ou desinstalar o plugin não apaga o que ele guardou. Em Plugins › Instalados, botão direito no plugin › **Pasta de dados** abre a pasta e **Apagar dados do plugin…** zera tudo.
 
 | | |
 |---|---|
@@ -115,7 +115,7 @@ await plugin.files.write('cache/repos.json', repos);
 
 O cofre guarda tokens da IDE (GitHub, OpenAI, Jira, a API da empresa) **uma vez só** e libera cada um para os plugins que você escolher. É diferente de `plugin.secrets`, que é de um plugin só: um segredo do cofre pode servir a vários plugins, e você controla para onde ele vai.
 
-Abre pelo ícone da chave na barra da esquerda (**Alt+8**, se nenhum plugin usar essa tecla; um número no ícone avisa que há plugins pedindo acesso), pelo **Buscar em tudo** ("Cofre") ou pelo botão direito num plugin › **Cofre…**. Fica em `~/.bluescreen/vault.json`.
+Abre pelo ícone da chave na barra da esquerda (**Alt+8**, se nenhum plugin usar essa tecla; um número no ícone avisa que há plugins pedindo acesso), pelo **Buscar em tudo** ("Cofre") ou pelo botão direito num plugin › **Cofre…**. Fica em `~/.bluescreen-lychee/vault.json`.
 
 ### Para quem usa
 
@@ -235,7 +235,7 @@ const r = await p.fetch('https://api.github.com/user', { headers: { Authorizatio
 const token = await p.vault.reveal('github'); // erro 403 sem a permissão
 ```
 
-Em Python, `p.fetch(url, headers={...})`, `p.vault.status()` e `p.vault.reveal("github")`. Em Rust, `core().vault_reveal("github")`.
+Em Python, `p.fetch(url, headers={...})`, `p.vault.status()` e `p.vault.reveal("github")`.
 
 | | |
 |---|---|
@@ -410,7 +410,7 @@ Para o que não cabe na página (ganchos do núcleo, rotas que outros plugins ch
 BLUESCREEN-READY {"port":51234,"routes":["meu/ola","meu/build-info"]}
 ```
 
-A partir daí, `/api/meu/ola` chega ao plugin com o cabeçalho `x-bluescreen-token`, e com `x-bluescreen-remote: 1` quando vem da rede local. O resto da saída vai para `~/.bluescreen/bluescreen.log`.
+A partir daí, `/api/meu/ola` chega ao plugin com o cabeçalho `x-bluescreen-token`, e com `x-bluescreen-remote: 1` quando vem da rede local. O resto da saída vai para `~/.bluescreen-lychee/bluescreen.log`.
 
 ### Em Node.js ou Python, sem compilar
 
@@ -446,19 +446,20 @@ p.run()
 
 A rota recebe `method`, `query`, `headers`, `body`, `text()`, `json()`, `remote` e `internal`, e devolve um objeto (vira JSON), um `Plugin.reply(status, corpo, cabeçalhos)` / `Reply(...)` ou lança o erro com o status. `p.core.get/post` fala com o núcleo e com outros plugins; `p.data`, `p.secrets`, `p.settings()` e `p.files` usam a pasta de dados. Um `server.ps1` também roda; nele, o aviso de pronto e o servidor HTTP ficam por sua conta.
 
-### Em Rust
+### Compilado (`server.exe`)
 
-O crate `app/sdk` (`bluescreen-sdk`) faz tudo isso:
+É a exceção: o padrão muda sem compilar e qualquer pessoa consegue manter. Vale a pena quando uma medida mostra que o trecho não cabe em JavaScript ou Python, quando ele precisa de uma API do Windows ou de uma biblioteca que só existe compilada, ou quando o servidor tem de rodar em PCs sem Node.js e sem Python.
 
-```rust
-let mut p = bluescreen_sdk::plugin::PluginServer::new("meu");
-p.route("meu/ola", |r| async move { ok(json!({ "projeto": r.q("project") })) });
-p.run().await
-```
+Serve qualquer linguagem. O programa segue o contrato acima (a linha `BLUESCREEN-READY` e as variáveis `BLUESCREEN_*`) e vai pronto na pasta do plugin, como `server.exe`. Regras:
 
-`core().data_get/data_set/secret/settings` e `bluescreen_sdk::plugin::data_dir()` dão acesso à pasta de dados. Toda pasta em `app/plugins/` com `Cargo.toml` entra sozinha no workspace; `build.ps1 -Plugin <id>` monta só aquele plugin.
+- **A tela fica no `ui.js`.** O programa faz a parte pesada e devolve JSON. Se só um trecho pede isso, um executável pequeno chamado por `plugin.exec` basta.
+- **Recuse quem não manda o `x-bluescreen-token`**, e o que vier com `x-bluescreen-remote: 1` nas rotas que não são para a rede local.
+- **Escute só em `127.0.0.1`**, não abra janela de console nos programas que iniciar e não guarde nada que se perca se for encerrado: a IDE o encerra ao desligar, atualizar ou sair.
+- **Ele pode tudo o que a pessoa pode.** Peça ao cofre só o que usa e não grave tokens em log nem em `plugin-data`.
 
-Para falar com o núcleo ou com outro plugin, chame o BlueScreen com o token (`bluescreen_sdk::plugin::core().get("outro/rota", ...)`). Rotas do núcleo úteis para plugins: `sdk/which` (POST `{ progs }`: onde está cada programa, pela busca da IDE), `sdk/jdks` e `sdk/mavens` (os achados, o escolhido primeiro), `sdk/default` e `sdk/path` (tornar uma instalação o padrão / pôr uma pasta no PATH de tudo o que a IDE abre) e `build/input` (POST `{ id, text }`: entrada para o programa do console). Um plugin pode publicar uma lib com o cliente das suas rotas para os outros usarem (como `bluescreen-ic`). Rotas internas (`r.internal_only()`) só respondem a chamadas com o token, nunca ao navegador nem à rede local. Uma rota anunciada pelo plugin com o nome de uma rota do núcleo, ou de uma rota que outro plugin já anunciou, é ignorada (e vai para o log).
+### Falar com o núcleo e com outros plugins
+
+Chame `BLUESCREEN_URL` com o token (`p.core` em Node.js e Python). Rotas do núcleo úteis para plugins: `sdk/which` (POST `{ progs }`: onde está cada programa, pela busca da IDE), `sdk/jdks` e `sdk/mavens` (os achados, o escolhido primeiro), `sdk/default` e `sdk/path` (tornar uma instalação o padrão / pôr uma pasta no PATH de tudo o que a IDE abre) e `build/input` (POST `{ id, text }`: entrada para o programa do console). Uma rota anunciada pelo plugin com o nome de uma rota do núcleo, ou de uma rota que outro plugin já anunciou, é ignorada (e vai para o log).
 
 ## Ganchos do núcleo (`hooks` no `plugin.json`)
 
@@ -480,7 +481,7 @@ O catálogo oficial é o repositório [martindevbr/BlueScreen-Plugins](https://g
 - **Loja.** Busca (pelo nome, descrição, autor, categoria e palavras-chave), filtros (**Todos**, **Instalados**, **Atualizações**, **Com nós**), a lista de **categorias** e um cartão por plugin. O cartão mostra a categoria e diz quem publicou o plugin (o autor do primeiro commit da pasta dele, com a foto do GitHub) e, menor, quem fez a última edição e quando; o tamanho do pacote; quantos nós o plugin acrescenta ao Automator; e se o servidor dele precisa de Node.js, Python ou PowerShell.
 - **Página do plugin.** Clique no cartão: descrição, README, nós do Automator, tamanho, licença, o link do código no GitHub e os atalhos **Relatar problema** e **Sugerir melhoria**, que abrem uma issue no repositório de plugins já com o nome e a versão. Os links do sumário do README (`#seção`) rolam até a seção.
 - **Compatibilidade.** Um plugin com `minBlueScreen` maior que a versão da IDE aparece com "Precisa do BlueScreen X" no lugar do **Instalar**; a instalação é recusada com o motivo, e a versão nova de um plugin instalado não vira aviso de atualização até a IDE ser atualizada.
-- **Instalar e atualizar.** O plugin liga na hora, sem recarregar a janela. Vai para `~/.bluescreen/plugins/<id>`, que vale mais que o do app, com um `.origin.json` (origem, versão, sha256 e `disk`). Depois de gravar, a IDE mede a pasta: o aviso de instalação e o cartão passam a mostrar o espaço que o plugin ocupa no disco.
+- **Instalar e atualizar.** O plugin liga na hora, sem recarregar a janela. Vai para `~/.bluescreen-lychee/plugins/<id>`, que vale mais que o do app, com um `.origin.json` (origem, versão, sha256 e `disk`). Depois de gravar, a IDE mede a pasta: o aviso de instalação e o cartão passam a mostrar o espaço que o plugin ocupa no disco.
 - **Aviso de atualização.**
   - A IDE consulta a loja alguns segundos depois de abrir, de meia em meia hora e quando você volta para a janela.
   - Havendo versão maior de um plugin instalado, aparecem o selo no topo e o número no ícone do painel.
@@ -488,7 +489,7 @@ O catálogo oficial é o repositório [martindevbr/BlueScreen-Plugins](https://g
 - **Remover.** A lixeira no cartão do plugin (esquerda) ou na página dele na loja. Só vale para plugins da pasta do usuário. Se o app tiver o mesmo plugin, a versão do app volta a valer.
 
 **Como a IDE lê o repositório:**
-- Um pedido só: o zip do branch `main` (`codeload.github.com`), guardado em `~/.bluescreen/store-cache/` com o ETag. Sem mudança no repositório, o GitHub responde que nada mudou e nada é baixado de novo.
+- Um pedido só: o zip do branch `main` (`codeload.github.com`), guardado em `~/.bluescreen-lychee/store-cache/` com o ETag. Sem mudança no repositório, o GitHub responde que nada mudou e nada é baixado de novo.
 - Sem rede, a loja mostra o catálogo guardado e avisa.
 - Pasta sem `plugin.json` válido, ou com `id` diferente do nome da pasta, não entra.
 - Quem fez cada plugin vem da API do GitHub (os commits de `plugins/<id>`: o primeiro e o último), dois pedidos por plugin, guardados em `store-cache/authors.json` até o repositório mudar. Sem resposta (sem rede, ou no limite de pedidos da API), o cartão mostra o `author` do `plugin.json`. Com `BLUESCREEN_PLUGIN_REPO`, vem do `git log` da pasta.
@@ -504,16 +505,16 @@ node ferramentas/plugins.mjs tudo
 
 Para as IDEs receberem o aviso de atualização, aumente o `version` do `plugin.json` (o CI recusa código mudado sem versão nova).
 
-**Testar antes de publicar:** `BLUESCREEN_PLUGIN_REPO` aponta uma pasta local com a mesma forma do repositório (um clone, por exemplo). A loja lê dela no lugar do GitHub e avisa na tela. `BLUESCREEN_HOME` troca a pasta `~/.bluescreen` inteira, para uma instância de teste não tocar nos seus plugins e dados.
+**Testar antes de publicar:** `BLUESCREEN_PLUGIN_REPO` aponta uma pasta local com a mesma forma do repositório (um clone, por exemplo). A loja lê dela no lugar do GitHub e avisa na tela. `BLUESCREEN_HOME` troca a pasta `~/.bluescreen-lychee` inteira, para uma instância de teste não tocar nos seus plugins e dados.
 
 **Rotas:** `GET plugins/remote` (o catálogo comparado com os instalados; `fresh=1` pergunta de novo), `GET plugins/about?id=` (README, nós e arquivos), `POST plugins/install { id }` e `POST plugins/uninstall { id, data }`.
 
 ### Servidor de plugins da equipe
 
-`app/plugin-server` continua existindo para quem hospeda plugins dentro da empresa. A tela não gerencia mais servidores: liste-os em `~/.bluescreen/plugins.json`, e os plugins deles entram no mesmo catálogo da loja.
+Um programa à parte, para quem hospeda plugins dentro da empresa. A tela não gerencia servidores: liste-os em `~/.bluescreen-lychee/plugins.json`, e os plugins deles entram no mesmo catálogo da loja.
 
 ```json
 { "servers": [{ "url": "http://servidor:4900" }] }
 ```
 
-Como subir e publicar: [app/plugin-server/README.md](../app/plugin-server/README.md). Com o mesmo `id` na loja e num servidor, vale a maior versão.
+Como subir e publicar: [app/lychee/equipe/README.md](../app/lychee/equipe/README.md). Com o mesmo `id` na loja e num servidor, vale a maior versão.

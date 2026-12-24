@@ -1,17 +1,8 @@
-# ----- Build do Rust -----
-# saída do cargo (núcleo, sdk e plugins) e a versão final montada pelo build.ps1
+# ----- Build -----
+# o que app/lychee/montar.ps1 gera e o compilador que ele baixa
 target/
-**/target/
-app/dist/
 dist/
-# Cargo.lock fica no repositório: o BlueScreen é um aplicativo, as versões precisam ser as mesmas para todos
-**/*.rs.bk
-*.pdb
-*.ilk
-*.exp
-*.lib
-# exe gerados fora do target (ex.: server.exe copiado para testar um plugin)
-app/plugins/*/server.exe
+/app/lychee/main-pacote.lych
 
 # ----- Node (ferramentas e testes locais; a interface não usa build) -----
 node_modules/
@@ -77,5 +68,5 @@ mobile/android/**/build/
 mobile/android/local.properties
 *.jks
 *.keystore
-# APK posto na interface só para testar (a esteira coloca no dist)
+# APK posto na interface só para testar (montar.ps1 -Apk põe no pacote)
 app/wwwroot/mobile/

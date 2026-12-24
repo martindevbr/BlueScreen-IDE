@@ -1,0 +1,46 @@
+// O servidor de plugins da equipe.
+//   bluescreen-plugin-server [--port 4900] [--dir plugin-store] [--name "Plugins da equipe"]
+//   (ou PLUGIN_SERVER_PORT, PLUGIN_SERVER_DIR e PLUGIN_SERVER_NAME)
+
+import "std/http"
+import "../base"
+import "../equipe"
+import "../hub"
+import "../win"
+
+fn _watch(st equipe.Store) {
+	while true {
+		equipe.file_drops(st)
+		sleep(5000)
+	}
+}
+
+fn _option(name str, variable str, other str) str {
+	a := args()
+	for i in 0..len(a) - 1 {
+		if a[i] == name && trim(a[i + 1]) != "" { return a[i + 1] }
+	}
+	v := env(variable) or ""
+	if trim(v) != "" { return v }
+	return other
+}
+
+fn main() {
+	if contains(args(), "-h") || contains(args(), "--help") {
+		println("bluescreen-plugin-server [--port 4900] [--dir plugin-store] [--name \"Plugins da equipe\"]")
+		return
+	}
+	port := parse_int(_option("--port", "PLUGIN_SERVER_PORT", "4900")) or 4900
+	dir := base.absolute(_option("--dir", "PLUGIN_SERVER_DIR", "plugin-store"), win.current_dir())
+	win.make_dirs(dir) catch e {
+		eprintln("não deu para criar ${dir}: ${e}")
+		exit(1)
+	}
+	st := equipe.Store{dir: dir, name: _option("--name", "PLUGIN_SERVER_NAME", "Servidor de plugins BlueScreen"), hub: hub.hub_start()}
+	println("Servidor de plugins BlueScreen ${equipe.VERSION}\n  endereço:  http://localhost:${port}  (e o IP desta máquina na rede)\n  publicar:  solte a pasta do plugin (com o plugin.json) em ${dir}\n  na IDE:    aba Plugins (Alt+7) > Servidores > adicionar o endereço")
+	spawn(_watch, st)
+	http_serve(port, equipe.handle, st) catch e {
+		eprintln("não deu para abrir a porta ${port}: ${e}")
+		exit(1)
+	}
+}

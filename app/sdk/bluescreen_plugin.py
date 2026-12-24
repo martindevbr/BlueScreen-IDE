@@ -1,6 +1,6 @@
 """BlueScreen: apoio para servidores de plugin em Python 3.8+, sem dependências.
 
-O BlueScreen grava este arquivo em ~/.bluescreen/sdk e passa a pasta em BLUESCREEN_SDK:
+O BlueScreen grava este arquivo em ~/.bluescreen-lychee/sdk e passa a pasta em BLUESCREEN_SDK:
 
     import os, sys; sys.path.insert(0, os.environ["BLUESCREEN_SDK"])
     from bluescreen_plugin import Plugin
@@ -60,7 +60,7 @@ class Core:
     """Cliente do núcleo: GET/POST em /api/<rota> com o token (chamada interna)."""
 
     def __init__(self, url=None, token=None):
-        self.url = (url or os.environ.get("BLUESCREEN_URL") or "http://127.0.0.1:4747").rstrip("/")
+        self.url = (url or os.environ.get("BLUESCREEN_URL") or "http://127.0.0.1:4790").rstrip("/")
         self.token = token if token is not None else os.environ.get("BLUESCREEN_TOKEN", "")
 
     def request(self, method, route, query=None, body=None, raw=False):

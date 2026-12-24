@@ -56,7 +56,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * O BlueScreen no Android: uma tela de conexão (assets/conectar.html) e, depois de escolher o PC, a própria IDE do
  * PC (http://ip:4748) em tela cheia. Nada da IDE roda no celular: o app guarda os PCs, acha o BlueScreen na rede
- * (anúncio UDP 4749 do share.rs, e uma varredura da sub-rede como reserva) e cuida do que o navegador comum não faz
+ * (anúncio UDP 4749 do pacote rede, e uma varredura da sub-rede como reserva) e cuida do que o navegador comum não faz
  * bem: tela cheia com as barras do sistema, voltar, arquivos para enviar e baixar e o link bluescreen://abrir.
  */
 public class MainActivity extends Activity {

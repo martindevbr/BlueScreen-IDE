@@ -12,7 +12,7 @@
 // de cada um, com botão direito nos repositórios e nos arquivos. A tela grande do painel (changes.js, aba fixa) junta
 // tudo numa linha do tempo, com o quadro dos repositórios.
 // Rapidez: trocar de commit busca só a lista de arquivos dele (não o status, o resumo e o log de novo). Um commit não
-// muda, então a lista e os diffs ficam guardados aqui e no núcleo (vcs.rs); os commits vizinhos, o commit sob o mouse
+// muda, então a lista e os diffs ficam guardados aqui e no núcleo (app/lychee/vcs); os commits vizinhos, o commit sob o mouse
 // e os primeiros diffs do commit aberto são pré-carregados em segundo plano: abrir é na hora.
 // Investigar: Alt+Shift+B (ou o fim da linha do cursor, no Git) diz quem deixou a linha como está e leva ao diff dela
 // naquele commit; "Comparar com…" (arquivo e aba) compara dois arquivos, ou um arquivo com a área de transferência,

@@ -1,5 +1,5 @@
 'use strict';
-/* BlueScreen: aviso de log pesado. Um arquivo de log com mais de 1 MB (o da própria IDE em ~/.bluescreen, o dos
+/* BlueScreen: aviso de log pesado. Um arquivo de log com mais de 1 MB (o da própria IDE em ~/.bluescreen-lychee, o dos
    plugins em plugin-data e os .log do projeto aberto, até 4 pastas abaixo) acende um aviso na barra de baixo e,
    na primeira vez, um toast. O clique no aviso lista os logs: abrir (arquivos grandes abrem no leitor de arquivos
    grandes, sem travar), mostrar no Explorer, esvaziar deixando só o final (os últimos 256 KB) ou só deixar de avisar
