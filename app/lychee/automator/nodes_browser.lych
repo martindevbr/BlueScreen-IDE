@@ -109,7 +109,8 @@ fn open_browser(d Desk, v Val) ! {
 	// só os perfis do Automator: nunca o do navegador da pessoa
 	if !base.within(browser_dir(d.file), profile) && !starts_with(base.file_name(profile), _CLEAN_NAME) { fail base.oops(400, "perfil inválido") }
 	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--window-size=${whole(get(v, "w")) or 1280},${whole(get(v, "h")) or 900}"]
-	if flag(v, "hidden") { append(args, "--headless=new") }
+	// só nos testes: uma janela "à vista" que não aparece na tela de ninguém
+	if flag(v, "hidden") || env("BLUESCREEN_PROVA_NAVEGADOR") != none { append(args, "--headless=new") }
 	append(args, "about:blank")
 	start_apart(args)?
 }

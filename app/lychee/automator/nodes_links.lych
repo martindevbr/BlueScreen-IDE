@@ -1,4 +1,4 @@
-// Conexões: SSH (o OpenSSH do Windows), FTP e MQTT (o curl do Windows), banco de dados, Telegram, ping e Wake-on-LAN. O
+// Conexões: SSH (o OpenSSH do Windows), FTP e MQTT (o curl do Windows), Telegram, ping e Wake-on-LAN. O
 // e-mail está em mail.lych. Senha nenhuma vai em argumento de programa: o ssh pergunta a este mesmo executável, o curl
 // lê a configuração pela entrada padrão e o PowerShell recebe por variável de ambiente.
 
@@ -80,6 +80,8 @@ fn _ssh(p Val, port_flag str) !_Ssh {
 	x := _Ssh{target: host, args: [port_flag, str(port_of(p, 22)?)], vars: make(map[str]str)}
 	if user != "" { x.target = "${user}@${host}" }
 	for o in ["StrictHostKeyChecking=accept-new", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=4"] { _add_all(x.args, ["-o", o]) }
+	// só nos testes: não escrever no known_hosts da pessoa
+	if own := env("BLUESCREEN_PROVA_KNOWN_HOSTS") { _add_all(x.args, ["-o", "UserKnownHostsFile=${own}"]) }
 	if key != "" {
 		key = full(key)
 		if !win.regular(key) { fail base.oops(400, "não achei o arquivo da chave: ${key}") }
@@ -263,37 +265,6 @@ fn _mqtt(j Job) !Val {
 	return out(Obj({"topic": Txt(topic), "message": Txt(message)}))
 }
 
-// ---------- banco de dados ----------
-
-// Número que parece número vai como número; o resto, como texto.
-fn _sql_value(v Val) Val {
-	if !is_txt(v) { return v }
-	t := clean(txt(v))
-	if n := _whole_text(t) { return Int(n) }
-	if t == "" || !any(bytes(t), c => is_digit(c)) || !all(bytes(t), c => (is_digit(c) || contains("+-.eE", chr(c)))) { return v }
-	return Num(parse_float(t) or return v)
-}
-
-fn _database(j Job) !Val {
-	sql := need_text(j.p, "sql", "o SQL")?
-	kind := txt(get(j.p, "kind"))
-	if kind == "" { kind = "sqlserver" }
-	secs := secs_of(j.p, 60)
-	values := map(list_of(get(j.p, "values")), v => _sql_value(v))
-	vars := {"BS_KIND": kind, "BS_SQL": sql, "BS_TIMEOUT": str(secs), "BS_MAX": str(int(_between(number_of(get(j.p, "max_rows")) or 1000.0, 1.0, 100000.0)))}
-	if len(values) > 0 { vars["BS_VALUES"] = val_text(Arr(values)) }
-	if kind == "sqlserver" {
-		vars["BS_SERVER"] = need_text(j.p, "server", "o servidor do banco")?
-		vars["BS_DB"] = clean(text_of(j.p, "database"))
-		vars["BS_USER"] = clean(text_of(j.p, "user"))
-		vars["BS_PASS"] = clean(text_of(j.p, "password"))
-		vars["BS_TRUST"] = "0"
-		if txt(get(j.p, "trust")) == "yes" { vars["BS_TRUST"] = "1" }
-	} else { vars["BS_CONN"] = replace(replace(need_text(j.p, "connection", "o texto de conexão ODBC")?, "\r", ""), "\n", "") }
-	r := powershell_or(j.w, embed("scripts/banco.ps1"), (secs + 30) * 1000, vars, "o banco recusou: ")?
-	return out(val_parse(clean(r)) or fail base.oops(422, "o banco respondeu algo que não entendi"))
-}
-
 // ---------- rede ----------
 
 fn _telegram(j Job) !Val {
@@ -355,7 +326,6 @@ test "conexões" {
 	assert error_of(_ssh(_j("{\"host\":\"x\",\"user\":\"-l\"}"), "-p")) != none && error_of(port_of(_j("{\"port\":70000}"), 1)) != none && port_of(_j("{\"port\":\"22\"}"), 1)? == 22
 	x := _ssh(_j("{\"host\":\"x\",\"user\":\"ana\",\"password\":\"s3nha\"}"), "-p")?
 	assert x.target == "ana@x" && !any(x.args, a => contains(a, "s3nha")) && x.vars["BLUESCREEN_ASKPASS"] == "s3nha"
-	assert _sql_value(Txt("5")) == Int(5) && _sql_value(Txt("1.5")) == Num(1.5) && _sql_value(Txt("1a")) == Txt("1a") && _sql_value(Txt("e")) == Txt("e")
 	assert str(_mac_of("aa-bb-cc-dd-ee-ff") or []) == "\xAA\xBB\xCC\xDD\xEE\xFF" && _mac_of("AA:BB") == none
 	assert contains(ssh_error("ana@x: Permission denied (publickey).", 255), "recusou o login")
 }

@@ -2,6 +2,7 @@
 // encerra só este processo; o núcleo vê e fecha a execução com o motivo.
 
 import "std/http"
+import "std/net"
 import "../base"
 import "../win"
 
@@ -94,6 +95,8 @@ fn _flow_main() {
 	win.unset_env("LYCHEE_HOST")
 	link := Link{port: parse_int(at[0]) or 0, run: at[1], key: at[2], notes: make(chan str), done: make(chan int)}
 	http_timeout(60000)
+	// só nos testes: um servidor daqui com certificado próprio
+	if ca := env("BLUESCREEN_PROVA_CA") { net_trust("localhost", win.read_all_of(ca) or "") catch e { println(e) } }
 	text := _call(link, "take", "") catch e {
 		println("o núcleo não entregou o fluxo: ${base.oops_of(e).text}")
 		exit(3)

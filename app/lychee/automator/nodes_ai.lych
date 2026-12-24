@@ -56,7 +56,7 @@ fn ask_openrouter(w Worker, model str, prompt Val, secret str, most int) !str {
 }
 
 fn _openrouter_call(token str, body Val) !str {
-	r := send_json("https://openrouter.ai/api/v1/chat/completions", {"Authorization": "Bearer ${token}"}, body, 120000)?
+	r := send_json("${env("BLUESCREEN_OPENROUTER_API") or "https://openrouter.ai/api/v1"}/chat/completions", {"Authorization": "Bearer ${token}"}, body, 120000)?
 	if !is_good(r) { fail base.oops(502, "OpenRouter ${r.status}: ${_cut(body_text(r), 2000)}") }
 	said := dig(val_parse(body_text(r)) or Nil, "choices.0.message.content") or Nil
 	if !is_txt(said) { fail base.oops(502, "OpenRouter respondeu sem conteúdo") }
