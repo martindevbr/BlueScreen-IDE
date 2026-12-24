@@ -32,4 +32,4 @@ for(const m of ['Page.enable','Runtime.enable','Network.enable'])await cmd(m);
 await cmd('Emulation.setDeviceMetricsOverride',{width:W,height:H,deviceScaleFactor:1,mobile:W<500});
 const t0=Date.now(); await cmd('Page.navigate',{url:await enter(port)});
 export { cmd, js, shot, until, type, key, sleep, errs, failed, t0, W, port };
-export const end=async()=>{ try{await cmd('Browser.close');}catch{} await sleep(500); try{e.kill();}catch{} for(let i=0;i<5;i++){try{fs.rmSync(dir,{recursive:true,force:true});break;}catch{await sleep(500);}} process.exit(0); };
+export const end=async()=>{ await Promise.race([cmd('Browser.close').catch(()=>0), sleep(3000)]); await sleep(500); try{e.kill();}catch{} for(let i=0;i<5;i++){try{fs.rmSync(dir,{recursive:true,force:true});break;}catch{await sleep(500);}} process.exit(0); };
