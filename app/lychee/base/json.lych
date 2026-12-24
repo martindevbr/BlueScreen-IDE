@@ -34,10 +34,9 @@ fn _glue(parts []str, sep str) str {
 
 fn list_of(items []str) str { return "[${_glue(items, ",")}]" }
 
-// Põe `more` no fim de `list`.
-fn add[T](list []T, more []T) {
-	for x in more { append(list, x) }
-}
+// O mesmo sem os campos que são null: para listas grandes em que quase tudo falta. Dentro de um texto as aspas levam
+// barra, então `,"x":null` só pode ser um campo.
+fn slim[T](v T) str { return regex_replace(re(",\"\\w+\":null"), json(v), "") }
 
 // Leitura de um pedido de forma livre: "" (ou o padrão) quando o campo falta ou é de outro tipo.
 fn text_at(j Json, key str) str { return text_in(json_get(j, key) or JNull) }
