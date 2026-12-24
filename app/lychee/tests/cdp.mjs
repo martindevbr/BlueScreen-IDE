@@ -10,6 +10,7 @@ export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project
 const [,, port, width='1280', pre='x', mode='full'] = process.argv; const W=+width, H=W<500?800:800;
 const dir=`${LAB}/edge-${port}-${W}-${process.pid}`; const dbg=9300+(process.pid%500);
 const e=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',`--remote-debugging-port=${dbg}`,`--user-data-dir=${dir}`,`--window-size=${W},${H}`,'--no-first-run','--inprivate','--disable-sync','--disable-features=msImplicitSignin','--disable-gpu','about:blank'],{stdio:'ignore'});
+process.on('exit',()=>{try{e.kill();}catch{}}); // também quando o teste quebra no meio
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let t; for(let i=0;i<60;i++){ try{ t=(await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x=>x.type==='page'&&x.url==='about:blank'); if(t)break;}catch{} await sleep(200);}
 const ws=new WebSocket(t.webSocketDebuggerUrl); await new Promise(r=>ws.onopen=r);

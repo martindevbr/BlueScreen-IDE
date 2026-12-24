@@ -162,7 +162,7 @@ O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e i
 
 A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
 
-Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 576 iguais, 40 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
+Comparação de respostas (`tests/comparar.lych`): 616 pedidos, execuções e conversas; 575 iguais, 41 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
 
 ## Riscos
 
