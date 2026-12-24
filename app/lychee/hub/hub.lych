@@ -1,0 +1,189 @@
+// O que os pedidos precisam dividir. Cada pedido roda na sua thread e não enxerga a memória das outras; o que é comum
+// (caches, chaves de preview, quem está gravando qual arquivo) mora numa thread só, que guarda textos com validade.
+// Ela não faz conta nenhuma de propósito: um erro numa thread solta encerra o programa, e num pedido só dá erro 500.
+
+enum Ask {
+	Put(str, str, int)
+	Get(str, bool, chan str)
+	Drop(str)
+	Claim(str, int, chan int)
+	Free(str, int)
+	Bump(str, chan int)
+	Count(str, chan int)
+}
+
+struct Hub { ask chan Ask }
+
+struct _Kept { value str  until int  ttl int }
+
+struct _Wait { reply chan int  hold int }
+
+struct _Claim { ticket int  until int  queue []_Wait }
+
+struct _State { kept map[str]_Kept  size int  claims map[str]_Claim  counts map[str]int  ticket int }
+
+// Bytes guardados ao todo; passou disso, os mais antigos saem.
+const HUB_MAX = 134217728
+
+fn hub_start() Hub {
+	h := Hub{ask: make(chan Ask)}
+	spawn(_run, h.ask)
+	return h
+}
+
+// Guarda `value` por `ttl` ms.
+fn put(h Hub, key str, value str, ttl int) { send(h.ask, Put(key, value, ttl)) }
+
+fn get(h Hub, key str) ?str { return _get(h, key, false) }
+
+// O mesmo, e a validade recomeça: para o que só vence por falta de uso.
+fn touch(h Hub, key str) ?str { return _get(h, key, true) }
+
+fn _get(h Hub, key str, renew bool) ?str {
+	reply := make(chan str)
+	send(h.ask, Get(key, renew, reply))
+	v := recv(reply) or return none
+	if v == "" { return none }
+	return v[1..]
+}
+
+fn drop(h Hub, key str) { send(h.ask, Drop(key)) }
+
+// Espera a vez em `key`: um por vez passa, na ordem de chegada. Quem não devolver em `hold` ms (o pedido falhou no
+// meio) perde a vez.
+fn claim(h Hub, key str, hold int) int {
+	reply := make(chan int)
+	send(h.ask, Claim(key, hold, reply))
+	return recv(reply) or 0
+}
+
+fn free(h Hub, key str, ticket int) { send(h.ask, Free(key, ticket)) }
+
+// Soma um ao contador e devolve o valor novo.
+fn bump(h Hub, key str) int {
+	reply := make(chan int)
+	send(h.ask, Bump(key, reply))
+	return recv(reply) or 0
+}
+
+fn count(h Hub, key str) int {
+	reply := make(chan int)
+	send(h.ask, Count(key, reply))
+	return recv(reply) or 0
+}
+
+fn _run(asks chan Ask) {
+	s := _State{}
+	while true {
+		a := recv(asks, 1000) catch e {
+			if e != "timeout" { return }
+			_sweep(s)
+			continue
+		}
+		match a {
+			Put(key, value, ttl) {
+				_forget(s, key)
+				s.kept[key] = _Kept{value: value, until: time_ms() + ttl, ttl: ttl}
+				s.size += len(key) + len(value)
+				if s.size > HUB_MAX { _shrink(s) }
+			}
+			Get(key, renew, reply) { send(reply, _find(s, key, renew)) }
+			Drop(key) { _forget(s, key) }
+			Claim(key, hold, reply) {
+				w := _Wait{reply: reply, hold: hold}
+				if c := s.claims[key] { append(c.queue, w) } else { _grant(s, key, w, []) }
+			}
+			Free(key, ticket) {
+				if c := s.claims[key] {
+					if c.ticket == ticket { _next(s, key, c) }
+				}
+			}
+			Bump(key, reply) {
+				s.counts[key] = (s.counts[key] or 0) + 1
+				send(reply, s.counts[key])
+			}
+			Count(key, reply) { send(reply, s.counts[key] or 0) }
+		}
+	}
+}
+
+fn _find(s _State, key str, renew bool) str {
+	if k := s.kept[key] {
+		now := time_ms()
+		if k.until > now {
+			if renew { k.until = now + k.ttl }
+			return "=" + k.value
+		}
+		_forget(s, key)
+	}
+	return ""
+}
+
+fn _forget(s _State, key str) {
+	if k := s.kept[key] {
+		s.size -= len(key) + len(k.value)
+		delete(s.kept, key)
+	}
+}
+
+fn _shrink(s _State) {
+	for k in keys(s.kept) {
+		if s.size <= HUB_MAX / 2 { return }
+		_forget(s, k)
+	}
+}
+
+fn _grant(s _State, key str, w _Wait, rest []_Wait) {
+	s.ticket += 1
+	s.claims[key] = _Claim{ticket: s.ticket, until: time_ms() + w.hold, queue: rest}
+	send(w.reply, s.ticket)
+}
+
+fn _next(s _State, key str, c _Claim) {
+	if len(c.queue) == 0 {
+		delete(s.claims, key)
+		return
+	}
+	_grant(s, key, c.queue[0], c.queue[1..])
+}
+
+fn _sweep(s _State) {
+	now := time_ms()
+	for k in keys(s.kept) {
+		if s.kept[k].until <= now { _forget(s, k) }
+	}
+	for k in keys(s.claims) {
+		if s.claims[k].until <= now { _next(s, k, s.claims[k]) }
+	}
+}
+
+fn _add(h Hub, done chan int) {
+	for i in 0..50 {
+		t := claim(h, "x", 5000)
+		n := parse_int(get(h, "n") or "0") or 0
+		put(h, "n", str(n + 1), 60000)
+		free(h, "x", t)
+	}
+	send(done, 1)
+}
+
+test "guarda, vence e faz fila" {
+	h := hub_start()
+	assert get(h, "a") == none
+	put(h, "a", "", 60000)
+	assert get(h, "a") == ""
+	put(h, "b", "x", 1)
+	sleep(20)
+	assert get(h, "b") == none
+	assert bump(h, "c") == 1 && bump(h, "c") == 2 && count(h, "c") == 2 && count(h, "d") == 0
+	done := make(chan int)
+	for i in 0..4 { spawn(_add, h, done) }
+	for i in 0..4 { recv(done)? }
+	assert get(h, "n") == "200"
+	// quem segura e some perde a vez
+	claim(h, "y", 50)
+	t := time_ms()
+	claim(h, "y", 50)
+	assert time_ms() - t < 4000
+	close(h.ask)
+}

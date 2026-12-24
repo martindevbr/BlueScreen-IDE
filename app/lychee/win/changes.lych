@@ -1,0 +1,36 @@
+// Avisos do Windows sobre o que muda numa pasta e em tudo abaixo dela (a mesma função que o Explorer usa).
+
+extern "kernel32.dll" "ReadDirectoryChangesW" fn _read_changes(h int, buf ptr, n int, below int, filter int, got ptr, ov int, done int) i32
+extern "kernel32.dll" "CancelIoEx" fn _cancel(h int, ov int) i32
+
+struct Change { path str  action int }
+
+// Abre a pasta para vigiar. Outros programas continuam podendo renomear ou apagar a pasta.
+fn watch_open(dir str) !int {
+	h := _create_file(wide_path(dir), 1, 7, 0, 3, 0x02000000, 0)
+	if h == -1 { fail why(error_code()) }
+	return h
+}
+
+// Espera a próxima leva. Vazia quando houve mudanças demais para o Windows contar; falha quando a vigia acabou.
+fn watch_next(h int) ![]Change {
+	buf := make([]byte, 65536, 0)
+	got := make([]byte, 8, 0)
+	// nomes de arquivos e de pastas, gravações e tamanho
+	if _read_changes(h, buf, len(buf), 1, 0x1B, got, 0, 0) == 0 { fail why(error_code()) }
+	out := make([]Change, 0)
+	n := get32(got, 0)
+	at := 0
+	while n > 0 && at + 12 <= n {
+		size := get32(buf, at + 8)
+		name := narrow(buf[at + 12..min(n, at + 12 + size)], size / 2)
+		append(out, Change{path: replace(name, "\\", "/"), action: get32(buf, at + 4)})
+		next := get32(buf, at)
+		if next == 0 { break }
+		at += next
+	}
+	return out
+}
+
+// Solta quem está esperando em watch_next, de outra thread.
+fn watch_cancel(h int) { _cancel(h, 0) }

@@ -1,0 +1,149 @@
+// Caminhos como a página os manda e como o Windows os guarda. Tudo aqui é conta em texto; quem olha o disco é win/.
+
+fn slashes(p str) str { return replace(p, "\\", "/") }
+
+fn _drive(p str) bool { return len(p) >= 2 && p[1] == ':' && is_letter(p[0]) }
+
+fn is_absolute(p str) bool {
+	return (_drive(p) && len(p) > 2 && (p[2] == '\\' || p[2] == '/')) || starts_with(p, "\\\\") || starts_with(p, "//")
+}
+
+// Caminho de compartilhamento de rede ou de dispositivo: só de abrir, o Windows manda as credenciais para o outro lado.
+fn is_unc(p str) bool {
+	t := trim_start(p)
+	return len(t) >= 2 && (t[0] == '\\' || t[0] == '/') && (t[1] == '\\' || t[1] == '/')
+}
+
+fn join(dir str, rest str) str {
+	if rest == "" { return dir }
+	if is_absolute(rest) || _drive(rest) { return rest }
+	if rest[0] == '\\' || rest[0] == '/' { return dir[..min(2, len(dir))] + rest }
+	if ends_with(dir, "\\") || ends_with(dir, "/") { return dir + rest }
+	return dir + "\\" + rest
+}
+
+// Absoluto, com barras invertidas e sem `.` nem `..`; não precisa existir. `here` é a pasta de onde se parte.
+fn absolute(p str, here str) str {
+	full := replace(join(here, p), "/", "\\")
+	head := ""
+	rest := full
+	if starts_with(full, "\\\\") {
+		head = "\\\\"
+		rest = full[2..]
+	} else if _drive(full) {
+		head = full[..2] + "\\"
+		rest = full[2..]
+	}
+	keep := make([]str, 0)
+	for part in split(rest, "\\") {
+		if part == "" || part == "." { continue }
+		if part == ".." {
+			if len(keep) > 0 { pop(keep) }
+			continue
+		}
+		// o Windows ignora pontos e espaços no fim: "a. " e "a" são o mesmo arquivo
+		clean := part
+		while len(clean) > 0 && (clean[len(clean) - 1] == '.' || clean[len(clean) - 1] == ' ') { clean = clean[..len(clean) - 1] }
+		append(keep, clean)
+	}
+	return head + core_join(keep)
+}
+
+fn core_join(parts []str) str {
+	b := make([]byte, 0)
+	for i, p in parts {
+		if i > 0 { append(b, '\\') }
+		push(b, p)
+	}
+	return str(b)
+}
+
+fn _bare(p str) str {
+	out := p
+	while len(out) > 0 && (out[len(out) - 1] == '\\' || out[len(out) - 1] == '/') { out = out[..len(out) - 1] }
+	return fold_case(out)
+}
+
+// `target` é a pasta `root` ou está dentro dela? Os dois já absolutos.
+fn within(root str, target str) bool {
+	r := _bare(root)
+	t := _bare(target)
+	return t == r || starts_with(t, r + "\\")
+}
+
+fn same(a str, b str) bool { return _bare(a) == _bare(b) }
+
+// O caminho a partir de `root`, com barras normais; "." é a própria pasta.
+fn relative(root str, full str) str {
+	if same(root, full) { return "." }
+	if !within(root, full) { return slashes(full) }
+	n := len(_bare(root))
+	return slashes(full[n + 1..])
+}
+
+fn file_name(p str) str {
+	cut := max(find_last(p, "\\"), find_last(p, "/"))
+	return p[cut + 1..]
+}
+
+fn parent(p str) str {
+	cut := max(find_last(p, "\\"), find_last(p, "/"))
+	if cut < 0 { return "" }
+	if cut == 2 && _drive(p) { return p[..3] }
+	return p[..cut]
+}
+
+fn extension(p str) str {
+	n := file_name(p)
+	dot := find_last(n, ".")
+	if dot <= 0 { return "" }
+	return n[dot + 1..]
+}
+
+// Um caminho relativo que dá para criar no Windows.
+fn check_new(rel str) ! {
+	if rel == "" { fail oops(400, "Dê um nome") }
+	for s in split(rel, "/") {
+		bad := s == "" || s == "." || s == ".." || ends_with(s, ".") || ends_with(s, " ") || _device(s)
+		for c in s {
+			if c < 32 || c == 127 || contains("\\:*?\"<>|", chr(c)) { bad = true }
+		}
+		if bad { fail oops(400, "Nome inválido: \"${s}\" (não use \\ : * ? \" < > |)") }
+	}
+}
+
+// Nomes que o Windows reserva para aparelhos, com qualquer extensão: gravar em "aux.txt" não cria arquivo nenhum.
+fn _device(name str) bool {
+	n := name
+	dot := find(n, ".")
+	if dot >= 0 { n = n[..dot] }
+	n = lower(trim(n))
+	if contains(["con", "prn", "aux", "nul"], n) { return true }
+	return len(n) == 4 && (starts_with(n, "com") || starts_with(n, "lpt")) && n[3] >= '1' && n[3] <= '9'
+}
+
+test "caminhos dentro do projeto" {
+	p := "C:\\Proj\\App"
+	assert within(p, "C:\\Proj\\App\\src\\a.rs")
+	assert within(p, "c:\\proj\\app\\SRC")
+	assert within(p, "C:\\Proj\\App\\")
+	assert within(p, absolute("src/../b.txt", p))
+	assert !within(p, absolute("..\\..\\Windows", p))
+	assert !within(p, "C:\\Proj\\App2\\x")
+	assert !within(p, "C:\\Proj")
+	assert !within(p, absolute("D:\\x", p)) && !within(p, absolute("/x", p)) && !within(p, absolute("C:x", p))
+	assert !within(p, absolute("//srv/x", p))
+	assert within("C:\\Ação", "c:\\AÇÃO\\x")
+	assert absolute("C:\\a\\.\\b\\..\\c", p) == "C:\\a\\c"
+	assert absolute("", p) == p
+	assert absolute("C:/", p) == "C:\\"
+	assert relative("C:\\a", "C:\\a\\b\\c.txt") == "b/c.txt"
+	assert relative("C:\\", "C:\\b\\c.txt") == "b/c.txt"
+	assert relative("C:\\a", "C:\\a") == "."
+	assert parent("C:\\a") == "C:\\" && parent("C:\\a\\b") == "C:\\a" && extension("a/b.TXT") == "TXT" && extension(".env") == ""
+}
+
+test "nomes novos" {
+	for ok in ["a.txt", "src/Main.java", "com espaço/ação.md", ".env", "console.log"] { assert error_of(check_new(ok)) == none }
+	for bad in ["", "a//b", "../x", "a.", "a ", "a:b", "x/aux.txt", "NUL", "com1", "a\nb", "a?"] { assert error_of(check_new(bad)) != none }
+}

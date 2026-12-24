@@ -1,0 +1,119 @@
+// A árvore do projeto, uma pasta por vez, com pacotes e pastas intermediárias vazias juntados numa linha só.
+
+import "../base"
+import "../hub"
+import "../win"
+
+struct _Item { json str  dir bool  key str }
+
+fn vcs_here(dir str) str {
+	if win.exists(dir + "\\.git") { return "git" }
+	if win.folder(dir + "\\.svn") { return "svn" }
+	return ""
+}
+
+// "git", "svn" ou "": sobe até a raiz do checkout, porque uma subpasta também é um projeto versionado.
+fn vcs_of(h hub.Hub, dir str) str {
+	key := "vcs:${base.fold_case(dir)}"
+	if v := hub.get(h, key) { return v }
+	at := dir
+	found := ""
+	for i in 0..40 {
+		found = vcs_here(at)
+		up := base.parent(at)
+		if found != "" || up == "" || up == at { break }
+		at = up
+	}
+	hub.put(h, key, found, 10000)
+	return found
+}
+
+fn _opt(s str) str {
+	if s == "" { return "" }
+	return base.quote(s)
+}
+
+fn tree(h hub.Hub, project str, rel str, compact bool, fresh bool) !str {
+	m := model_of(h, project, fresh)
+	dir := base.join(project, replace(rel, "/", "\\"))
+	if !win.folder(dir) { fail base.oops(404, "Pasta não existe: ${rel}") }
+	here := root_of(m, rel) or Root{}
+	in_code := here.kind == "src" || here.kind == "test"
+	items := make([]_Item, 0)
+	for e in win.list(dir) {
+		if ignored(e.name) { continue }
+		r := under(rel, e.name)
+		path := "${dir}\\${e.name}"
+		// a junção aparece como pasta quando o destino é uma
+		if e.dir || (e.link && win.folder(path)) { append(items, _folder(m, e, r, path, in_code, compact)) } else { append(items, _file(e, path, here, in_code)) }
+	}
+	sort_by(items, x => x.key)
+	return base.list_of(map(items, x => x.json))
+}
+
+fn _folder(m Model, e win.Entry, r str, path str, in_code bool, compact bool) _Item {
+	module := m.modules[r] or ""
+	kind := root_kind(m, r)
+	if kind == "" {
+		kind = "dir"
+		if module != "" { kind = "module" } else if in_code && java_name(e.name) { kind = "package" }
+	}
+	pkg := kind == "package"
+	sub := ""
+	label := ""
+	if compact && (pkg || kind == "dir") && !e.link {
+		chain := [e.name]
+		at := path
+		rel := r
+		for i in 0..30 {
+			seen := filter(win.list(at), x => !ignored(x.name))
+			if len(seen) != 1 || !seen[0].dir || seen[0].link || (pkg && !java_name(seen[0].name)) { break }
+			next := under(rel, seen[0].name)
+			if root_kind(m, next) != "" || has(m.modules, next) { break }
+			append(chain, seen[0].name)
+			at = "${at}\\${seen[0].name}"
+			rel = next
+		}
+		if len(chain) > 1 {
+			sub = join(chain, "/")
+			label = sub
+			if pkg { label = join(chain, ".") }
+		}
+	}
+	shown := label
+	if shown == "" { shown = e.name }
+	json := base.object(["name", base.quote(e.name), "dir", "true", "vcs", _opt(vcs_here(path)), "kind", base.quote(kind), "module", _opt(module), "sub", _opt(sub), "label", _opt(label)])
+	return _Item{json: json, dir: true, key: "0" + base.sort_key(shown)}
+}
+
+fn _file(e win.Entry, path str, here Root, in_code bool) _Item {
+	label := ""
+	java := ""
+	test_file := ""
+	if in_code && ends_with(e.name, ".java") && len(e.name) > 5 {
+		label = e.name[..len(e.name) - 5]
+		java = java_kind(path, label)
+		if here.kind == "test" { test_file = "true" }
+	}
+	shown := label
+	if shown == "" { shown = e.name }
+	json := base.object(["name", base.quote(e.name), "dir", "false", "label", _opt(label), "java", _opt(java), "test", test_file])
+	return _Item{json: json, key: "1" + base.sort_key(shown)}
+}
+
+// As pastas de `root` que podem ser projetos, a mexida mais recente primeiro.
+fn projects(h hub.Hub, root str) str {
+	found := filter(win.list(root), e => e.dir && !e.link && e.name[0] != '.' && !ignored(e.name))
+	sort_by(found, e => -e.mtime)
+	out := make([]str, 0)
+	for e in found {
+		path := base.join(root, e.name)
+		append(out, base.object(["name", base.quote(e.name), "path", base.quote(path), "vcs", or_null(vcs_of(h, path)), "mtime", "${e.mtime}"]))
+	}
+	return base.list_of(out)
+}
+
+fn or_null(s str) str {
+	if s == "" { return "null" }
+	return base.quote(s)
+}

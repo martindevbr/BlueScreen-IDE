@@ -1,0 +1,9 @@
+// O registro da IDE: na tela de quem a abriu pelo terminal e em bluescreen.log, na pasta dela.
+
+import "std/fs"
+
+fn note(home str, text str) {
+	println("  ${text}")
+	flush()
+	append_file("${home}\\bluescreen.log", "${stamp(unix_time(), "%Y-%m-%d %H:%M:%S")} ${text}\n") catch e { }
+}

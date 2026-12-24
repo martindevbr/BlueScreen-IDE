@@ -1,0 +1,147 @@
+// Os plugins que rodam só na página: a pasta de cada um tem plugin.json, ui.js e style.css. Os que têm servidor próprio
+// aparecem na lista com o aviso de que ainda não rodam aqui (etapa 4).
+
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../win"
+
+struct Plugin { id str  order float  dir str  user bool  json Json  broken str }
+
+// o que saiu da pasta do programa e hoje vem da loja
+const RETIRED = ["agents", "qautils", "iamaker", "navegador"]
+
+fn plugin_dirs(app App) []str { return ["${app.dir}\\plugins", "${app.home}\\plugins"] }
+
+fn _good_id(s str) bool { return s != "" && (is_letter(s[0]) || is_digit(s[0])) && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+
+fn _config(app App) Json { return json_parse(win.read_all_of("${app.home}\\plugins.json") or "{}") or JObj(make(map[str]Json)) }
+
+fn _find_plugins(app App) []Plugin {
+	found := make(map[str]Plugin)
+	for rank, dir in plugin_dirs(app) {
+		for e in win.list(dir) {
+			at := "${dir}\\${e.name}"
+			if !e.dir || !win.regular(at + "\\plugin.json") || (rank == 0 && contains(RETIRED, e.name)) { continue }
+			p := Plugin{id: e.name, order: 999.0, dir: at, user: rank == 1, json: JNull}
+			_read_manifest(p) catch why { p.broken = why }
+			found[p.id] = p
+		}
+	}
+	out := map(keys(found), k => found[k])
+	sort_by(out, p => p.id)
+	sort_by(out, p => p.order)
+	return out
+}
+
+fn _read_manifest(p Plugin) ! {
+	p.json = json_parse(win.read_all_of(p.dir + "\\plugin.json")?) catch why { fail "plugin.json inválido: ${why}" }
+	id := trim(base.text_at(p.json, "id"))
+	if id != "" {
+		if !_good_id(id) { fail "id de plugin inválido: \"${id}\"" }
+		p.id = id
+	}
+	p.order = base.number_at(p.json, "order") or 100.0
+}
+
+fn _has_server(p Plugin) bool {
+	if json_get(p.json, "server") != none { return true }
+	for f in ["server.exe", "server.js", "server.mjs", "server.py", "server.ps1", "Cargo.toml"] {
+		if win.regular("${p.dir}\\${f}") { return true }
+	}
+	return false
+}
+
+fn _icon(p Plugin) str {
+	name := base.slashes(trim(base.text_at(p.json, "icon")))
+	for f in ["icon.svg", "icon.png"] {
+		if name == "" && win.regular("${p.dir}\\${f}") { name = f }
+	}
+	if name == "" { return "null" }
+	at := place(p.dir, name) or return "null"
+	kind := mime(at.path)
+	data := win.read_all_of(at.path) or return "null"
+	if !starts_with(kind, "image/") || data == "" || len(data) > 65536 { return "null" }
+	return base.quote("data:${kind};base64,${base64_encode(bytes(data))}")
+}
+
+// A lista com o estado de cada um, na ordem em que carregam: quem depende de outro vem depois dele.
+fn plugins_json(app App) str {
+	off := base.texts_at(_config(app), "disabled")
+	waiting := _find_plugins(app)
+	ids := map(waiting, p => p.id)
+	active := make(map[str]bool)
+	done := make(map[str]bool)
+	out := make([]str, 0)
+	while len(waiting) > 0 {
+		// um depende do outro em círculo: vai o primeiro, com o erro do que falta
+		at := 0
+		for i in 0..len(waiting) {
+			k := len(waiting) - 1 - i
+			if all(base.texts_at(waiting[k].json, "requires"), q => (has(done, q) || !contains(ids, q))) { at = k }
+		}
+		p := waiting[at]
+		remove(waiting, at)
+		done[p.id] = true
+		missing := filter(base.texts_at(p.json, "requires"), q => !has(active, q))
+		why := p.broken
+		if why == "" && len(missing) > 0 {
+			why = "precisa do plugin ${join(missing, ", ")}"
+			if contains(ids, missing[0]) { why += " (desligado ou com erro)" } else { why += " (não instalado)" }
+		}
+		if why == "" && _has_server(p) { why = "tem servidor próprio, que o núcleo em Lychee ainda não abre (etapa 4)" }
+		on := !contains(off, p.id)
+		if on && why == "" { active[p.id] = true }
+		append(out, _status(app, p, on, why))
+	}
+	return base.list_of(out)
+}
+
+fn _part(j Json, key str, other str) str {
+	v := json_get(j, key) or return other
+	return json_text(v)
+}
+
+fn _text_or(j Json, key str, other str) str {
+	v := base.text_at(j, key)
+	if v == "" { return base.quote(other) }
+	return base.quote(v)
+}
+
+fn _status(app App, p Plugin, on bool, why str) str {
+	failed := "null"
+	if on && why != "" { failed = base.quote(why) }
+	server := _has_server(p)
+	kind := "\"ui\""
+	if server { kind = "\"process\"" }
+	ui := on && why == "" && (win.regular(p.dir + "\\ui.js") || win.regular(p.dir + "\\style.css"))
+	origin := json_text(json_parse(win.read_all_of(p.dir + "\\.origin.json") or "null") or JNull)
+	return base.object(["id", base.quote(p.id), "name", _text_or(p.json, "name", p.id), "version", _text_or(p.json, "version", "0.0.0"), "description", _text_or(p.json, "description", ""), "author", _text_or(p.json, "author", ""), "kind", kind, "path", base.quote(p.dir), "enabled", "${on}", "error", failed, "ui", "${ui}", "server", "${server}", "order", "${p.order}", "requires", _part(p.json, "requires", "[]"), "routes", "[]", "hooks", _part(p.json, "hooks", "{}"), "origin", origin, "user", "${p.user}", "icon", _icon(p), "settings", _part(p.json, "settings", "[]"), "data_dir", base.quote("${app.home}\\plugin-data\\${p.id}"), "vaultKeys", _part(p.json, "vault", "[]")])
+}
+
+// Liga ou desliga; a escolha fica em plugins.json. Um plugins.json estragado não é tocado: gravar por cima perderia o resto.
+fn plugin_switch(app App, id str, on bool) ! {
+	if !any(_find_plugins(app), p => p.id == id) { fail base.oops(404, "plugin desconhecido: ${id}") }
+	file := "${app.home}\\plugins.json"
+	c := make(map[str]Json)
+	if win.regular(file) {
+		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(409, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
+		match j { JObj(m) { c = m } else { fail base.oops(409, "${file} não é um objeto JSON") } }
+	}
+	off := filter(base.texts_at(JObj(c), "disabled"), x => x != id)
+	if !on { append(off, id) }
+	sort_strs(off)
+	c["disabled"] = JList(map(off, x => JStr(x)))
+	win.save(file, json_text(JObj(c)))?
+}
+
+// ui.js e style.css de um plugin num script só.
+fn plugin_bundle(app App, id str) ?str {
+	p := filter(_find_plugins(app), x => x.id == id)
+	if len(p) == 0 || contains(base.texts_at(_config(app), "disabled"), id) || p[0].broken != "" || _has_server(p[0]) { return none }
+	ui := win.read_all_of(p[0].dir + "\\ui.js") or ""
+	css := win.read_all_of(p[0].dir + "\\style.css") or ""
+	if ui == "" && css == "" { return none }
+	name := base.quote(id)
+	return "/* BlueScreen: plugin ${id} */\n(function(){\n'use strict';\nvar css=${base.quote(css)};\nif(css){var s=document.createElement('style');s.dataset.plugin=${name};s.textContent=css;document.head.appendChild(s);}\nBS.define(${name}, function(bs, plugin){\n${ui}\n});\n})();\n"
+}

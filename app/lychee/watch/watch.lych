@@ -1,0 +1,231 @@
+// O que mudou no projeto por fora da IDE. A página pergunta (?since=<número>) e a resposta sai assim que algo muda, ou
+// depois de 25 s sem novidade. Uma thread cuida de todos os projetos; cada pasta vigiada tem outra que só espera o
+// Windows. Quem ficou muito para trás recebe `all` e confere tudo.
+
+import "../base"
+import "../win"
+
+const KEEP = 4000
+const MAX_FILES = 400
+const IDLE = 90000
+const WAIT = 25000
+const GATHER = 150
+const IGNORED = ["node_modules", "target", ".gradle", "__pycache__", ".vs", ".idea", ".mypy_cache", ".pytest_cache", ".next", ".turbo"]
+
+const NOTHING = 0
+const CHANGE = 1
+const ADD = 2
+const REMOVE = 3
+const VCS = 4
+const OVERFLOW = 5
+
+enum Msg {
+	Ask(str, int, chan str)
+	News(int, []win.Change)
+	Gone(int)
+}
+
+struct Watcher { inbox chan Msg }
+
+struct _Event { seq int  kind int  path str }
+
+struct _Poll { since int  due int  ripe int  reply chan str }
+
+struct _Watch { id int  handle int  dead bool  first int  dropped int  last int  events []_Event  polls []_Poll }
+
+struct _State { seq int  ids int  watches map[str]_Watch  inbox chan Msg }
+
+fn watch_start() Watcher {
+	w := Watcher{inbox: make(chan Msg)}
+	spawn(_run, w.inbox)
+	return w
+}
+
+// A resposta em JSON. `since` -1: só o número de partida, na hora.
+fn poll(w Watcher, root str, since int) str {
+	reply := make(chan str)
+	send(w.inbox, Ask(root, since, reply))
+	return recv(reply) or "{\"native\":false,\"seq\":0,\"files\":[]}"
+}
+
+fn _listen(id int, h int, inbox chan Msg) {
+	while true {
+		list := win.watch_next(h) catch e { break }
+		send(inbox, News(id, list))
+	}
+	win.close_handle(h)
+	send(inbox, Gone(id))
+}
+
+// O que interessa à página: do .git só o que muda o estado do repositório; nada de pastas geradas.
+fn classify(path str) int {
+	if starts_with(path, ".git/") {
+		g := path[5..]
+		if g == "HEAD" || g == "index" || g == "MERGE_HEAD" || g == "packed-refs" || starts_with(g, "refs/") { return VCS }
+		return NOTHING
+	}
+	if path == ".git" { return NOTHING }
+	if starts_with(path, ".svn/") {
+		if path == ".svn/wc.db" { return VCS }
+		return NOTHING
+	}
+	for part in split(path, "/") {
+		if contains(IGNORED, part) { return NOTHING }
+	}
+	// os temporários do próprio salvar
+	if ends_with(path, ".bs-save~") || (ends_with(path, ".tmp") && contains(path, ".bs-")) { return NOTHING }
+	return CHANGE
+}
+
+fn _run(inbox chan Msg) {
+	s := _State{inbox: inbox}
+	while true {
+		m := recv(inbox, _next_wait(s)) catch e {
+			if e != "timeout" { return }
+			_tick(s)
+			continue
+		}
+		match m {
+			Ask(root, since, reply) { _ask(s, root, since, reply) }
+			News(id, list) { _news(s, id, list) }
+			Gone(id) {
+				for k, w in s.watches {
+					if w.id == id { w.dead = true }
+				}
+			}
+		}
+		_tick(s)
+	}
+}
+
+fn _next_wait(s _State) int {
+	now := time_ms()
+	at := now + IDLE / 3
+	for k, w in s.watches {
+		for p in w.polls {
+			at = min(at, p.due)
+			if p.ripe > 0 { at = min(at, p.ripe) }
+		}
+	}
+	return max(1, at - now)
+}
+
+fn _ask(s _State, root str, since int, reply chan str) {
+	key := base.fold_case(root)
+	w := s.watches[key] or _Watch{dead: true}
+	if w.dead {
+		s.ids += 1
+		w = _Watch{id: s.ids, first: s.seq}
+		h := win.watch_open(root) or 0
+		if h == 0 { w.dead = true } else {
+			w.handle = h
+			spawn(_listen, w.id, h, s.inbox)
+		}
+		s.watches[key] = w
+	}
+	w.last = time_ms()
+	if since < 0 {
+		send(reply, "{\"seq\":${_seq(w)},\"native\":${!w.dead},\"files\":[]}")
+		return
+	}
+	append(w.polls, _Poll{since: since, due: time_ms() + WAIT, reply: reply})
+}
+
+fn _seq(w _Watch) int {
+	if len(w.events) > 0 { return w.events[len(w.events) - 1].seq }
+	return w.first
+}
+
+fn _news(s _State, id int, list []win.Change) {
+	for k, w in s.watches {
+		if w.id != id { continue }
+		if len(list) == 0 { _push(s, w, OVERFLOW, "") }
+		for c in list {
+			kind := classify(c.path)
+			if kind == NOTHING { continue }
+			if kind == CHANGE {
+				if c.action == 1 || c.action == 5 { kind = ADD }
+				if c.action == 2 || c.action == 4 { kind = REMOVE }
+			}
+			_push(s, w, kind, c.path)
+		}
+		if len(w.events) > 2 * KEEP {
+			w.dropped = w.events[len(w.events) - KEEP - 1].seq
+			w.events = w.events[len(w.events) - KEEP..]
+		}
+	}
+}
+
+fn _push(s _State, w _Watch, kind int, path str) {
+	s.seq += 1
+	append(w.events, _Event{seq: s.seq, kind: kind, path: path})
+}
+
+// Responde quem já tem o que ouvir ou esperou demais, e desliga a vigia que ninguém consulta.
+fn _tick(s _State) {
+	now := time_ms()
+	for k in keys(s.watches) {
+		w := s.watches[k]
+		if len(w.polls) > 0 {
+			rest := make([]_Poll, 0)
+			for p in w.polls {
+				if p.ripe == 0 && !w.dead && _has_news(w, p.since) { p.ripe = now + GATHER }
+				if p.ripe > 0 && now >= p.ripe { send(p.reply, _collect(w, p.since)) } else if p.ripe == 0 && (w.dead || now >= p.due) { send(p.reply, "{\"seq\":${p.since},\"native\":${!w.dead},\"files\":[]}") } else { append(rest, p) }
+			}
+			w.polls = rest
+			w.last = now
+		} else if w.dead {
+			delete(s.watches, k)
+		} else if now - w.last > IDLE {
+			// se a thread estava entre duas esperas o cancelamento não pega nela; a próxima passada repete
+			win.watch_cancel(w.handle)
+		}
+	}
+}
+
+fn _has_news(w _Watch, since int) bool { return _seq(w) != since || since < w.dropped }
+
+fn _collect(w _Watch, since int) str {
+	seq := _seq(w)
+	if since > seq || since < w.first || since < w.dropped { return "{\"seq\":${seq},\"native\":true,\"all\":true,\"vcs\":true,\"files\":[]}" }
+	everything := false
+	vcs := false
+	files := make(map[str]int)
+	for e in w.events {
+		if e.seq <= since { continue }
+		if e.kind == OVERFLOW { everything = true } else if e.kind == VCS { vcs = true } else if (files[e.path] or CHANGE) == CHANGE { files[e.path] = e.kind }
+	}
+	if len(files) > MAX_FILES {
+		everything = true
+		files = make(map[str]int)
+	}
+	names := keys(files)
+	sort_strs(names)
+	out := map(names, n => "{\"p\":${base.quote(n)},\"k\":\"${["", "change", "add", "remove"][files[n]]}\"}")
+	return "{\"seq\":${seq},\"native\":true,\"all\":${everything},\"vcs\":${vcs || everything},\"files\":${base.list_of(out)}}"
+}
+
+test "o que interessa" {
+	assert classify("src/main.rs") == CHANGE
+	assert classify(".git/index") == VCS && classify(".git/refs/heads/main") == VCS && classify(".git/HEAD") == VCS
+	assert classify(".git/objects/ab/cdef") == NOTHING && classify(".git") == NOTHING && classify(".git/index.lock") == NOTHING
+	assert classify("web/node_modules/x/index.js") == NOTHING && classify("target/debug/app.exe") == NOTHING
+	assert classify("src/.a.txt.bs-12ab34cd.tmp") == NOTHING && classify("a.tmp") == CHANGE
+}
+
+test "vigia uma pasta" {
+	d := "${env("TEMP") or "."}\\bs-watch-${time_ms()}-${random(1000000)}"
+	win.make_dirs(d + "\\sub")?
+	w := watch_start()
+	first := poll(w, d, -1)
+	assert contains(first, "\"native\":true")
+	win.save(d + "\\sub\\a.txt", "x")?
+	r := poll(w, d, 0)
+	assert contains(r, "{\"p\":\"sub/a.txt\",\"k\":\"add\"}") && !contains(r, ".tmp")
+	seq := split(split(r, "\"seq\":")[1], ",")[0]
+	// uma rajada grande vira "confira tudo"
+	for i in 0..500 { win.save("${d}\\f${i}.txt", "x")? }
+	r = poll(w, d, parse_int(seq)?)
+	assert contains(r, "\"all\":true")
+	assert contains(poll(w, d + "\\nada", 0), "\"native\":false")
+}

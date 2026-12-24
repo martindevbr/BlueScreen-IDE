@@ -1,0 +1,78 @@
+// Escrita de JSON para respostas grandes ou com campos que só aparecem quando existem.
+
+import "std/json"
+
+// Um texto como valor JSON; bytes que não são UTF-8 viram �, porque a página não leria a resposta.
+fn quote(s str) str { return json_quote(lossy(s)) }
+
+// Pares nome e valor já em JSON. Valor "" fica de fora.
+fn object(pairs []str) str {
+	b := make([]byte, 0)
+	append(b, '{')
+	i := 0
+	while i + 1 < len(pairs) {
+		if pairs[i + 1] != "" {
+			if len(b) > 1 { append(b, ',') }
+			push(b, json_quote(pairs[i]))
+			append(b, ':')
+			push(b, pairs[i + 1])
+		}
+		i += 2
+	}
+	append(b, '}')
+	return str(b)
+}
+
+fn list_of(items []str) str {
+	b := make([]byte, 0)
+	append(b, '[')
+	for i, x in items {
+		if i > 0 { append(b, ',') }
+		push(b, x)
+	}
+	append(b, ']')
+	return str(b)
+}
+
+// Leitura de um pedido de forma livre: "" (ou o padrão) quando o campo falta ou é de outro tipo.
+fn text_at(j Json, key str) str {
+	if v := json_get(j, key) {
+		match v { JStr(s) { return s } else { } }
+	}
+	return ""
+}
+
+fn flag_at(j Json, key str) bool {
+	if v := json_get(j, key) {
+		match v { JBool(b) { return b } else { } }
+	}
+	return false
+}
+
+fn number_at(j Json, key str) ?float {
+	if v := json_get(j, key) {
+		match v { JNum(n) { return n } else { } }
+	}
+	return none
+}
+
+fn texts_at(j Json, key str) []str {
+	out := make([]str, 0)
+	if v := json_get(j, key) {
+		match v {
+			JList(xs) {
+				for x in xs {
+					match x { JStr(s) { append(out, s) } else { } }
+				}
+			}
+			else { }
+		}
+	}
+	return out
+}
+
+test "json" {
+	assert object(["a", quote("x\"\xFF"), "b", "", "c", "1"]) == "{\"a\":\"x\\\"�\",\"c\":1}"
+	j := json_parse("{\"a\":\"x\",\"b\":true,\"l\":[\"p\",1]}")?
+	assert text_at(j, "a") == "x" && text_at(j, "b") == "" && flag_at(j, "b") && texts_at(j, "l") == ["p"]
+}

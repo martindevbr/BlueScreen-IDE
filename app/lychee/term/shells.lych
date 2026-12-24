@@ -1,0 +1,209 @@
+// Os shells instalados: PowerShell 7, Windows PowerShell, Prompt de Comando, Git Bash, WSL, MSYS2, Cygwin, Nushell, os
+// prompts do Visual Studio e os perfis do Windows Terminal que têm linha de comando própria.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Shell { id str  name str  program str  args []str  kind str  vars map[str]str }
+
+fn _in(name str, rest str) str {
+	d := env(name) or return ""
+	return "${d}\\${rest}"
+}
+
+fn _first(paths []str) str {
+	for p in paths {
+		if p != "" && win.regular(p) { return p }
+	}
+	return ""
+}
+
+// Onde está um programa: o PATH e as pastas onde os gerenciadores de pacotes põem os deles.
+fn which(name str) str {
+	if base.is_absolute(name) {
+		if win.regular(name) { return name }
+		return ""
+	}
+	exts := split(lower(env("PATHEXT") or ".com;.exe;.bat;.cmd"), ";")
+	home := env("USERPROFILE") or ""
+	dirs := split(env("PATH") or "", ";")
+	for d in [_in("APPDATA", "npm"), "${home}\\go\\bin", "${home}\\.dotnet\\tools", "${home}\\.cargo\\bin", "${home}\\scoop\\shims"] { append(dirs, d) }
+	for d in dirs {
+		dir := trim(replace(d, "\"", ""))
+		if !base.is_absolute(dir) { continue }
+		if base.extension(name) != "" && win.regular(base.join(dir, name)) { return base.join(dir, name) }
+		for e in exts {
+			if e != "" && win.regular(base.join(dir, name + e)) { return base.join(dir, name + e) }
+		}
+	}
+	return ""
+}
+
+fn _add(out []Shell, id str, name str, program str, args []str, kind str, vars map[str]str) {
+	if program != "" { append(out, Shell{id: id, name: name, program: program, args: args, kind: kind, vars: vars}) }
+}
+
+fn _detect() []Shell {
+	out := make([]Shell, 0)
+	none_ := make(map[str]str)
+	pwsh := which("pwsh")
+	if pwsh == "" { pwsh = _first([_in("ProgramFiles", "PowerShell\\7\\pwsh.exe")]) }
+	_add(out, "pwsh", "PowerShell 7", pwsh, ["-NoLogo"], "ps", none_)
+	ps := _first([_in("SystemRoot", "System32\\WindowsPowerShell\\v1.0\\powershell.exe")])
+	_add(out, "powershell", "Windows PowerShell", ps, ["-NoLogo"], "ps", none_)
+	cmd := _first([env("ComSpec") or "", _in("SystemRoot", "System32\\cmd.exe")])
+	_add(out, "cmd", "Prompt de Comando", cmd, [], "cmd", none_)
+	beside := ""
+	git := which("git")
+	if git != "" { beside = base.parent(base.parent(git)) + "\\bin\\bash.exe" }
+	bash := _first([_in("ProgramFiles", "Git\\bin\\bash.exe"), _in("ProgramFiles(x86)", "Git\\bin\\bash.exe"), _in("LOCALAPPDATA", "Programs\\Git\\bin\\bash.exe"), beside])
+	// login, mas na pasta do projeto
+	_add(out, "gitbash", "Git Bash", bash, ["--login", "-i"], "bash", {"CHERE_INVOKING": "1"})
+	_add(out, "wsl", "WSL", _first([_in("SystemRoot", "System32\\wsl.exe")]), ["--cd", "{cwd}"], "wsl", none_)
+	_add(out, "msys2", "MSYS2 (UCRT64)", _first(["C:\\msys64\\usr\\bin\\bash.exe"]), ["--login", "-i"], "bash", {"CHERE_INVOKING": "1", "MSYSTEM": "UCRT64"})
+	_add(out, "cygwin", "Cygwin", _first(["C:\\cygwin64\\bin\\bash.exe", "C:\\cygwin\\bin\\bash.exe"]), ["--login", "-i"], "bash", {"CHERE_INVOKING": "1"})
+	_add(out, "nu", "Nushell", which("nu"), [], "nu", none_)
+	_visual_studio(out, cmd, ps)
+	_windows_terminal(out)
+	return out
+}
+
+fn _visual_studio(out []Shell, cmd str, ps str) {
+	vswhere := _first([_in("ProgramFiles(x86)", "Microsoft Visual Studio\\Installer\\vswhere.exe")])
+	if vswhere == "" { return }
+	r := run([vswhere, "-latest", "-products", "*", "-property", "installationPath"], RunOptions{timeout: 5000}) or return
+	vs := trim(r.out)
+	if vs == "" { return }
+	bat := vs + "\\Common7\\Tools\\VsDevCmd.bat"
+	if !win.regular(bat) { return }
+	_add(out, "vsdevcmd", "Developer Command Prompt (VS)", cmd, ["/k", bat], "vs", make(map[str]str))
+	dll := vs + "\\Common7\\Tools\\Microsoft.VisualStudio.DevShell.dll"
+	if win.regular(dll) { _add(out, "vsdevps", "Developer PowerShell (VS)", ps, ["-NoLogo", "-NoExit", "-Command", "& { Import-Module '${dll}'; Enter-VsDevShell -VsInstallPath '${vs}' -SkipAutomaticLocation }"], "vs", make(map[str]str)) }
+}
+
+fn _windows_terminal(out []Shell) {
+	for f in [_in("LOCALAPPDATA", "Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json"), _in("LOCALAPPDATA", "Packages\\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\\LocalState\\settings.json"), _in("LOCALAPPDATA", "Microsoft\\Windows Terminal\\settings.json")] {
+		if f == "" || !win.regular(f) { continue }
+		j := json_parse(plain_json(win.read_all_of(f) or "")) or continue
+		for p in _profiles(j) {
+			name := base.text_at(p, "name")
+			line := base.text_at(p, "commandline")
+			if base.flag_at(p, "hidden") || name == "" || line == "" { continue }
+			parts := split_line(_expand(line))
+			if len(parts) == 0 { continue }
+			program := which(parts[0])
+			if program == "" { continue }
+			args := parts[1..]
+			if any(out, s => (lower(base.file_name(s.program)) == lower(base.file_name(program)) && (len(args) == 0 || s.args == args))) { continue }
+			id := base.text_at(p, "guid")
+			if id == "" { id = name }
+			id = "wt:${id}"
+			if !any(out, s => s.id == id) { _add(out, id, name, program, args, "wt", make(map[str]str)) }
+		}
+	}
+}
+
+fn _profiles(j Json) []Json {
+	p := json_get(j, "profiles") or return []
+	match p { JList(xs) { return xs } else { } }
+	l := json_get(p, "list") or return []
+	match l { JList(xs) { return xs } else { } }
+	return []
+}
+
+// %NOME% trocado pela variável, quando ela existe.
+fn _expand(s str) str {
+	parts := split(s, "%")
+	out := parts[0]
+	i := 1
+	while i < len(parts) {
+		if i + 1 < len(parts) && parts[i] != "" {
+			if v := env(parts[i]) {
+				out += v + parts[i + 1]
+				i += 2
+				continue
+			}
+		}
+		out += "%" + parts[i]
+		i += 1
+	}
+	return out
+}
+
+fn split_line(s str) []str {
+	out := make([]str, 0)
+	cur := make([]byte, 0)
+	quoted := false
+	some_ := false
+	for c in s {
+		if c == '"' {
+			quoted = !quoted
+			some_ = true
+		} else if is_space(c) && !quoted {
+			if some_ || len(cur) > 0 { append(out, str(cur)) }
+			cur = make([]byte, 0)
+			some_ = false
+		} else { append(cur, c) }
+	}
+	if some_ || len(cur) > 0 { append(out, str(cur)) }
+	return out
+}
+
+// JSON com comentários e vírgulas sobrando, como o do Windows Terminal, em JSON comum.
+fn plain_json(s str) str {
+	b := make([]byte, 0)
+	i := 0
+	text := false
+	while i < len(s) {
+		c := s[i]
+		if text {
+			append(b, c)
+			if c == '\\' && i + 1 < len(s) {
+				i += 1
+				append(b, s[i])
+			} else if c == '"' { text = false }
+		} else if c == '/' && i + 1 < len(s) && s[i + 1] == '/' {
+			while i < len(s) && s[i] != '\n' { i += 1 }
+			continue
+		} else if c == '/' && i + 1 < len(s) && s[i + 1] == '*' {
+			end := find_from(s, "*/", i + 2)
+			if end < 0 { break }
+			i = end + 2
+			continue
+		} else {
+			if c == '"' { text = true }
+			if c == '}' || c == ']' {
+				k := len(b) - 1
+				while k >= 0 && is_space(b[k]) { k -= 1 }
+				if k >= 0 && b[k] == ',' { b[k] = ' ' }
+			}
+			append(b, c)
+		}
+		i += 1
+	}
+	return str(b)
+}
+
+// Achar os shells roda programas (vswhere): fica guardado até a página pedir para procurar de novo.
+fn shells(h hub.Hub, fresh bool) []Shell {
+	if !fresh {
+		if t := hub.get(h, "shells") { return json_decode[[]Shell](t) or [] }
+	}
+	list := _detect()
+	hub.put(h, "shells", json_encode(list), 86400000)
+	return list
+}
+
+fn shells_json(h hub.Hub, fresh bool) str {
+	return base.list_of(map(shells(h, fresh), s => base.object(["id", base.quote(s.id), "name", base.quote(s.name), "program", base.quote(s.program), "args", json_encode(s.args), "kind", base.quote(s.kind)])))
+}
+
+test "linha e json" {
+	assert split_line("a \"b c\" d\"e f\" \"\"") == ["a", "b c", "de f", ""]
+	assert plain_json("{ // x\n \"a\": \"//b\", /* c */ \"l\": [1,2,], }") == "{ \n \"a\": \"//b\",  \"l\": [1,2 ]  }"
+	assert _expand("%nada_disso%\\x 100%") == "%nada_disso%\\x 100%"
+	l := _detect()
+	assert any(l, s => s.id == "cmd") && any(l, s => s.id == "powershell")
+}

@@ -1,0 +1,127 @@
+import "../hub"
+import "../win"
+import "../work"
+import "std/json"
+
+struct _Lines { lines []str  total int }
+
+struct _Info { lines int  done bool  dirty bool  size int }
+
+struct _Saved { saved bool  mode ?str }
+
+struct _HitJson { line int  col int  text str }
+
+struct _SearchJson { hits []_HitJson  total int }
+
+struct _Case { h hub.Hub  home str  f str }
+
+fn _ready(c _Case) !_Info {
+	for i in 0..500 {
+		x := json_decode[_Info](info(c.h, c.home, c.f)?)?
+		if x.done { return x }
+		sleep(10)
+	}
+	fail "não terminou"
+}
+
+fn _all(c _Case) ![]str {
+	_ready(c)?
+	return json_decode[_Lines](lines_json(c.h, c.home, c.f, 0, 100000, true)?)?.lines
+}
+
+fn _hits(c _Case, q str, case bool, re bool) !_SearchJson { return json_decode[_SearchJson](search(c.h, c.home, c.f, work.Query{text: q, case: case, regex: re})?)? }
+
+fn _new(name str, text str) !_Case {
+	d := "${env("TEMP") or "."}\\bs-big-${time_ms()}-${random(1000000)}"
+	win.make_dirs(d)?
+	c := _Case{h: hub.hub_start(), home: d + "\\home", f: "${d}\\${name}.log"}
+	win.save(c.f, text)?
+	return c
+}
+
+test "índice, linhas e busca" {
+	b := make([]byte, 0)
+	for i in 0..5000 { push(b, "linha ${i} valor=${i * 3}\r\n") }
+	c := _new("ler", str(b))?
+	assert _ready(c)?.lines == 5000
+	l := json_decode[_Lines](lines_json(c.h, c.home, c.f, 2047, 3, false)?)?
+	assert l.lines == ["linha 2047 valor=6141", "linha 2048 valor=6144", "linha 2049 valor=6147"]
+	s := _hits(c, "VALOR=6144", false, false)?
+	assert s.total == 1 && s.hits[0].line == 2048 && s.hits[0].col == 11
+	assert _hits(c, "linha 49\\d\\d ", true, true)?.total == 100
+	assert _hits(c, "\\blinha 7\\b", false, true)?.total == 1
+	// log que cresce continua o índice
+	push(b, "nova 1\nnova 2")
+	h := win.open_write(c.f)?
+	win.write_all(h, str(b))?
+	win.close_handle(h)
+	assert _ready(c)?.lines == 5002
+	assert json_decode[_Lines](lines_json(c.h, c.home, c.f, 5000, 10, false)?)?.lines == ["nova 1", "nova 2"]
+	assert error_of(info(c.h, c.home, c.f + "x")) != none
+	// uma linha gigante vem cortada
+	win.save(c.f, repeat("é", 5000) + "\nfim")?
+	_ready(c)?
+	g := lines_json(c.h, c.home, c.f, 0, 5, false)?
+	assert contains(g, "\"cut\":[[0,1000]]") && contains(g, "\"fim\"")
+}
+
+fn _change(c _Case, model []str, from int, to int, text str) ![]str {
+	edit(c.h, c.home, c.f, from, to, text, false)?
+	out := model[..from]
+	for l in split(text, "\n") { append(out, l) }
+	for l in model[to..] { append(out, l) }
+	assert _all(c)? == out
+	return out
+}
+
+test "editar, buscar e salvar" {
+	for k in 0..3 {
+		eol := ["\r\n", "\n", "\n"][k]
+		ends := k == 0
+		b := make([]byte, 0)
+		for i in 0..3000 {
+			push(b, "linha ${i}")
+			if i < 2999 || ends { push(b, eol) }
+		}
+		if k == 2 { b = make([]byte, 0) }
+		c := _new("editar${k}", str(b))?
+		model := _all(c)?
+		if k == 2 { model = _change(c, model, 0, 0, "primeira\nsegunda")? } else {
+			assert len(model) == 3000
+			model = _change(c, model, 10, 12, "trocada A\ntrocada B\nextra")?
+			model = _change(c, model, 2050, 2050, "inserida")?
+			model = _change(c, model, len(model), len(model), "no fim")?
+			edit(c.h, c.home, c.f, 2000, 2100, "", true)?
+			rest := model[..2000]
+			for l in model[2100..] { append(rest, l) }
+			model = rest
+			assert _all(c)? == model
+			model = _change(c, model, 500, 1500, "")?
+			assert _hits(c, "linha 1600", true, false)?.total == 1
+			assert model[_hits(c, "linha 1600", true, false)?.hits[0].line] == "linha 1600"
+			assert _hits(c, "linha 700", true, false)?.total == 0
+			assert _hits(c, "trocada", true, false)?.total == 2
+			history(c.h, c.home, c.f, "undo")?
+			assert len(_all(c)?) == len(model) + 999
+			history(c.h, c.home, c.f, "redo")?
+			assert _all(c)? == model
+		}
+		assert _ready(c)?.dirty
+		assert json_decode[_Saved](save(c.h, c.home, c.f)?)?.saved
+		want := join(model, eol)
+		if ends { want += eol }
+		assert win.read_all_of(c.f)? == want
+		assert _all(c)? == model && !_ready(c)?.dirty
+	}
+}
+
+test "arquivo em Windows-1252 continua assim" {
+	c := _new("latin", "a\xE7\xE3o\nfim\n")?
+	assert _all(c)? == ["ação", "fim"]
+	edit(c.h, c.home, c.f, 1, 2, "é o fim", false)?
+	save(c.h, c.home, c.f)?
+	assert win.read_all_of(c.f)? == "a\xE7\xE3o\n\xE9 o fim\n"
+	_ready(c)?
+	edit(c.h, c.home, c.f, 1, 2, "日", false)?
+	assert error_of(save(c.h, c.home, c.f)) != none
+}

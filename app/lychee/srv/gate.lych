@@ -1,0 +1,65 @@
+// O porteiro. Qualquer página aberta no navegador consegue mandar pedidos para 127.0.0.1, e um nome de DNS que passa a
+// apontar para cá faz o navegador achar que é o mesmo site. Por isso o endereço pedido (Host) tem de ser um dos fixos
+// desta máquina e, vindo de um navegador, o pedido tem de sair da própria página.
+
+import "std/http"
+import "../base"
+
+const H_TOKEN = "x-bluescreen-token"
+
+fn host_ok(host str, port int) bool {
+	h := lower(trim(host))
+	for name in ["127.0.0.1", "localhost", "[::1]"] {
+		if h == "${name}:${port}" || (port == 80 && h == name) { return true }
+	}
+	return false
+}
+
+fn origin_ok(headers map[str]str, host str) bool {
+	if o := headers["origin"] {
+		if lower(o) != "http://" + lower(trim(host)) { return false }
+	}
+	site := headers["sec-fetch-site"] or ""
+	return site != "cross-site" && site != "same-site"
+}
+
+// Compara sem dizer, pelo tempo, quantas letras acertaram.
+fn same_secret(a str, b str) bool {
+	if len(a) != len(b) || a == "" { return false }
+	d := 0
+	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
+	return d == 0
+}
+
+// "" quando pode passar; senão, o motivo.
+fn gate(app App, req Request) str {
+	host := req.headers["host"] or ""
+	if !host_ok(host, app.port) { return "endereço não permitido: abra pelo endereço que o BlueScreen mostra (IP e porta)" }
+	// o preview roda isolado, com origem "null"; quem o libera é a chave no endereço
+	if starts_with(req.path, "/api/preview/") { return "" }
+	if starts_with(req.path, "/api/") && !same_secret(req.headers[H_TOKEN] or "", app.token) && !origin_ok(req.headers, host) { return "origem não permitida" }
+	return ""
+}
+
+// WebSocket não passa pelas regras do navegador entre sites: a origem é obrigatória.
+fn ws_gate(req Request) bool { return has(req.headers, "origin") && origin_ok(req.headers, req.headers["host"] or "") }
+
+// Caminho de rede num pedido: só de tentar abrir, o Windows manda as credenciais para o outro lado.
+fn paths_ok(q map[str]str) bool {
+	for k in ["project", "path", "root", "cwd", "start", "file", "dir"] {
+		if base.is_unc(q[k] or "") { return false }
+	}
+	return true
+}
+
+test "porteiro" {
+	assert host_ok("127.0.0.1:4747", 4747) && host_ok("LOCALHOST:4747", 4747) && host_ok("[::1]:4747", 4747) && host_ok("127.0.0.1", 80)
+	for bad in ["127.0.0.1:4748", "evil.com:4747", "127.0.0.1.nip.io:4747", "", "127.0.0.1:4747x", "192.168.0.10:4747", "127.0.0.1"] { assert !host_ok(bad, 4747) }
+	h := "127.0.0.1:4747"
+	assert origin_ok(make(map[str]str), h)
+	assert origin_ok({"origin": "http://127.0.0.1:4747", "sec-fetch-site": "same-origin"}, h)
+	assert origin_ok({"sec-fetch-site": "none"}, h)
+	for bad in [{"origin": "http://evil.com"}, {"origin": "null", "sec-fetch-site": "cross-site"}, {"sec-fetch-site": "cross-site"}, {"origin": "http://127.0.0.1:4747.evil.com"}, {"origin": "http://127.0.0.1:5173", "sec-fetch-site": "same-site"}] { assert !origin_ok(bad, h) }
+	assert same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", "")
+	assert !paths_ok({"project": "\\\\srv\\x"}) && !paths_ok({"path": " //srv/x"}) && paths_ok({"project": "C:\\x"})
+}

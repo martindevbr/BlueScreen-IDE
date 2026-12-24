@@ -1,0 +1,80 @@
+// BlueScreen com o núcleo em Lychee.
+//   bluescreen [pasta]        abre o servidor em 127.0.0.1, na porta BLUESCREEN_PORT (4790)
+// Os dados ficam em BLUESCREEN_HOME ou, sem ela, em ~/.bluescreen-lychee: nunca na pasta da versão em Rust.
+
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "base"
+import "hub"
+import "srv"
+import "watch"
+import "win"
+
+const VERSION = "3.0.0-lychee.1"
+
+// Onde estão wwwroot/ e plugins/: ao lado do programa ou subindo a partir dele.
+fn _app_dir() ?str {
+	at := base.parent(base.absolute(exe_path(), "C:\\"))
+	while true {
+		if win.regular(at + "\\wwwroot\\index.html") { return at }
+		up := base.parent(at)
+		if up == "" || up == at { return none }
+		at = up
+	}
+	return none
+}
+
+fn _home(here str) str {
+	h := env("BLUESCREEN_HOME") or ""
+	if h != "" { return base.absolute(h, here) }
+	return "${env("USERPROFILE") or here}\\.bluescreen-lychee"
+}
+
+// Na primeira vez, traz as preferências da versão em Rust. Só lê: os arquivos dela ficam como estão.
+fn _take_over(home str) {
+	from := env("BLUESCREEN_IMPORT") or ""
+	if from == "" {
+		// uma pasta escolhida à mão é um teste ou uma instância à parte: não herda nada
+		if (env("BLUESCREEN_HOME") or "") != "" { return }
+		from = "${env("USERPROFILE") or ""}\\.bluescreen"
+	}
+	for f in ["settings.json", "plugins.json"] {
+		if win.exists("${home}\\${f}") || !win.regular("${from}\\${f}") { continue }
+		data := win.read_all_of("${from}\\${f}") or continue
+		win.save("${home}\\${f}", data) catch e { continue }
+		base.note(home, "trouxe ${f} de ${from}")
+	}
+}
+
+fn main() {
+	started := time_ms()
+	here := win.current_dir()
+	dir := _app_dir() or ""
+	if dir == "" {
+		eprintln("Não achei a pasta wwwroot ao lado do programa.")
+		exit(1)
+	}
+	root := base.parent(dir)
+	folders := filter(args(), a => !starts_with(a, "--"))
+	if len(folders) > 0 { root = base.absolute(folders[0], here) }
+	port := parse_int(env("BLUESCREEN_PORT") or "4790") or 4790
+	home := _home(here)
+	win.make_dirs("${home}\\tmp") catch e {
+		eprintln("Não deu para criar ${home}: ${e}")
+		exit(1)
+	}
+	_take_over(home)
+	// a biblioteca guarda o que chega por upload na pasta corrente
+	win.enter("${home}\\tmp")
+	win.set_env("LYCHEE_HOST", "127.0.0.1")
+	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start()}
+	http_max_body("/api", 268435456)
+	http_max_conns(1000)
+	base.note(home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${port}  (${time_ms() - started} ms)")
+	base.note(home, "pasta: ${root}")
+	http_serve(port, srv.handle, app) catch e {
+		base.note(home, "Não foi possível iniciar na porta ${port}: ${e}. Use BLUESCREEN_PORT para escolher outra.")
+		exit(1)
+	}
+}

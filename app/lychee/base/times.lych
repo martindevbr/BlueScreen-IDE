@@ -1,0 +1,19 @@
+// Datas como a página mostra: "5 min", "3 h", "12 d" e, passado um mês, o dia.
+
+import "std/time"
+
+fn ago(ts int) str {
+	s := float(unix_time() - ts)
+	if s < 3600.0 { return "${max(1, round(s / 60.0))} min" }
+	if s < 86400.0 { return "${round(s / 3600.0)} h" }
+	if s < 86400.0 * 30.0 { return "${round(s / 86400.0)} d" }
+	return stamp(ts, "%d/%m/%Y")
+}
+
+fn stamp(ts int, pattern str) str { return date_format(zone_date(zone_local() or zone_fixed(0), ts), pattern) }
+
+test "há quanto tempo" {
+	now := unix_time()
+	assert ago(now) == "1 min" && ago(now - 7200) == "2 h" && ago(now - 3 * 86400) == "3 d"
+	assert len(ago(now - 90 * 86400)) == 10
+}

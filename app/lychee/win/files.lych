@@ -1,0 +1,285 @@
+// Arquivos e pastas pelo Windows: a lista de uma pasta com tamanho e data sem abrir arquivo por arquivo, leitura de
+// trechos e gravação que nunca deixa o arquivo pela metade.
+
+extern "kernel32.dll" "FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op int, filter int, flags int) int
+extern "kernel32.dll" "FindNextFileW" fn _find_next(h int, data ptr) i32
+extern "kernel32.dll" "FindClose" fn _find_close(h int) int
+extern "kernel32.dll" "GetFileAttributesExW" fn _attributes(path ptr, level int, data ptr) i32
+extern "kernel32.dll" "CreateFileW" fn _create_file(path ptr, access int, share int, sec int, how int, flags int, model int) int
+extern "kernel32.dll" "GetFileInformationByHandle" fn _file_info(h int, data ptr) i32
+extern "kernel32.dll" "GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n int, flags int) i32
+extern "kernel32.dll" "ReadFile" fn _read_at(h int, buf ptr, n int, got ptr, ov ptr) i32
+extern "kernel32.dll" "WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
+extern "kernel32.dll" "FlushFileBuffers" fn _flush(h int) i32
+extern "kernel32.dll" "MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
+extern "kernel32.dll" "ReplaceFileW" fn _replace(to ptr, from ptr, backup int, flags int, a int, b int) i32
+extern "kernel32.dll" "DeleteFileW" fn _delete(path ptr) i32
+extern "kernel32.dll" "CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
+extern "kernel32.dll" "SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
+extern "kernel32.dll" "SetEndOfFile" fn _cut(h int) i32
+
+const _DIR = 16
+const _REPARSE = 0x400
+// só atalhos e junções; arquivos do OneDrive também são "reparse", mas são arquivos comuns
+const _NAME_SURROGATE = 0x20000000
+
+struct Entry { name str  dir bool  link bool  size int  mtime float }
+
+// Data do Windows (centenas de ns desde 1601) em ms desde 1970, com a mesma conta que a página já conhece.
+fn _ms(data []byte, at int) float {
+	t := get32(data, at) | get32(data, at + 4) << 32
+	if t == 0 { return 0.0 }
+	t -= 116444736000000000
+	return (float(t / 10000000) + float(t % 10000000 * 100) / 1000000000.0) * 1000.0
+}
+
+fn _size_of(data []byte, high int, low int) int { return get32(data, high) << 32 | get32(data, low) }
+
+// O que há numa pasta, na ordem do disco. Vazio também quando a pasta não abre.
+fn list(dir str) []Entry {
+	out := make([]Entry, 0)
+	data := make([]byte, 592, 0)
+	h := _find_first(wide_path(dir + "\\*"), 1, data, 0, 0, 2)
+	if h == -1 { return out }
+	while true {
+		if !(data[44] == '.' && data[45] == 0 && (data[46] == 0 || (data[46] == '.' && data[48] == 0))) {
+			attrs := get32(data, 0)
+			link := attrs & _REPARSE != 0 && get32(data, 36) & _NAME_SURROGATE != 0
+			append(out, Entry{name: narrow_at(data, 44, 260), dir: attrs & _DIR != 0, link: link, size: _size_of(data, 28, 32), mtime: _ms(data, 20)})
+		}
+		if _find_next(h, data) == 0 { break }
+	}
+	_find_close(h)
+	return out
+}
+
+// Tamanho e data de um arquivo ou pasta, seguindo atalhos; `none` quando não existe.
+fn stat(path str) ?Entry {
+	data := make([]byte, 64, 0)
+	if _attributes(wide_path(path), 0, data) == 0 { return none }
+	attrs := get32(data, 0)
+	if attrs & _REPARSE == 0 { return Entry{dir: attrs & _DIR != 0, size: _size_of(data, 28, 32), mtime: _ms(data, 20)} }
+	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
+	if h == -1 { return none }
+	ok := _file_info(h, data)
+	close_handle(h)
+	if ok == 0 { return none }
+	return Entry{dir: get32(data, 0) & _DIR != 0, link: true, size: _size_of(data, 32, 36), mtime: _ms(data, 20)}
+}
+
+fn exists(path str) bool { return stat(path) != none }
+
+fn folder(path str) bool {
+	if e := stat(path) { return e.dir }
+	return false
+}
+
+fn regular(path str) bool {
+	if e := stat(path) { return !e.dir }
+	return false
+}
+
+// O caminho de verdade, com junções, atalhos e nomes curtos resolvidos.
+fn real_path(path str) ?str {
+	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
+	if h == -1 { return none }
+	b := make([]byte, 65536, 0)
+	n := _final_path(h, b, 32767, 0)
+	close_handle(h)
+	if n <= 0 || n > 32767 { return none }
+	p := narrow(b, n)
+	if starts_with(p, "\\\\?\\UNC\\") { return "\\" + p[7..] }
+	if starts_with(p, "\\\\?\\") { return p[4..] }
+	return p
+}
+
+// Abre para ler sem atrapalhar quem grava, renomeia ou apaga. Fechar com close_handle.
+fn open_read(path str) !int {
+	h := _create_file(wide_path(path), 0x80000000, 7, 0, 3, 0x80, 0)
+	if h == -1 { fail why(error_code()) }
+	return h
+}
+
+// Até `n` bytes a partir de `at`; menos (ou nenhum) no fim do arquivo.
+fn read_at(h int, at int, n int) str {
+	b := make([]byte, n, 0)
+	return str(b[..read_into(h, at, b)])
+}
+
+fn read_into(h int, at int, b []byte) int {
+	done := 0
+	got := make([]byte, 8, 0)
+	ov := make([]byte, 32, 0)
+	put64(ov, 16, at)
+	if _read_at(h, b, len(b), got, ov) == 0 { return 0 }
+	done = get32(got, 0)
+	return done
+}
+
+fn read_all_of(path str) !str {
+	h := open_read(path)?
+	data := make([]byte, 0)
+	size := 0
+	if e := stat(path) { size = e.size }
+	// um arquivo que cresce enquanto é lido vem até onde estava
+	b := make([]byte, size, 0)
+	at := 0
+	while at < size {
+		part := b
+		if at > 0 { part = make([]byte, size - at, 0) }
+		n := read_into(h, at, part)
+		if n == 0 { break }
+		if at == 0 && n == size {
+			close_handle(h)
+			return str(b)
+		}
+		push(data, str(part[..n]))
+		at += n
+	}
+	close_handle(h)
+	return str(data)
+}
+
+fn write_all(h int, data str) ! {
+	got := make([]byte, 8, 0)
+	at := 0
+	while at < len(data) {
+		n := min(len(data) - at, 8388608)
+		if _write_at(h, bytes(data[at..at + n]), n, got, 0) == 0 { fail why(error_code()) }
+		at += get32(got, 0)
+	}
+}
+
+fn seek(h int, to int) ! {
+	if _seek(h, to, 0, 0) == 0 { fail why(error_code()) }
+}
+
+// Corta o arquivo onde o ponteiro está.
+fn cut_here(h int) ! {
+	if _cut(h) == 0 { fail why(error_code()) }
+}
+
+fn sync(h int) ! {
+	if _flush(h) == 0 { fail why(error_code()) }
+}
+
+// Cria um arquivo que ainda não existe, para gravar.
+fn create_new(path str) !int {
+	h := _create_file(wide_path(path), 0x40000000, 0, 0, 1, 0x80, 0)
+	if h == -1 { fail why(error_code()) }
+	return h
+}
+
+// Abre um arquivo que existe, para mudar no lugar.
+fn open_write(path str) !int {
+	h := _create_file(wide_path(path), 0x40000000, 3, 0, 3, 0x80, 0)
+	if h == -1 { fail why(error_code()) }
+	return h
+}
+
+// Troca `path` pelo arquivo `from`. Um arquivo que já existia mantém as permissões, os atributos e a data de criação.
+fn put_in_place(from str, path str) ! {
+	if _replace(wide_path(path), wide_path(from), 0, 2, 0, 0) != 0 { return }
+	if _move(wide_path(from), wide_path(path), 1) == 0 { fail why(error_code()) }
+}
+
+fn erase(path str) bool { return _delete(wide_path(path)) != 0 }
+
+fn move(from str, to str) ! {
+	if _move(wide_path(from), wide_path(to), 0) == 0 { fail why(error_code()) }
+}
+
+// Cria a pasta e as de cima que faltarem.
+fn make_dirs(path str) ! {
+	if folder(path) { return }
+	p := replace(path, "/", "\\")
+	cut := find_last(p, "\\")
+	if cut > 2 { make_dirs(p[..cut])? }
+	if _create_dir(wide_path(p), 0) == 0 {
+		code := error_code()
+		if !folder(p) { fail why(code) }
+	}
+}
+
+fn make_one_dir(path str) ! {
+	if _create_dir(wide_path(path), 0) == 0 { fail why(error_code()) }
+}
+
+fn _suffix() str {
+	out := ""
+	for i in 0..8 { out += chr(bytes("0123456789abcdef")[random(16)]) }
+	return out
+}
+
+// Grava num arquivo ao lado e troca: quem lê no meio, ou uma queda de energia, encontra o antigo ou o novo inteiro.
+// Atalho, ou troca recusada (arquivo preso por outro programa, pasta sem permissão): grava direto.
+fn save(path str, data str) ! {
+	old := stat(path)
+	link := false
+	if e := old { link = e.link }
+	if !link {
+		cut := max(find_last(path, "\\"), find_last(path, "/"))
+		tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${_suffix()}.tmp"
+		_save_beside(path, tmp, data) catch e {
+			erase(tmp)
+			_save_direct(path, data)?
+		}
+		return
+	}
+	_save_direct(path, data)?
+}
+
+fn _save_beside(path str, tmp str, data str) ! {
+	h := create_new(tmp)?
+	write_all(h, data) catch e {
+		close_handle(h)
+		fail e
+	}
+	sync(h) catch e {
+		close_handle(h)
+		fail e
+	}
+	close_handle(h)
+	put_in_place(tmp, path)?
+}
+
+fn _save_direct(path str, data str) ! {
+	// abrir sem cortar: se a gravação não puder começar, o conteúdo antigo continua lá
+	h := _create_file(wide_path(path), 0x40000000, 1, 0, 4, 0x80, 0)
+	if h == -1 { fail why(error_code()) }
+	write_all(h, data) catch e {
+		close_handle(h)
+		fail e
+	}
+	cut_here(h) catch e {
+		close_handle(h)
+		fail e
+	}
+	close_handle(h)
+}
+
+test "arquivos" {
+	import_dir := "${env("TEMP") or "."}\\bs-lych-${_suffix()}"
+	make_dirs("${import_dir}\\a\\ação 日本")?
+	f := "${import_dir}\\a\\ação 日本\\x.txt"
+	save(f, "um")?
+	save(f, "dois\n")?
+	assert read_all_of(f)? == "dois\n"
+	assert len(list("${import_dir}\\a\\ação 日本")) == 1
+	assert list("${import_dir}\\a")[0].name == "ação 日本" && list("${import_dir}\\a")[0].dir
+	e := stat(f) or Entry{}
+	assert e.size == 5 && e.mtime > 1700000000000.0
+	h := open_read(f)?
+	assert read_at(h, 2, 100) == "is\n"
+	assert read_at(h, 9, 100) == ""
+	close_handle(h)
+	assert contains(error_of(open_read("${import_dir}\\nada")) or "", "(os error 2)")
+	assert stat("${import_dir}\\nada") == none
+	// nomes compridos: além dos 260 do Windows antigo
+	long := "${import_dir}\\${repeat("p", 120)}\\${repeat("q", 120)}\\${repeat("r", 60)}"
+	make_dirs(long)?
+	save("${long}\\f.txt", "longe")?
+	assert read_all_of("${long}\\f.txt")? == "longe"
+	assert list(long)[0].name == "f.txt"
+	assert erase("${long}\\f.txt")
+}

@@ -1,0 +1,95 @@
+// A página (wwwroot), o preview de HTML do projeto e os arquivos crus.
+
+import "std/http"
+import "std/crypto"
+import "std/encoding"
+import "../base"
+import "../hub"
+import "../win"
+
+const MIMES = ["html:text/html; charset=utf-8", "htm:text/html; charset=utf-8", "js:text/javascript; charset=utf-8", "mjs:text/javascript; charset=utf-8", "css:text/css; charset=utf-8", "txt:text/plain; charset=utf-8", "md:text/plain; charset=utf-8", "xml:application/xml", "json:application/json", "map:application/json", "svg:image/svg+xml", "png:image/png", "jpg:image/jpeg", "jpeg:image/jpeg", "gif:image/gif", "webp:image/webp", "ico:image/x-icon", "bmp:image/bmp", "avif:image/avif", "mp4:video/mp4", "m4v:video/mp4", "webm:video/webm", "ogv:video/ogg", "mov:video/quicktime", "mp3:audio/mpeg", "wav:audio/wav", "ogg:audio/ogg", "opus:audio/ogg", "oga:audio/ogg", "flac:audio/flac", "m4a:audio/mp4", "aac:audio/aac", "pdf:application/pdf", "woff2:font/woff2", "woff:font/woff", "ttf:font/ttf", "otf:font/otf", "webmanifest:application/manifest+json", "apk:application/vnd.android.package-archive", "wasm:application/wasm"]
+
+// Conteúdo do projeto nunca roda com a origem da IDE: fica isolado, sem acesso à API.
+const SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads"
+const PREVIEW_TTL = 43200000
+
+fn mime(path str) str {
+	e := lower(base.extension(path)) + ":"
+	for m in MIMES {
+		if starts_with(m, e) { return m[len(e)..] }
+	}
+	return "application/octet-stream"
+}
+
+// Um arquivo como resposta, com a marca (ETag) que deixa o navegador perguntar "mudou?" em vez de baixar de novo.
+fn file_reply(req Request, path str, cache str) ?Response {
+	e := win.stat(path) or return none
+	if e.dir { return none }
+	tag := "\"${e.size}-${e.mtime}\""
+	h := {"Cache-Control": cache, "ETag": tag, "X-Content-Type-Options": "nosniff"}
+	if (req.headers["if-none-match"] or "") == tag { return Response{status: 304, type: mime(path), headers: h} }
+	return Response{status: 200, type: mime(path), file: win.native(path), headers: h}
+}
+
+fn page(app App, req Request) Response {
+	rel := decode_part(req.path)
+	if rel == "/" { rel = "/index.html" }
+	if rel == "/instalar" || rel == "/instalar/" { rel = "/instalar.html" }
+	p := place(app.www, _no_slash(rel)) catch e { return refuse(404, "not found") }
+	// bibliotecas (Monaco, fontes) não mudam; o resto sempre confere. É tudo na mesma máquina: comprimir só gastaria tempo
+	cache := "no-cache, no-transform"
+	if starts_with(rel, "/vendor/") { cache = "public, max-age=31536000, immutable, no-transform" }
+	return file_reply(req, p.path, cache) or refuse(404, "not found")
+}
+
+fn preview_key(app App, root str) str {
+	of := "preview-de:${base.fold_case(root)}"
+	if k := hub.touch(app.hub, of) {
+		if hub.touch(app.hub, "preview:${k}") != none { return k }
+	}
+	k := hex_encode(random_bytes(16))
+	hub.put(app.hub, "preview:${k}", root, PREVIEW_TTL)
+	hub.put(app.hub, of, k, PREVIEW_TTL)
+	return k
+}
+
+// /api/preview/<chave>/<arquivo>: a chave substitui o cookie, que não vai junto de um iframe isolado.
+fn preview(app App, req Request) Response {
+	rest := req.path[len("/api/preview/")..]
+	cut := find(rest, "/")
+	if cut < 0 { cut = len(rest) }
+	root := hub.touch(app.hub, "preview:${rest[..cut]}") or return refuse(404, "preview expirado")
+	rel := decode_part(rest[min(len(rest), cut + 1)..])
+	p := place(root, _no_slash(rel)) catch e { return refuse(400, base.oops_of(e).text) }
+	r := file_reply(req, p.path, "no-cache") or return refuse(404, "not found")
+	r.headers["Content-Security-Policy"] = SANDBOX
+	return r
+}
+
+fn _no_slash(s str) str {
+	t := s
+	while starts_with(t, "/") || starts_with(t, "\\") { t = t[1..] }
+	return t
+}
+
+// O arquivo do projeto como está. ?offset=&len= devolve um trecho (visualizador hexadecimal); áudio e vídeo pedem
+// trechos pelo cabeçalho Range.
+fn raw(r Req) !Response {
+	p := in_project(r, "file")?
+	e := win.stat(p.path) or fail base.oops(404, "O sistema não pode encontrar o arquivo especificado. (os error 2)")
+	if e.dir { fail base.oops(404, "é uma pasta") }
+	h := {"Cache-Control": "no-cache", "X-File-Size": "${e.size}", "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff"}
+	// o leitor de PDF não abre em página isolada
+	if mime(p.path) != "application/pdf" { h["Content-Security-Policy"] = SANDBOX }
+	if arg(r, "len") == "" { return Response{status: 200, type: mime(p.path), file: win.native(p.path), headers: h} }
+	f := win.open_read(p.path)?
+	n := min(max(0, number(r, "len", 65536)), 4194304)
+	data := ""
+	if n > 0 { data = win.read_at(f, max(0, number(r, "offset", 0)), n) }
+	win.close_handle(f)
+	return Response{status: 200, type: mime(p.path), body: data, headers: h}
+}
+
+test "tipos" {
+	assert mime("a/b.HTML") == "text/html; charset=utf-8" && mime("x.lych") == "application/octet-stream" && mime("a.js") == "text/javascript; charset=utf-8"
+}

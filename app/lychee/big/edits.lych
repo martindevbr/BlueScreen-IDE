@@ -1,0 +1,138 @@
+// Edição de arquivos grandes: o disco não muda enquanto se edita. Cada edição vira um remendo "troque as linhas
+// [o0, o1) por estas". Os remendos ficam num arquivo na pasta da IDE, então nem fechar a IDE perde o que se fez.
+
+import "std/hash"
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../win"
+
+const MAX_UNDO = 300
+
+struct Patch { o0 int  o1 int  lines []str }
+
+struct Edits { epoch str  patches []Patch  undo [][]Patch  redo [][]Patch }
+
+fn _grow(p Patch) int { return len(p.lines) - (p.o1 - p.o0) }
+
+fn total_lines(patches []Patch, orig int) int { return max(0, orig + sum(map(patches, _grow))) }
+
+fn _file(home str, path str) str { return "${home}\\edits\\${hex_encode(sha256(bytes(base.fold_case(path))))[..32]}.json" }
+
+fn edits_load(home str, path str) Edits {
+	f := _file(home, path)
+	if !win.regular(f) { return Edits{} }
+	return json_decode[Edits](win.read_all_of(f) or "") or Edits{}
+}
+
+fn edits_save(home str, path str, e Edits) ! {
+	f := _file(home, path)
+	if len(e.patches) == 0 && len(e.undo) == 0 && len(e.redo) == 0 {
+		win.erase(f)
+		return
+	}
+	win.make_dirs(home + "\\edits")?
+	win.save(f, json_encode(e))?
+}
+
+// Troca as linhas [v0, v1) do arquivo editado por `new`. O remendo que encosta no trecho é absorvido, então eles
+// continuam em ordem e sem se tocar.
+fn apply(patches []Patch, orig int, v0 int, v1 int, new []str) ![]Patch {
+	total := total_lines(patches, orig)
+	if v0 < 0 || v0 > v1 || v1 > total { fail base.oops(409, "Linhas fora do arquivo (${v0}–${v1} de ${total})") }
+	starts := make([]int, 0)
+	moved := 0
+	for p in patches {
+		append(starts, p.o0 + moved)
+		moved += _grow(p)
+	}
+	o0 := _to_orig(patches, starts, v0)
+	o1 := _to_orig(patches, starts, v1)
+	text := make([]str, 0)
+	a := _inside(patches, starts, v0)
+	if a >= 0 {
+		o0 = patches[a].o0
+		text = patches[a].lines[..v0 - starts[a]]
+	}
+	for l in new { append(text, l) }
+	b := _inside(patches, starts, v1)
+	if b >= 0 {
+		o1 = patches[b].o1
+		for l in patches[b].lines[v1 - starts[b]..] { append(text, l) }
+	}
+	out := filter(patches, p => p.o1 < o0 || p.o0 > o1)
+	if o0 == o1 && len(text) == 0 { return out }
+	append(out, Patch{o0: o0, o1: o1, lines: text})
+	sort_by(out, p => p.o0)
+	return out
+}
+
+fn _inside(patches []Patch, starts []int, v int) int {
+	for i, p in patches {
+		if v >= starts[i] && v <= starts[i] + len(p.lines) { return i }
+	}
+	return -1
+}
+
+fn _to_orig(patches []Patch, starts []int, v int) int {
+	d := 0
+	for i, p in patches {
+		if starts[i] + len(p.lines) <= v { d += _grow(p) }
+	}
+	return v - d
+}
+
+// Um pedaço do arquivo editado: `n` linhas do disco a partir de `from`, ou do remendo `patch`.
+struct Piece { patch int  from int  n int }
+
+fn pieces(patches []Patch, orig int, from int, to int) []Piece {
+	out := make([]Piece, 0)
+	v := 0
+	o := 0
+	for i in 0..len(patches) + 1 {
+		if v >= to { break }
+		stop := orig
+		if i < len(patches) { stop = patches[i].o0 }
+		n := max(0, stop - o)
+		a := max(v, from)
+		b := min(v + n, to)
+		if a < b { append(out, Piece{patch: -1, from: o + a - v, n: b - a}) }
+		v += n
+		if i == len(patches) { break }
+		n = len(patches[i].lines)
+		a = max(v, from)
+		b = min(v + n, to)
+		if a < b { append(out, Piece{patch: i, from: a - v, n: b - a}) }
+		v += n
+		o = patches[i].o1
+	}
+	return out
+}
+
+test "remendos iguais a um modelo simples" {
+	orig := map(make([]int, 50, 0), _ => "")
+	for i in 0..50 { orig[i] = "l${i}" }
+	model := orig[..]
+	patches := make([]Patch, 0)
+	for step in 0..400 {
+		a := random(len(model) + 1)
+		b := min(len(model), a + random(4))
+		new := make([]str, 0)
+		for k in 0..random(4) { append(new, "n${step}.${k}") }
+		patches = apply(patches, 50, a, b, new)?
+		next := model[..a]
+		for x in new { append(next, x) }
+		for x in model[b..] { append(next, x) }
+		model = next
+		got := make([]str, 0)
+		for p in pieces(patches, 50, 0, 1000000) {
+			src := orig
+			if p.patch >= 0 { src = patches[p.patch].lines }
+			for x in src[p.from..p.from + p.n] { append(got, x) }
+		}
+		assert got == model
+		assert total_lines(patches, 50) == len(model)
+		for i in 1..len(patches) { assert patches[i - 1].o1 < patches[i].o0 }
+	}
+	assert error_of(apply(patches, 50, 0, 10000, [])) != none
+}

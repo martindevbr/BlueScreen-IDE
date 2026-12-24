@@ -1,0 +1,78 @@
+// O que todo pedido recebe: onde a IDE está, o token dos plugins e as portas para as threads que guardam o que é comum.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../watch"
+import "../win"
+
+struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher }
+
+struct Req { app App  http Request  name str  q map[str]str }
+
+fn reply(status int, json str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: json, headers: {"Cache-Control": "no-store"}} }
+
+fn ok(json str) Response { return reply(200, json) }
+
+fn refuse(status int, text str) Response { return reply(status, "{\"error\":${base.quote(text)}}") }
+
+fn decode_part(s str) str { return base.lossy(url_decode(replace(s, "+", " "))) }
+
+fn parse_query(q str) map[str]str {
+	out := make(map[str]str)
+	for pair in split(q, "&") {
+		if pair == "" { continue }
+		eq := find(pair, "=")
+		if eq < 0 { out[decode_part(pair)] = "" } else { out[decode_part(pair[..eq])] = decode_part(pair[eq + 1..]) }
+	}
+	return out
+}
+
+fn arg(r Req, key str) str { return r.q[key] or "" }
+
+fn arg_or(r Req, key str, other str) str {
+	v := arg(r, key)
+	if v == "" { return other }
+	return v
+}
+
+fn number(r Req, key str, other int) int { return parse_int(arg(r, key)) or other }
+
+fn flag(r Req, key str) bool { return arg(r, key) == "1" }
+
+fn is_post(r Req) bool { return r.http.method == "POST" }
+
+fn need_post(r Req) ! {
+	if !is_post(r) { fail base.oops(405, "POST") }
+}
+
+// O corpo do pedido. O que não é texto chega num arquivo, para não ocupar memória.
+fn body_of(r Req) !str {
+	if len(r.http.parts) > 0 && r.http.parts[0].path != "" { return win.read_all_of(r.http.parts[0].path)? }
+	return r.http.body
+}
+
+fn body_json(r Req) !Json {
+	t := body_of(r)?
+	if trim(t) == "" { return JObj(make(map[str]Json)) }
+	return json_parse(t) catch e { fail base.oops(400, "JSON inválido: ${e}") }
+}
+
+fn project(r Req) !str {
+	p := arg(r, "project")
+	if p == "" { fail base.oops(400, "project obrigatório") }
+	return base.absolute(p, r.app.root)
+}
+
+struct Place { project str  path str  rel str }
+
+fn place(root str, rel str) !Place {
+	p := base.absolute(rel, root)
+	if !base.within(root, p) { fail base.oops(400, "fora do projeto") }
+	// "a.txt:x" grava um fluxo escondido dentro de a.txt, que nada mostra
+	if contains(p[min(2, len(p))..], ":") { fail base.oops(400, "nome inválido: ${rel}") }
+	return Place{project: root, path: p, rel: rel}
+}
+
+fn in_project(r Req, key str) !Place { return place(project(r)?, arg(r, key))? }

@@ -1,0 +1,48 @@
+// Os processos da máquina numa olhada: quem é filho de quem.
+
+extern "kernel32.dll" "CreateToolhelp32Snapshot" fn _snapshot(flags int, pid int) int
+extern "kernel32.dll" "Process32FirstW" fn _first_process(h int, entry ptr) i32
+extern "kernel32.dll" "Process32NextW" fn _next_process(h int, entry ptr) i32
+
+struct Process { id int  parent int  name str }
+
+fn processes() []Process {
+	out := make([]Process, 0)
+	h := _snapshot(2, 0)
+	if h == -1 || h == 0 { return out }
+	e := make([]byte, 568, 0)
+	put32(e, 0, 568)
+	more := _first_process(h, e)
+	while more != 0 {
+		append(out, Process{id: get32(e, 8), parent: get32(e, 32), name: narrow_at(e, 44, 260)})
+		more = _next_process(h, e)
+	}
+	close_handle(h)
+	return out
+}
+
+// Os nomes do que roda abaixo do processo `pid`, sem os ajudantes do próprio console. Vazio: parado no prompt.
+fn running_below(all []Process, pid int) []str {
+	helpers := ["conhost.exe", "openconsole.exe", "wslhost.exe", "wslrelay.exe", "winpty-agent.exe"]
+	out := make([]str, 0)
+	seen := make(map[int]bool)
+	stack := [pid]
+	while len(stack) > 0 && len(seen) < 500 {
+		p := pop(stack)
+		if has(seen, p) { continue }
+		seen[p] = true
+		for x in all {
+			if x.parent != p || x.id == p || x.id == 0 { continue }
+			append(stack, x.id)
+			if !contains(helpers, lower(x.name)) && !contains(out, x.name) { append(out, x.name) }
+		}
+	}
+	return out
+}
+
+test "processos" {
+	all := processes()
+	assert len(all) > 10 && any(all, p => lower(p.name) == "explorer.exe" || lower(p.name) == "svchost.exe")
+	list := [Process{id: 2, parent: 1, name: "a.exe"}, Process{id: 3, parent: 2, name: "b.exe"}, Process{id: 4, parent: 1, name: "conhost.exe"}, Process{id: 1, parent: 3, name: "x.exe"}]
+	assert running_below(list, 1) == ["a.exe", "b.exe", "x.exe"]
+}

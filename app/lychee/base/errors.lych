@@ -1,0 +1,18 @@
+// Erros com o código HTTP junto: as rotas usam `fail oops(404, "...")` e o porteiro responde { "error": "..." }.
+
+fn oops(status int, text str) str { return "\x01${status}\x01${text}" }
+
+struct Oops { status int  text str }
+
+fn oops_of(e str) Oops {
+	if starts_with(e, "\x01") {
+		end := find_from(e, "\x01", 1)
+		if end > 0 { return Oops{status: parse_int(e[1..end]) or 500, text: e[end + 1..]} }
+	}
+	return Oops{status: 500, text: e}
+}
+
+test "erro com código" {
+	assert oops_of(oops(404, "não achei")) == Oops{status: 404, text: "não achei"}
+	assert oops_of("disco cheio") == Oops{status: 500, text: "disco cheio"}
+}

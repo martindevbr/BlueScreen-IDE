@@ -1,0 +1,191 @@
+// Arquivos grandes (logs, dumps, CSVs de GB): a página só vê uma janela de linhas, lida direto do disco. O índice
+// guarda onde começa uma linha a cada 1024; é montado numa thread à parte e a página já mostra o começo enquanto isso.
+// Um arquivo que só cresceu continua o índice de onde parou.
+
+import "../base"
+import "../hub"
+import "../win"
+
+const STEP = 1024
+const CHUNK = 4194304
+const KEEP_MS = 21600000
+
+struct Marks { size int  mtime float  scanned int  newlines int  ends_nl bool  epoch str  building bool  beat int  expect int  legacy bool  failed str  tail str  at []int }
+
+fn _key(path str) str { return "grande:${base.fold_case(path)}" }
+
+fn _pack(m Marks) str {
+	b := make([]byte, 0)
+	flags := "${m.ends_nl}\t${m.building}\t${m.legacy}"
+	push(b, "${m.size}\t${m.mtime}\t${m.scanned}\t${m.newlines}\t${m.epoch}\t${m.beat}\t${m.expect}\t${flags}\t${len(m.tail)}\t${replace(m.failed, "\t", " ")}\t\n")
+	push(b, m.tail)
+	for p in m.at {
+		for i in 0..6 { append(b, byte(p >> (8 * i) & 255)) }
+	}
+	return str(b)
+}
+
+fn _unpack(t str) Marks {
+	nl := _header_end(t)
+	f := split(t[..nl], "\t")
+	m := Marks{size: _int(f[0]), mtime: parse_float(f[1]) or 0.0, scanned: _int(f[2]), newlines: _int(f[3]), epoch: f[4], beat: _int(f[5]), expect: _int(f[6]), ends_nl: f[7] == "true", building: f[8] == "true", legacy: f[9] == "true", failed: f[11]}
+	at := nl + 1
+	m.tail = t[at..at + _int(f[10])]
+	at += len(m.tail)
+	while at + 6 <= len(t) {
+		p := 0
+		for i in 0..6 { p = p | int(t[at + i]) << (8 * i) }
+		append(m.at, p)
+		at += 6
+	}
+	return m
+}
+
+fn _header_end(t str) int { return find(t, "\t\n") + 1 }
+
+fn _int(s str) int { return parse_int(s) or 0 }
+
+fn done(m Marks) bool { return !m.building && m.scanned >= m.size }
+
+// Linhas conhecidas até agora; a última sem quebra também conta.
+fn line_count(m Marks) int {
+	n := m.newlines
+	if m.scanned > 0 && !m.ends_nl && done(m) { n += 1 }
+	if m.building { return max(n, m.expect) }
+	return n
+}
+
+// O índice do arquivo como está agora, (re)começado em segundo plano se ele mudou.
+fn marks(h hub.Hub, path str) !Marks {
+	e := win.stat(path) or fail base.oops(404, "O sistema não pode encontrar o arquivo especificado. (os error 2)")
+	key := _key(path)
+	ticket := hub.claim(h, key, 10000)
+	m := _start(h, path, key, e) catch why {
+		hub.free(h, key, ticket)
+		fail why
+	}
+	hub.free(h, key, ticket)
+	return m
+}
+
+fn _start(h hub.Hub, path str, key str, e win.Entry) !Marks {
+	m := Marks{at: [0]}
+	if t := hub.get(h, key) { m = _unpack(t) }
+	// quem monta dá sinal de vida; sem ele por 10 s, a thread morreu
+	if m.building && time_ms() - m.beat < 10000 { return m }
+	if m.epoch != "" && !m.building && m.size == e.size && m.mtime == e.mtime && m.scanned >= e.size { return m }
+	grew := m.epoch != "" && m.scanned > 0 && e.size > m.scanned && _tail_same(path, m)
+	if !grew { m = Marks{at: [0], epoch: "${e.size}-${e.mtime}", legacy: _is_legacy(path)} }
+	m.size = e.size
+	m.mtime = e.mtime
+	m.building = true
+	m.beat = time_ms()
+	hub.put(h, key, _pack(m), KEEP_MS)
+	spawn(_build, h, path, m)
+	return m
+}
+
+fn _is_legacy(path str) bool {
+	h := win.open_read(path) or return false
+	head := win.read_at(h, 0, 262144)
+	win.close_handle(h)
+	// o trecho pode terminar no meio de uma letra
+	cut := max(0, find_last(head, "\n"))
+	return !base.is_utf8(head[..cut])
+}
+
+fn _tail_same(path str, m Marks) bool {
+	h := win.open_read(path) or return false
+	now := win.read_at(h, m.scanned - len(m.tail), max(1, len(m.tail)))
+	win.close_handle(h)
+	return now == m.tail
+}
+
+fn _build(h hub.Hub, path str, m Marks) {
+	key := _key(path)
+	f := win.open_read(path) catch e {
+		m.failed = e
+		m.building = false
+		hub.put(h, key, _pack(m), KEEP_MS)
+		return
+	}
+	buf := make([]byte, CHUNK, 0)
+	told := time_ms()
+	while m.scanned < m.size {
+		n := min(win.read_into(f, m.scanned, buf), m.size - m.scanned)
+		if n <= 0 { break }
+		_count(m, buf, n)
+		m.scanned += n
+		m.ends_nl = buf[n - 1] == '\n'
+		m.tail = str(buf[max(0, n - 64)..n])
+		if time_ms() - told > 100 {
+			told = time_ms()
+			m.beat = told
+			hub.put(h, key, _pack(m), KEEP_MS)
+		}
+	}
+	win.close_handle(f)
+	// o arquivo encolheu enquanto era lido: o tamanho é o que se leu, e a próxima olhada recomeça
+	if m.scanned < m.size { m.size = m.scanned }
+	m.building = false
+	hub.put(h, key, _pack(m), KEEP_MS)
+}
+
+fn _newlines(b []byte, from int, to int) int {
+	n := 0
+	for i in from..to {
+		if b[i] == '\n' { n += 1 }
+	}
+	return n
+}
+
+// Conta as quebras do bloco em pedaços de 4 KB; só onde cai um marco olha byte por byte.
+fn _count(m Marks, b []byte, n int) {
+	at := 0
+	while at < n {
+		end := min(n, at + 4096)
+		k := _newlines(b, at, end)
+		if (m.newlines + k) / STEP == m.newlines / STEP { m.newlines += k } else {
+			for i in at..end {
+				if b[i] == '\n' {
+					m.newlines += 1
+					if m.newlines % STEP == 0 { append(m.at, m.scanned + i + 1) }
+				}
+			}
+		}
+		at = end
+	}
+}
+
+// Depois de salvar: igual ao antigo até o byte `from`; refaz o índice só dali em diante.
+fn reindex(h hub.Hub, path str, was Marks, from int, lines_now int) ! {
+	e := win.stat(path) or return
+	k := 0
+	for i, p in was.at {
+		if p <= from { k = i }
+	}
+	m := Marks{size: e.size, mtime: e.mtime, scanned: was.at[k], newlines: k * STEP, epoch: "${e.size}-${e.mtime}", building: true, beat: time_ms(), expect: lines_now, legacy: was.legacy, at: was.at[..k + 1]}
+	hub.put(h, _key(path), _pack(m), KEEP_MS)
+	spawn(_build, h, path, m)
+}
+
+// O byte em que começa a linha `line` do arquivo no disco.
+fn line_start(f int, m Marks, line int) int {
+	if line >= line_count(m) { return m.size }
+	k := min(line / STEP, len(m.at) - 1)
+	at := m.at[k]
+	left := line - k * STEP
+	buf := make([]byte, 262144, 0)
+	while left > 0 {
+		n := win.read_into(f, at, buf)
+		if n == 0 { return m.size }
+		for i in 0..n {
+			if buf[i] == '\n' {
+				left -= 1
+				if left == 0 { return at + i + 1 }
+			}
+		}
+		at += n
+	}
+	return at
+}

@@ -1,0 +1,88 @@
+// Busca no arquivo inteiro, já com as edições, em blocos de 4 MB. Uma busca nova no mesmo arquivo cancela a anterior.
+
+import "../base"
+import "../hub"
+import "../win"
+import "../work"
+
+const MAX_HITS = 5000
+
+struct _Hit { line int  col int  json str }
+
+struct _Found { hits []_Hit  total int }
+
+fn search(h hub.Hub, home str, path str, q work.Query) !str {
+	if q.text == "" { return "{\"hits\":[],\"total\":0}" }
+	m := work.matcher(q)?
+	v := view(h, home, path)?
+	turn := "busca:${base.fold_case(path)}"
+	mine := hub.bump(h, turn)
+	patches := _valid(v)
+	found := _Found{}
+	f := win.open_read(path)?
+	at := 0
+	line := 0
+	rest := ""
+	next := 0
+	moved := 0
+	while true {
+		if hub.count(h, turn) != mine {
+			win.close_handle(f)
+			return "{\"cancelled\":true}"
+		}
+		block := win.read_at(f, at, CHUNK)
+		at += len(block)
+		data := rest + block
+		// só linhas inteiras; o pedaço do fim espera o próximo bloco
+		stop := len(data)
+		if block != "" { stop = find_last(data, "\n") + 1 }
+		rest = data[stop..]
+		text := data[..stop]
+		if v.m.legacy { text = base.decode_text(text).text }
+		n := 0
+		for x in work.scan(m, text) {
+			number := line + x.line
+			while next < len(patches) && patches[next].o1 <= number {
+				moved += _grow(patches[next])
+				next += 1
+			}
+			// a linha foi trocada por um remendo: este achado não existe mais
+			if next < len(patches) && number >= patches[next].o0 { continue }
+			_note(found, number + moved, x)
+			n += 1
+		}
+		line += work.newlines(text, 0, len(text))
+		if block == "" { break }
+	}
+	win.close_handle(f)
+	capped := len(found.hits) >= MAX_HITS
+	start := 0
+	for p in patches {
+		for k, l in p.lines {
+			for x in work.scan(m, l) { _note(found, p.o0 + start + k, x) }
+		}
+		start += _grow(p)
+	}
+	sort_by(found.hits, x => [x.line, x.col])
+	hits := found.hits[..min(MAX_HITS, len(found.hits))]
+	return base.object(["hits", base.list_of(map(hits, x => x.json)), "total", "${found.total}", "more", "${found.total > len(hits) || capped}"])
+}
+
+fn _note(found _Found, line int, x work.Spot) {
+	found.total += 1
+	if len(found.hits) >= 2 * MAX_HITS { return }
+	s := x.text
+	from := x.start
+	for i in 0..120 {
+		if from == 0 { break }
+		from -= 1
+		while from > 0 && int(s[from]) & 0xC0 == 0x80 { from -= 1 }
+	}
+	to := min(len(s), x.end + 200)
+	while to < len(s) && int(s[to]) & 0xC0 == 0x80 { to += 1 }
+	lead := ""
+	if from > 0 { lead = "…" }
+	col := base.rune_count(s[..x.start])
+	json := base.object(["line", "${line}", "col", "${col}", "len", "${base.rune_count(s[x.start..x.end])}", "text", base.quote(lead + s[from..to]), "tcol", "${base.rune_count(lead + s[from..x.start])}"])
+	append(found.hits, _Hit{line: line, col: col, json: json})
+}

@@ -1,0 +1,186 @@
+// O índice de arquivos do projeto: caminho, tamanho e data de cada um, com a classe e o pacote nos fontes Java.
+// As pastas são lidas por várias threads; a ordem final é a de uma varredura em profundidade.
+
+import "../base"
+import "../hub"
+import "../win"
+
+const MAX_INDEX = 30000
+
+struct File { path str  size int  mtime float  cls str  pkg str  java str  test_file bool }
+
+struct Index { files []File  cut bool }
+
+struct _Found { rel str  list []win.Entry }
+
+struct _Class { path str  name str  key str }
+
+struct _Named { key str  kind str }
+
+fn _list_dirs(project str, jobs chan str, found chan _Found) {
+	for rel in jobs { send(found, _Found{rel: rel, list: filter(win.list(base.join(project, replace(rel, "/", "\\"))), e => !ignored(e.name))}) }
+}
+
+fn _classify(jobs chan []_Class, done chan []_Named) {
+	for part in jobs { send(done, map(part, c => _Named{key: c.key, kind: java_kind(c.path, c.name)})) }
+}
+
+// O índice vale por um minuto. Pedidos ao mesmo tempo esperam a mesma varredura.
+fn index_of(h hub.Hub, project str, fresh bool) Index {
+	key := "indice:${base.fold_case(project)}"
+	if !fresh {
+		if t := hub.get(h, key) { return _unpack_index(t) }
+	}
+	before := hub.count(h, key)
+	ticket := hub.claim(h, key, 60000)
+	// outro pedido terminou a varredura enquanto este esperava a vez
+	if hub.count(h, key) != before {
+		if t := hub.get(h, key) {
+			hub.free(h, key, ticket)
+			return _unpack_index(t)
+		}
+	}
+	ix := _build(h, project, fresh)
+	hub.put(h, key, _pack_index(ix), 60000)
+	hub.bump(h, key)
+	hub.free(h, key, ticket)
+	return ix
+}
+
+fn _pack_index(ix Index) str {
+	b := make([]byte, 0)
+	if ix.cut { push(b, "1") } else { push(b, "0") }
+	for f in ix.files {
+		push(b, "\n${f.path}\t${f.size}\t${f.mtime}")
+		if f.cls != "" {
+			t := 0
+			if f.test_file { t = 1 }
+			push(b, "\t${f.cls}\t${f.pkg}\t${f.java}\t${t}")
+		}
+	}
+	return str(b)
+}
+
+fn _unpack_index(t str) Index {
+	all := split(t, "\n")
+	ix := Index{cut: all[0] == "1"}
+	for l in all[1..] {
+		f := split(l, "\t")
+		x := File{path: f[0], size: parse_int(f[1]) or 0, mtime: parse_float(f[2]) or 0.0}
+		if len(f) == 7 {
+			x.cls = f[3]
+			x.pkg = f[4]
+			x.java = f[5]
+			x.test_file = f[6] == "1"
+		}
+		append(ix.files, x)
+	}
+	return ix
+}
+
+fn _build(h hub.Hub, project str, fresh bool) Index {
+	m := model_of(h, project, fresh)
+	jobs := make(chan str)
+	found := make(chan _Found)
+	for i in 0..min(cpus(), 8) { spawn(_list_dirs, project, jobs, found) }
+	dirs := make(map[str][]win.Entry)
+	send(jobs, "")
+	waiting := 1
+	total := 0
+	while waiting > 0 {
+		f := recv(found) or break
+		waiting -= 1
+		dirs[f.rel] = f.list
+		if len(split(f.rel, "/")) > 25 { continue }
+		for e in f.list {
+			if !e.dir { total += 1 } else if !e.link && total <= 4 * MAX_INDEX {
+				send(jobs, under(f.rel, e.name))
+				waiting += 1
+			}
+		}
+	}
+	close(jobs)
+	ix := Index{}
+	_gather(ix, dirs, m, "")
+	ix.cut = len(ix.files) > MAX_INDEX
+	if ix.cut { ix.files = ix.files[..MAX_INDEX] }
+	_java_kinds(h, project, ix)
+	return ix
+}
+
+fn _gather(ix Index, dirs map[str][]win.Entry, m Model, rel str) {
+	list := dirs[rel] or return
+	here := root_of(m, rel) or Root{}
+	in_code := here.kind == "src" || here.kind == "test"
+	for e in list {
+		if len(ix.files) > MAX_INDEX { return }
+		r := under(rel, e.name)
+		if e.dir {
+			if !e.link { _gather(ix, dirs, m, r) }
+			continue
+		}
+		f := File{path: r, size: e.size, mtime: e.mtime}
+		if in_code && ends_with(e.name, ".java") && len(e.name) > 5 {
+			f.cls = e.name[..len(e.name) - 5]
+			if rel != here.path { f.pkg = replace(rel[len(here.path) + 1..], "/", ".") }
+			f.test_file = here.kind == "test"
+		}
+		append(ix.files, f)
+	}
+}
+
+// O tipo de cada classe pede abrir o arquivo; o que já se sabe (mesma data) vem da varredura anterior.
+fn _java_kinds(h hub.Hub, project str, ix Index) {
+	classes := filter(ix.files, f => f.cls != "")
+	if len(classes) == 0 { return }
+	key := "java:${base.fold_case(project)}"
+	known := make(map[str]str)
+	if t := hub.get(h, key) {
+		for l in lines(t) {
+			f := split(l, "\t")
+			if len(f) == 2 { known[f[0]] = f[1] }
+		}
+	}
+	want := make([]_Class, 0)
+	for f in classes {
+		k := "${f.path}|${f.mtime}"
+		if !has(known, k) { append(want, _Class{path: base.join(project, replace(f.path, "/", "\\")), name: f.cls, key: k}) }
+	}
+	jobs := make(chan []_Class)
+	done := make(chan []_Named)
+	parts := 0
+	for i in 0..min(cpus(), len(want) / 64 + 1) { spawn(_classify, jobs, done) }
+	at := 0
+	while at < len(want) {
+		send(jobs, want[at..min(len(want), at + 64)])
+		at += 64
+		parts += 1
+	}
+	close(jobs)
+	for i in 0..parts {
+		for n in (recv(done) or []) { known[n.key] = n.kind }
+	}
+	keep := make([]str, 0)
+	for f in classes {
+		k := "${f.path}|${f.mtime}"
+		f.java = known[k] or "class"
+		append(keep, "${k}\t${f.java}")
+	}
+	hub.put(h, key, join(keep, "\n"), 3600000)
+}
+
+fn index_json(ix Index) str {
+	b := make([]byte, 0)
+	append(b, '[')
+	for i, f in ix.files {
+		if i > 0 { append(b, ',') }
+		push(b, "{\"p\":${base.quote(f.path)},\"size\":${f.size},\"mtime\":${f.mtime}")
+		if f.cls != "" {
+			push(b, ",\"cls\":${base.quote(f.cls)},\"pkg\":${base.quote(f.pkg)},\"java\":\"${f.java}\"")
+			if f.test_file { push(b, ",\"test\":true") }
+		}
+		append(b, '}')
+	}
+	append(b, ']')
+	return str(b)
+}

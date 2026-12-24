@@ -1,0 +1,45 @@
+import "../base"
+import "../hub"
+import "../win"
+
+fn _put(d str, rel str, text str) ! {
+	f := "${d}\\${replace(rel, "/", "\\")}"
+	win.make_dirs(base.parent(f))?
+	win.save(f, text)?
+}
+
+fn _sample() !str {
+	d := "${env("TEMP") or "."}\\bs-work-${time_ms()}-${random(1000000)}"
+	_put(d, "pom.xml", "<project></project>")?
+	_put(d, "src/main/java/com/acme/Servico.java", "package com.acme;\npublic interface Servico {}")?
+	_put(d, "src/test/java/com/acme/ServicoTest.java", "package com.acme;\nclass ServicoTest {}")?
+	_put(d, "node_modules/lib/index.js", "x")?
+	_put(d, "README.md", "# oi\nação aqui")?
+	_put(d, "docs/a/b/velho.txt", "linha um\r\nA\xC7\xC3O velha\r\n")?
+	return d
+}
+
+test "árvore, índice e busca" {
+	d := _sample()?
+	h := hub.hub_start()
+	ix := index_of(h, d, true)
+	paths := map(ix.files, f => f.path)
+	assert contains(paths, "README.md") && !ix.cut
+	assert !any(paths, p => starts_with(p, "node_modules"))
+	again := index_of(h, d, false)
+	assert again == ix
+	s := filter(ix.files, f => ends_with(f.path, "Servico.java"))[0]
+	assert s.cls == "Servico" && s.pkg == "com.acme" && s.java == "interface" && !s.test_file
+	assert filter(ix.files, f => ends_with(f.path, "ServicoTest.java"))[0].test_file
+	t := tree(h, d, "", true, true)?
+	assert contains(t, "\"label\":\"docs/a/b\"") && !contains(t, "node_modules") && contains(t, "pom.xml")
+	t = tree(h, d, "src/main/java", true, false)?
+	assert contains(t, "\"label\":\"com.acme\"") && contains(t, "\"kind\":\"package\"")
+	assert error_of(tree(h, d, "nao", true, false)) != none
+	r := search(h, d, Query{text: "ação"})?
+	assert contains(r, "\"files\":2") && contains(r, "\"text\":\"AÇÃO velha\"") && contains(r, "\"line\":2")
+	r = search(h, d, Query{text: "^linha\\b", regex: true})?
+	assert contains(r, "\"files\":1")
+	assert contains(overview(h, d), "\"files\":5")
+	close(h.ask)
+}

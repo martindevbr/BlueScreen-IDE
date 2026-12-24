@@ -1,0 +1,184 @@
+// O que se procura: um texto (o caminho mais rápido), uma expressão que a biblioteca da linguagem entende, ou uma que
+// pede a nossa (rx/): \b, olhar em volta, (?i), letras com acento.
+
+import "std/regex"
+import "../base"
+import "../rx"
+
+struct Query { text str  case bool  regex bool }
+
+struct Matcher { q Query  needle str  folds bool  fast ?Regex  full ?rx.Prog  bytewise bool }
+
+struct Hit { start int  end int }
+
+fn matcher(q Query) !Matcher {
+	m := Matcher{q: q, needle: q.text}
+	if !q.regex {
+		if !q.case { m.needle = base.fold_case(q.text) }
+		m.folds = !q.case && !base.is_ascii(q.text)
+		return m
+	}
+	m.full = rx.compile(q.text, !q.case) catch e { fail base.oops(400, "Regex inválida: ${e}") }
+	if p := _for_library(q.text, q.case) {
+		m.fast = regex_compile(p) catch e { return m }
+		m.bytewise = base.is_ascii(q.text) && !contains(q.text, "\\w") && !contains(q.text, "\\W") && !contains(q.text, "\\S") && !contains(q.text, "\\D") && !contains(q.text, "[^") && !contains(q.text, "\\s")
+	}
+	return m
+}
+
+// A mesma expressão para a biblioteca, que só conhece bytes e não ignora maiúsculas; `none` quando ela não serve.
+fn _for_library(p str, case bool) ?str {
+	if contains(p, "(?") || contains(p, "\\b") || contains(p, "\\B") || contains(p, "\\u") { return none }
+	b := make([]byte, 0)
+	i := 0
+	class := false
+	while i < len(p) {
+		c := p[i]
+		if c == '\\' && i + 1 < len(p) {
+			if is_digit(p[i + 1]) { return none }
+			push(b, p[i..i + 2])
+			i += 2
+			continue
+		}
+		if c >= 128 { return none }
+		if c == '[' { class = true } else if c == ']' { class = false }
+		if case || !is_letter(c) || c == '_' { append(b, c) } else if class {
+			// uma faixa como a-z entra inteira nas duas formas
+			end := i + 1
+			if i + 2 < len(p) && p[i + 1] == '-' && p[i + 2] != ']' {
+				if !is_letter(p[i + 2]) { return none }
+				end = i + 3
+			}
+			push(b, lower(p[i..end]))
+			push(b, upper(p[i..end]))
+			i = end
+			continue
+		} else { push(b, "[${lower(chr(c))}${upper(chr(c))}]") }
+		i += 1
+	}
+	return str(b)
+}
+
+// O arquivo tem alguma coisa? Decide sem olhar linha por linha. `low` é o texto em minúsculas quando a busca pede.
+fn _any(m Matcher, text str, ascii bool) bool {
+	if !m.q.regex { return true }
+	if contains(m.q.text, "^") || contains(m.q.text, "\$") { return true }
+	if !ascii && !m.bytewise { return true }
+	if re := m.fast { return regex_match(re, text) }
+	return true
+}
+
+// A primeira ocorrência numa linha.
+fn find_in(m Matcher, line str, ascii bool) ?Hit {
+	if !m.q.regex {
+		at := -1
+		if m.q.case { at = find(line, m.needle) } else if m.folds { at = find(base.fold_case(line), m.needle) } else { at = find(lower(line), m.needle) }
+		if at < 0 { return none }
+		return Hit{start: at, end: at + len(m.needle)}
+	}
+	if re := m.fast {
+		if ascii || m.bytewise {
+			x := regex_find(re, line) or return none
+			return _whole(line, x.start, x.end)
+		}
+	}
+	if p := m.full {
+		x := rx.search(p, line, 0) or return none
+		return Hit{start: x.start, end: x.end}
+	}
+	return none
+}
+
+// Todas as ocorrências de uma linha, sem as vazias.
+fn find_all(m Matcher, line str, ascii bool) []Hit {
+	out := make([]Hit, 0)
+	if !m.q.regex {
+		hay := line
+		if m.folds { hay = base.fold_case(line) } else if !m.q.case { hay = lower(line) }
+		at := find(hay, m.needle)
+		while at >= 0 {
+			append(out, Hit{start: at, end: at + len(m.needle)})
+			at = find_from(hay, m.needle, at + len(m.needle))
+		}
+		return out
+	}
+	if re := m.fast {
+		if ascii || m.bytewise {
+			for x in regex_find_all(re, line) {
+				if x.end > x.start { append(out, _whole(line, x.start, x.end)) }
+			}
+			return out
+		}
+	}
+	p := m.full or return out
+	at := 0
+	while at <= len(line) {
+		x := rx.search(p, line, at) or return out
+		if x.end > x.start { append(out, Hit{start: x.start, end: x.end}) }
+		at = max(x.end, x.start + 1)
+		while at < len(line) && int(line[at]) & 0xC0 == 0x80 { at += 1 }
+	}
+	return out
+}
+
+// Um achado num texto de várias linhas: a linha (de 0) sem a quebra e onde nela.
+struct Spot { line int  text str  start int  end int }
+
+// Todos os achados de um texto.
+fn scan(m Matcher, text str) []Spot {
+	out := make([]Spot, 0)
+	ascii := base.is_ascii(text)
+	if !_any(m, text, ascii) { return out }
+	hay := text
+	quick := !m.q.regex
+	if quick {
+		if m.folds { hay = base.fold_case(text) } else if !m.q.case { hay = lower(text) }
+	}
+	at := 0
+	n := 0
+	while at < len(text) || (at == 0 && text == "") {
+		start := at
+		if quick {
+			// pula direto para a próxima linha que tem o texto
+			x := find_from(hay, m.needle, at)
+			if x < 0 { return out }
+			start = x
+			while start > at && text[start - 1] != '\n' { start -= 1 }
+			n += newlines(text, at, start)
+		}
+		end := find_from(text, "\n", start)
+		if end < 0 { end = len(text) }
+		line := _no_cr(text, start, end)
+		for h in find_all(m, line, ascii) { append(out, Spot{line: n, text: line, start: h.start, end: h.end}) }
+		n += 1
+		at = end + 1
+	}
+	return out
+}
+
+// Alarga até a borda das letras quando a expressão casou um byte no meio de uma.
+fn _whole(s str, start int, end int) Hit {
+	a := start
+	b := end
+	while a > 0 && a < len(s) && int(s[a]) & 0xC0 == 0x80 { a -= 1 }
+	while b < len(s) && int(s[b]) & 0xC0 == 0x80 { b += 1 }
+	return Hit{start: a, end: b}
+}
+
+fn _shown(q Query, s str) str {
+	m := matcher(q) catch e { return "erro" }
+	h := find_in(m, s, base.is_ascii(s)) or return "-"
+	return s[h.start..h.end]
+}
+
+test "o que casa" {
+	assert _shown(Query{text: "ação"}, "a AÇÃO") == "AÇÃO"
+	assert _shown(Query{text: "Ação", case: true}, "a AÇÃO") == "-"
+	assert _shown(Query{text: "a.c"}, "abc a.C") == "a.C"
+	assert _shown(Query{text: "a.c", regex: true}, "ABC a.C") == "ABC"
+	assert _shown(Query{text: "[a-c]+\\d", regex: true}, "x ABc7") == "ABc7"
+	assert _shown(Query{text: "\\bfoo\\b", regex: true}, "food Foo") == "Foo"
+	assert _shown(Query{text: "\\w+", regex: true, case: true}, "ação!") == "ação"
+	assert _shown(Query{text: "(", regex: true}, "x") == "erro"
+	assert _shown(Query{text: "f.m", regex: true, case: true}, "fim fãm") == "fim"
+}

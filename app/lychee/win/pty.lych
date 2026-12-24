@@ -1,0 +1,170 @@
+// Pseudoconsole do Windows (ConPTY): um shell de verdade ligado a dois canos, com cores, tamanho e Ctrl+C.
+
+extern "kernel32.dll" "CreatePipe" fn _create_pipe(r ptr, w ptr, sec int, size int) int
+extern "kernel32.dll" "CreatePseudoConsole" fn _create_pty(size int, input int, output int, flags int, out ptr) i32
+extern "kernel32.dll" "ResizePseudoConsole" fn _resize_pty(h int, size int) i32
+extern "kernel32.dll" "ClosePseudoConsole" fn _close_pty(h int)
+extern "kernel32.dll" "InitializeProcThreadAttributeList" fn _attr_init(list int, n int, flags int, size ptr) int
+extern "kernel32.dll" "UpdateProcThreadAttribute" fn _attr_set(list int, flags int, attr int, value int, size int, prev int, ret int) int
+extern "kernel32.dll" "DeleteProcThreadAttributeList" fn _attr_end(list int)
+extern "kernel32.dll" "CreateProcessW" fn _create_process(app ptr, line ptr, ps int, ts int, inherit int, flags int, vars ptr, dir ptr, start ptr, info ptr) int
+extern "kernel32.dll" "ReadFile" fn _read(h int, buf ptr, n int, got ptr, ov int) int
+extern "kernel32.dll" "WriteFile" fn _write(h int, buf ptr, n int, got ptr, ov int) int
+extern "kernel32.dll" "WaitForSingleObject" fn _wait(h int, ms int) i32
+extern "kernel32.dll" "GetExitCodeProcess" fn _exit_code(h int, code ptr) int
+extern "kernel32.dll" "TerminateProcess" fn _terminate(h int, code int) int
+extern "kernel32.dll" "SetConsoleCtrlHandler" fn _ctrl(f int, ignore int) int
+
+const PTY_ATTRIBUTE = 0x20016
+// cursor herdado, sem redesenhar tudo ao mudar o tamanho, teclas em formato completo quando o programa pede
+const PTY_FLAGS = 7
+// variáveis em UTF-16 e estrutura de início estendida
+const START_FLAGS = 0x80400
+
+// Tudo aqui é número: um Pty pode ir de uma thread para outra.
+struct Pty { console int  input int  output int  process int  pid int }
+
+fn _size(cols int, rows int) int { return (rows << 16) | cols }
+
+// Abre `program` com `args` em `dir`. `vars` é o ambiente inteiro do processo.
+fn pty_open(program str, args []str, dir str, vars map[str]str, cols int, rows int) !Pty {
+	r := make([]byte, 8, 0)
+	w := make([]byte, 8, 0)
+	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
+	in_r := get64(r, 0)
+	in_w := get64(w, 0)
+	if _create_pipe(r, w, 0, 0) == 0 {
+		code := error_code()
+		close_handle(in_r)
+		close_handle(in_w)
+		fail "não deu para criar o cano: ${why(code)}"
+	}
+	out_r := get64(r, 0)
+	out_w := get64(w, 0)
+	h := make([]byte, 8, 0)
+	res := _create_pty(_size(cols, rows), in_r, out_w, PTY_FLAGS, h)
+	// o pseudoconsole tem cópias próprias destas pontas
+	close_handle(in_r)
+	close_handle(out_w)
+	if res != 0 {
+		close_handle(in_w)
+		close_handle(out_r)
+		fail "não deu para abrir o pseudoconsole (0x${_hex(res)})"
+	}
+	p := Pty{console: get64(h, 0), input: in_w, output: out_r}
+	_spawn(p, program, args, dir, vars) catch e {
+		_close_pty(p.console)
+		close_handle(in_w)
+		close_handle(out_r)
+		fail e
+	}
+	return p
+}
+
+fn _hex(v int) str {
+	out := ""
+	for i in 0..8 { out += chr(bytes("0123456789ABCDEF")[v >> (28 - 4 * i) & 15]) }
+	return out
+}
+
+fn _spawn(p Pty, program str, args []str, dir str, vars map[str]str) ! {
+	size := make([]byte, 8, 0)
+	_attr_init(0, 1, 0, size)
+	list := reserve(get64(size, 0))
+	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, PTY_ATTRIBUTE, p.console, 8, 0, 0) == 0 {
+		code := error_code()
+		release(list)
+		fail why(code)
+	}
+	start := make([]byte, 112, 0)
+	put32(start, 0, 112)
+	// sem isto o filho herdaria a saída da própria IDE quando ela foi aberta com a saída desviada
+	put32(start, 60, 0x100)
+	for at in [80, 88, 96] { put64(start, at, -1) }
+	put64(start, 104, list)
+	info := make([]byte, 24, 0)
+	// "ignorar Ctrl+C" passa de pai para filho: aberta por um programa assim, a IDE teria terminais surdos ao Ctrl+C
+	_ctrl(0, 0)
+	ok := _create_process(wide(program), wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), wide(replace(dir, "/", "\\")), start, info)
+	code := error_code()
+	_attr_end(list)
+	release(list)
+	if ok == 0 { fail why(code) }
+	p.process = get64(info, 0)
+	close_handle(get64(info, 8))
+	p.pid = get32(info, 16)
+}
+
+// A próxima leva da saída; "" quando o pseudoconsole fechou. Espera: é para uma thread própria.
+fn pty_read(output int) str {
+	b := make([]byte, 32768, 0)
+	got := make([]byte, 4, 0)
+	if _read(output, b, len(b), got, 0) == 0 { return "" }
+	return str(b[..get32(got, 0)])
+}
+
+fn pty_write(p Pty, text str) bool {
+	at := 0
+	got := make([]byte, 4, 0)
+	while at < len(text) {
+		part := bytes(text[at..min(len(text), at + 16384)])
+		if _write(p.input, part, len(part), got, 0) == 0 { return false }
+		at += get32(got, 0)
+	}
+	return true
+}
+
+fn pty_resize(p Pty, cols int, rows int) { _resize_pty(p.console, _size(cols, rows)) }
+
+// Espera o processo terminar e devolve o código de saída.
+fn process_wait(process int) int {
+	_wait(process, 0xffffffff)
+	code := make([]byte, 4, 0)
+	if _exit_code(process, code) == 0 { return 1 }
+	return get32(code, 0)
+}
+
+// Fecha o pseudoconsole: o Windows avisa e encerra tudo que está ligado a ele. O shell que não sair é encerrado.
+// A saída (`output`) quem fecha é a thread que a lê.
+fn pty_close(p Pty) {
+	_terminate(p.process, 1)
+	_close_pty(p.console)
+	close_handle(p.input)
+}
+
+// Os argumentos numa linha só, pelas regras de aspas dos programas em C.
+fn command_line(program str, args []str) str {
+	out := make([]byte, 0)
+	_quote(out, program)
+	for a in args {
+		append(out, ' ')
+		_quote(out, a)
+	}
+	return str(out)
+}
+
+fn _quote(out []byte, s str) {
+	plain := s != ""
+	for c in s {
+		if c <= 32 || c == '"' { plain = false }
+	}
+	if plain {
+		push(out, s)
+		return
+	}
+	append(out, '"')
+	back := 0
+	for c in s {
+		if c == '"' {
+			for i in 0..back + 1 { append(out, '\\') }
+		}
+		if c == '\\' { back += 1 } else { back = 0 }
+		append(out, c)
+	}
+	for i in 0..back { append(out, '\\') }
+	append(out, '"')
+}
+
+test "linha de comando" {
+	assert command_line("a.exe", ["b", "c d", "", "x\"y", "fim com \\"]) == "a.exe b \"c d\" \"\" \"x\\\"y\" \"fim com \\\\\""
+}

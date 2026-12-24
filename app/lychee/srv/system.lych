@@ -1,0 +1,156 @@
+// Rotas da própria IDE: sessão, configuração, preferências, plugins, registros e terminal.
+
+import "std/http"
+import "std/json"
+import "std/proc"
+import "../base"
+import "../hub"
+import "../term"
+import "../win"
+import "../work"
+
+fn system(r Req) !?Response {
+	n := r.name
+	app := r.app
+	if n == "session" { return ok("{\"remote\":false,\"authed\":true}") }
+	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins_json(app), "desktop", "false"])) }
+	if n == "network" {
+		if !is_post(r) || json_get(body_json(r)?, "enable") == none { return ok(_network()) }
+		return none
+	}
+	if n == "settings" { return _settings(r)? }
+	if n == "plugins" {
+		if is_post(r) {
+			b := body_json(r)?
+			if base.text_at(b, "id") != "" { plugin_switch(app, base.text_at(b, "id"), base.flag_at(b, "enabled"))? }
+		}
+		return ok(base.object(["plugins", plugins_json(app), "dirs", json_encode(plugin_dirs(app)), "config", base.quote("${app.home}\\plugins.json")]))
+	}
+	if n == "reveal" {
+		p := base.absolute(arg(r, "path"), app.root)
+		if !win.exists(p) { fail base.oops(400, "Não existe: ${p}") }
+		win.reveal(p)
+		return ok("{\"ok\":true}")
+	}
+	if n == "studio" {
+		if is_post(r) { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
+		return ok("{\"focus\":0,\"app\":\"\",\"close\":false}")
+	}
+	if n == "ide/open" { return _open_request(r)? }
+	if n == "quit" || n == "shutdown" { return _quit(r)? }
+	if n == "activate" { fail base.oops(409, "sem janela") }
+	if n == "logs/heavy" { return _heavy(r)? }
+	if n == "logs/trim" { return _trim(r)? }
+	if n == "terminal/shells" { return ok("{\"shells\":${term.shells_json(app.hub, flag(r, "fresh"))}}") }
+	if n == "terminal/running" { return ok(_running(arg(r, "pids"))) }
+	return none
+}
+
+fn _running(pids str) str {
+	now := win.processes()
+	pairs := make([]str, 0)
+	for p in split(pids, ",") {
+		id := parse_int(trim(p)) or continue
+		append(pairs, "${id}")
+		append(pairs, json_encode(win.running_below(now, id)))
+		if len(pairs) >= 128 { break }
+	}
+	return base.object(pairs)
+}
+
+fn _quit(r Req) !Response {
+	if !is_post(r) || (r.http.headers["x-bluescreen"] or "") != "takeover" { fail base.oops(403, "só pelo próprio BlueScreen") }
+	base.note(r.app.home, "Encerrando a pedido.")
+	spawn(_leave)
+	return ok("{\"ok\":true}")
+}
+
+// dá tempo de a resposta sair
+fn _leave() {
+	sleep(150)
+	exit(0)
+}
+
+fn _network() str { return "{\"enabled\":false,\"pin\":null,\"port\":0,\"urls\":[],\"lockedFor\":null,\"pinChanges\":0}" }
+
+fn _settings(r Req) !Response {
+	file := "${r.app.home}\\settings.json"
+	if is_post(r) {
+		win.save(file, json_text(body_json(r)?))?
+		return ok("{\"saved\":true}")
+	}
+	text := win.read_all_of(file) or return ok("{}")
+	if error_of(json_parse(text)) != none { return ok("{}") }
+	return ok(text)
+}
+
+// O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido.
+fn _open_request(r Req) !Response {
+	if !is_post(r) {
+		v := hub.get(r.app.hub, "abrir") or return ok("{}")
+		hub.drop(r.app.hub, "abrir")
+		return ok(v)
+	}
+	b := body_json(r)?
+	path := trim(base.text_at(b, "path"))
+	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
+	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
+	return ok("{\"ok\":true}")
+}
+
+struct _Log { path str  name str  size int  mtime int  kind str }
+
+struct _Walk { found []_Log  seen int  least int }
+
+fn _is_log(name str) bool {
+	n := lower(name)
+	return ends_with(n, ".log") || contains(n, ".log.") || (ends_with(n, ".out") && contains(n, "log"))
+}
+
+fn _walk_logs(w _Walk, dir str, depth int, kind str) {
+	for e in win.list(dir) {
+		w.seen += 1
+		if w.seen > 40000 || len(w.found) >= 50 { return }
+		path := "${dir}\\${e.name}"
+		if e.dir {
+			if depth > 0 && !e.link && e.name[0] != '.' && !work.ignored(e.name) { _walk_logs(w, path, depth - 1, kind) }
+		} else if e.size > w.least && _is_log(e.name) {
+			k := kind
+			if contains(path, "plugin-data") { k = "plugin" }
+			append(w.found, _Log{path: path, name: e.name, size: e.size, mtime: int(e.mtime / 1000.0), kind: k})
+		}
+	}
+}
+
+fn _heavy(r Req) !Response {
+	w := _Walk{least: number(r, "min", 1048576)}
+	_walk_logs(w, r.app.home, 4, "ide")
+	if arg(r, "project") != "" {
+		p := project(r)?
+		w.seen = 0
+		if win.folder(p) && !base.within(r.app.home, p) { _walk_logs(w, p, 4, "project") }
+	}
+	sort_by(w.found, l => -l.size)
+	return ok("{\"files\":${json_encode(w.found)},\"min\":${w.least}}")
+}
+
+// Deixa só o fim do registro, a partir de uma linha inteira. Só arquivos de log, da IDE ou do projeto aberto.
+fn _trim(r Req) !Response {
+	need_post(r)?
+	b := body_json(r)?
+	path := base.absolute(base.text_at(b, "path"), r.app.root)
+	keep := min(67108864, max(0, int(base.number_at(b, "keep") or 262144.0)))
+	inside := base.within(r.app.home, path)
+	if arg(r, "project") != "" { inside = inside || base.within(project(r)?, path) }
+	if !_is_log(base.file_name(path)) { fail base.oops(400, "só arquivos de log") }
+	if !inside { fail base.oops(400, "fora da IDE e do projeto aberto") }
+	e := win.stat(path) or fail base.oops(400, "o arquivo não existe mais")
+	if e.size <= keep { return ok("{\"size\":${e.size}}") }
+	h := win.open_read(path)?
+	tail := win.read_at(h, e.size - keep, max(1, keep))
+	win.close_handle(h)
+	cut := find(tail, "\n") + 1
+	body := "[... ${(e.size - keep + cut) / 1024} KB anteriores apagados pela IDE em ${base.stamp(unix_time(), "%d/%m/%Y %H:%M")} ...]\n${tail[cut..]}"
+	win.save(path, body) catch why { fail base.oops(400, "não deu para encurtar o arquivo: ${why}") }
+	return ok("{\"size\":${len(body)}}")
+}
