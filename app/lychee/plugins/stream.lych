@@ -1,6 +1,6 @@
 // Respostas que vão chegando aos poucos (os eventos de um plugin). O servidor HTTP da linguagem só manda respostas
-// prontas; para estas há uma porta à parte, só nesta máquina: a página é mandada para lá com uma
-// chave, que serve também para o navegador se ligar de novo.
+// prontas; para estas há uma porta à parte, só nesta máquina: a página recebe o endereço dela, com
+// uma chave que serve só para esta conversa, também quando o navegador se liga de novo (wwwroot/door.js).
 
 import "std/crypto"
 import "std/encoding"
@@ -26,7 +26,7 @@ fn stream_door(s Site, route str, query str, origin str) !Response {
 	hub.free(s.hub, _DOOR, turn)
 	key := hex_encode(random_bytes(20))
 	hub.put(s.hub, "corrente:${key}", "${origin}\n${route}\n${query}", 43200000)
-	return Response{status: 307, headers: {"Location": "http://127.0.0.1:${port}/${key}", "Cache-Control": "no-store"}}
+	return Response{status: 204, headers: {"X-BlueScreen-Stream": "http://127.0.0.1:${port}/${key}", "Cache-Control": "no-store"}}
 }
 
 fn _wait_visits(s Site, l NetListener) {

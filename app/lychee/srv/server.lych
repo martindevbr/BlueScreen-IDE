@@ -12,6 +12,7 @@ const LATER = ["network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"
 
 fn handle(req Request, app App) !Response {
 	out := _answer(req, app)?
+	if out.status == 101 && starts_with(req.headers["sec-websocket-protocol"] or "", WS_NAME + ",") { out.headers["Sec-WebSocket-Protocol"] = WS_NAME }
 	if out.status != 101 && !starts_with(req.path, "/api/preview/") { _unframed(req, out) }
 	return out
 }
