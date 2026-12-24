@@ -1,0 +1,77 @@
+// Respostas que vão chegando aos poucos (os eventos de um plugin). O servidor HTTP da linguagem só manda respostas
+// prontas; para estas há uma porta à parte, só nesta máquina: a página é mandada para lá com uma
+// chave, que serve também para o navegador se ligar de novo.
+
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "std/net"
+import "../base"
+import "../hub"
+
+const _DOOR = "plugins-corrente"
+
+fn stream_door(s Site, route str, query str, origin str) !Response {
+	turn := hub.claim(s.hub, _DOOR, 10000)
+	port := parse_int(hub.get(s.hub, _DOOR) or "0") or 0
+	if port == 0 {
+		l := net_listen(0) catch e {
+			hub.free(s.hub, _DOOR, turn)
+			fail e
+		}
+		port = net_port(l)
+		spawn(_wait_visits, s, l)
+		hub.put(s.hub, _DOOR, "${port}", hub.ALWAYS)
+	}
+	hub.free(s.hub, _DOOR, turn)
+	key := hex_encode(random_bytes(20))
+	hub.put(s.hub, "corrente:${key}", "${origin}\n${route}\n${query}", 43200000)
+	return Response{status: 307, headers: {"Location": "http://127.0.0.1:${port}/${key}", "Cache-Control": "no-store"}}
+}
+
+fn _wait_visits(s Site, l NetListener) {
+	while true {
+		c := net_accept(l) catch e {
+			sleep(200)
+			continue
+		}
+		spawn(_visit, s, c)
+	}
+}
+
+fn _visit(s Site, c NetConn) {
+	_serve(s, c) catch e { }
+	net_close(c)
+}
+
+fn _serve(s Site, c NetConn) ! {
+	net_timeout(c, 10000)?
+	first := split(net_read_line(c)?, " ")
+	n := 0
+	while net_read_line(c)? != "" {
+		n += 1
+		if n > 100 { return }
+	}
+	key := "?"
+	if len(first) == 3 && first[0] == "GET" && len(first[1]) > 1 { key = first[1][1..] }
+	what := split(hub.touch(s.hub, "corrente:${key}") or "", "\n")
+	if len(what) != 3 {
+		net_write(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?
+		return
+	}
+	o := route_owner(s, what[1]) or return
+	http_timeout(0)
+	r := http_stream("GET", _url(o, what[1], what[2]), _headers(s, false, ""), "")?
+	net_write(c, "HTTP/1.1 ${r.status} OK\r\nContent-Type: ${replace(r.type, "\n", "")}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: ${what[0]}\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n") catch e {
+		http_stop(r)
+		return
+	}
+	net_timeout(c, 30000) catch e { }
+	while p := http_piece(r)? {
+		net_write(c, p) catch e {
+			// a página fechou: o plugin também fica sabendo
+			http_stop(r)
+			return
+		}
+	}
+}

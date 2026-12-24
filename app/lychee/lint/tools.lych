@@ -1,0 +1,314 @@
+// As linguagens que se conferem com a ferramenta delas: o compilador ou o interpretador diz se o arquivo está certo, sem
+// rodá-lo. Sem a ferramenta instalada, a nota explica o que falta.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../win"
+
+// `project` é a pasta do projeto e `file` o arquivo, os dois por inteiro. `home`: a pasta da IDE.
+struct Place { hub hub.Hub  home str  project str  file str }
+
+fn _run(program str, args []str, dir str, ms int) RunResult {
+	cmd := [program]
+	for a in args { append(cmd, a) }
+	return run(cmd, RunOptions{dir: dir, timeout: ms}) catch e { RunResult{code: -1, err: e} }
+}
+
+fn _first_line(s str) str { return trim(split(trim(s), "\n")[0]) }
+
+fn check_with_tool(p Place, ext str, text str) Result {
+	if ext == "java" { return _java(p, text) }
+	if contains(["js", "mjs", "cjs", "jsx", "ts", "tsx", "vue"], ext) { return _javascript(p, ext) }
+	if ext == "py" || ext == "pyw" { return _python(p) }
+	if contains(["ps1", "psm1", "psd1"], ext) { return _powershell(p) }
+	if contains(["sh", "bash", "ksh"], ext) { return _bash(p) }
+	if ext == "zsh" { return _by_itself(p, "zsh", "-n") }
+	if ext == "fish" { return _by_itself(p, "fish", "--no-execute") }
+	if contains(["pl", "pm", "cgi", "psgi"], ext) { return _by_itself(p, "perl", "-c") }
+	if ext == "sass" { return Result{tool: "sass"} }
+	if contains(["bat", "cmd", "btm"], ext) {
+		r := Result{tool: "bat"}
+		for i, l in rows(text) {
+			if len(split(l, "\"")) % 2 == 0 { put(r.problems, i + 1, 1, WARNING, "Aspas não fechadas", "bat") }
+		}
+		return r
+	}
+	if ext == "" { return Result{tool: "texto"} }
+	return Result{tool: "texto", note: "Sem regras específicas para .${ext}; só checagens genéricas"}
+}
+
+// "nome:12: texto" ou "nome line 12: texto", como quase todos dizem.
+struct _Said { line int  text str }
+
+fn _said(l str, mark str) ?_Said {
+	at := find(l, mark)
+	while at >= 0 {
+		from := at + len(mark)
+		k := from
+		while k < len(l) && is_digit(l[k]) { k += 1 }
+		if k > from {
+			rest := l[k..]
+			while rest != "" && contains(":,. ", rest[..1]) { rest = rest[1..] }
+			return _Said{line: parse_int(l[from..k]) or 1, text: trim(rest)}
+		}
+		next := ahead(l, from, mark)
+		if next < 0 { break }
+		at = from + next
+	}
+	return none
+}
+
+fn _by_itself(p Place, name str, flag str) Result {
+	program := win.which(name)
+	if program == "" { return Result{note: "${name} não encontrado: sem checagem de sintaxe"} }
+	r := _run(program, [flag, p.file], base.parent(p.file), 30000)
+	out := Result{tool: "${name} ${flag}"}
+	if r.code == 0 { return out }
+	file := base.file_name(p.file)
+	for l in lines(win.console_text(r.err + "\n" + r.out)) {
+		t := replace(replace(l, p.file, ""), base.slashes(p.file), "")
+		if contains(t, "syntax OK") || len(out.problems) >= 20 { continue }
+		if s := _said(t, " line ") {
+			before := trim(t[..find(t, " line ")])
+			if ends_with(before, " at") { before = before[..len(before) - 3] }
+			put(out.problems, s.line, 1, ERROR, trim("${before} ${s.text}"), name)
+		} else if s := _said(replace(t, file, ""), ":") { put(out.problems, s.line, 1, ERROR, s.text, name) }
+	}
+	return out
+}
+
+// O bash do Git, e não o do WSL, que não entende os caminhos do Windows.
+fn _bash(p Place) Result {
+	git := win.which("git")
+	program := base.parent(base.parent(git)) + "\\bin\\bash.exe"
+	if git == "" || !win.regular(program) { program = win.which("bash") }
+	if program == "" { return Result{note: "bash não encontrado"} }
+	out := Result{tool: "bash -n"}
+	r := _run(program, ["-n", base.slashes(p.file)], base.parent(p.file), 30000)
+	for l in lines(win.console_text(r.err)) {
+		if s := _said(l, "line ") { put(out.problems, s.line, 1, ERROR, s.text, "bash") }
+	}
+	return out
+}
+
+fn _powershell(p Place) Result {
+	out := Result{tool: "powershell parser"}
+	script := "[Console]::OutputEncoding=[Text.Encoding]::UTF8;\$t=\$null;\$e=\$null;[void][System.Management.Automation.Language.Parser]::ParseFile(\$env:BLUESCREEN_LINT,[ref]\$t,[ref]\$e);\$e|%{ '{0}|{1}|{2}' -f \$_.Extent.StartLineNumber,\$_.Extent.StartColumnNumber,(\$_.Message -replace '\\s+',' ') }"
+	r := run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], RunOptions{dir: base.parent(p.file), timeout: 30000, env: {"BLUESCREEN_LINT": p.file}}) or return Result{note: "powershell não encontrado"}
+	for l in lines(r.out) {
+		x := split(trim(l), "|")
+		if len(x) >= 3 { put(out.problems, parse_int(x[0]) or 1, parse_int(x[1]) or 1, ERROR, join(x[2..], "|"), "powershell") }
+	}
+	return out
+}
+
+// O primeiro Python que roda de verdade: o atalho da loja do Windows existe sem Python nenhum.
+fn _python_program(h hub.Hub) str {
+	if p := hub.get(h, "lint-python") { return p }
+	found := ""
+	for name in ["py", "python3", "python"] {
+		at := win.which(name)
+		if found == "" && at != "" && trim(_run(at, ["-c", "print(1)"], "", 8000).out) == "1" { found = at }
+	}
+	hub.put(h, "lint-python", found, 600000)
+	return found
+}
+
+// Lê e entende o arquivo sem rodar nem gravar nada. A linha e a coluna vêm do próprio Python.
+const _PARSE = "import ast,sys\ntry: ast.parse(open(sys.argv[1],'rb').read(), sys.argv[1])\nexcept (SyntaxError, ValueError) as e: sys.stdout.buffer.write(('%s|%s|%s: %s' % (getattr(e,'lineno',1) or 1, getattr(e,'offset',1) or 1, type(e).__name__, getattr(e,'msg',e))).encode('utf-8','replace'))"
+
+fn _python(p Place) Result {
+	program := _python_program(p.hub)
+	if program == "" { return Result{note: "Python não encontrado (instale ou adicione ao PATH)"} }
+	// na pasta da IDE: na do projeto, um pyflakes.py ou ast.py dele rodaria no lugar do verdadeiro
+	r := _run(program, ["-m", "pyflakes", p.file], p.home, 30000)
+	if !contains(r.err, "No module named") {
+		out := Result{tool: "pyflakes"}
+		for l in lines(win.console_text(r.out + "\n" + r.err)) {
+			if !starts_with(l, p.file + ":") { continue }
+			if s := _said(l[len(p.file)..], ":") {
+				c := split(l[len(p.file) + 1..], ":")
+				col := 1
+				text := s.text
+				if len(c) > 2 {
+					if n := _whole(c[1]) {
+						col = n
+						text = trim(join(c[2..], ":"))
+					}
+				}
+				put(out.problems, s.line, col, WARNING, text, "pyflakes")
+			}
+		}
+		return out
+	}
+	out := Result{tool: "python"}
+	r = _run(program, ["-I", "-c", _PARSE, p.file], p.home, 30000)
+	x := split(trim(r.out), "|")
+	if len(x) >= 3 { put(out.problems, parse_int(x[0]) or 1, parse_int(x[1]) or 1, ERROR, join(x[2..], "|"), "syntax") }
+	return out
+}
+
+fn _whole(s str) ?int { return parse_int(trim(s)) or return none }
+
+const _ESLINT = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"]
+
+fn _javascript(p Place, ext str) Result {
+	if any(_ESLINT, c => win.regular("${p.project}\\${c}")) {
+		npx := win.which("npx")
+		if npx != "" {
+			r := _run(npx, ["--no-install", "eslint", "--format", "json", p.file], p.project, 60000)
+			if starts_with(trim(r.out), "[") { return _eslint(json_parse(trim(r.out)) or JNull) }
+		}
+	}
+	node := win.which("node")
+	if node == "" || !contains(["js", "mjs", "cjs"], ext) { return Result{tool: "typescript (editor)", client: "ts"} }
+	out := Result{tool: "node --check", client: "ts"}
+	r := _run(node, ["--check", p.file], p.project, 30000)
+	if r.code == 0 { return out }
+	line := 1
+	msg := ""
+	for l in lines(r.err) {
+		if line == 1 && msg == "" && starts_with(replace(l, "file:///", ""), base.slashes(p.file)) || starts_with(l, p.file) {
+			if n := _whole(l[find_last(l, ":") + 1..]) { line = n }
+		}
+		if msg == "" && contains(split(l, ": ")[0], "Error") && !contains(split(l, ": ")[0], " ") { msg = trim(l) }
+	}
+	if msg == "" { msg = _first_line(r.err) }
+	put(out.problems, line, 1, ERROR, msg, "syntax")
+	return out
+}
+
+fn _eslint(j Json) Result {
+	out := Result{tool: "eslint"}
+	match j {
+		JList(files) {
+			for f in files {
+				for m in base.items_at(f, "messages") {
+					sev := WARNING
+					if (base.number_at(m, "severity") or 0.0) == 2.0 { sev = ERROR }
+					rule := base.text_at(m, "ruleId")
+					if rule == "" { rule = "eslint" }
+					put(out.problems, int(base.number_at(m, "line") or 1.0), int(base.number_at(m, "column") or 1.0), sev, base.text_at(m, "message"), rule)
+				}
+			}
+		}
+		else { }
+	}
+	return out
+}
+
+struct _Path { jars []str  sources []str  classes []str }
+
+// Os .jar e as pastas de fontes do projeto, para o compilador achar o que o arquivo usa.
+fn _look_java(x _Path, dir str, depth int) {
+	if depth > 6 { return }
+	for e in win.list(dir) {
+		if len(x.jars) > 400 { return }
+		at := "${dir}\\${e.name}"
+		if e.dir {
+			if contains([".svn", ".git", "node_modules", "target", "build"], e.name) || e.link { continue }
+			if e.name == "src" || e.name == "java" { append(x.sources, at) }
+			if e.name == "classes" { append(x.classes, at) }
+			_look_java(x, at, depth + 1)
+		} else if ends_with(lower(e.name), ".jar") { append(x.jars, at) }
+	}
+}
+
+// A pasta que é a raiz do pacote declarado no arquivo.
+fn _package_root(p Place, text str) str {
+	for l in rows(text) {
+		t := trim(l)
+		if !starts_with(t, "package ") || !contains(t, ";") { continue }
+		dir := base.parent(p.file)
+		for i in split(trim(split(t[8..], ";")[0]), ".") { dir = base.parent(dir) }
+		return dir
+	}
+	return ""
+}
+
+fn _java(p Place, text str) Result {
+	program := ""
+	for j in kits.jdks(kits.chosen(p.home, "jdk")) {
+		if program == "" { program = j.home + "\\bin\\javac.exe" }
+	}
+	if program == "" { program = win.which("javac") }
+	if program == "" { return Result{note: "javac não encontrado"} }
+	x := _Path{}
+	_look_java(x, p.project, 0)
+	root := _package_root(p, text)
+	if root != "" && !any(x.sources, s => base.same(s, root)) { append(x.sources, root) }
+	n := len(x.classes) + len(x.jars)
+	for j in x.jars { append(x.classes, j) }
+	tmp := "${p.home}\\tmp\\javac-${win.unique()}"
+	win.make_dirs(tmp) catch e { return Result{note: "javac: ${e}"} }
+	// os argumentos vão num arquivo: centenas de .jar não cabem na linha de comando
+	args := ["-proc:none", "-implicit:none", "-Xlint:all", "-Xmaxerrs 200", "-encoding UTF-8", "-d ${_arg(tmp)}"]
+	if len(x.classes) > 0 { append(args, "-cp ${_arg(join(x.classes, ";"))}") }
+	if len(x.sources) > 0 { append(args, "-sourcepath ${_arg(join(x.sources, ";"))}") }
+	append(args, _arg(p.file))
+	win.save(tmp + "\\args", join(args, "\n")) catch e { return Result{note: "javac: ${e}"} }
+	r := _run(program, ["-J-Duser.language=en", "-J-Dfile.encoding=UTF-8", "-J-Dstderr.encoding=UTF-8", "@${tmp}\\args"], p.project, 90000)
+	win.delete_all(tmp)
+	out := Result{tool: "javac (${n} jars)"}
+	for l in lines(win.console_text(r.err)) { _javac_line(out, p, l) }
+	if len(out.problems) == 0 && r.code != 0 && trim(r.err) != "" { put(out.problems, 1, 1, WARNING, _first_line(r.err), "javac") }
+	return out
+}
+
+fn _arg(s str) str { return "\"${base.slashes(s)}\"" }
+
+// "C:/x/A.java:12: error: texto". Erro de outro arquivo não é deste.
+fn _javac_line(out Result, p Place, l str) {
+	at := find(l, ".java:")
+	if at < 0 || !base.same(base.absolute(l[..at + 5], p.project), p.file) { return }
+	x := split(l[at + 6..], ":")
+	line := parse_int(x[0]) or return
+	if len(x) < 3 { return }
+	sev := WARNING
+	if trim(x[1]) == "error" { sev = ERROR }
+	msg := trim(join(x[2..], ":"))
+	rule := "javac"
+	if contains(msg, "cannot find symbol") || contains(msg, "does not exist") || contains(msg, "cannot access") {
+		sev = WARNING
+		rule = "classpath"
+		msg += " (dependência fora do classpath?)"
+	}
+	put(out.problems, line, 1, sev, msg, rule)
+}
+
+test "ferramentas das linguagens" {
+	h := hub.hub_start()
+	d := "${env("TEMP") or "."}\\bs-lint-${win.unique()}"
+	win.make_dirs(d + "\\src\\com\\a")?
+	win.make_dirs(d + "\\home")?
+	look := fn(h hub.Hub, d str, rel str, text str) !Result {
+		f := "${d}\\${rel}"
+		win.save(f, text)?
+		return check_with_tool(Place{hub: h, home: d + "\\home", project: d, file: f}, base.extension(rel), text)
+	}
+	r := look(h, d, "a.ps1", "function f {\n  if (\$x) { \n")?
+	assert len(r.problems) > 0 && r.problems[0].line > 0
+	assert len(look(h, d, "b.ps1", "echo 'ok'\n")?.problems) == 0
+	if win.which("node") != "" {
+		r = look(h, d, "a b.js", "let a = 1;\nlet = = 2;\n")?
+		assert len(r.problems) == 1 && r.problems[0].line == 2 && contains(r.problems[0].msg, "SyntaxError")
+		assert len(look(h, d, "c.js", "let a = 1;\n")?.problems) == 0
+	}
+	if win.which("git") != "" {
+		r = look(h, d, "a.sh", "if true; then\necho a\n")?
+		assert len(r.problems) > 0 && r.problems[0].rule == "bash"
+	}
+	if _python_program(h) != "" {
+		win.save(d + "\\ast.py", "raise SystemExit('não era para rodar')")?
+		r = look(h, d, "p.py", "x = 1\ndef f(:\n  pass\n")?
+		assert len(r.problems) == 1 && r.problems[0].line == 2
+	}
+	if win.which("javac") != "" {
+		r = look(h, d, "src\\com\\a\\A.java", "package com.a;\npublic class A {\n  int x = \"ação\";\n  Falta y;\n}\n")?
+		assert len(r.problems) == 2 && any(r.problems, x => x.line == 3 && x.sev == ERROR) && any(r.problems, x => x.line == 4 && x.rule == "classpath")
+	}
+	assert len(look(h, d, "a.bat", "echo \"a\necho \"b\"\n")?.problems) == 1
+	win.delete_all(d)
+}

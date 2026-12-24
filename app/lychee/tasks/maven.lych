@@ -110,4 +110,5 @@ test "Maven" {
 	s := _maven_step("mvn x", ["-U", "x"])
 	_maven_flags(s, true, "C:\\s.xml")
 	assert s.args == ["-s", "C:\\s.xml", "-o", "-B", "x"]
+	win.delete_all(d)
 }

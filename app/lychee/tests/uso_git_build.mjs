@@ -22,4 +22,4 @@ console.log('ola', JSON.stringify(await run({task:id('ola')}))); console.log('fa
 await js(`openFile('src/ola.js','editor').then(()=>1)`); await sleep(500); await key('F10','F10',121,2|8); await sleep(2500); await shot('g4-rodou');
 console.log('erros', errs, 'falhas', [...new Set(failed)].filter(f=>!/501/.test(f)));
 await js(`fetch('/api/sdk/list').then(r=>r.json()).then(j=>j.kinds.length)`);
-fs.rmSync(P,{recursive:true,force:true,maxRetries:5,retryDelay:300}); fs.rmSync(P+'-remoto.git',{recursive:true,force:true,maxRetries:5}); await end();
+await js(`location.href='about:blank'`); await sleep(2500); fs.rmSync(P,{recursive:true,force:true,maxRetries:9,retryDelay:300}); fs.rmSync(P+'-remoto.git',{recursive:true,force:true,maxRetries:5}); await end();

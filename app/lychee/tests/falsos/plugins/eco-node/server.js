@@ -1,0 +1,20 @@
+const { Plugin } = require(process.env.BLUESCREEN_SDK + '/bluescreen.js');
+const p = new Plugin();
+p.route('eco/ola', (r) => ({ ola: r.query.nome || 'mundo', metodo: r.method, interno: r.internal, remoto: r.remote }));
+p.route('eco/corpo', (r) => ({ bytes: r.body.length, soma: require('crypto').createHash('sha256').update(r.body).digest('hex'), tipo: r.headers['content-type'] || null }));
+p.route('eco/arquivo', () => Plugin.reply(200, Buffer.from([0, 255, 1, 200]), { 'content-type': 'application/x-teste', 'content-disposition': 'attachment; filename="a.bin"', 'x-perdido': '1' }));
+p.route('eco/grande', () => Plugin.reply(200, 'linha com ação\n'.repeat(400000), { 'content-type': 'text/plain; charset=utf-8' }));
+p.route('eco/erro', () => { throw Plugin.error('não deu: ação', 418); });
+p.route('eco/tudo', async () => {
+  await p.data.set('a', { x: 1 }); await p.data.merge({ b: 'é', c: null }); await p.secrets.set('s', 'valor secreto');
+  await p.files.write('sub/nota.txt', 'conteúdo'); const out = {};
+  out.dados = await p.data.all(); out.segredo = await p.secrets.get('s'); out.chaves = await p.secrets.keys(); out.config = await p.settings();
+  out.lista = (await p.files.list('sub')).map((e) => [e.name, e.size]); out.nota = (await p.files.read('sub/nota.txt')).toString();
+  out.exec = await p.exec('cmd', ['/c', 'echo %X%'], { env: { X: '{{secret:s}}' } });
+  await p.files.remove('sub'); out.depois = await p.files.list('sub'); return out;
+});
+p.route('eco/lint', (r) => { const b = r.json(); return b.file.endsWith('.eco') ? { handled: true, tool: 'eco', problems: [{ line: 2, col: 3, end_line: 2, end_col: 5, sev: 'info', msg: 'visto', rule: 'r1' }, { msg: 'sem lugar' }] } : { handled: false }; });
+p.route('eco/build-info', (r) => ({ tasks: [{ id: 'eco:t', label: 'Tarefa do eco', desc: 'd', steps: [{ kind: 'cmd', label: 'node -v', program: 'node', args: ['-v'] }] }], repos: [{ id: 'eco', label: 'Repo do eco', default: true }], data: { visto: r.json().project.length > 0 } }));
+p.route('eco/build-run', () => ({ env: { ECO: '1' }, note: 'nota do eco' }));
+p.route('file', () => ({ tomei: true }));
+p.run();

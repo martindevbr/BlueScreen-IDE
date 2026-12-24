@@ -1,0 +1,60 @@
+// Confere arquivos de verdade e mostra o que foi acusado, por formato: um arquivo bom não deveria acusar nada.
+//   lychee run varrer_lint.lych <pasta> [<pasta>...]
+
+import "../lint"
+import "../win"
+
+struct _Kind { files int  bad int  ms int  bytes int  examples []str }
+
+fn _walk(dir str, seen map[str]_Kind, depth int) {
+	if depth > 14 { return }
+	for e in win.list(dir) {
+		at := "${dir}\\${e.name}"
+		if e.dir {
+			if e.name != ".git" && !e.link { _walk(at, seen, depth + 1) }
+			continue
+		}
+		ext := lint.names_of(e.name, "").ext
+		if lint.is_binary(ext) || e.size > 2000000 { continue }
+		if (seen[ext] or _Kind{}).files >= 1500 { continue }
+		data := win.read_all_of(at) or continue
+		if contains(data[..min(8000, len(data))], "\x00") { continue }
+		was := time_ms()
+		if len(args()) > 1 && args()[1] == "--nomes" { eprintln(at) }
+		r := lint.lint_live(e.name, data, lint.no_plugin())
+		if time_ms() - was > 300 { eprintln("lento: ${at} (${time_ms() - was} ms)") }
+		if r.quiet { continue }
+		if !has(seen, ext) { seen[ext] = _Kind{} }
+		k := seen[ext]
+		k.files += 1
+		k.bytes += len(data)
+		k.ms += time_ms() - was
+		found := filter(r.problems, p => p.rule != "eol" && p.sev != "info")
+		if len(found) > 0 {
+			k.bad += 1
+			if len(k.examples) < 4 { append(k.examples, "${at}\n        ${join(map(found[..min(3, len(found))], p => "${p.line}:${p.col} ${p.msg}"), "\n        ")}") }
+		}
+	}
+}
+
+fn main() {
+	seen := make(map[str]_Kind)
+	for d in filter(args(), a => a != "--nomes") { _walk(d, seen, 0) }
+	names := keys(seen)
+	sort_strs(names)
+	files := 0
+	bad := 0
+	ms := 0
+	size := 0
+	for n in names {
+		k := seen[n]
+		files += k.files
+		bad += k.bad
+		ms += k.ms
+		size += k.bytes
+		if k.bad == 0 { continue }
+		println(".${n}: ${k.bad} de ${k.files}")
+		for x in k.examples { println("    ${x}") }
+	}
+	println("${files} arquivos em ${len(names)} tipos, ${bad} acusados; ${size / 1048576} MB em ${ms} ms")
+}

@@ -1,0 +1,158 @@
+// O servidor de um plugin: um programa à parte que a IDE abre, que avisa a porta na saída
+// (BLUESCREEN-READY {"port":..,"routes":[..]}) e que é encerrado, com tudo que abriu, quando o plugin sai.
+
+import "std/crypto"
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Launch { program str  args []str  failed str }
+
+// Um servidor de pé. Tudo é número ou texto: guarda-se no hub, e qualquer pedido o encerra.
+struct Running { id str  port int  routes []str  token str  child win.Child }
+
+// extensão | programas, do preferido ao último | argumentos antes do arquivo | nome para a pessoa
+const RUNTIMES = ["js|node||Node.js", "mjs|node||Node.js", "cjs|node||Node.js", "py|python,python3,py|-u|Python", "ps1|pwsh,powershell|-NoProfile -NonInteractive -ExecutionPolicy Bypass -File|PowerShell"]
+
+fn _script(dir str, rel str) Launch {
+	ext := lower(base.extension(rel))
+	file := "${dir}\\${replace(rel, "/", "\\")}"
+	if ext == "exe" || ext == "" { return Launch{program: file} }
+	for r in RUNTIMES {
+		p := split(r, "|")
+		if p[0] != ext { continue }
+		l := Launch{args: filter(split(p[2], " "), a => a != "")}
+		append(l.args, file)
+		for name in split(p[1], ",") {
+			if l.program == "" { l.program = win.which(name) }
+		}
+		if l.program == "" { l.failed = "o servidor do plugin (${rel}) precisa do ${p[3]}: instale na janela SDKs ou adicione ao PATH" }
+		return l
+	}
+	return Launch{failed: "não sei rodar o servidor ${rel} (use .exe, .js, .py ou .ps1, ou um comando no campo server)"}
+}
+
+// O campo `server` do plugin.json (um arquivo da pasta, ou {command, args}); sem ele, um server.* da pasta; no
+// desenvolvimento, o programa que o cargo compilou.
+fn launch_of(s Site, p Plugin) ?Launch {
+	named := base.slashes(trim(base.text_at(p.json, "server")))
+	if named != "" {
+		if !safe_rel(named) { return Launch{failed: "server inválido no plugin.json: ${named}"} }
+		if !win.regular("${p.dir}\\${replace(named, "/", "\\")}") { return Launch{failed: "o servidor ${named} não está na pasta do plugin"} }
+		return _script(p.dir, named)
+	}
+	decl := json_get(p.json, "server") or JNull
+	command := base.text_at(decl, "command")
+	if command != "" {
+		l := Launch{args: base.texts_at(decl, "args")}
+		if safe_rel(base.slashes(command)) && win.regular("${p.dir}\\${command}") { l.program = "${p.dir}\\${command}" } else { l.program = win.which(command) }
+		if l.program == "" { l.failed = "${command} não encontrado (servidor do plugin): instale ou adicione ao PATH" }
+		return l
+	}
+	for f in ["server.exe", "server.js", "server.mjs", "server.py", "server.ps1"] {
+		if win.regular("${p.dir}\\${f}") { return _script(p.dir, f) }
+	}
+	built := ""
+	newest := 0.0
+	for prof in ["release", "debug"] {
+		if e := win.stat("${s.dir}\\target\\${prof}\\bluescreen-${p.id}.exe") {
+			if e.mtime > newest {
+				newest = e.mtime
+				built = "${s.dir}\\target\\${prof}\\bluescreen-${p.id}.exe"
+			}
+		}
+	}
+	if built != "" { return Launch{program: built} }
+	return none
+}
+
+fn has_server(s Site, p Plugin) bool { return launch_of(s, p) != none }
+
+// As bibliotecas de apoio dos servidores em Node e Python, copiadas para onde BLUESCREEN_SDK aponta.
+fn sdk_dir(s Site) str {
+	d := s.home + "\\sdk"
+	win.make_dirs(d) catch e { return d }
+	for f in ["bluescreen.js", "bluescreen_plugin.py"] {
+		text := win.read_all_of("${s.dir}\\sdk\\scripts\\${f}") or continue
+		if (win.read_all_of("${d}\\${f}") or "") != text { win.save("${d}\\${f}", text) catch e { base.note(s.home, "${f}: ${e}") } }
+	}
+	return d
+}
+
+fn _token_key(token str) str { return "plugin-dono:${token}" }
+
+// De quem é o token que um servidor recebeu ao nascer.
+fn token_owner(h hub.Hub, token str) ?str { return hub.get(h, _token_key(token)) }
+
+// Lê uma saída do servidor até o fim, linha por linha, para o registro; a do aviso vai para quem espera por ele.
+fn _listen(home str, id str, pipe int, ready chan str) {
+	s := win.Lines{}
+	told := false
+	while true {
+		part := win.child_read(pipe)
+		if part == "" { break }
+		for l in win.lines_of(s, part) {
+			if !told && starts_with(l, "BLUESCREEN-READY ") {
+				told = true
+				send(ready, l[17..])
+			} else { base.note(home, "[${id}] ${l}") }
+		}
+	}
+	for l in win.lines_end(s) { base.note(home, "[${id}] ${l}") }
+	win.close_handle(pipe)
+	close(ready)
+}
+
+struct Starting { run Running  ready chan str  failed str }
+
+// Começa sem esperar: vários sobem ao mesmo tempo, e `started` espera cada um.
+fn start_server(s Site, p Plugin, l Launch) Starting {
+	at := Starting{run: Running{id: p.id, child: win.Child{}}, ready: make(chan str, 1), failed: l.failed}
+	if l.failed != "" { return at }
+	at.run.token = hex_encode(random_bytes(24))
+	data := data_dir(s, p.id)
+	win.make_dirs(data) catch e { base.note(s.home, "${data}: ${e}") }
+	vars := {"BLUESCREEN_URL": "http://127.0.0.1:${s.port}", "BLUESCREEN_TOKEN": s.token, "BLUESCREEN_PLUGIN": p.id, "BLUESCREEN_PLUGIN_DIR": p.dir, "BLUESCREEN_PLUGIN_DATA": data, "BLUESCREEN_SDK": sdk_dir(s), "BLUESCREEN_PLUGIN_TOKEN": at.run.token, "PYTHONIOENCODING": "utf-8"}
+	// o token vale desde já: o programa pode pedir configurações e segredos antes de avisar a porta
+	hub.put(s.hub, _token_key(at.run.token), p.id, hub.ALWAYS)
+	at.run.child = win.child_start(l.program, l.args, win.ChildOptions{dir: p.dir, vars: vars, no_input: true}) catch e {
+		at.failed = "não foi possível iniciar ${l.program}: ${e}"
+		hub.drop(s.hub, _token_key(at.run.token))
+		return at
+	}
+	spawn(_listen, s.home, p.id, at.run.child.output, at.ready)
+	quiet := make(chan str, 1)
+	spawn(_listen, s.home, p.id, at.run.child.errors, quiet)
+	return at
+}
+
+// Espera o aviso até a hora `until`. Falha com o motivo, e aí nada fica rodando.
+fn started(s Site, at Starting, until int) !Running {
+	if at.failed != "" { fail at.failed }
+	said := recv(at.ready, max(1, until - time_ms())) catch e {
+		why := "o servidor do plugin não respondeu"
+		// saiu, ou fechou a saída sem avisar
+		if code := win.child_wait(at.run.child, 300) { why = "o servidor do plugin não respondeu (saiu com código ${code})" }
+		stop_server(s, at.run)
+		fail why
+	}
+	j := json_parse(said) or JNull
+	at.run.port = int(base.number_at(j, "port") or 0.0)
+	if at.run.port <= 0 || at.run.port > 65535 {
+		stop_server(s, at.run)
+		fail "o servidor do plugin não informou a porta"
+	}
+	at.run.routes = base.texts_at(j, "routes")
+	return at.run
+}
+
+// Encerra o programa e o que ele abriu.
+fn stop_server(s Site, r Running) {
+	hub.drop(s.hub, _token_key(r.token))
+	if r.child.process == 0 { return }
+	win.child_stop(r.child)
+	win.child_wait(r.child, 3000)
+	win.child_free(r.child, false)
+}

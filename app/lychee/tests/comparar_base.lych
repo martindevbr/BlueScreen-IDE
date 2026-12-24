@@ -1,6 +1,7 @@
 // O que é um lado e um caso, para comparar.lych e os arquivos de casos.
 
-struct Side { url str  dir str }
+// `app`: a pasta do programa de cada um.
+struct Side { url str  dir str  app str }
 
 // `skip`: campos que mudam a cada vez. `why`: a diferença é de propósito, e este é o motivo.
 struct Case { name str  method str  path str  body str  headers map[str]str  skip []str  why str }

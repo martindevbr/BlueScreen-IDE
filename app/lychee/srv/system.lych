@@ -4,6 +4,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "../base"
+import "../plugins"
 import "../term"
 import "../win"
 import "../work"
@@ -12,7 +13,7 @@ fn system(r Req) !?Response {
 	n := r.name
 	app := r.app
 	if n == "session" { return ok("{\"remote\":false,\"authed\":true}") }
-	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins_json(app), "desktop", "${window_of(app, "janela") != 0}"])) }
+	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins.list_json(site(app)), "desktop", "${window_of(app, "janela") != 0}"])) }
 	if n == "network" {
 		if !is_post(r) || json_get(body_json(r)?, "enable") == none { return ok(_network()) }
 		return none
@@ -21,9 +22,11 @@ fn system(r Req) !?Response {
 	if n == "plugins" {
 		if is_post(r) {
 			b := body_json(r)?
-			if base.text_at(b, "id") != "" { plugin_switch(app, base.text_at(b, "id"), base.flag_at(b, "enabled"))? }
+			id := base.text_at(b, "id")
+			if id != "" { plugins.switch(site(app), id, base.flag_at(b, "enabled"))? } else { plugins.load(site(app), true, "") }
+			plugins.proc_reap(app.procs, plugins.active_ids(site(app)))
 		}
-		return ok(base.object(["plugins", plugins_json(app), "dirs", json_encode(plugin_dirs(app)), "config", base.quote("${app.home}\\plugins.json")]))
+		return ok(base.object(["plugins", plugins.list_json(site(app)), "dirs", json_encode(plugins.plugin_dirs(site(app))), "config", base.quote("${app.home}\\plugins.json")]))
 	}
 	if n == "reveal" {
 		p := base.absolute(arg(r, "path"), app.root)

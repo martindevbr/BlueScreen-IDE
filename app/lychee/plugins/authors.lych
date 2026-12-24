@@ -1,0 +1,124 @@
+// Quem fez cada plugin: o autor do primeiro commit da pasta dele e o da última edição. Vem da API do GitHub, dois
+// pedidos por plugin, e fica guardado com a marca do zip: enquanto o repositório não muda, nada é pedido de novo.
+
+import "std/http"
+import "std/json"
+import "../base"
+import "../kits"
+import "../vcs"
+import "../win"
+
+const _API = "https://api.github.com/repos/martindevbr/BlueScreen-Plugins/commits"
+
+struct _Told { id str  body str  link str }
+
+fn authors(s Site, x Shelf) map[str]Json {
+	if x.root != "" { return _by_git(x) }
+	file := _cache(s) + "\\authors.json"
+	saved := read_json(file)
+	have := _fields(json_get(saved, "plugins") or JNull)
+	tag := etag_of(s)
+	same := tag != "" && base.text_at(saved, "etag") == tag
+	want := filter(map(x.packs, k => k.id), id => !same || !has(have, id))
+	if len(want) == 0 { return have }
+	until := time_ms() + 12000
+	first := _ask_pages(s, map(want, id => "${id} 1"), until)
+	more := make([]str, 0)
+	for t in first {
+		n := last_page(t.link)
+		if n > 1 { append(more, "${t.id} ${n}") }
+	}
+	oldest := _ask_pages(s, more, until)
+	got := 0
+	for t in first {
+		last := _first_of(t.body)
+		if last == JNull { continue }
+		n := last_page(t.link)
+		one := last
+		if n > 1 {
+			one = JNull
+			for o in oldest {
+				if o.id == t.id { one = _first_of(o.body) }
+			}
+		}
+		if one == JNull { continue }
+		got += 1
+		have[t.id] = json_parse(base.object(["first", _person(one), "last", _person(last), "commits", "${n}"])) or JNull
+	}
+	for id in keys(have) {
+		if pack_of(x, id) == none { delete(have, id) }
+	}
+	// só vale como em dia quando todos responderam; o que faltou é pedido na próxima vez
+	if got < len(want) { tag = "" }
+	win.save(file, json_text(JObj({"etag": JStr(tag), "plugins": JObj(have)}))) catch e { }
+	return have
+}
+
+// Os pedidos vão todos juntos, cada um na sua thread, que só busca: quem lê as respostas é o pedido da página.
+fn _ask_pages(s Site, pages []str, until int) []_Told {
+	out := make(chan _Told, len(pages) + 1)
+	for p in pages { spawn(_ask_page, s.version, p, out) }
+	got := make([]_Told, 0)
+	for p in pages {
+		t := recv(out, max(1, until - time_ms())) or break
+		if t.body != "" { append(got, t) }
+	}
+	return got
+}
+
+fn _ask_page(version str, page str, out chan _Told) {
+	p := split(page, " ")
+	http_timeout(10000)
+	r := http_fetch("GET", kits.mirrored("${_API}?path=plugins/${p[0]}&per_page=1&page=${p[1]}"), {"User-Agent": "BlueScreen-IDE/${version}", "Accept": "application/vnd.github+json"}, "") or Response{status: 0}
+	t := _Told{id: p[0], link: r.headers["link"] or ""}
+	if r.status == 200 { t.body = r.body }
+	send(out, t)
+}
+
+// O número da última página, do cabeçalho Link: com um commit por página, é o total deles.
+fn last_page(link str) int {
+	for p in split(link, ",") {
+		if !contains(p, "rel=\"last\"") { continue }
+		q := split(split(p, ">")[0], "page=")
+		return parse_int(split(q[len(q) - 1], "&")[0]) or 1
+	}
+	return 1
+}
+
+fn _first_of(body str) Json {
+	match json_parse(body) or JNull {
+		JList(xs) {
+			if len(xs) > 0 { return xs[0] }
+		}
+		else { }
+	}
+	return JNull
+}
+
+fn _person(c Json) str {
+	author := json_get(json_get(c, "commit") or JNull, "author") or JNull
+	user := json_get(c, "author") or JNull
+	sha := base.text_at(c, "sha")
+	return base.object(["name", _raw(author, "name"), "login", _raw(user, "login"), "avatar", _raw(user, "avatar_url"), "date", _raw(author, "date"), "sha", base.quote(sha[..min(7, len(sha))])])
+}
+
+fn _by_git(x Shelf) map[str]Json {
+	out := make(map[str]Json)
+	for k in x.packs {
+		t := vcs.git(x.root, ["log", "--format=%an%x09%aI%x09%h", "--", "plugins/${k.id}"])
+		l := filter(lines(t.out), l => l != "")
+		if len(l) == 0 { continue }
+		out[k.id] = json_parse(base.object(["first", _line(l[len(l) - 1]), "last", _line(l[0]), "commits", "${len(l)}"])) or JNull
+	}
+	return out
+}
+
+fn _line(l str) str {
+	p := split(l, "\t")
+	if len(p) < 3 { return "null" }
+	return base.object(["name", base.quote(p[0]), "date", base.quote(p[1]), "sha", base.quote(p[2])])
+}
+
+test "páginas de commits" {
+	assert last_page("<https://api.github.com/x?per_page=1&page=2>; rel=\"next\", <https://api.github.com/x?per_page=1&page=37>; rel=\"last\"") == 37 && last_page("") == 1
+}

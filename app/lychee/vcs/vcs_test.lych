@@ -69,4 +69,5 @@ test "commit parcial, branches, emenda e remoto" {
 	r := repos(h, top, 2)
 	assert contains(r, "\"rel\":\"um\"") && contains(r, "\"rel\":\"dois\"") && contains(r, "\"behind\":0")
 	close(h.ask)
+	win.delete_all(top)
 }

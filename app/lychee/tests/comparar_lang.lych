@@ -1,0 +1,61 @@
+// A conversa com ferramentas de linguagem: as mesmas mensagens, por WebSocket, aos dois núcleos.
+
+import "std/json"
+import "std/proc"
+import "../base"
+import "ws_cliente.lych"
+
+struct Talk { name str  path str  says []str  want int }
+
+// {"id":1,"method":m,"params":p}
+fn _ask(m str, p str) str { return "{\"id\":1,\"method\":\"${m}\",\"params\":${p}}" }
+
+fn talks() []Talk {
+	w := "/api/rpc/ws?tool="
+	return [Talk{name: "eco e acento", path: w + "falso-lsp&root={P}", says: [_ask("x", "\"ação 🎉\""), _ask("y", "[1,2]")], want: 2}, Talk{name: "resposta de 4 MB", path: w + "falso-lsp", says: [_ask("grande", "2000000")], want: 1}, Talk{name: "mil mensagens", path: w + "falso-lsp", says: [_ask("muitas", "1000")], want: 1000}, Talk{name: "pedido de 1 MB", path: w + "falso-lsp", says: [_ask("z", "\"${repeat("a", 1000000)}\"")], want: 1}, Talk{name: "cabeçalhos a mais", path: w + "falso-lsp", says: [_ask("lixo", "0")], want: 1}, Talk{name: "sai com código 3", path: w + "falso-lsp", says: [_ask("sair", "3")], want: 1}, Talk{name: "erros no registro", path: w + "falso-lsp", says: [_ask("erro", "0")], want: 1}, Talk{name: "depurador por TCP", path: w + "falso-dap", says: [_ask("x", "\"ação\""), _ask("muitas", "300")], want: 301}, Talk{name: "depurador que sai", path: w + "falso-dap", says: [_ask("sair", "4")], want: 1}]
+}
+
+// O que a página receberia: o "ready" sem o que muda, e as respostas.
+fn talk_with(url str, dir str, t Talk) []str {
+	out := make([]str, 0)
+	path := replace(t.path, "{P}", replace(base.slashes(dir), " ", "%20"))
+	ws := client_open(url, path) catch e { return [e] }
+	first := client_read(ws) catch e { return ["fechou: ${e}"] }
+	j := json_parse(first) or JNull
+	append(out, "${base.text_at(j, "bs")} ${base.text_at(j, "name")} ${base.text_at(j, "message")}")
+	if base.text_at(j, "bs") == "ready" {
+		for s in t.says { client_send(ws, s) catch e { append(out, e) } }
+		for i in 0..t.want {
+			m := client_read(ws) catch e { "fechou: ${e}" }
+			append(out, m)
+		}
+	}
+	client_close(ws)
+	return out
+}
+
+// Um depurador que sai sem abrir a porta: a pessoa sabe logo, em vez de esperar o prazo.
+fn tells_dead(url str) str {
+	at := time_ms()
+	got := talk_with(url, "", Talk{path: "/api/rpc/ws?tool=falso-morto", want: 1})
+	if time_ms() - at > 8000 || !contains(join(got, " "), "não abriu a porta") { return "demorou ${time_ms() - at} ms: ${join(got, " ")}" }
+	return ""
+}
+
+fn alive(pid int) bool {
+	r := run(["tasklist", "/NH", "/FI", "PID eq ${pid}"], RunOptions{timeout: 10000}) or return false
+	return contains(r.out, "node")
+}
+
+// Fechar a página encerra a ferramenta e o que ela abriu.
+fn leaves_nothing(url str) str {
+	got := talk_with(url, "", Talk{path: "/api/rpc/ws?tool=falso-lsp", says: [_ask("neto", "0")], want: 1})
+	if len(got) < 2 { return "não começou: ${join(got, " ")}" }
+	pid := int(base.number_at(json_parse(got[1]) or JNull, "result") or 0.0)
+	if pid == 0 { return "sem neto: ${got[1]}" }
+	for i in 0..40 {
+		if !alive(pid) { return "saiu com os netos" }
+		sleep(100)
+	}
+	return "sobrou o processo ${pid}"
+}

@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = 'lychee' }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }
 if ($Testes) {
-  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'kits', 'tasks', 'term', 'automator', 'nativo', 'janela', 'cofre', 'captura', 'atualizar', 'instalar', 'srv') {
+  foreach ($p in 'win', 'base', 'hub', 'rx', 'work', 'watch', 'big', 'vcs', 'kits', 'tasks', 'term', 'lang', 'lint', 'plugins', 'automator', 'nativo', 'janela', 'cofre', 'captura', 'atualizar', 'instalar', 'srv') {
     & $Lychee test (Join-Path $PSScriptRoot $p)
     Feito "teste falhou: $p"
   }
@@ -52,6 +52,8 @@ foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '..\plugins') -Directory) 
   $to = New-Item -ItemType Directory -Force (Join-Path $dist "plugins\$($p.Name)")
   foreach ($f in 'plugin.json', 'ui.js', 'style.css', 'icon.svg', 'icon.png', 'GUIA.md') { if (Test-Path "$($p.FullName)\$f") { Copy-Item "$($p.FullName)\$f" $to } }
 }
+# a biblioteca dos servidores de plugin em Node e Python; o núcleo a copia para a pasta da pessoa
+Copy-Item -Recurse (Join-Path $PSScriptRoot '..\sdk\scripts') (New-Item -ItemType Directory -Force (Join-Path $dist 'sdk'))
 Copy-Item (Join-Path $PSScriptRoot '..\..\LICENSE'), (Join-Path $PSScriptRoot '..\..\THIRD-PARTY-NOTICES.md') $dist
 [IO.File]::WriteAllText((Join-Path $dist 'versao.txt'), $Versao)
 if ($Fonte) { Copy-Item -LiteralPath $Fonte (Join-Path $dist 'atualizacao.json') }

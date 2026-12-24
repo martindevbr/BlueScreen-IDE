@@ -1,0 +1,200 @@
+// Os plugins ligados: quem está de pé, que rotas atende e em que ganchos do núcleo se inscreveu. O estado mora no hub.
+// Ligar, desligar ou recarregar passa por aqui, um de cada vez; só quem mudou é reiniciado.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+const _STATE = "plugins"
+
+// Sobe a cada carga: o que foi calculado com os plugins de antes não vale mais.
+const CHANGES = "plugins-vez"
+
+// `stamp`: como estavam os arquivos do servidor quando ele subiu. `said`: as rotas que ele anunciou; em `run` ficam as
+// que são dele, porque outro plugin pode ter chegado antes.
+struct _Live { run Running  stamp str  said []str }
+
+struct Hook { name str  plugin str  route str }
+
+struct _State { live []_Live  hooks []Hook  active []str  list []str }
+
+struct Owner { plugin str  port int }
+
+fn _state(s Site) _State { return json_decode[_State](hub.get(s.hub, _STATE) or "") or _State{} }
+
+fn loaded(s Site) bool { return hub.get(s.hub, _STATE) != none }
+
+// O que muda quando se mexe no servidor ou no plugin.json: aí o programa precisa subir de novo.
+fn _stamp(p Plugin) str {
+	out := make([]str, 0)
+	for e in win.list(p.dir) {
+		if !e.dir && (starts_with(lower(e.name), "server") || e.name == "plugin.json") { append(out, "${e.name}:${e.size}:${e.mtime}") }
+	}
+	return join(out, "|")
+}
+
+fn _note_all(s Site, st _State) {
+	for t in st.list {
+		j := json_parse(t) or continue
+		how_ := "desligado"
+		if base.flag_at(j, "enabled") { how_ = "ligado" }
+		if base.text_at(j, "error") != "" { how_ = "ERRO: ${base.text_at(j, "error")}" }
+		base.note(s.home, "plugin ${base.text_at(j, "id")} v${base.text_at(j, "version")}: ${how_}")
+	}
+}
+
+// Carrega o que ainda não foi; `again` reinicia todos os servidores (Recarregar plugins). `without` fica de fora: a
+// pasta dele está livre até o próximo load.
+fn load(s Site, again bool, without str) {
+	turn := hub.claim(s.hub, _STATE, 120000)
+	old := _state(s)
+	st := _load(s, old, again, without) catch e {
+		base.note(s.home, "plugins: ${base.oops_of(e).text}")
+		old
+	}
+	hub.free(s.hub, _STATE, turn)
+	if without == "" { _note_all(s, st) }
+}
+
+// A primeira página ou o primeiro pedido que precise dos plugins os carrega; os outros esperam.
+fn ensure(s Site) {
+	if loaded(s) { return }
+	turn := hub.claim(s.hub, "plugins-primeiro", 120000)
+	if !loaded(s) { load(s, false, "") }
+	hub.free(s.hub, "plugins-primeiro", turn)
+}
+
+fn _load(s Site, old _State, again bool, without str) !_State {
+	win.make_dirs(s.home + "\\plugins") catch e { }
+	off := switched_off(s)
+	all_ := in_order(find_plugins(s))
+	if s.light {
+		for p in all_ {
+			if has_server(s, p) { append(off, p.id) }
+		}
+	}
+	ids := map(all_, p => p.id)
+	st := _State{}
+	kept := make([]str, 0)
+	ups := make(map[str]Starting)
+	runs := make(map[str]_Live)
+	why := make(map[str]str)
+	// quem pode ficar como está
+	for l in old.live {
+		p := filter(all_, x => x.id == l.run.id)
+		if !again && len(p) == 1 && p[0].id != without && p[0].broken == "" && !contains(off, p[0].id) && _stamp(p[0]) == l.stamp && win.child_wait(l.run.child, 0) == none {
+			runs[l.run.id] = l
+			append(kept, l.run.id)
+		} else { stop_server(s, l.run) }
+	}
+	// em ondas: sobe junto todo mundo que não espera por ninguém da mesma onda
+	waiting := filter(all_, p => p.id != without)
+	settled := make([]str, 0)
+	active := make([]str, 0)
+	while len(waiting) > 0 {
+		wave := filter(waiting, p => all(base.texts_at(p.json, "requires"), q => (contains(settled, q) || !contains(ids, q))))
+		// um círculo de dependências: ninguém dele vai ficar ativo
+		if len(wave) == 0 { wave = waiting }
+		until := time_ms() + 15000
+		for p in wave {
+			why[p.id] = _refusal(s, p, off, active, ids)
+			if why[p.id] != "" || contains(off, p.id) || contains(kept, p.id) { continue }
+			if l := launch_of(s, p) { ups[p.id] = start_server(s, p, l) }
+		}
+		for p in wave {
+			if u := ups[p.id] {
+				r := started(s, u, until) catch e {
+					why[p.id] = e
+					Running{child: win.Child{}}
+				}
+				if r.port != 0 { runs[p.id] = _Live{run: r, stamp: _stamp(p), said: r.routes} }
+			}
+			append(settled, p.id)
+			if why[p.id] == "" && !contains(off, p.id) { append(active, p.id) }
+		}
+		waiting = filter(waiting, p => !contains(settled, p.id))
+	}
+	for p in all_ {
+		if p.id == without { continue }
+		_enroll(s, st, p, !contains(off, p.id), why[p.id], runs, contains(active, p.id))
+	}
+	hub.put(s.hub, _STATE, json_encode(st), hub.ALWAYS)
+	hub.bump(s.hub, CHANGES)
+	return st
+}
+
+fn _refusal(s Site, p Plugin, off []str, active []str, ids []str) str {
+	if p.broken != "" { return p.broken }
+	missing := filter(base.texts_at(p.json, "requires"), q => !contains(active, q))
+	if len(missing) == 0 { return "" }
+	if contains(ids, missing[0]) { return "precisa do plugin ${join(missing, ", ")} (desligado ou com erro)" }
+	return "precisa do plugin ${join(missing, ", ")} (não instalado)"
+}
+
+// Rota do núcleo ou de outro plugin não é tomada: a primeira fica. A do núcleo ganha sempre, porque é olhada antes.
+fn _enroll(s Site, st _State, p Plugin, on bool, why str, runs map[str]_Live, active bool) {
+	mine := make([]str, 0)
+	if l := runs[p.id] {
+		for r in l.said {
+			if contains(CORE, r) || any(st.live, x => contains(x.run.routes, r)) { base.note(s.home, "plugin ${p.id}: a rota ${r} já tem dono; ignorada") } else { append(mine, r) }
+		}
+		l.run.routes = mine
+		append(st.live, l)
+	}
+	if active {
+		append(st.active, p.id)
+		h := hooks_of(p)
+		names := keys(h)
+		sort_strs(names)
+		for k in names {
+			if any(st.live, x => contains(x.run.routes, h[k])) { append(st.hooks, Hook{name: k, plugin: p.id, route: h[k]}) } else { base.note(s.home, "plugin ${p.id}: gancho ${k} aponta para a rota ${h[k]}, que nenhum plugin atende") }
+		}
+	}
+	append(st.list, status_json(s, p, on, why, mine))
+}
+
+// Rotas do núcleo que um plugin poderia querer tomar. As outras já são atendidas antes de chegar aos plugins.
+const CORE = ["session", "config", "settings", "plugins", "vault", "network", "login", "quit", "shutdown", "activate", "file", "raw", "tree"]
+
+fn list_json(s Site) str {
+	ensure(s)
+	return base.list_of(_state(s).list)
+}
+
+fn active_ids(s Site) []str {
+	ensure(s)
+	return _state(s).active
+}
+
+// Quem atende esta rota.
+fn route_owner(s Site, route str) ?Owner {
+	ensure(s)
+	for l in _state(s).live {
+		if contains(l.run.routes, route) { return Owner{plugin: l.run.id, port: l.run.port} }
+	}
+	return none
+}
+
+// Os plugins inscritos num gancho, na ordem dos plugins.
+fn hooked(s Site, name str) []Hook {
+	ensure(s)
+	return filter(_state(s).hooks, h => h.name == name)
+}
+
+fn plugin_of(s Site, id str) ?Plugin {
+	for p in find_plugins(s) {
+		if p.id == id { return p }
+	}
+	return none
+}
+
+// Liga ou desliga; a escolha fica em plugins.json.
+fn switch(s Site, id str, on bool) ! {
+	if plugin_of(s, id) == none { fail base.oops(404, "plugin desconhecido: ${id}") }
+	off := filter(switched_off(s), x => x != id)
+	if !on { append(off, id) }
+	sort_strs(off)
+	save_config(s, "disabled", JList(map(off, x => JStr(x))))?
+	load(s, false, "")
+}

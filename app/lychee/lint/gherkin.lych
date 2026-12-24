@@ -1,0 +1,339 @@
+// Gherkin (.feature: Cucumber, Behave, SpecFlow): a estrutura que o leitor oficial cobra, e o que costuma ser descuido.
+// Idiomas: inglês (o padrão), português e espanhol, por "# language:"; nos outros só tabelas, textos e tags.
+
+// Por idioma: funcionalidade / regra / contexto / cenário / esquema / exemplos / dado / quando / então / e / mas
+const _WORDS = ["en|Feature,Business Need,Ability/Rule/Background/Example,Scenario/Scenario Outline,Scenario Template/Examples,Scenarios/Given/When/Then/And/But", "pt|Funcionalidade,Característica,Caracteristica/Regra/Contexto,Cenário de Fundo,Cenario de Fundo,Fundo/Exemplo,Cenário,Cenario/Esquema do Cenário,Esquema do Cenario,Delineação do Cenário,Delineacao do Cenario/Exemplos,Cenários,Cenarios/Dado,Dada,Dados,Dadas/Quando/Então,Entao/E/Mas", "es|Característica,Necesidad del negocio,Requisito/Regla,Regla de negocio/Antecedentes/Ejemplo,Escenario/Esquema del escenario/Ejemplos/Dado,Dada,Dados,Dadas/Cuando/Entonces/Y,E/Pero"]
+
+const _FEATURE = 0
+const _RULE = 1
+const _BACKGROUND = 2
+const _SCENARIO = 3
+const _OUTLINE = 4
+const _EXAMPLES = 5
+// "E", "Mas" e "*" continuam o tipo do passo anterior
+const _GOES_ON = 9
+
+struct _Head { kind int  name str  word str }
+
+struct _Use { name str  line int  col int }
+
+struct _Table { line int  col int  header []str  there bool  rows int }
+
+struct _Scenario { line int  col int  background bool  outline bool  steps int  uses []_Use  examples []_Table }
+
+// `argument`: o que uma tabela pertence agora. 0 nada, 1 um passo, 2 os exemplos.
+struct _Feature { out []Problem  words [][]str  feature int  scenarios int  content bool  early bool  background_seen bool  scenario_seen bool  names map[str]int  open []_Scenario  in_examples bool  free bool  argument int  tags int  last int  width int  first_row int  fence str  fence_line int  fence_col int }
+
+fn _dialect(id str) [][]str {
+	for w in _WORDS {
+		p := split(w, "|")
+		if p[0] == id { return map(split(p[1], "/"), k => split(k, ",")) }
+	}
+	return []
+}
+
+fn _head_of(f _Feature, t str) ?_Head {
+	for kind in [_FEATURE, _RULE, _BACKGROUND, _OUTLINE, _SCENARIO, _EXAMPLES] {
+		for w in f.words[kind] {
+			if starts_with(t, w + ":") { return _Head{kind: kind, name: trim(t[len(w) + 1..]), word: w} }
+		}
+	}
+	return none
+}
+
+fn _step_of(f _Feature, t str) ?_Head {
+	if starts_with(t, "* ") { return _Head{kind: _GOES_ON, word: "*"} }
+	for kind in 6..11 {
+		for w in f.words[kind] {
+			if starts_with(t, w + " ") {
+				if kind >= 9 { return _Head{kind: _GOES_ON, word: w} }
+				return _Head{kind: kind, word: w}
+			}
+		}
+	}
+	return none
+}
+
+struct _Cells { cells []str  rest str }
+
+fn _cells_of(t str) _Cells {
+	c := _Cells{}
+	b := make([]byte, 0)
+	i := 1
+	while i < len(t) {
+		if t[i] == '\\' && i + 1 < len(t) {
+			if t[i + 1] != '|' && t[i + 1] != '\\' { append(b, '\\') }
+			append(b, t[i + 1])
+			i += 2
+			continue
+		}
+		if t[i] == '|' {
+			append(c.cells, trim(str(b)))
+			b = make([]byte, 0)
+		} else { append(b, t[i]) }
+		i += 1
+	}
+	c.rest = str(b)
+	return c
+}
+
+// Os <nomes> usados numa linha.
+fn _collect_uses(l str, n int, out []_Use) {
+	i := 0
+	while i < len(l) {
+		at := ahead(l, i, "<")
+		if at < 0 { return }
+		from := i + at
+		i = from + 1
+		k := i
+		while k < len(l) && l[k] != '<' && l[k] != '>' { k += 1 }
+		if k < len(l) && l[k] == '>' && k > i && !blank(l[i]) {
+			append(out, _Use{name: l[i..k], line: n, col: spot(l, from).col})
+			i = k + 1
+		}
+	}
+}
+
+fn _end_scenario(f _Feature) {
+	if len(f.open) == 0 { return }
+	s := f.open[0]
+	f.open = make([]_Scenario, 0)
+	if s.background {
+		if s.steps == 0 { put(f.out, s.line, s.col, WARNING, "Contexto (Background) sem passos", "no-empty-background") }
+		return
+	}
+	if s.steps == 0 { put(f.out, s.line, s.col, WARNING, "Cenário sem passos", "no-empty-scenario") }
+	if len(s.examples) == 0 {
+		if s.outline { put(f.out, s.line, s.col, WARNING, "Esquema do Cenário sem Exemplos (Examples): não roda nenhuma vez", "gherkin") } else if len(s.uses) > 0 { put(f.out, s.uses[0].line, s.uses[0].col, INFO, "<${s.uses[0].name}> só é trocado por valor num cenário com Exemplos (Examples)", "gherkin") }
+		return
+	}
+	columns := make([]str, 0)
+	for x in s.examples {
+		if !x.there { put(f.out, x.line, x.col, WARNING, "Exemplos (Examples) sem tabela", "gherkin") } else if x.rows == 0 { put(f.out, x.line, x.col, WARNING, "Exemplos só com o cabeçalho: nenhuma linha para rodar", "gherkin") }
+		for h in x.header { append(columns, h) }
+	}
+	if len(columns) == 0 { return }
+	for u in s.uses {
+		if !contains(columns, u.name) { put(f.out, u.line, u.col, WARNING, "<${u.name}> não é coluna dos Exemplos: fica no texto sem trocar", "no-undefined-variables") }
+	}
+	for x in s.examples {
+		for h in x.header {
+			if h != "" && !any(s.uses, u => u.name == h) { put(f.out, x.line, x.col, WARNING, "Coluna \"${h}\" dos Exemplos não é usada em nenhum passo", "no-unused-variables") }
+		}
+	}
+}
+
+fn gherkin(s str) []Problem {
+	f := _Feature{words: _dialect("en"), last: -1}
+	for i, l in rows(s) {
+		t := trim(l)
+		if t != "" && t[0] != '#' { break }
+		p := split(replace(replace(t, " ", ""), "\t", ""), "#language:")
+		if len(p) != 2 || p[0] != "" { continue }
+		id := lower(p[1][..word_end(p[1], 0, "-")])
+		if contains(["pt-br", "pt_br", "pt-pt"], id) { id = "pt" }
+		f.words = _dialect(id)
+		if len(f.words) == 0 { put(f.out, i + 1, 1, INFO, "Idioma \"${id}\" sem dicionário no lint embutido: só tabelas, docstrings e tags são conferidas", "gherkin") }
+		break
+	}
+	for i, l in rows(s) { _feature_line(f, l, i + 1) }
+	known := len(f.words) > 0
+	if f.fence != "" { put(f.out, f.fence_line, f.fence_col, ERROR, "Docstring não fechada", "gherkin") }
+	if known && f.tags > 0 { put(f.out, f.tags, 1, ERROR, "Tags sem nada depois", "gherkin") }
+	_end_scenario(f)
+	if known && f.feature == 0 && f.content {
+		f.out = filter(f.out, p => p.msg != _TOO_EARLY)
+		put(f.out, 1, 1, ERROR, "Nenhuma Funcionalidade (Feature) no arquivo", "gherkin")
+	}
+	if known && f.feature > 0 && f.scenarios == 0 { put(f.out, f.feature, 1, WARNING, "Funcionalidade sem cenários", "no-files-without-scenarios") }
+	sort_by(f.out, p => p.col)
+	sort_by(f.out, p => p.line)
+	return f.out
+}
+
+const _TOO_EARLY = "Texto antes da Funcionalidade (Feature)"
+
+fn _uses_here(f _Feature, l str, n int) {
+	if len(f.open) > 0 && !f.open[0].background { _collect_uses(l, n, f.open[0].uses) }
+}
+
+fn _feature_line(f _Feature, l str, n int) {
+	t := trim(l)
+	col := skip_blank(l, 0) + 1
+	known := len(f.words) > 0
+	if f.fence != "" {
+		if t == f.fence {
+			f.fence = ""
+			f.argument = 0
+		} else { _uses_here(f, l, n) }
+		return
+	}
+	if t == "" || t[0] == '#' { return }
+	f.content = true
+	if t[0] != '|' { f.width = 0 }
+	if t[0] == '@' {
+		_tag_line(f, t, n, col)
+		return
+	}
+	head := none_head()
+	if known { head = _head_of(f, t) }
+	if known && f.tags > 0 {
+		if h := head {
+			if h.kind == _BACKGROUND { put(f.out, f.tags, 1, ERROR, "Contexto (Background) não aceita tags", "gherkin") }
+		} else { put(f.out, f.tags, 1, ERROR, "Tags sem Funcionalidade, Regra, Cenário ou Exemplos logo depois", "gherkin") }
+	}
+	f.tags = 0
+	if t[0] == '|' {
+		_table_line(f, l, t, n, col)
+		return
+	}
+	if starts_with(t, "\"\"\"") || starts_with(t, "```") {
+		if known && f.argument != 1 { put(f.out, n, col, ERROR, "Docstring fora de um passo", "gherkin") }
+		f.fence = t[..3]
+		f.fence_line = n
+		f.fence_col = col
+		f.free = false
+		return
+	}
+	if !known { return }
+	if h := head {
+		_head_line(f, h, l, n, col)
+		return
+	}
+	if s := _step_of(f, t) {
+		_step_line(f, s, l, n, col)
+		return
+	}
+	if f.free { return }
+	if f.feature == 0 {
+		if !f.early { put(f.out, n, col, ERROR, _TOO_EARLY, "gherkin") }
+		f.early = true
+		return
+	}
+	w := f.words
+	put(f.out, n, col, ERROR, "Linha não reconhecida: passo sem palavra-chave (${w[6][0]}/${w[7][0]}/${w[8][0]}/${w[9][0]}/${w[10][0]}) ou texto fora da descrição", "gherkin")
+}
+
+fn none_head() ?_Head { return none }
+
+fn _tag_line(f _Feature, t str, n int, col int) {
+	seen := make([]str, 0)
+	for w in words(t) {
+		if w[0] == '#' { break }
+		if w[0] != '@' || len(w) == 1 {
+			put(f.out, n, col, ERROR, "Tag inválida \"${w}\": toda tag começa com @ e não tem espaço", "gherkin")
+			break
+		}
+		if contains(seen, w) { put(f.out, n, col, WARNING, "Tag ${w} repetida", "no-duplicate-tags") }
+		append(seen, w)
+	}
+	if f.tags == 0 { f.tags = n }
+	f.free = false
+	f.argument = 0
+}
+
+fn _table_line(f _Feature, l str, t str, n int, col int) {
+	f.free = false
+	c := _cells_of(t)
+	if trim(c.rest) != "" { put(f.out, n, col, WARNING, "Texto depois do último '|' da tabela é ignorado", "gherkin") }
+	if len(f.words) > 0 && f.argument == 0 {
+		put(f.out, n, col, ERROR, "Tabela fora de um passo ou de Exemplos (Examples)", "gherkin")
+		return
+	}
+	if f.width == 0 {
+		f.width = len(c.cells)
+		f.first_row = n
+	} else if f.width != len(c.cells) { put(f.out, n, col, ERROR, "Linha da tabela com ${len(c.cells)} células; a primeira (linha ${f.first_row}) tem ${f.width}", "gherkin") }
+	if f.argument != 2 {
+		_uses_here(f, l, n)
+		return
+	}
+	if len(f.open) == 0 || len(f.open[0].examples) == 0 { return }
+	x := f.open[0].examples[len(f.open[0].examples) - 1]
+	if x.there { x.rows += 1 } else {
+		x.there = true
+		x.header = c.cells
+	}
+}
+
+fn _head_line(f _Feature, h _Head, l str, n int, col int) {
+	f.free = true
+	f.argument = 0
+	f.last = -1
+	f.in_examples = false
+	if h.kind == _FEATURE {
+		if f.feature > 0 { put(f.out, n, col, ERROR, "Só uma Funcionalidade (Feature) por arquivo: a primeira está na linha ${f.feature}", "gherkin") } else {
+			f.feature = n
+			if h.name == "" { put(f.out, n, col, WARNING, "Funcionalidade sem nome", "no-unnamed-features") }
+		}
+		_end_scenario(f)
+		f.background_seen = false
+		f.scenario_seen = false
+		return
+	}
+	if f.feature == 0 && !f.early {
+		put(f.out, n, col, ERROR, "\"${h.word}\" antes da Funcionalidade (Feature)", "gherkin")
+		f.early = true
+	}
+	if h.kind == _EXAMPLES {
+		if len(f.open) == 0 || f.open[0].background {
+			put(f.out, n, col, ERROR, "Exemplos (Examples) fora de um Cenário", "gherkin")
+			return
+		}
+		append(f.open[0].examples, _Table{line: n, col: col})
+		f.in_examples = true
+		f.argument = 2
+		return
+	}
+	_end_scenario(f)
+	if h.kind == _RULE {
+		f.background_seen = false
+		f.scenario_seen = false
+		return
+	}
+	if h.kind == _BACKGROUND {
+		if f.scenario_seen { put(f.out, n, col, ERROR, "Contexto (Background) depois de um Cenário: ele vem antes de todos", "gherkin") } else if f.background_seen { put(f.out, n, col, ERROR, "Mais de um Contexto (Background) na mesma Funcionalidade ou Regra", "gherkin") }
+		f.background_seen = true
+		f.open = [_Scenario{line: n, col: col, background: true}]
+		return
+	}
+	f.scenario_seen = true
+	f.scenarios += 1
+	if h.name == "" { put(f.out, n, col, WARNING, "Cenário sem nome", "no-unnamed-scenarios") } else if at := f.names[h.name] { put(f.out, n, col, WARNING, "Cenário \"${h.name}\" repetido (também na linha ${at})", "no-dupe-scenario-names") } else { f.names[h.name] = n }
+	f.open = [_Scenario{line: n, col: col, outline: h.kind == _OUTLINE}]
+	_uses_here(f, l, n)
+}
+
+fn _step_line(f _Feature, s _Head, l str, n int, col int) {
+	f.free = false
+	f.argument = 1
+	if len(f.open) == 0 {
+		put(f.out, n, col, ERROR, "Passo fora de um Cenário ou Contexto (Scenario/Background)", "gherkin")
+		return
+	}
+	if f.in_examples {
+		put(f.out, n, col, ERROR, "Passo depois dos Exemplos: os passos vêm antes de Examples", "gherkin")
+		return
+	}
+	f.open[0].steps += 1
+	_uses_here(f, l, n)
+	if s.kind == _GOES_ON { return }
+	if f.last == s.kind { put(f.out, n, col, INFO, "\"${s.word}\" repetido: continue o passo anterior com \"${f.words[9][0]}\"", "use-and") }
+	f.last = s.kind
+}
+
+test "Gherkin" {
+	r := fn(s str) str { return join(map(gherkin(s), p => "${p.rule}@${p.line}"), " ") }
+	assert r("@smoke @login\nFeature: Login\n  As a user\n\n  Background:\n    Given the app is open\n\n  Rule: valid users\n\n  Scenario: ok\n    Given a user \"ana\"\n      | name | role  |\n      | ana  | a\\|b  |\n    When x\n      \"\"\"\n      | livre\n      \"\"\"\n    Then y\n    And z\n") == ""
+	assert r("# language: pt\n# encoding: utf-8\nFuncionalidade: Saque\n  Contexto:\n    Dado que tenho R$ 100\n\n  Cenário: saque simples\n    Quando saco R$ 20\n    Então tenho R$ 80\n    E recebo o recibo\n\n  Esquema do Cenário: <v>\n    Quando saco <v>\n    Exemplos:\n      | v |\n      | 1 |\n") == ""
+	assert r("Given x\nFeature: a\n  Scenario: b\n    Given c\n") == "gherkin@1" && r("Feature: a\n  Given solto\n  Scenario: b\n    Given c\n") == "gherkin@2"
+	assert r("Feature: a\n  Scenario: b\n    Given c\n    texto sem palavra-chave\n") == "gherkin@4" && r("Feature: a\n  Scenario: b\n    Given c\n  Background:\n    Given d\n") == "gherkin@4"
+	assert r("Feature: a\n  Scenario: b\n    Given c\n      | x | y |\n      | 1 |\n") == "gherkin@5" && r("Feature: a\n  Scenario: b\n    Given c\n      \"\"\"\n      aberto\n") == "gherkin@4"
+	assert r("Feature: a\n  @tag errada\n  Scenario: b\n    Given c\n") == "gherkin@2" && r("Feature: a\n  @t\n  Background:\n    Given x\n  Scenario: b\n    Given c\n") == "gherkin@2"
+	assert r("Feature: a\n  Scenario: b\n    Given c\nFeature: d\n") == "gherkin@4" && r("Feature: a\n  Scenario Outline: b\n    Given <x>\n    Examples:\n      | x |\n      | 1 |\n    Given depois\n") == "gherkin@7" && r("só texto\n") == "gherkin@1"
+	assert r("Feature: a\n  Scenario: b\n    Given c\n  Scenario: b\n    Given d\n") == "no-dupe-scenario-names@4"
+	assert r("Feature:\n  Scenario:\n    Given c\n  Scenario: vazio\n") == "no-unnamed-features@1 no-unnamed-scenarios@2 no-empty-scenario@4"
+	assert r("Feature: a\n  Scenario Outline: b\n    Given <x> and <y>\n    Examples:\n      | x | z |\n      | 1 | 2 |\n") == "no-undefined-variables@3 no-unused-variables@4"
+	assert r("Feature: a\n  Scenario Outline: b\n    Given <x>\n") == "gherkin@2" && r("Feature: a\n  Scenario: b\n    Given c\n    Given d\n") == "use-and@4" && r("Feature: a\n  Background:\n  Scenario: b\n    Given c\n") == "no-empty-background@2"
+	assert r("Feature: a\n") == "no-files-without-scenarios@1" && r("# só comentário\n") == "" && r("# language: fr\nFonctionnalité: a\n  Scénario: b\n    Soit c\n      | x | y |\n      | 1 |\n") == "gherkin@1 gherkin@6"
+}

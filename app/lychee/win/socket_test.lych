@@ -1,0 +1,38 @@
+import "std/net"
+
+fn _echo(l NetListener) {
+	c := net_accept(l) or return
+	while true {
+		t := net_read_some(c) or break
+		if t == "" { break }
+		net_write(c, upper(t)) or break
+	}
+	net_close(c)
+}
+
+test "conexão local lida e escrita ao mesmo tempo" {
+	l := net_listen(0)?
+	spawn(_echo, l)
+	s := local_connect(net_port(l))
+	assert s > 0
+	out := make(chan str, 8)
+	spawn(socket_pump, s, out)
+	for w in ["um", "dois", "três"] {
+		assert socket_write(s, w)
+		assert recv(out, 3000)? == upper(w)
+	}
+	big := repeat("x", 3000000)
+	assert socket_write(s, "")
+	spawn(_send_big, s, big)
+	got := 0
+	while got < len(big) { got += len(recv(out, 5000)?) }
+	assert got == len(big)
+	socket_end(s)
+	assert error_of(recv(out, 3000)) != none
+	socket_free(s)
+	port := net_port(l)
+	net_stop(l)
+	assert local_connect(port) == 0
+}
+
+fn _send_big(s int, t str) { socket_write(s, t) }

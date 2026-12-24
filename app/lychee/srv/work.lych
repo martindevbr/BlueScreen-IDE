@@ -1,8 +1,11 @@
 // Rotas do projeto: abrir, árvore, índice, busca, vigia, arquivos grandes e conferência.
 
 import "std/http"
+import "std/json"
 import "../base"
 import "../big"
+import "../lint"
+import "../plugins"
 import "../vcs"
 import "../tasks"
 import "../watch"
@@ -25,8 +28,8 @@ fn workspace(r Req) !?Response {
 		return ok(work.tree(h, p.project, rel, arg(r, "compact") != "0", flag(r, "fresh"))?)
 	}
 	if n == "index" { return _index(r)? }
-	if n == "search" { return ok(work.search(h, project(r)?, _query(r))?) }
-	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)))) }
+	if n == "search" { return ok(work.search(h, project(r)?, _query(r), _tmp(r.app))?) }
+	if n == "overview" { return ok(work.overview(h, project(r)?, base.list_of(map(tasks.detect(project(r)?, "").systems, tasks.system_json)), _tmp(r.app))?) }
 	if n == "watch" {
 		p := project(r)?
 		if !win.folder(p) { fail base.oops(404, "pasta não existe") }
@@ -35,11 +38,44 @@ fn workspace(r Req) !?Response {
 	if starts_with(n, "big/") { return _big(r)? }
 	if n == "lint" {
 		p := in_project(r, "file")?
-		text := ""
-		if is_post(r) { text = body_of(r)? } else { text = base.decode_text(win.read_all_of(p.path) catch e { fail base.oops(404, e) }).text }
-		return ok(work.lint_json(p.rel, text))
+		x := _lint_asker(r.app, p)
+		if is_post(r) { return ok(lint.result_json(lint.lint_live(p.rel, body_of(r)?, x))) }
+		data := win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }
+		return ok(lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x)))
 	}
 	return none
+}
+
+// Os plugins inscritos no gancho "lint" respondem primeiro. Um que não conhece o arquivo, falha ou está desligado é como
+// se não existisse.
+fn _lint_asker(app App, p Place) lint.Asker {
+	s := site(app)
+	return lint.Asker{ask: fn(text ?str) ?lint.Result {
+		for h in plugins.hooked(s, "lint") {
+			live := ""
+			if t := text { live = base.quote(t) }
+			a := plugins.call(s, h.route, base.object(["project", base.quote(p.project), "file", base.quote(p.rel), "text", live])) catch e {
+				base.note(app.home, "plugin ${h.plugin}: a conferência falhou, seguindo com a do núcleo (${e})")
+				JNull
+			}
+			if base.flag_at(a, "handled") { return _lint_answer(a, h.plugin) }
+		}
+		return none
+	}}
+}
+
+fn _lint_answer(a Json, plugin str) lint.Result {
+	r := lint.Result{tool: base.text_at(a, "tool")}
+	if r.tool == "" { r.tool = plugin }
+	if base.text_at(a, "client") == "ts" { r.client = "ts" }
+	at := fn(x Json, k str) int { return int(base.number_at(x, k) or 0.0) }
+	r.problems = map(base.items_at(a, "problems"), x => {
+		q := lint.Problem{line: max(1, at(x, "line")), col: max(1, at(x, "col")), sev: base.text_at(x, "sev"), msg: base.text_at(x, "msg"), rule: base.text_at(x, "rule"), end_line: at(x, "end_line"), end_col: at(x, "end_col")}
+		if q.sev != "error" && q.sev != "info" { q.sev = "warning" }
+		if q.rule == "" { q.rule = plugin }
+		return q
+	})
+	return r
 }
 
 fn _query(r Req) work.Query { return work.Query{text: arg(r, "q"), case: flag(r, "case"), regex: flag(r, "regex")} }
@@ -63,10 +99,12 @@ fn _project(r Req) !Response {
 	return ok("{\"path\":${base.quote(dir)},\"name\":${base.quote(name)},\"exists\":${there},\"vcs\":${kind}}")
 }
 
+fn _tmp(app App) str { return app.home + "\\tmp" }
+
 fn _index(r Req) !Response {
-	ix := work.index_text(r.app.hub, project(r)?, flag(r, "fresh"))
-	if flag(r, "meta") { return ok("{\"files\":${ix.json},\"truncated\":${ix.cut},\"limit\":${work.MAX_INDEX}}") }
-	out := reply(200, ix.json)
+	ix := work.index_of(r.app.hub, project(r)?, flag(r, "fresh"), _tmp(r.app))?
+	out := reply(200, "")
+	if flag(r, "meta") { out.file = ix.list } else { out.body = work.index_list(ix)? }
 	if ix.cut { out.headers["X-Index-Truncated"] = "${work.MAX_INDEX}" }
 	return out
 }

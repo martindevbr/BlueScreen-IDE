@@ -165,4 +165,5 @@ test "padrões e PATH" {
 	assert error_of(set_default(h, home, "node", "")) != none
 	win.set_env("PATH", before)
 	close(h.ask)
+	win.delete_all(home)
 }

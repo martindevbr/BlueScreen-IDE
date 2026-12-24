@@ -6,14 +6,10 @@ import "std/json"
 import "../base"
 import "../cofre"
 import "../hub"
+import "../plugins"
 import "../win"
 
 const H_PLUGIN = "x-bluescreen-plugin-token"
-
-// O token de um servidor de plugin, guardado por quem o abre enquanto ele viver.
-fn plugin_token(app App, id str, token str) { hub.put(app.hub, "plugin-dono:${token}", id, _LONG) }
-
-fn plugin_token_drop(app App, token str) { hub.drop(app.hub, "plugin-dono:${token}") }
 
 struct Caller { plugin str  verified bool }
 
@@ -21,7 +17,7 @@ fn caller(r Req) !Caller {
 	said := arg(r, "plugin")
 	token := r.http.headers[H_PLUGIN] or ""
 	if token != "" {
-		id := hub.get(r.app.hub, "plugin-dono:${token}") or fail base.oops(403, "token de plugin desconhecido")
+		id := plugins.token_owner(r.app.hub, token) or fail base.oops(403, "token de plugin desconhecido")
 		if said != "" && said != id { fail base.oops(403, "o token é de outro plugin") }
 		return Caller{plugin: id, verified: true}
 	}
@@ -31,8 +27,8 @@ fn caller(r Req) !Caller {
 }
 
 fn vault_of(app App) cofre.Vault {
-	off := base.texts_at(_config(app), "disabled")
-	asks := map(_find_plugins(app), p => {
+	off := plugins.switched_off(site(app))
+	asks := map(plugins.find_plugins(site(app)), p => {
 		name := base.text_at(p.json, "name")
 		if name == "" { name = p.id }
 		return cofre.Plugin{id: p.id, name: name, enabled: !contains(off, p.id), asks: json_get(p.json, "vault") or JNull}

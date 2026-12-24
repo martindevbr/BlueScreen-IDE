@@ -7,7 +7,7 @@ import "../term"
 import "../win"
 
 // O que ainda não foi feito, pelo começo do nome da rota, e a etapa em que entra (docs/LYCHEE.md).
-const LATER = ["rpc/:Servidores de linguagem:3", "plugin/:Serviços dos plugins:4", "plugins/:Loja de plugins:4", "network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"]
+const LATER = ["network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"]
 
 fn handle(req Request, app App) !Response {
 	why := gate(app, req)
@@ -15,7 +15,7 @@ fn handle(req Request, app App) !Response {
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
 	if starts_with(req.path, "/plugins/") && ends_with(req.path, ".js") {
 		b := plugin_bundle(app, req.path[9..max(9, len(req.path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
-		return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store"}}
+		return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store, no-transform"}}
 	}
 	if !starts_with(req.path, "/api/") { return page(app, req) }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}
@@ -36,7 +36,9 @@ fn _route(r Req) !Response {
 	if x := history(r)? { return x }
 	if x := build(r)? { return x }
 	if x := sdks(r)? { return x }
+	if x := language(r)? { return x }
 	if x := flows(r)? { return x }
+	if x := extensions(r)? { return x }
 	for l in LATER {
 		f := split(l, ":")
 		if starts_with(r.name, f[0]) { return reply(501, "{\"error\":${base.quote("${f[1]}: ainda não existe no núcleo em Lychee (etapa ${f[2]})")},\"missing\":true}") }

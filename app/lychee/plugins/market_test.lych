@@ -1,0 +1,78 @@
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "std/zip"
+import "../base"
+import "../hub"
+import "../win"
+
+struct _Github { zip str  dir str }
+
+// O GitHub e um servidor de equipe de mentira. O arquivo "fora" na pasta derruba a rede; "visto" conta os pedidos.
+fn _as_github(r Request, g _Github) !Response {
+	if win.regular(g.dir + "\\fora") { return Response{status: 503, body: "fora"} }
+	win.save("${g.dir}\\visto-${win.unique()}", r.path)?
+	if starts_with(r.path, "/codeload.github.com/") {
+		if (r.headers["if-none-match"] or "") == "\"v1\"" { return Response{status: 304} }
+		return Response{status: 200, type: "application/zip", body: g.zip, headers: {"ETag": "\"v1\""}}
+	}
+	if starts_with(r.path, "/api.github.com/") {
+		page_ := "1"
+		if contains(r.query, "&page=5") { page_ = "5" }
+		body := "[{\"sha\":\"${page_}234567890\",\"commit\":{\"author\":{\"name\":\"Ana ${page_}\",\"date\":\"2026-01-0${page_}\"}},\"author\":{\"login\":\"ana\",\"avatar_url\":\"u\"}}]"
+		return Response{status: 200, type: "application/json", body: body, headers: {"Link": "<https://api.github.com/x?per_page=1&page=5>; rel=\"last\""}}
+	}
+	if r.path == "/api/index" { return Response{status: 200, type: "application/json", body: "{\"name\":\"Equipe\",\"plugins\":[{\"id\":\"um\",\"version\":\"9.0\",\"name\":\"Um da equipe\"},{\"id\":\"../x\",\"version\":\"1\"}]}"} }
+	if r.path == "/api/plugins/um" {
+		items := [Item{path: "ui.js", data: "2;"}, Item{path: "plugin.json", data: "{\"id\":\"um\",\"version\":\"9.0\"}"}]
+		sum := bundle_hash(items)?
+		if r.query == "version=ruim" { sum = "x" }
+		if r.query == "version=fuga" { items = [Item{path: "../fora.js", data: "x"}] }
+		return Response{status: 200, type: "application/json", body: "{\"sha256\":\"${sum}\",\"files\":${base.list_of(map(items, x => "{\"path\":\"${x.path}\",\"data\":\"${base64_encode(bytes(x.data))}\"}"))}}"}
+	}
+	return Response{status: 404, body: "{\"error\":\"não tem\"}"}
+}
+
+fn _run_github(g _Github) { http_serve(0, _as_github, g) catch e { println(e) } }
+
+fn _seen(dir str) int { return len(filter(win.list(dir), e => starts_with(e.name, "visto-"))) }
+
+test "loja pelo GitHub e servidor de equipe" {
+	home := "${env("TEMP") or "."}\\bs-loja-${win.unique()}"
+	web := home + "\\web"
+	win.make_dirs(web)?
+	zip := zip_files({"repo-main/README.md": "raiz", "repo-main/plugins/um/plugin.json": "\xef\xbb\xbf{\"id\":\"um\",\"name\":\"Um\",\"version\":\"1.2.0\",\"server\":\"server.mjs\"}", "repo-main/plugins/um/ui.js": "1;", "repo-main/plugins/um/icon.svg": "<svg/>", "repo-main/plugins/um/automator.json": "{\"nodes\":[{\"name\":\"A\"}]}", "repo-main/plugins/um/.origin.json": "{}", "repo-main/plugins/outro/plugin.json": "{\"id\":\"nao-bate\"}", "repo-main/plugins/sem/ui.js": "x"})?
+	spawn(_run_github, _Github{zip: zip, dir: web})
+	mirror := "http://127.0.0.1:${http_port()?}"
+	win.set_env("BLUESCREEN_MIRROR", mirror)
+	s := Site{version: "3.0.0", home: home, dir: home + "\\app", hub: hub.hub_start()}
+	j := json_parse(market_json(s, false))?
+	p := base.items_at(j, "plugins")
+	assert len(p) == 1 && base.text_at(p[0], "version") == "1.2.0" && base.text_at(p[0], "runtime") == "Node.js" && base.number_at(p[0], "nodes") == 1.0 && base.number_at(p[0], "files") == 4.0
+	made := json_get(p[0], "made") or JNull
+	assert base.number_at(made, "commits") == 5.0 && base.text_at(json_get(made, "first") or JNull, "name") == "Ana 5" && base.text_at(json_get(made, "last") or JNull, "sha") == "1234567"
+	assert _seen(web) == 3
+	// de novo: só a pergunta "mudou?", e nenhum autor
+	market_json(s, true)
+	assert _seen(web) == 4
+	assert contains(about_json(s, "um")?, "\"nodes\":[{\"name\":\"A\"")
+	// sem rede vale o guardado, com o aviso
+	win.save(web + "\\fora", "1")?
+	assert contains(market_json(s, true), "\"stale\":\"o GitHub respondeu 503\"")
+	win.erase(web + "\\fora")
+	r := json_parse(install(s, "", "um", "")?)?
+	assert base.text_at(r, "version") == "1.2.0" && win.read_all_of(home + "\\plugins\\um\\ui.js")? == "1;" && !win.exists(home + "\\plugin-staging")
+	assert contains(list_json(s), "\"id\":\"um\"")
+	// a equipe tem uma versão maior: vira atualização
+	assert error_of(install(s, mirror, "um", "")) != none
+	save_servers(s, json_parse("{\"servers\":[{\"url\":\"${mirror[7..]}/\"},{\"url\":\"${mirror}\"}]}")?)?
+	assert servers(s) == [mirror]
+	j = json_parse(market_json(s, false))?
+	assert base.number_at(j, "updates") == 1.0 && base.text_at(base.items_at(j, "plugins")[0], "server") == mirror
+	for v in ["ruim", "fuga"] { assert error_of(install(s, mirror, "um", v)) != none }
+	assert win.read_all_of(home + "\\plugins\\um\\ui.js")? == "1;"
+	install(s, mirror, "um", "")?
+	assert win.read_all_of(home + "\\plugins\\um\\ui.js")? == "2;" && contains(win.read_all_of(home + "\\plugins\\um\\.origin.json")?, mirror)
+	win.set_env("BLUESCREEN_MIRROR", "")
+	win.delete_all(home)
+}

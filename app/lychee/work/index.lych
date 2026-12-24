@@ -1,6 +1,7 @@
 // O índice de arquivos do projeto: caminho, tamanho e data de cada um, com a classe e o pacote nos fontes Java.
 // As pastas são lidas por várias threads; a ordem final é a de uma varredura em profundidade.
 
+import "std/json"
 import "../base"
 import "../hub"
 import "../win"
@@ -27,59 +28,93 @@ fn _classify(jobs chan []_Class, done chan []_Named) {
 
 fn _index_key(project str) str { return "indice:${base.fold_case(project)}" }
 
-// O índice vale por um minuto. Pedidos ao mesmo tempo esperam a mesma varredura.
-fn index_of(h hub.Hub, project str, fresh bool) Index {
+fn _paths_key(project str) str { return "caminhos:${base.fold_case(project)}" }
+
+struct Extension { ext str  size int  files int }
+
+// O que se guarda de uma varredura. `list`: um arquivo com {"files":[...],"truncated":..,"limit":..}, a resposta que a
+// página pede a cada busca em tudo. A lista em si não fica na memória: num projeto de 10.000 arquivos é quase 1 MB.
+struct Summary { list str  cut bool  files int  bytes int  extensions []Extension }
+
+struct _Scanned { packed str  failed str }
+
+const _LISTS = "indice-"
+
+// Vale por um minuto. Pedidos ao mesmo tempo esperam a mesma varredura. `tmp`: onde fica a lista.
+fn index_of(h hub.Hub, project str, fresh bool, tmp str) !Summary {
 	key := _index_key(project)
 	if !fresh {
-		if t := hub.get(h, key) { return _unpack_index(t) }
+		if x := _kept(h, key) { return x }
 	}
 	before := hub.count(h, key)
 	ticket := hub.claim(h, key, 60000)
 	// outro pedido terminou a varredura enquanto este esperava a vez
 	if hub.count(h, key) != before {
-		if t := hub.get(h, key) {
+		if x := _kept(h, key) {
 			hub.free(h, key, ticket)
-			return _unpack_index(t)
+			return x
 		}
 	}
-	ix := _build(h, project, fresh)
-	hub.put(h, key, _pack_index(ix), 60000)
-	// o que foi tirado do índice anterior
-	for k in ["caminhos:", "lista:"] { hub.drop(h, k + base.fold_case(project)) }
-	hub.bump(h, key)
+	// numa thread à parte: a memória de uma varredura só volta ao Windows quando a thread que a fez acaba
+	out := make(chan _Scanned, 1)
+	spawn(_sweep, h, project, fresh, tmp, out)
+	got := recv(out) or _Scanned{failed: "a varredura parou"}
+	if got.failed == "" {
+		hub.put(h, key, got.packed, 60000)
+		hub.bump(h, key)
+	}
 	hub.free(h, key, ticket)
-	return ix
+	if got.failed != "" { fail got.failed }
+	return json_decode[Summary](got.packed)?
 }
 
-fn _pack_index(ix Index) str {
-	b := make([]byte, 0)
-	if ix.cut { push(b, "1") } else { push(b, "0") }
+fn _kept(h hub.Hub, key str) ?Summary {
+	t := hub.get(h, key) or return none
+	x := json_decode[Summary](t) or return none
+	if !win.regular(x.list) { return none }
+	return x
+}
+
+fn _sweep(h hub.Hub, project str, fresh bool, tmp str, out chan _Scanned) {
+	x := _sweep_now(h, project, fresh, tmp) catch e {
+		send(out, _Scanned{failed: e})
+		return
+	}
+	send(out, _Scanned{packed: json_encode(x)})
+}
+
+fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
+	ix := _build(h, project, fresh)
+	s := Summary{cut: ix.cut, files: len(ix.files)}
+	at := make(map[str]Extension)
+	paths := make([]byte, 0)
 	for f in ix.files {
-		push(b, "\n${f.path}\t${f.size}\t${f.mtime}")
-		if f.cls != "" {
-			t := 0
-			if f.test_file { t = 1 }
-			push(b, "\t${f.cls}\t${f.pkg}\t${f.java}\t${t}")
+		s.bytes += f.size
+		ext := lower(base.extension(f.path))
+		if f.size <= MAX_BYTES && !contains(BINARY, ext) { push(paths, "${f.path}\n") }
+		if _third_party(f.path) { continue }
+		if !has(at, ext) {
+			at[ext] = Extension{ext: ext}
+			append(s.extensions, at[ext])
 		}
+		at[ext].size += f.size
+		at[ext].files += 1
 	}
-	return str(b)
+	win.make_dirs(tmp)?
+	// as listas de antes: um pedido que começou há pouco ainda pode estar lendo a dele
+	for e in win.list(tmp) {
+		if starts_with(e.name, _LISTS) && float(unix_time()) * 1000.0 - e.mtime > 120000.0 { win.erase("${tmp}\\${e.name}") }
+	}
+	s.list = "${tmp}\\${_LISTS}${win.unique()}.json"
+	win.save(s.list, "{\"files\":${index_json(ix)},\"truncated\":${ix.cut},\"limit\":${MAX_INDEX}}")?
+	hub.put(h, _paths_key(project), str(paths), 120000)
+	return s
 }
 
-fn _unpack_index(t str) Index {
-	all := split(t, "\n")
-	ix := Index{cut: all[0] == "1"}
-	for l in all[1..] {
-		f := split(l, "\t")
-		x := File{path: f[0], size: parse_int(f[1]) or 0, mtime: parse_float(f[2]) or 0.0}
-		if len(f) == 7 {
-			x.cls = f[3]
-			x.pkg = f[4]
-			x.java = f[5]
-			x.test_file = f[6] == "1"
-		}
-		append(ix.files, x)
-	}
-	return ix
+// Só a lista, para quem a pede sem o resto.
+fn index_list(x Summary) !str {
+	t := win.read_all_of(x.list)?
+	return t[9..find_last(t, ",\"truncated\":")]
 }
 
 fn _build(h hub.Hub, project str, fresh bool) Index {
@@ -171,22 +206,6 @@ fn _java_kinds(h hub.Hub, project str, ix Index) {
 		append(keep, "${k}\t${f.java}")
 	}
 	hub.put(h, key, join(keep, "\n"), 3600000)
-}
-
-struct IndexText { json str  cut bool }
-
-// O índice pronto para a página. Fica guardado já escrito: a página o pede a cada busca em tudo.
-fn index_text(h hub.Hub, project str, fresh bool) IndexText {
-	key := "lista:${base.fold_case(project)}"
-	if !fresh && hub.get(h, _index_key(project)) != none {
-		if t := hub.get(h, key) { return IndexText{json: t[1..], cut: t[0] == '1'} }
-	}
-	ix := index_of(h, project, fresh)
-	json := index_json(ix)
-	first := "0"
-	if ix.cut { first = "1" }
-	hub.put(h, key, first + json, 60000)
-	return IndexText{json: json, cut: ix.cut}
 }
 
 fn index_json(ix Index) str {

@@ -4,10 +4,11 @@ import "std/http"
 import "std/json"
 import "../automator"
 import "../base"
+import "../plugins"
 
 fn _flow_plugins(app App) []automator.Plugin {
 	out := make([]automator.Plugin, 0)
-	match json_parse(plugins_json(app)) or JNull {
+	match json_parse(plugins.list_json(site(app))) or JNull {
 		JList(xs) {
 			for p in xs {
 				if base.flag_at(p, "enabled") && base.text_at(p, "error") == "" { append(out, automator.Plugin{id: base.text_at(p, "id"), name: base.text_at(p, "name"), dir: base.text_at(p, "path"), data: base.text_at(p, "data_dir")}) }
