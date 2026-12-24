@@ -1,0 +1,4 @@
+{ "id": "eco-node", "name": "Eco Node", "version": "1.2.0", "order": 10, "author": "Teste",
+  "hooks": { "lint": "/api/eco/lint", "build.info": "eco/build-info", "build.run": "eco/build-run", "sem.dono": "eco/nao-existe" },
+  "settings": [{ "key": "cor", "label": "Cor", "default": "azul" }, { "key": "senha", "label": "Senha", "type": "secret" }, { "label": "sem chave" }],
+  "vault": [{ "key": "ficha", "label": "Ficha", "hosts": ["exemplo.com"] }] }

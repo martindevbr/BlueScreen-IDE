@@ -1,0 +1,104 @@
+import "std/http"
+import "std/json"
+import "std/net"
+import "../base"
+import "../cofre"
+import "../hub"
+import "../nativo"
+import "../win"
+
+fn _who() !Caller {
+	home := "${env("TEMP") or "."}\\bs-servicos-${win.unique()}"
+	s := Site{home: home, dir: home + "\\app", hub: hub.hub_start(), version: "1"}
+	win.make_dirs(home)?
+	save_secret(s, "p1", "chave", "segredo-comprido")?
+	return Caller{site: s, plugin: "p1", vault: cofre.Vault{home: home, hub: s.hub, look: cofre.Look{}}}
+}
+
+fn _j(t str) !Json { return json_parse(t)? }
+
+test "rodar um programa e esperar" {
+	who := _who()?
+	r := _j(exec_json(who, _j("{\"program\":\"cmd\",\"args\":[\"/c\",\"echo %CHAVE%& echo erro 1>&2& exit 3\"],\"env\":{\"CHAVE\":\"x {{secret:chave}}\"}}")?)?)?
+	assert trim(base.text_at(r, "out")) == "x ••••••" && trim(base.text_at(r, "err")) == "erro" && base.number_at(r, "code") == 3.0 && !base.flag_at(r, "ok")
+	r = _j(exec_json(who, _j("{\"program\":\"findstr\",\"args\":[\".\"],\"stdin\":\"ação\\nfim\\n\"}")?)?)?
+	assert contains(base.text_at(r, "out"), "fim") && base.flag_at(r, "ok")
+	at := time_ms()
+	r = _j(exec_json(who, _j("{\"program\":\"ping\",\"args\":[\"-n\",30,\"127.0.0.1\"],\"timeout\":500}")?)?)?
+	assert base.flag_at(r, "timedOut") && time_ms() - at < 5000
+	for bad in ["{}", "{\"program\":\"nao-existe-isto\"}", "{\"program\":\"cmd\",\"args\":[\"{{secret:chave}}\"]}", "{\"program\":\"cmd\",\"cwd\":\"C:/nada/disso\"}", "{\"program\":\"cmd\",\"env\":{\"A\":\"{{vault:x}}\"}}", "{\"program\":\"cmd\",\"env\":{\"A\":\"{{secret:x}}\"}}"] { assert error_of(exec_json(who, _j(bad)?)) != none }
+	win.delete_all(who.site.home)
+}
+
+test "programas longos" {
+	who := _who()?
+	ps := procs_start()
+	id := int(base.number_at(_j(proc_start(ps, who, _j("{\"program\":\"powershell\",\"args\":[\"-NoProfile\",\"-Command\",\"while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l + \$env:S) }\"],\"env\":{\"S\":\"{{secret:chave}}\"},\"label\":\"eco\"}")?)?)?, "id") or 0.0)
+	assert contains(proc_list(ps, "p1")?, "\"label\":\"eco\",\"done\":false") && proc_list(ps, "p2")? == "{\"procs\":[]}"
+	assert error_of(proc_read(ps, "p2", id, 0, 0)) != none && error_of(proc_kill(ps, "p2", id)) != none
+	proc_input(ps, "p1", id, "um\n", false)?
+	proc_input(ps, "p1", id, "dois\n", true)?
+	all_ := ""
+	next := 0
+	for i in 0..60 {
+		r := _j(proc_read(ps, "p1", id, next, 1000)?)?
+		for c in base.items_at(r, "chunks") { all_ += base.text_at(c, "t") }
+		next = int(base.number_at(r, "next") or 0.0)
+		if base.flag_at(r, "done") { break }
+	}
+	assert replace(all_, "\r", "") == "eco um••••••\neco dois••••••\n"
+	assert error_of(proc_input(ps, "p1", id, "x", false)) != none
+	id = int(base.number_at(_j(proc_start(ps, who, _j("{\"program\":\"ping\",\"args\":[\"-n\",\"60\",\"127.0.0.1\"]}")?)?)?, "id") or 0.0)
+	proc_reap(ps, ["p1"])
+	assert contains(proc_read(ps, "p1", id, 99, 100)?, "\"done\":false")
+	proc_reap(ps, [])
+	for i in 0..20 {
+		if contains(proc_read(ps, "p1", id, 9999, 500)?, "\"done\":true,\"code\":1") { break }
+	}
+	assert contains(proc_read(ps, "p1", id, 9999, 500)?, "\"done\":true,\"code\":1")
+	win.delete_all(who.site.home)
+}
+
+fn _site(x int) { http_serve(0, _page, x) catch e { println(e) } }
+
+fn _page(r Request, x int) !Response {
+	if r.path == "/volta" { return Response{status: 302, headers: {"Location": "/eco?veio"}} }
+	if r.path == "/fora" { return Response{status: 307, headers: {"Location": "http://localhost:${split(r.headers["host"] or "", ":")[1]}/eco"}} }
+	if r.path == "/bin" { return Response{status: 200, type: "application/octet-stream", body: "\x00\xff segredo-comprido"} }
+	return Response{status: 201, type: "application/json", body: "{\"m\":\"${r.method}\",\"q\":\"${r.query}\",\"b\":${json_quote(r.body)},\"a\":\"${r.headers["authorization"] or ""}\"}", headers: {"X-Eco": r.headers["x-meu"] or ""}}
+}
+
+fn _raw_server(l NetListener) {
+	c := net_accept(l) or return
+	while (net_read_line(c) or "") != "" { }
+	net_write(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: 1\r\nX-A: 2\r\n\r\n4\r\nabcd\r\n3;x=y\r\nefg\r\n0\r\n\r\n") catch e { }
+	net_close(c)
+}
+
+test "pedidos HTTP" {
+	who := _who()?
+	spawn(_site, 0)
+	u := "http://127.0.0.1:${http_port()?}"
+	ask := fn(who Caller, b str) !Json { return json_parse(fetch_json(who, json_parse(b)?, "9")?)? }
+	r := ask(who, "{\"url\":\"${u}/eco\",\"method\":\"post\",\"json\":{\"k\":\"{{secret:chave}}\"},\"headers\":{\"X-Meu\":\"ok\",\"Authorization\":\"Bearer {{secret:chave}}\"}}")?
+	assert base.number_at(r, "status") == 201.0 && contains(base.text_at(r, "body"), "\"m\":\"POST\"") && !contains(json_text(r), "segredo-comprido") && contains(base.text_at(r, "body"), "Bearer ••••••")
+	assert base.text_at(json_get(r, "headers") or JNull, "x-eco") == "ok"
+	r = ask(who, "{\"url\":\"${u}/volta\",\"method\":\"POST\",\"body\":\"x\"}")?
+	assert contains(base.text_at(r, "body"), "\"m\":\"GET\",\"q\":\"veio\",\"b\":\"\"") && base.text_at(r, "url") == u + "/eco?veio"
+	r = ask(who, "{\"url\":\"${u}/fora\",\"method\":\"POST\",\"body\":\"x\",\"headers\":{\"authorization\":\"a\"}}")?
+	assert contains(base.text_at(r, "body"), "\"b\":\"x\",\"a\":\"\"")
+	// com um segredo, não sai do site
+	r = ask(who, "{\"url\":\"${u}/fora\",\"method\":\"POST\",\"body\":\"{{secret:chave}}\"}")?
+	assert base.number_at(r, "status") == 307.0
+	r = ask(who, "{\"url\":\"${u}/bin?{{secret:chave}}\",\"as\":\"base64\"}")?
+	assert base.text_at(r, "url") == u + "/bin?{{secret:chave}}" && base.text_at(r, "bodyBase64") != ""
+	for bad in ["{}", "{\"url\":\"file:///c:/x\"}", "{\"url\":\"nada\"}", "{\"url\":\"${u}/eco\",\"headers\":{\"a\":\"b\\r\\nc: d\"}}", "{\"url\":\"http://127.0.0.1:1/\"}", "{\"url\":\"${u}\",\"method\":\"G T\"}", "{\"url\":\"${u}\",\"headers\":{\"a\":\"{{vault:x}}\"}}"] { assert error_of(ask(who, bad)) != none }
+	l := net_listen(0)?
+	spawn(_raw_server, l)
+	r = ask(who, "{\"url\":\"http://127.0.0.1:${net_port(l)}/\"}")?
+	assert base.text_at(r, "body") == "abcdefg" && base.text_at(json_get(r, "headers") or JNull, "x-a") == "1, 2"
+	l = net_listen(0)?
+	at := time_ms()
+	assert error_of(ask(who, "{\"url\":\"http://127.0.0.1:${net_port(l)}/\",\"timeout\":1000}")) != none && time_ms() - at < 3000
+	win.delete_all(who.site.home)
+}

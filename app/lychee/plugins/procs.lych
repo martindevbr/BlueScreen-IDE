@@ -1,0 +1,242 @@
+// Programas longos de um plugin (um servidor de desenvolvimento, um vigia): começam, a página lê a saída aos poucos,
+// escreve na entrada e encerra. Uma thread guarda todos; terminado, dá para ler o fim por cinco minutos.
+
+import "std/json"
+import "../base"
+import "../cofre"
+import "../win"
+
+struct _Chunk { n int  stream str  text str }
+
+struct _Proc { id int  plugin str  label str  chunks []_Chunk  size int  next int  done bool  code int  ended int  child win.Child  input bool }
+
+struct _Reader { id int  since int  until int  reply chan str }
+
+struct Look { found bool  child win.Child  input bool }
+
+enum _Msg {
+	Begin(str, str, win.Child, chan int)
+	Said(int, str, str)
+	Over(int, int, chan bool)
+	Read(int, str, int, int, chan str)
+	List(str, chan str)
+	Find(int, str, chan Look)
+	Shut(int)
+	Reap([]str)
+}
+
+struct Procs { inbox chan _Msg }
+
+const _MOST = 4194304
+
+fn procs_start() Procs {
+	p := Procs{inbox: make(chan _Msg)}
+	spawn(_keep, p.inbox)
+	return p
+}
+
+struct _All { list []_Proc  last int  readers []_Reader }
+
+fn _find_proc(a _All, id int) ?_Proc {
+	for p in a.list {
+		if p.id == id { return p }
+	}
+	return none
+}
+
+fn _state_json(p _Proc) str {
+	code := "null"
+	if p.done { code = "${p.code}" }
+	return "\"id\":${p.id},\"label\":${base.quote(p.label)},\"done\":${p.done},\"code\":${code}"
+}
+
+fn _since(p _Proc, n int) str {
+	parts := make([]str, 0)
+	for c in p.chunks {
+		if c.n >= n { append(parts, "{\"s\":\"${c.stream}\",\"t\":${base.quote(c.text)}}") }
+	}
+	return "{${_state_json(p)},\"chunks\":${base.list_of(parts)},\"next\":${p.next}}"
+}
+
+// Responde a quem esperava notícia deste programa, ou já esperou o bastante.
+fn _answer(a _All, id int) {
+	i := 0
+	now := time_ms()
+	while i < len(a.readers) {
+		r := a.readers[i]
+		if r.id != id && r.until > now {
+			i += 1
+			continue
+		}
+		if p := _find_proc(a, r.id) { send(r.reply, _since(p, r.since)) } else { send(r.reply, "") }
+		remove(a.readers, i)
+	}
+}
+
+fn _keep(inbox chan _Msg) {
+	a := _All{}
+	while true {
+		m := recv(inbox, 250) catch e {
+			if e != "timeout" { return }
+			_answer(a, -1)
+			now := time_ms()
+			a.list = filter(a.list, p => !p.done || now - p.ended < 300000)
+			continue
+		}
+		match m {
+			Begin(plugin, label, child, reply) {
+				a.last += 1
+				append(a.list, _Proc{id: a.last, plugin: plugin, label: label, child: child, input: true})
+				send(reply, a.last)
+			}
+			Said(id, stream, text) {
+				if p := _find_proc(a, id) {
+					append(p.chunks, _Chunk{n: p.next, stream: stream, text: text})
+					p.next += 1
+					p.size += len(text)
+					while p.size > _MOST && len(p.chunks) > 1 {
+						p.size -= len(p.chunks[0].text)
+						remove(p.chunks, 0)
+					}
+				}
+				_answer(a, id)
+			}
+			Over(id, code, reply) {
+				open := false
+				if p := _find_proc(a, id) {
+					open = p.input
+					p.input = false
+					p.done = true
+					p.code = code
+					p.ended = time_ms()
+				}
+				send(reply, open)
+				_answer(a, id)
+			}
+			Read(id, plugin, since, until, reply) {
+				mine := false
+				if p := _find_proc(a, id) {
+					mine = p.plugin == plugin
+					if mine && (p.next > since || p.done || until <= time_ms()) {
+						send(reply, _since(p, since))
+						continue
+					}
+				}
+				if mine { append(a.readers, _Reader{id: id, since: since, until: until, reply: reply}) } else { send(reply, "") }
+			}
+			List(plugin, reply) { send(reply, "{\"procs\":${base.list_of(map(filter(a.list, p => p.plugin == plugin), p => "{${_state_json(p)}}"))}}") }
+			Find(id, plugin, reply) {
+				l := Look{child: win.Child{}}
+				if p := _find_proc(a, id) {
+					if p.plugin == plugin { l = Look{found: true, child: p.child, input: p.input && !p.done} }
+				}
+				send(reply, l)
+			}
+			Shut(id) {
+				if p := _find_proc(a, id) { p.input = false }
+			}
+			Reap(active) {
+				for p in a.list {
+					if !p.done && !contains(active, p.plugin) { win.child_stop(p.child) }
+				}
+			}
+		}
+	}
+}
+
+// Leva uma saída para a guarda, sem cortar letra no meio e, havendo segredos, sem deixar passar metade de um.
+fn _carry(inbox chan _Msg, id int, stream str, pipe int, hide []str, done chan int) {
+	tail := 0
+	if len(hide) > 0 { tail = cofre.scrub_tail(hide) }
+	rest := ""
+	while true {
+		part := win.child_read(pipe)
+		if part == "" { break }
+		rest += part
+		if tail > 0 { rest = cofre.scrub(rest, hide) }
+		cut := max(0, len(rest) - tail)
+		while cut > 0 && cut < len(rest) && int(rest[cut]) & 0xC0 == 0x80 { cut -= 1 }
+		ready := win.whole_letters(rest[..cut])
+		if ready == "" { continue }
+		rest = rest[len(ready)..]
+		send(inbox, Said(id, stream, win.console_text(ready)))
+	}
+	if rest != "" { send(inbox, Said(id, stream, win.console_text(rest))) }
+	win.close_handle(pipe)
+	close(done)
+}
+
+// Espera a saída acabar. Um neto que ficou vivo a segura: depois de dois segundos, solta.
+fn _settle(pipe int, done chan int) {
+	recv(done, 2000) catch e {
+		if e != "timeout" { return }
+		win.child_cut(pipe)
+		recv(done) or 0
+	}
+}
+
+fn _await(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
+	code := win.child_wait(c, -1) or -1
+	_settle(c.output, out)
+	_settle(c.errors, err)
+	reply := make(chan bool)
+	send(inbox, Over(id, code, reply))
+	if !(recv(reply) or false) { c.input = 0 }
+	win.child_free(c, true)
+}
+
+fn proc_start(ps Procs, who Caller, b Json) !str {
+	f := Fill{who: who}
+	x := _command(b, f)?
+	_allowed(f, b)?
+	c := win.child_start(x.program, x.args, x.options) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
+	label := base.text_at(b, "label")
+	if label == "" { label = trim("${base.text_at(b, "program")} ${join(x.args, " ")}") }
+	reply := make(chan int)
+	send(ps.inbox, Begin(who.plugin, label, c, reply))
+	id := recv(reply)?
+	out := make(chan int)
+	err := make(chan int)
+	spawn(_carry, ps.inbox, id, "out", c.output, f.values, out)
+	spawn(_carry, ps.inbox, id, "err", c.errors, f.values, err)
+	spawn(_await, ps.inbox, id, c, out, err)
+	return "{\"id\":${id}}"
+}
+
+fn _look(ps Procs, plugin str, id int) !Look {
+	reply := make(chan Look)
+	send(ps.inbox, Find(id, plugin, reply))
+	l := recv(reply)?
+	if !l.found { fail base.oops(404, "processo não existe (já saiu há mais de 5 minutos?)") }
+	return l
+}
+
+fn proc_input(ps Procs, plugin str, id int, text str, shut bool) ! {
+	if _has_marker(text) { fail base.oops(400, "segredos só no início do processo (env)") }
+	l := _look(ps, plugin, id)?
+	if !l.input || !win.child_write(l.child, text) { fail base.oops(409, "o processo não recebe entrada") }
+	if shut {
+		send(ps.inbox, Shut(id))
+		win.child_close_input(l.child)
+	}
+}
+
+fn proc_kill(ps Procs, plugin str, id int) ! { win.child_stop(_look(ps, plugin, id)?.child) }
+
+// O que saiu desde `since`, esperando até `wait_ms` por novidade.
+fn proc_read(ps Procs, plugin str, id int, since int, wait_ms int) !str {
+	reply := make(chan str)
+	send(ps.inbox, Read(id, plugin, since, time_ms() + min(30000, max(0, wait_ms)), reply))
+	t := recv(reply)?
+	if t == "" { fail base.oops(404, "processo não existe (já saiu há mais de 5 minutos?)") }
+	return t
+}
+
+fn proc_list(ps Procs, plugin str) !str {
+	reply := make(chan str)
+	send(ps.inbox, List(plugin, reply))
+	return recv(reply)?
+}
+
+// Encerra os programas dos plugins que não estão mais ligados.
+fn proc_reap(ps Procs, active []str) { send(ps.inbox, Reap(active)) }

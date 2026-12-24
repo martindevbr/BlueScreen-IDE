@@ -11,9 +11,9 @@ import "../work"
 // O que um plugin devolve no gancho "build.info": tarefas, pom agregador, versão de Maven, nomes e repositórios.
 struct Contribution { plugin str  data Json  failed str }
 
-struct _Repo { id str  label str  plugin str  first bool }
+struct Repo { id str  label str  plugin str  first bool }
 
-struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []_Repo  repo str  extra str }
+struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []Repo  repo str  extra str }
 
 fn _checkout_root(h hub.Hub, dir str, kind str) str {
 	out := ""
@@ -67,7 +67,7 @@ fn info(h hub.Hub, home str, dir str, more []Contribution) Info {
 		for r in base.items_at(c.data, "repos") {
 			id := base.text_at(r, "id")
 			if id == "" || id == "user" { continue }
-			append(i.repos, _Repo{id: id, label: base.text_at(r, "label"), plugin: c.plugin, first: base.flag_at(r, "default")})
+			append(i.repos, Repo{id: id, label: base.text_at(r, "label"), plugin: c.plugin, first: base.flag_at(r, "default")})
 			if i.repo == "user" && base.flag_at(r, "default") { i.repo = id }
 		}
 	}
@@ -105,8 +105,8 @@ fn info_json(i Info) str {
 }
 
 // A escolha da página: { project, task | custom | steps | file, mvn, jdk, repo, offline, title }.
-// `answer` é o que o plugin dono do repositório escolhido devolveu no gancho "build.run".
-fn order(i Info, b Json, answer Json) !Order {
+// `ask` pergunta ao plugin dono do repositório escolhido com que settings.xml e ambiente rodar (JNull: nada a dizer).
+fn order(i Info, b Json, ask fn(Repo) !Json) !Order {
 	o := Order{dir: i.dir, root: i.root}
 	jdk := pick_jdk(i.jdks, base.text_at(b, "jdk"))
 	file := base.text_at(b, "file")
@@ -129,7 +129,7 @@ fn order(i Info, b Json, answer Json) !Order {
 		o.title = t[0].label
 		o.steps = t[0].steps
 	}
-	note := _use_maven(i, o, b, jdk, answer)?
+	note := _use_maven(i, o, b, jdk, ask)?
 	_java_home(o.steps, jdk)
 	o.head = _head(o, note)
 	return o
@@ -151,8 +151,15 @@ fn _java_home(steps []Step, jdk ?kits.Jdk) {
 fn _is_maven(s Step) bool { return s.kind == "maven" || (s.kind == "cmd" && starts_with(s.label, "mvn")) }
 
 // Prepara os passos do Maven e devolve as linhas que o console mostra no começo.
-fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, answer Json) !str {
+fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, ask fn(Repo) !Json) !str {
 	if !any(o.steps, _is_maven) { return "" }
+	wanted := base.text_at(b, "repo")
+	if wanted == "" { wanted = i.repo }
+	repo := Repo{}
+	for r in i.repos {
+		if r.id == wanted { repo = r }
+	}
+	answer := ask(repo)?
 	chosen := i.maven
 	for m in i.mavens {
 		if base.same(m.home, base.text_at(b, "mvn")) { chosen = m }
@@ -173,7 +180,8 @@ fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, answer Json) !str {
 	offline := base.flag_at(b, "offline")
 	settings := base.text_at(answer, "settings")
 	for s in o.steps {
-		if _is_maven(s) { _maven_flags(s, offline, settings) }
+		if !_is_maven(s) { continue }
+		_maven_flags(s, offline, settings)
 		for k in base.names_at(answer, "env") { s.env[k] = base.text_at(json_get(answer, "env") or JNull, k) }
 	}
 	if m := chosen {
@@ -185,6 +193,7 @@ fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, answer Json) !str {
 		} else { fail base.oops(400, "Nenhum JDK encontrado (só JRE não compila)") }
 	}
 	note := base.text_at(answer, "note")
+	if note == "" && answer != JNull { note = "Repositório: ${repo.label}" }
 	if note == "" { note = "Repositório: settings.xml do usuário" }
 	if offline && any(o.steps, s => s.kind == "maven") { note += " · offline" }
 	return "${head}[BlueScreen] ${note}\n"

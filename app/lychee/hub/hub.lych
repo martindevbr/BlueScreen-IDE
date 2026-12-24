@@ -22,8 +22,9 @@ struct _Claim { ticket int  until int  queue []_Wait }
 
 struct _State { kept map[str]_Kept  size int  claims map[str]_Claim  counts map[str]int  ticket int }
 
-// Bytes guardados ao todo; passou disso, os mais antigos saem.
+// Bytes guardados ao todo; passou disso, os mais antigos saem. O que vale por um ano ou mais não é cache e fica.
 const HUB_MAX = 134217728
+const ALWAYS = 1000000000000
 
 fn hub_start() Hub {
 	h := Hub{ask: make(chan Ask)}
@@ -129,7 +130,7 @@ fn _forget(s _State, key str) {
 fn _shrink(s _State) {
 	for k in keys(s.kept) {
 		if s.size <= HUB_MAX / 2 { return }
-		_forget(s, k)
+		if s.kept[k].ttl < 31536000000 { _forget(s, k) }
 	}
 }
 

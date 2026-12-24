@@ -1,0 +1,378 @@
+// A loja para a página: o catálogo comparado com o que está instalado, instalar, atualizar e remover. Além da loja
+// oficial valem os servidores de equipe que a pessoa cadastrou em plugins.json.
+
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../kits"
+import "../win"
+
+const _LAST = "loja-comparada"
+
+// "meu-pc:4900" vira "http://meu-pc:4900"; sem barra no fim.
+fn server_url(s str) !str {
+	u := trim(s)
+	while ends_with(u, "/") { u = u[..len(u) - 1] }
+	if !contains(u, "://") { u = "http://" + u }
+	if (!starts_with(u, "http://") && !starts_with(u, "https://")) || len(u) <= 8 || any(bytes(u), c => (c <= 32 || c == 127)) { fail base.oops(400, "endereço inválido: ${u}") }
+	return u
+}
+
+fn servers(s Site) []str {
+	out := make([]str, 0)
+	for x in base.items_at(config(s), "servers") {
+		u := base.text_at(x, "url")
+		match x {
+			JStr(t) { u = t }
+			else { }
+		}
+		if u != "" { append(out, u) }
+	}
+	return out
+}
+
+fn servers_json(s Site) str { return "{\"servers\":${base.list_of(map(servers(s), u => "{\"url\":${base.quote(u)}}"))}}" }
+
+fn save_servers(s Site, b Json) ! {
+	urls := make([]str, 0)
+	for x in base.items_at(b, "servers") {
+		u := server_url(base.text_at(x, "url"))?
+		if !contains(urls, u) { append(urls, u) }
+	}
+	save_config(s, "servers", JList(map(urls, u => JObj({"url": JStr(u)}))))?
+	hub.drop(s.hub, _LAST)
+}
+
+// O erro de rede em português, com o endereço que a pessoa conhece.
+fn net_why(url str, e str) str {
+	p := split(url, "/")
+	top := join(p[..min(3, len(p))], "/")
+	if starts_with(e, "cannot connect") { return "não deu para conectar em ${top}" }
+	if starts_with(e, "timed out") { return "${top} não respondeu a tempo" }
+	if starts_with(e, "cannot resolve") { return "não achei o endereço de ${top} (sem internet?)" }
+	return "${top}: ${e}"
+}
+
+fn _get(s Site, url str, ms int) !Response {
+	http_timeout(ms)
+	r := http_fetch("GET", kits.mirrored(url), {"User-Agent": "BlueScreen-IDE/${s.version}", "Accept": "application/json"}, "") catch e { fail net_why(url, e) }
+	if r.status != 200 {
+		why := base.text_at(json_parse(r.body) or JNull, "error")
+		if why == "" { why = "${kits.host_of(url)} respondeu ${r.status}" }
+		fail why
+	}
+	return r
+}
+
+fn _words(j Json, key str) []str {
+	out := filter(map(base.texts_at(j, key), w => trim(w)), w => w != "")
+	return out[..min(20, len(out))]
+}
+
+fn _nodes(j Json) []str { return map(base.items_at(j, "nodes"), n => base.object(["name", _raw(n, "name"), "category", _raw(n, "category"), "desc", _raw(n, "desc")])) }
+
+fn _raw(j Json, key str) str { return json_text(json_get(j, key) or JNull) }
+
+fn _text_or_null(j Json, key str) str {
+	t := base.text_at(j, key)
+	if t == "" { return "null" }
+	return base.quote(t)
+}
+
+// O que o servidor do plugin precisa ter instalado: o cartão avisa antes.
+fn _runtime(k Pack) str {
+	named := base.text_at(k.json, "server")
+	for r in [["Node.js", ".js", ".mjs", ".cjs"], ["Python", ".py"], ["PowerShell", ".ps1"]] {
+		for ext in r[1..] {
+			if ends_with(named, ext) || _in_pack(k, "server" + ext) { return base.quote(r[0]) }
+		}
+	}
+	return "null"
+}
+
+// A versão mínima do BlueScreen que o plugin pede, quando esta é mais velha.
+fn _too_new(s Site, j Json) str {
+	least := trim(base.text_at(j, "minBlueScreen"))
+	if least != "" && version_cmp(s.version, least) < 0 { return least }
+	return ""
+}
+
+fn _entry(s Site, x Shelf, k Pack, made Json) map[str]Json {
+	j := k.json
+	icon := "null"
+	name := icon_name(j, f => _in_pack(k, f))
+	if name != "" {
+		u := icon_uri(name, shelf_read(x, k, name) or "")
+		if u != "" { icon = base.quote(u) }
+	}
+	nodes := len(base.items_at(parse_loose(shelf_read(x, k, "automator.json") or "") or JNull, "nodes"))
+	size := 0
+	for f in k.files { size += f.size }
+	who := ""
+	if made != JNull { who = json_text(made) }
+	t := base.object(["id", base.quote(k.id), "name", _text_or(j, "name", k.id), "description", _text_or(j, "description", ""), "version", _text_or(j, "version", "0"), "author", _text_or(j, "author", ""), "icon", icon, "server", base.quote(STORE), "requires", _raw(j, "requires"), "nodes", "${nodes}", "readme", "${_in_pack(k, "README.md")}", "runtime", _runtime(k), "size", "${size}", "files", "${len(k.files)}", "license", _text_or_null(j, "license"), "category", _text_or_null(j, "category"), "keywords", json_encode(_words(j, "keywords")), "contributors", json_encode(_words(j, "contributors")), "minBlueScreen", _text_or_null(j, "minBlueScreen"), "incompatible", "${_too_new(s, j) != ""}", "made", who])
+	return _fields(json_parse(t) or JNull)
+}
+
+fn _fields(j Json) map[str]Json {
+	match j {
+		JObj(m) { return m }
+		else { return make(map[str]Json) }
+	}
+}
+
+// Espaço no disco: cada arquivo arredondado para o bloco de 4 KB.
+fn disk_size(dir str) int {
+	n := 0
+	for e in win.list(dir) {
+		if e.dir { n += disk_size("${dir}\\${e.name}") } else { n += (e.size + 4095) / 4096 * 4096 }
+	}
+	return n
+}
+
+// A loja e os servidores de equipe num catálogo só, com o que está instalado. O mesmo id em dois lugares: a maior versão.
+fn market_json(s Site, fresh bool) str {
+	if !fresh {
+		if t := hub.get(s.hub, _LAST) { return t }
+	}
+	best := make(map[str]map[str]Json)
+	store := _store_part(s, fresh, best)
+	teams := make([]str, 0)
+	for u in servers(s) { append(teams, _team_part(s, u, best)) }
+	there := find_plugins(s)
+	ids := keys(best)
+	sort_by(ids, id => base.fold_case(_name_in(best[id])))
+	updates := 0
+	out := make([]str, 0)
+	for id in ids {
+		e := best[id]
+		e["installed"] = JNull
+		e["update"] = JBool(false)
+		for p in there {
+			if p.id != id { continue }
+			have := base.text_at(p.json, "version")
+			if have == "" { have = "0.0.0" }
+			origin := read_json(p.dir + "\\.origin.json")
+			disk := base.number_at(origin, "disk") or float(disk_size(p.dir))
+			// uma versão que pede um BlueScreen mais novo não vira aviso: o cartão explica o que falta
+			newer := version_cmp(base.text_at(JObj(e), "version"), have) > 0 && !base.flag_at(JObj(e), "incompatible")
+			if newer { updates += 1 }
+			e["disk"] = JNum(disk)
+			e["installed"] = JStr(have)
+			e["update"] = JBool(newer)
+			e["origin"] = origin
+			e["user"] = JBool(p.user)
+		}
+		append(out, json_text(JObj(e)))
+	}
+	t := base.object(["store", store, "servers", base.list_of(teams), "plugins", base.list_of(out), "updates", "${updates}", "checked", "${unix_time() * 1000}"])
+	hub.put(s.hub, _LAST, t, 60000)
+	return t
+}
+
+fn _name_in(e map[str]Json) str { return base.text_at(JObj(e), "name") }
+
+fn _store_part(s Site, fresh bool, best map[str]map[str]Json) str {
+	x := shelf(s, fresh) catch e { return base.object(["ok", "false", "url", base.quote(STORE_WEB), "error", base.quote(e)]) }
+	made := authors(s, x)
+	for k in x.packs { best[k.id] = _entry(s, x, k, made[k.id] or JNull) }
+	shelf_close(x)
+	stale := "null"
+	if x.stale != "" { stale = base.quote(x.stale) }
+	return base.object(["ok", "true", "url", base.quote(STORE_WEB), "count", "${len(x.packs)}", "stale", stale, "local", "${local_repo() != ""}"])
+}
+
+fn _team_part(s Site, url str, best map[str]map[str]Json) str {
+	r := _get(s, "${url}/api/index", 12000) catch e { return _team_failed(url, e) }
+	j := json_parse(r.body) or JNull
+	match json_get(j, "plugins") or JNull {
+		JList(xs) {
+			for p in xs {
+				id := base.text_at(p, "id")
+				if !valid_id(id) { continue }
+				e := _fields(p)
+				e["server"] = JStr(url)
+				if old := best[id] {
+					if version_cmp(base.text_at(p, "version"), base.text_at(JObj(old), "version")) <= 0 { continue }
+				}
+				best[id] = e
+			}
+			return base.object(["url", base.quote(url), "ok", "true", "name", _raw(j, "name"), "count", "${len(xs)}"])
+		}
+		else { }
+	}
+	return _team_failed(url, "${url} não é um servidor de plugins do BlueScreen")
+}
+
+fn _team_failed(url str, why str) str { return base.object(["url", base.quote(url), "ok", "false", "error", base.quote(why)]) }
+
+// A página de um plugin: o LEIA-ME, os nós do Automator e os arquivos, da loja ou da pasta instalada.
+fn about_json(s Site, id str) !str {
+	if !valid_id(id) { fail base.oops(400, "id inválido") }
+	if x := _shelf_or_none(s) {
+		if k := pack_of(x, id) {
+			readme := "null"
+			if _in_pack(k, "README.md") { readme = base.quote(base.decode_text(shelf_read(x, k, "README.md") or "").text) }
+			nodes := _nodes(parse_loose(shelf_read(x, k, "automator.json") or "") or JNull)
+			shelf_close(x)
+			return base.object(["id", base.quote(id), "readme", readme, "nodes", base.list_of(nodes), "files", json_encode(k.files), "web", base.quote("${STORE_WEB}/tree/main/plugins/${id}")])
+		}
+		shelf_close(x)
+	}
+	p := plugin_of(s, id) or fail base.oops(404, "plugin desconhecido")
+	readme := "null"
+	if win.regular(p.dir + "\\README.md") { readme = base.quote(win.read_all_of(p.dir + "\\README.md")?) }
+	return base.object(["id", base.quote(id), "readme", readme, "nodes", base.list_of(_nodes(read_json(p.dir + "\\automator.json"))), "files", "[]"])
+}
+
+fn _shelf_or_none(s Site) ?Shelf { return shelf(s, false) or return none }
+
+struct Item { path str  data str }
+
+// A soma de um pacote: em ordem de caminho, o caminho, um zero, o tamanho em 8 bytes e o conteúdo.
+fn bundle_hash(items []Item) !str {
+	list := items[..]
+	sort_by(list, x => x.path)
+	d := win.digest_new("SHA256")?
+	for x in list {
+		size := make([]byte, 8, 0)
+		win.put64(size, 0, len(x.data))
+		win.digest_add(d, x.path + "\x00" + str(size))
+		win.digest_add(d, x.data)
+	}
+	return win.digest_end(d)
+}
+
+fn install(s Site, server str, id str, version str) !str {
+	if !valid_id(id) { fail base.oops(400, "id inválido: ${id}") }
+	items := make([]Item, 0)
+	from := STORE
+	if server == "" || server == STORE { items = _from_store(s, id)? } else {
+		from = server_url(server)?
+		// só dos servidores que a pessoa cadastrou, nunca de um endereço que veio no pedido
+		if !any(servers(s), u => lower(server_url(u) or "") == lower(from)) { fail base.oops(502, "${from} não está na lista de servidores de plugins") }
+		items = _from_team(s, from, id, version)?
+	}
+	manifest := parse_loose(join(map(filter(items, x => x.path == "plugin.json"), x => x.data), "")) catch e { fail base.oops(502, "o pacote não tem um plugin.json válido") }
+	if trim(base.text_at(manifest, "id")) != id { fail base.oops(502, "o pacote é de outro plugin (${base.text_at(manifest, "id")})") }
+	v := base.text_at(manifest, "version")
+	origin := {"server": JStr(from), "version": JStr(v), "sha256": JStr(bundle_hash(items)?), "installed": JNum(float(unix_time()) * 1000.0)}
+	_place(s, id, items, origin) catch e { fail base.oops(502, base.oops_of(e).text) }
+	hub.drop(s.hub, _LAST)
+	base.note(s.home, "plugin ${id} ${v} instalado de ${from}")
+	return base.object(["id", base.quote(id), "version", base.quote(v), "disk", "${disk_size("${s.home}\\plugins\\${id}")}"])
+}
+
+fn _from_store(s Site, id str) ![]Item {
+	x := shelf(s, false) catch e { fail base.oops(502, e) }
+	if pack_of(x, id) == none && local_repo() == "" {
+		shelf_close(x)
+		x = shelf(s, true) catch e { fail base.oops(502, e) }
+	}
+	k := pack_of(x, id) or fail base.oops(502, "a loja não tem o plugin ${id}")
+	out := make([]Item, 0)
+	least := _too_new(s, k.json)
+	if least == "" {
+		for f in k.files { append(out, Item{path: f.path, data: shelf_read(x, k, f.path)?}) }
+	}
+	shelf_close(x)
+	if least != "" { fail base.oops(502, "este plugin precisa do BlueScreen ${least} ou mais novo (você tem a ${s.version}); atualize o BlueScreen primeiro") }
+	return out
+}
+
+fn _from_team(s Site, server str, id str, version str) ![]Item {
+	url := "${server}/api/plugins/${id}"
+	if version != "" { url += "?version=${url_encode(version)}" }
+	r := _get(s, url, 60000) catch e { fail base.oops(502, e) }
+	if len(r.body) > 268435456 { fail base.oops(502, "o pacote passa de 256 MB") }
+	j := json_parse(r.body) catch e { fail base.oops(502, "pacote inválido: ${e}") }
+	out := make([]Item, 0)
+	for f in base.items_at(j, "files") {
+		p := base.text_at(f, "path")
+		if !safe_rel(p) || p == ".origin.json" { fail base.oops(502, "o pacote tem um caminho inválido: ${p}") }
+		append(out, Item{path: p, data: str(base64_decode(base.text_at(f, "data")) catch e { fail base.oops(502, "${p}: ${e}") })})
+	}
+	if base.text_at(j, "sha256") != bundle_hash(out)? { fail base.oops(502, "o pacote chegou corrompido (sha256 não confere)") }
+	return out
+}
+
+// Põe o pacote na pasta da pessoa: monta ao lado, tira o plugin do ar, troca as pastas e recarrega. Se algo falhar, o
+// que havia volta.
+fn _place(s Site, id str, items []Item, origin map[str]Json) ! {
+	mark := win.unique()
+	stage := s.home + "\\plugin-staging"
+	fresh := "${stage}\\${id}-${mark}"
+	old := "${stage}\\${id}-old-${mark}"
+	dest := "${s.home}\\plugins\\${id}"
+	_write_items(fresh, items, origin) catch e {
+		win.delete_all(fresh)
+		fail "não deu para gravar o plugin: ${e}"
+	}
+	turn := hub.claim(s.hub, "plugin-troca", 120000)
+	load(s, false, id)
+	why := ""
+	_exchange(dest, fresh, old) catch e { why = e }
+	if why == "" {
+		win.delete_all(old)
+		origin["disk"] = JNum(float(disk_size(dest)))
+		win.save(dest + "\\.origin.json", json_text(JObj(origin))) catch e { base.note(s.home, "${dest}: ${e}") }
+	} else { win.delete_all(fresh) }
+	if len(win.list(stage)) == 0 { win.delete_all(stage) }
+	load(s, false, "")
+	hub.free(s.hub, "plugin-troca", turn)
+	if why != "" { fail why }
+}
+
+fn _write_items(to str, items []Item, origin map[str]Json) ! {
+	win.make_dirs(to)?
+	for x in items {
+		at := "${to}\\${replace(x.path, "/", "\\")}"
+		win.make_dirs(base.parent(at))?
+		win.save(at, x.data)?
+	}
+	win.save(to + "\\.origin.json", json_text(JObj(origin)))?
+}
+
+fn _exchange(dest str, fresh str, old str) ! {
+	had := win.exists(dest)
+	if had {
+		// o programa que saiu agora pode levar um instante para soltar os arquivos
+		last := ""
+		for i in 0..30 {
+			last = ""
+			win.move(dest, old) catch e { last = e }
+			if last == "" { break }
+			sleep(100)
+		}
+		if last != "" { fail "a pasta do plugin está em uso (${last}); feche o que estiver usando ${dest}" }
+	}
+	win.make_dirs(base.parent(dest))?
+	win.move(fresh, dest) catch e {
+		if had { win.move(old, dest) catch again { fail "não deu para instalar em ${dest}: ${e}; a versão anterior ficou em ${old}" } }
+		fail "não deu para instalar em ${dest}: ${e}"
+	}
+}
+
+// Tira da pasta da pessoa, para a Lixeira. `data`: o que ele guardou vai junto.
+fn uninstall(s Site, id str, data bool) ! {
+	p := plugin_of(s, id) or fail base.oops(400, "plugin desconhecido: ${id}")
+	if !p.user { fail base.oops(400, "este plugin vem com o BlueScreen; dá para desligar, não para remover") }
+	turn := hub.claim(s.hub, "plugin-troca", 120000)
+	load(s, false, id)
+	why := ""
+	for i in 0..30 {
+		why = ""
+		win.to_trash([p.dir]) catch e { why = e }
+		if why == "" { break }
+		sleep(100)
+	}
+	if why != "" { why = "não deu para remover ${p.dir}: ${why}" } else if data && win.folder(data_dir(s, id)) {
+		win.to_trash([data_dir(s, id)]) catch e { why = "o plugin foi para a Lixeira, mas os dados não: ${e}" }
+	}
+	load(s, false, "")
+	hub.free(s.hub, "plugin-troca", turn)
+	hub.drop(s.hub, _LAST)
+	if why != "" { fail base.oops(400, why) }
+}

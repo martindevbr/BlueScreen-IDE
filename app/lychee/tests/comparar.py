@@ -19,7 +19,8 @@ def busy(port):
 
 
 def prepare(home):
-    """As ferramentas de linguagem de mentira, iguais nos dois."""
+    """As ferramentas de linguagem e os plugins de mentira, iguais nos dois."""
+    shutil.copytree(os.path.join(here, "falsos", "plugins"), os.path.join(home, "plugins"))
     fake = os.path.join(here, "falsos", "ferramenta.js")
     tools = [
         {"id": "falso-lsp", "name": "Falso", "command": "node", "args": [fake], "langs": ["falso"]},
@@ -63,6 +64,13 @@ os.makedirs(os.path.join(lab, "bin"), exist_ok=True)
 subprocess.run([o.lychee, "build", os.path.join(here, "svn_falso.lych"), "-o", os.path.join(lab, "bin", "svn.exe")], check=True, stdout=subprocess.DEVNULL)
 # datas fixas: o mesmo commit tem o mesmo hash nos dois
 env = dict(os.environ, PATH=os.path.join(lab, "bin") + ";" + os.environ["PATH"], GIT_AUTHOR_DATE="2026-02-03T04:05:06Z", GIT_COMMITTER_DATE="2026-02-03T04:05:06Z")
+# a loja de plugins é uma pasta: nenhum dos dois pede nada ao GitHub
+shop = os.path.join(lab, "loja")
+subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", shop], stderr=subprocess.DEVNULL)
+shutil.copytree(os.path.join(here, "falsos", "loja"), os.path.join(shop, "plugins"))
+for c in (["init", "-q"], ["add", "."], ["-c", "user.name=Ana", "-c", "user.email=ana@exemplo.com", "commit", "-qm", "loja"]):
+    subprocess.run(["git", "-C", shop, *c], check=True, env=env, stderr=subprocess.DEVNULL)
+env["BLUESCREEN_PLUGIN_REPO"] = shop
 running = []
 code = 1
 try:

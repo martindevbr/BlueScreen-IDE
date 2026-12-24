@@ -4,11 +4,14 @@ import "std/http"
 import "std/json"
 import "../base"
 import "../hub"
+import "../plugins"
 import "../tasks"
 import "../watch"
 import "../win"
 
-struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs }
+struct App { version str  root str  port int  token str  home str  dir str  www str  hub hub.Hub  watcher watch.Watcher  runs tasks.Runs  procs plugins.Procs  light bool }
+
+fn site(app App) plugins.Site { return plugins.Site{version: app.version, dir: app.dir, home: app.home, port: app.port, token: app.token, hub: app.hub, light: app.light} }
 
 struct Req { app App  http Request  name str  q map[str]str }
 
