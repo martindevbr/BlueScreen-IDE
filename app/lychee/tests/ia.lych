@@ -32,13 +32,19 @@ fn prepare(s Side, answers []str) {
 	for i, a in answers { win.save("${s.dir}\\resposta-${i + 1}.txt", a) catch e { println(e) } }
 }
 
-// O pedido sem o nó que é diferente de propósito (PostgreSQL direto).
+// O pedido sem os nós que são diferentes de propósito: PostgreSQL direto, e os dois que só existem aqui.
 fn asked(s Side, n int) str {
 	text := replace(win.read_all_of("${s.dir}\\pedido-${n}.txt") or return "(nenhum)", s.agent, "AGENTE")
-	at := find(text, "- db.query ")
-	if at < 0 { return text }
-	end := find_from(text, "\n- ", at)
-	return text[..at] + text[end + 1..]
+	for kind in ["db.query", "trigger.failure", "logic.changed"] {
+		at := find(text, "- ${kind} ")
+		if at < 0 { continue }
+		// até o próximo nó ou a próxima categoria
+		end := find_from(text, "\n- ", at)
+		next := find_from(text, "\n\n", at)
+		if next >= 0 && (end < 0 || next < end) { end = next }
+		text = text[..at] + text[end + 1..]
+	}
+	return text
 }
 
 fn first_difference(a str, b str) str {
@@ -86,7 +92,7 @@ fn main() ! {
 		r := post(s, "agents/clis", _j("{\"cli\":{\"name\":\"Falso\",\"kind\":\"claude\",\"program\":${automator.quoted(s.dir + "\\falso.exe")},\"model\":\"m-1\"}}"))
 		s.agent = field(r, "id")
 		if r.status != 200 { fail "${name}: ${r.body}" }
-		for c in ["senha-loja", "senha-vista", "token-github"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
+		for c in ["senha-loja", "senha-vista", "token-github", "token", "outra", "prova"] { post(s, "automator/creds", _j("{\"action\":\"delete\",\"name\":\"${c}\"}")) }
 		for f in automator.items(_j((http_get("${s.url}/api/automator/flows") or Response{}).body)) { post(s, "automator/flows", _j("{\"action\":\"delete\",\"id\":${automator.quoted(automator.text_of(f, "id"))}}")) }
 		append(sides, s)
 	}

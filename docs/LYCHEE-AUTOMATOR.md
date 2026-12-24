@@ -18,17 +18,31 @@ Pacote `app/lychee/automator`. A ponte com o servidor é `srv/flows.lych`.
 | `store`, `history`, `events`, `folders`, `creds` | o que fica em disco |
 | `desk`, `start`, `inner`, `tick`, `hook`, `routes` | o lado do núcleo |
 | `engine`, `run`, `loops` | o lado do fluxo |
-| `nodes_*`, `sheets`, `mail`, `browser*`, `site`, `scripts/` | os nós |
+| `nodes_*`, `sheets`, `mail`, `database`, `browser*`, `site`, `scripts/` | os nós |
+| `plugins`, `recorder` | os nós que um plugin traz e a gravação de passos |
+| `generate`, `secrets` | criar e ajustar com IA; senhas tiradas do pedido antes de ele sair do PC |
+| `memory` | o que passa de uma execução para outra: o último valor visto e a falha de um fluxo |
 
 **Um nó novo** são uma linha em `catalogo/<categoria>.json` (nome, campos, portas) e uma função `fn(Job) !Val`, posta na tabela do arquivo da categoria: `t["texto.novo"] = _novo`. Ela recebe os parâmetros já resolvidos em `j.p` e devolve `out(valor)`, ou `way(sim, valor)` para as duas saídas.
 
 ## Estado
 
-Os 119 nós do núcleo têm código. Conferir com `tests/fluxos.lych` (os mesmos fluxos nos dois núcleos) e `tests/automacao.lych` (parar, fila, quedas, gatilhos, endpoint, segredos, pedidos hostis).
+Os 119 nós do núcleo em Rust, os nós de plugins e dois que só existem aqui: **Quando um fluxo falhar** e **Mudou desde a última vez?**. Também funcionam criar, ajustar e escrever script com IA, testar um agente, o gravador, os seletores de arquivo e o exportar.
 
-Nós que não foram rodados de verdade, porque mexeriam no PC ou em serviços de fora: Alarme, Abrir, Área de transferência, Capturar a tela, mandar para a Lixeira, Mensagem no Telegram e em canais, Dynatrace, OpenRouter, Certificado HTTPS, SSH com um servidor de verdade e Banco de dados com um banco de verdade. Pedir para você digitar e Esperar você continuar, do Navegador, também não.
+| Teste | O que confere |
+|---|---|
+| `tests/fluxos.lych` | os mesmos 119 fluxos nos dois núcleos |
+| `tests/ia.lych` | o pedido que cada núcleo manda à IA, letra por letra, e o que faz da resposta; o agente é de mentira |
+| `tests/plugins.lych` | nós de plugin nos dois núcleos; o gravador, com o navegador sem janela |
+| `tests/automacao.lych` | parar, fila, quedas, gatilhos, endpoint, segredos, pedidos hostis, memória e avisos de falha |
+| `tests/de_verdade.lych` | PostgreSQL e SSH no WSL, HTTPS com certificado, os passos que esperam uma pessoa |
+| `tests/uso_automator.mjs` | os nós novos e o Ajustar com IA pela página |
 
-Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 4), endpoint pela rede local (etapa 7), os seletores de arquivo e o exportar, criar e ajustar com IA, script com IA, testar um agente, o gravador e os nós de plugins. Uma notificação ou um lembrete da Agenda só vai para o registro até a janela existir.
+O que mexe na tela, no som, na área de transferência ou em contas de fora só se confere com a pessoa: [TESTAR-COM-O-MARTIN.md](TESTAR-COM-O-MARTIN.md).
+
+Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 4) e endpoint pela rede local (etapa 7). Uma notificação ou um lembrete da Agenda só vai para o registro até a janela existir.
+
+`automation-memoria.json`, ao lado dos fluxos, guarda os valores do nó Mudou desde a última vez?. O valor novo só entra quando a execução termina bem: se o aviso não saiu, a mudança é avisada de novo na próxima.
 
 ## Diferente de propósito
 
@@ -45,7 +59,14 @@ Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 
 | Links quebrados | na ordem em que responderam | na ordem da página |
 | Detalhe técnico de expressão regular e de JSON errados | em inglês | em português |
 | Token do Dynatrace e do OpenRouter | do Cofre | da credencial do Automator com o mesmo nome, até o Cofre existir |
+| Banco de dados | SQL Server e ODBC | também PostgreSQL, direto, sem instalar driver; com o campo `tls` |
+| Evento de um serviço de plugin sem nada ligado | só aparece no fim | aparece na hora |
+| Parar enquanto o navegador ainda abre | o navegador fica | fecha também |
 | Inteiro acima de 9.223.372.036.854.775.807 | exato até o dobro disso | vira decimal |
+
+## Voltar ao núcleo em Rust
+
+Os fluxos continuam valendo. O histórico feito aqui e a memória do nó Mudou desde a última vez? ficam nos arquivos deles, que o Rust não lê. Um fluxo com um dos dois nós novos, ou com PostgreSQL, não roda lá.
 
 ## Para o Martin decidir
 

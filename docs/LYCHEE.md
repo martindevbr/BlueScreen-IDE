@@ -66,7 +66,7 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, zip, SHA-256, registro do Windows | `http_stream`, `std/zip`, `std/hash`; registro por `extern` | falta |
 | Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP de um lado para o outro | repassar resposta em pedaços: falta | falta |
 | Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | `extern`; a janela na etapa 6 | falta |
-| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós, a agenda, o histórico e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
+| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som pelos programas do Windows e pelo FFmpeg | os 119 nós e mais dois, os de plugins, a agenda, a IA, o gravador e os gatilhos; falta o que está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md) |
 | Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | COM provado | falta |
 | Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
 | Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | **provado**: `provas/janela.lych` | falta |
