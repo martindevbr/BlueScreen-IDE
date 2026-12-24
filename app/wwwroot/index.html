@@ -15,6 +15,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0F1A2E">
 <meta name="format-detection" content="telephone=no">
+<!-- o editor é o maior arquivo da abertura: vem enquanto o resto carrega -->
+<link rel="preload" href="vendor/monaco/vs/editor/editor.main.js" as="script">
+<link rel="preload" href="vendor/monaco/vs/editor/editor.main.css" as="style">
 <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="vendor/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">

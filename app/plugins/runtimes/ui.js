@@ -1345,7 +1345,7 @@ allprojects {
   }
 
   // ---------- o que há no PC (pelo núcleo) ----------
-  let PC = null; // { at, p }: guardado por 20 s (abrir abas seguidas não repete a busca)
+  let PC = null; // { at, p }: guardado por 20 s (abrir abas seguidas não repete a busca); p é uma promessa
   const VERSIONS = new Map(); // "programa|args" -> Promise<versão>, até o "Verificar de novo"
   const SDK_LISTS = new Map(); // dotnet --list-sdks, idem
   const runOut = (prog, args) => Promise.resolve().then(() => io.exec(prog, args, { timeout: 6000 })).then(r => r && !r.timedOut ? `${r.out || ''}\n${r.err || ''}` : null).catch(() => null);
@@ -1357,8 +1357,13 @@ allprojects {
   }
   const versionList = (path) => { if (!SDK_LISTS.has(path)) SDK_LISTS.set(path, runOut(path, ['--list-sdks'])); return SDK_LISTS.get(path); };
   function forgetHere() { PC = null; VERSIONS.clear(); SDK_LISTS.clear(); }
-  async function pc() {
+  function pc() {
     if (PC && Date.now() - PC.at < 20e3) return PC.p;
+    const mine = PC = { at: Date.now(), p: lookHere() };
+    mine.p.then(() => { mine.at = Date.now(); }, () => { if (PC === mine) PC = null; });
+    return mine.p;
+  }
+  async function lookHere() {
     const progs = allProgs();
     const [w, jd, mv] = await Promise.all([io.which(progs), io.jdks(), Promise.resolve().then(() => io.mavens()).catch(() => null)]);
     const which = {};
@@ -1369,9 +1374,7 @@ allprojects {
     const valid = Array.isArray(jd) && jd.every(j => j && typeof j.home === 'string' && Number.isInteger(j.major) && j.major >= 0 && typeof j.name === 'string');
     const jdks = valid ? jd.map(j => ({ home: j.home, major: j.major, name: j.name })) : [];
     // Mavens que o núcleo acha (~/Tools, C:\, MAVEN_HOME, SDKs, PATH): o build roda por eles
-    const p = { which, jdks, mavens: Array.isArray(mv) ? mv.length : 0, find: (x) => which[x] || null, has: (x) => !!which[x] };
-    PC = { at: Date.now(), p };
-    return p;
+    return { which, jdks, mavens: Array.isArray(mv) ? mv.length : 0, find: (x) => which[x] || null, has: (x) => !!which[x] };
   }
   // gerenciadores de pacotes do Windows que existem (para oferecer winget/scoop)
   const managers = (p) => ({ winget: p.has('winget'), scoop: p.has('scoop') });

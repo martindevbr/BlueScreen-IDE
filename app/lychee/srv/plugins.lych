@@ -4,6 +4,7 @@
 import "std/http"
 import "std/json"
 import "../base"
+import "../entry"
 import "../plugins"
 import "../win"
 
@@ -12,6 +13,25 @@ fn plugin_bundle(app App, id str) ?str {
 	if !contains(plugins.active_ids(s), id) { return none }
 	p := plugins.plugin_of(s, id) or return none
 	return plugins.bundle(p)
+}
+
+// O endereço da interface de um plugin leva uma marca que só este BlueScreen sabe fazer e que muda com os arquivos dela.
+// Ela vale como chave desse endereço, e só dele, e continua a mesma no próximo início: o navegador não lê de novo.
+fn plugin_mark(app App, id str) str {
+	p := plugins.plugin_of(site(app), id) or return ""
+	return sha256_hex(join([app.lasting, id, app.version, stamp(p.dir + "\\ui.js"), stamp(p.dir + "\\style.css")], "|"))
+}
+
+fn _marked(app App, req Request) bool {
+	path := req.path
+	if !starts_with(path, "/plugins/") || !ends_with(path, ".js") || !starts_with(req.query, "m=") { return false }
+	return entry.same_secret(req.query[2..], plugin_mark(app, path[9..len(path) - 3]))
+}
+
+fn _marks(app App) str {
+	out := make(map[str]str)
+	for id in plugins.active_ids(site(app)) { out[id] = plugin_mark(app, id) }
+	return json_encode(out)
 }
 
 fn _pass(r Req, o plugins.Owner) !Response {

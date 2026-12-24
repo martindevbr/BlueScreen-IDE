@@ -7,7 +7,7 @@ import "../base"
 struct Problem { line int  col int  sev str  msg str  rule str  end_line int  end_col int }
 
 // `client`: "ts" quando o verificador do próprio editor completa. `quiet`: este tipo não tem conferência ao vivo.
-struct Result { tool str  problems []Problem  note str  client str  quiet bool }
+struct Result { tool str  problems []Problem  note str  client str  quiet bool  extra int }
 
 const ERROR = "error"
 const WARNING = "warning"
@@ -165,10 +165,11 @@ fn blank_out(s str, pattern str) str {
 	return str(b)
 }
 
-struct _Shown { tool ?str  problems []Problem  note ?str  client ?str  live ?bool }
+struct _Shown { tool ?str  problems []Problem  note ?str  client ?str  live ?bool  extra ?int }
 
 fn result_json(r Result) str {
 	s := _Shown{tool: base.opt(r.tool), problems: r.problems, note: base.opt(r.note), client: base.opt(r.client)}
 	if r.quiet { s.live = false }
-	return replace(base.json(s), ",\"end_line\":0,\"end_col\":0", "")
+	if r.extra > 0 { s.extra = r.extra }
+	return replace(replace(base.json(s), ",\"end_line\":0,\"end_col\":0", ""), ",\"extra\":null", "")
 }

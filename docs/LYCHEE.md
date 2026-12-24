@@ -36,7 +36,7 @@ O que fica em JavaScript, com o motivo:
 
 ### Os plugins (etapas 4 e 10)
 
-O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. O `unilint` saiu: era um servidor em Rust. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
+O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. O `unilint` saiu: era um servidor em Rust; quem confere as linguagens dele agora é o próprio núcleo. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
 
 ## Inventário
 
@@ -72,7 +72,7 @@ Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste
 | Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | ok | pronto: [LYCHEE-JANELA.md](LYCHEE-JANELA.md) |
 | Instalador e atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | prontos; falta a chave e o endereço de quem publica |
 | Servidor de plugins da equipe | programa à parte | 219 | HTTP | ok | pronto: [equipe/](../app/lychee/equipe/README.md) |
-| Unilint | programa à parte | 2.100 | 16 gramáticas Tree-sitter (C) | não | removido: nessas linguagens o lint depende de um servidor de linguagem ou de ferramenta instalada |
+| Unilint | programa à parte | 2.100 | 16 gramáticas Tree-sitter (C) | não | trocado por `lint/code*.lych`: a mesma leitura por texto e por tabela para as 16, sem árvore de sintaxe |
 
 ### O que não vale portar
 
@@ -85,7 +85,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 ## Como o núcleo novo é feito
 
-`app/lychee/`, um pacote por responsabilidade. Compilar: `app/lychee/montar.ps1`; testar: `-Testes`. O compilador é baixado na versão e com a soma que estão em `compilador.ps1`.
+`app/lychee/`, um pacote por responsabilidade. Compilar: `app/lychee/montar.ps1`; testar: `-Testes`. Rodando do repositório, a página usa os fontes soltos de `app/wwwroot`; o pacote (`-Pacote`) leva os mesmos arquivos juntos em três (`ferramentas/juntar.lych`). O compilador é baixado na versão e com a soma que estão em `compilador.ps1`.
 
 | Pacote | O que é |
 |---|---|
@@ -98,7 +98,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git e SVN |
 | `tasks/`, `kits/` | build e execução (`systems.txt`, `run_file.txt`); SDKs, dependências (`needs.txt`), downloads |
 | `lang/` | servidores de linguagem e depuradores: achar, instalar, ligar à página |
-| `lint/` | conferência de arquivos: `formats.txt` diz o formato de cada extensão, um arquivo por família de regras |
+| `lint/` | conferência de arquivos: `formats.txt` diz o formato de cada extensão, um arquivo por família de regras; `code.lych` (com `code_text`, `code_tongues` e `code_habits`) confere 16 linguagens de programação só pelo texto e na dúvida cala |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `equipe/` | o servidor de plugins da equipe, um programa à parte |

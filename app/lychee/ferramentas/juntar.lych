@@ -1,0 +1,57 @@
+// A página de quem instala: os scripts e os estilos do index.html num arquivo de cada, na mesma ordem.
+//   lychee run juntar.lych <pasta wwwroot já copiada>
+// Do repositório a página roda sem isto, com os arquivos soltos. Os marcados no index.html são os que entram; os outros
+// (o editor, as fontes, o que roda à parte) ficam onde estão.
+
+import "std/fs"
+import "../win"
+
+const _SCRIPT = "<script src=\""
+const _STYLE = "<link rel=\"stylesheet\" href=\""
+
+// Os arquivos que as linhas com este começo chamam, e a página com uma linha só no lugar delas.
+struct Joined { html str  files []str }
+
+fn _take(html str, open str, close str, line str) Joined {
+	out := make([]str, 0)
+	files := make([]str, 0)
+	for l in split(html, "\n") {
+		t := trim(l)
+		file := ""
+		if starts_with(t, open) && ends_with(t, close) { file = t[len(open)..len(t) - len(close)] }
+		if file == "" || contains(file, "\"") {
+			append(out, l)
+			continue
+		}
+		if len(files) == 0 { append(out, line) }
+		append(files, file)
+	}
+	return Joined{html: join(out, "\n"), files: files}
+}
+
+fn _put(dir str, name str, files []str, head str, between str) ! {
+	parts := make([]str, 0)
+	for f in files { append(parts, read_file("${dir}/${f}")?) }
+	write_file("${dir}/${name}", head + join(parts, between))?
+}
+
+fn main() ! {
+	dir := args()[0]
+	html := read_file(dir + "/index.html")?
+	js := _take(html, _SCRIPT, "\"></script>", "${_SCRIPT}juntos.js\"></script>\n${_SCRIPT}pagina.js\"></script>")
+	libs := filter(js.files, f => starts_with(f, "vendor/"))
+	ours := filter(js.files, f => !starts_with(f, "vendor/"))
+	css := _take(js.html, _STYLE, "\">", _STYLE + "pagina.css\">")
+	if len(libs) == 0 || len(ours) == 0 || len(css.files) == 0 { fail "o index.html não tem o que juntar" }
+	_put(dir, "juntos.js", libs, "", "\n;\n")?
+	_put(dir, "pagina.js", ours, "'use strict';\n", "\n;\n")?
+	_put(dir, "pagina.css", css.files, "", "\n")?
+	write_file(dir + "/index.html", css.html)?
+	guide := read_file(dir + "/instalar.html")?
+	for list in [ours, css.files] {
+		for f in list {
+			if !starts_with(f, "vendor/") && !contains(guide, f) { win.erase("${dir}/${f}") }
+		}
+	}
+	println("página: ${len(js.files)} scripts em 2, ${len(css.files)} estilos em 1")
+}
