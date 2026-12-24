@@ -1,0 +1,23 @@
+// O programa visto de fora: a saída no terminal de quem o abriu e a caixa de erro quando não há onde escrever.
+
+import "../win"
+
+extern "kernel32.dll" "AttachConsole" fn _attach(pid int) i32
+extern "kernel32.dll" "GetStdHandle" fn _std(which int) int
+extern "kernel32.dll" "SetStdHandle" fn _set_std(which int, h int) i32
+extern "kernel32.dll" "GetFileType" fn _file_type(h int) i32
+extern "kernel32.dll" "CreateFileW" fn _open_file(path ptr, mode int, share int, sec int, how int, flags int, t int) int
+extern "user32.dll" "MessageBoxW" fn _message_box(h int, text ptr, title ptr, kind int) i32
+
+// O programa instalado não tem console. Aberto num terminal, escreve nele; aberto pelo Explorer, escreve no vazio
+// (sem isto, as saídas ficariam sem dono e a primeira escrita falharia).
+fn console() {
+	if _file_type(_std(-11)) != 0 { return }
+	name := "NUL"
+	if _attach(-1) != 0 { name = "CONOUT$" }
+	h := _open_file(win.wide(name), 0x40000000, 3, 0, 3, 0, 0)
+	_set_std(-11, h)
+	_set_std(-12, h)
+}
+
+fn error_box(text str) { _message_box(0, win.wide(text), win.wide("BlueScreen"), 0x10010) }

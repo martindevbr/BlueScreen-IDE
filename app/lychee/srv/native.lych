@@ -1,0 +1,124 @@
+// Rotas que mexem com a janela: trazer para a frente, sair, o Estúdio e os pedidos dele à IDE.
+
+import "std/http"
+import "std/json"
+import "std/proc"
+import "../base"
+import "../hub"
+import "../janela"
+import "../nativo"
+import "../win"
+
+const _LONG = 1000000000000
+
+// A janela guardada em `key` ("janela" ou "janela-bandeja"); 0 quando não há.
+fn window_of(app App, key str) int {
+	h := parse_int(hub.get(app.hub, key) or "0") or 0
+	if h != 0 && !nativo.is_window(h) { return 0 }
+	return h
+}
+
+fn _tell(app App, what int) bool {
+	h := window_of(app, "janela")
+	if h == 0 { h = window_of(app, "janela-bandeja") }
+	return h != 0 && nativo.post(h, what, 0)
+}
+
+// Um aviso no canto da tela, pelo ícone da bandeja.
+fn notify(app App, title str, text str) {
+	hub.put(app.hub, "janela-aviso", "${replace(title, "\n", " ")}\n${text}", 60000)
+	_tell(app, janela.ASK_NOTIFY)
+}
+
+fn native(r Req) !?Response {
+	n := r.name
+	if n == "studio" { return _studio(r)? }
+	if n == "ide/open" { return _open_request(r)? }
+	if n == "quit" || n == "shutdown" { return _quit(r, n == "quit")? }
+	if n == "activate" {
+		if !_from_program(r) { fail base.oops(403, "só pelo PC local") }
+		if !_tell(r.app, janela.ASK_FRONT) { fail base.oops(409, "sem janela") }
+		return ok("{\"ok\":true}")
+	}
+	return none
+}
+
+// O cabeçalho que uma página de outro site não consegue mandar sem perguntar antes (e o porteiro diz não).
+fn _from_program(r Req) bool { return is_post(r) && (r.http.headers["x-bluescreen"] or "") == "takeover" }
+
+fn _quit(r Req, ask bool) !Response {
+	if !_from_program(r) { fail base.oops(403, "só pelo próprio BlueScreen") }
+	what := janela.ASK_LEAVE
+	if ask { what = janela.ASK_QUIT }
+	told := _tell(r.app, what)
+	if !ask || !told {
+		base.note(r.app.home, "Encerrando a pedido.")
+		spawn(_leave, told)
+	}
+	return ok("{\"ok\":true}")
+}
+
+// Dá tempo de a resposta sair e, com janela, de ela guardar o lugar e tirar o ícone da bandeja.
+fn _leave(window bool) {
+	if window { sleep(2500) } else { sleep(150) }
+	exit(0)
+}
+
+fn _plugin_word(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
+
+// O Estúdio numa janela só dele. POST abre ou chama a que já está aberta; GET é ela perguntando o que há para fazer e
+// contando, em ?dirty=1, se tem trabalho não salvo.
+fn _studio(r Req) !Response {
+	h := r.app.hub
+	if !is_post(r) {
+		d := arg(r, "dirty")
+		if d == "1" { hub.put(h, "estudio-sujo", "1", 15000) } else if d != "" { hub.drop(h, "estudio-sujo") }
+		go := hub.get(h, "estudio-app") or ""
+		shut := hub.get(h, "estudio-fecha") != none
+		if go != "" { hub.drop(h, "estudio-app") }
+		if shut { hub.drop(h, "estudio-fecha") }
+		return ok("{\"focus\":${hub.count(h, "estudio-foco")},\"app\":${base.quote(go)},\"close\":${shut}}")
+	}
+	b := json_parse(body_of(r)?) or JNull
+	if base.flag_at(b, "close") {
+		if janela.studio_open(h) { hub.put(h, "estudio-fecha", "1", _LONG) }
+		return ok("{\"ok\":true}")
+	}
+	go := base.text_at(b, "app")
+	if !_plugin_word(go) { go = "" }
+	if window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
+	t := hub.claim(h, "estudio", 10000)
+	if janela.studio_open(h) {
+		if go != "" { hub.put(h, "estudio-app", go, _LONG) }
+		hub.bump(h, "estudio-foco")
+		hub.free(h, "estudio", t)
+		return ok("{\"ok\":true,\"already\":true}")
+	}
+	cmd := [exe_path(), "--studio"]
+	if go != "" { append(cmd, go) }
+	hub.drop(h, "estudio-sujo")
+	hub.drop(h, "estudio-fecha")
+	p := proc_start(cmd, RunOptions{env: {"BLUESCREEN_PORT": "${r.app.port}", "BLUESCREEN_HOME": r.app.home}}) catch e {
+		hub.free(h, "estudio", t)
+		fail "não deu para abrir o Estúdio: ${e}"
+	}
+	hub.put(h, "estudio", json_encode(p), _LONG)
+	hub.free(h, "estudio", t)
+	return ok("{\"ok\":true}")
+}
+
+// O Estúdio pede para a página da IDE abrir um projeto; o pedido some ao ser lido, e a janela da IDE vem para a frente.
+fn _open_request(r Req) !Response {
+	if !is_post(r) {
+		v := hub.get(r.app.hub, "abrir") or return ok("{}")
+		hub.drop(r.app.hub, "abrir")
+		return ok(v)
+	}
+	b := body_json(r)?
+	path := trim(base.text_at(b, "path"))
+	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
+	if path != "" && !win.folder(path) { fail base.oops(404, "A pasta não existe mais: ${path}") }
+	hub.put(r.app.hub, "abrir", "{\"path\":${base.quote(path)},\"pick\":${base.flag_at(b, "pick")}}", 600000)
+	_tell(r.app, janela.ASK_FRONT)
+	return ok("{\"ok\":true}")
+}

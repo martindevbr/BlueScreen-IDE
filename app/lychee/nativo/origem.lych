@@ -1,0 +1,44 @@
+// De que site é um endereço. Comparar o começo do texto aceitaria "http://127.0.0.1:4790@outro.site".
+
+// "http://127.0.0.1:4790/x?y" dá "http://127.0.0.1:4790"; "" para o que não tem origem ou não é http.
+fn origin_of(address str) str {
+	u := address
+	if starts_with(u, "blob:") { u = u[5..] }
+	cut := find(u, "://")
+	if cut < 0 { return "" }
+	scheme := lower(u[..cut])
+	if scheme != "http" && scheme != "https" { return "" }
+	rest := u[cut + 3..]
+	end := 0
+	while end < len(rest) && rest[end] != '/' && rest[end] != '?' && rest[end] != '#' && rest[end] != '\\' { end += 1 }
+	host := lower(rest[..end])
+	at := find_last(host, "@")
+	if at >= 0 { host = host[at + 1..] }
+	if scheme == "http" && ends_with(host, ":80") { host = host[..len(host) - 3] }
+	if scheme == "https" && ends_with(host, ":443") { host = host[..len(host) - 4] }
+	if host == "" || !all(bytes(host), c => (is_letter(c) || is_digit(c) || contains(".-_:[]", chr(c)))) { return "" }
+	return "${scheme}://${host}"
+}
+
+// Pode ir para o navegador? Outros esquemas (file:, ms-msdt:...) abririam programas a partir de um link do projeto.
+fn may_open(address str) bool {
+	if !all(bytes(address), c => (c > 32 && c != 127 && c != '"')) || len(address) > 4000 { return false }
+	if starts_with(address, "blob:") { return false }
+	return origin_of(address) != "" || (starts_with(lower(address), "mailto:") && len(address) < 1000)
+}
+
+test "origens" {
+	assert origin_of("http://127.0.0.1:4790/") == "http://127.0.0.1:4790"
+	assert origin_of("HTTP://127.0.0.1:4790?doc=C%3A%5Ca.csv") == "http://127.0.0.1:4790"
+	assert origin_of("http://127.0.0.1:4790@evil.com/") == "http://evil.com"
+	assert origin_of("http://evil.com\\@127.0.0.1:4790/") == "http://evil.com"
+	assert origin_of("http://127.0.0.1:47900/") == "http://127.0.0.1:47900"
+	assert origin_of("blob:http://127.0.0.1:4790/abc") == "http://127.0.0.1:4790"
+	assert origin_of("https://x.com:443/a") == "https://x.com" && origin_of("http://[::1]:80") == "http://[::1]"
+	for bad in ["about:blank", "", "file:///C:/x", "data:text/html,x", "javascript:alert(1)", "http://", "http://a b/"] { assert origin_of(bad) == "" }
+}
+
+test "o que vai para o navegador" {
+	for good in ["https://x.com/a?b=c#d", "http://127.0.0.1:3000", "mailto:a@b.com"] { assert may_open(good) }
+	for bad in ["file:///C:/Windows/System32/calc.exe", "C:\\x.exe", "ms-msdt:/id", "search-ms:query=x", "\\\\srv\\x", "javascript:1", "https://x.com/\" --load", "https://x.com/a b", "vscode://x", "blob:http://a/b", "", "-x"] { assert !may_open(bad) }
+}

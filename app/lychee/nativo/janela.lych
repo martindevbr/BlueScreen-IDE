@@ -1,0 +1,363 @@
+// A janela do Windows: criar, medir, mover, tela cheia, moldura escura. Sem a barra de título do sistema (a página
+// desenha a dela), mas com o estilo de uma janela comum: encaixe nas bordas, animações e sombra continuam os do Windows.
+
+import "../win"
+
+extern "user32.dll" "RegisterClassExW" fn _class(c ptr) i32
+extern "user32.dll" "CreateWindowExW" fn _create(ex int, class ptr, title ptr, style int, x int, y int, w int, h int, parent int, menu int, inst int, p int) int
+extern "user32.dll" "DefWindowProcW" fn _default(h int, m int, a int, b int) int
+extern "user32.dll" "DestroyWindow" fn _destroy(h int) i32
+extern "user32.dll" "GetMessageW" fn _get(m ptr, h int, a int, b int) i32
+extern "user32.dll" "TranslateMessage" fn _translate(m ptr) i32
+extern "user32.dll" "DispatchMessageW" fn _dispatch(m ptr) int
+extern "user32.dll" "PostMessageW" fn _post(h int, m int, a int, b int) i32
+extern "user32.dll" "SendMessageW" fn _send(h int, m int, a int, b int) int
+extern "user32.dll" "SetTimer" fn _timer(h int, id int, ms int, f int) int
+extern "user32.dll" "KillTimer" fn _untimer(h int, id int) i32
+extern "user32.dll" "SetWindowLongPtrW" fn _set_long(h int, i int, v int) int
+extern "user32.dll" "GetWindowLongPtrW" fn _long(h int, i int) int
+extern "user32.dll" "SetWindowPos" fn _place(h int, after int, x int, y int, w int, hh int, flags int) i32
+extern "user32.dll" "ShowWindow" fn _show(h int, how int) i32
+extern "user32.dll" "SetForegroundWindow" fn _front(h int) i32
+extern "user32.dll" "SetWindowTextW" fn _title(h int, t ptr) i32
+extern "user32.dll" "IsZoomed" fn _zoomed(h int) i32
+extern "user32.dll" "IsIconic" fn _iconic(h int) i32
+extern "user32.dll" "IsWindowVisible" fn _visible(h int) i32
+extern "user32.dll" "IsWindow" fn _alive(h int) i32
+extern "user32.dll" "GetWindowRect" fn _rect(h int, r ptr) i32
+extern "user32.dll" "GetClientRect" fn _client(h int, r ptr) i32
+extern "user32.dll" "GetWindowPlacement" fn _placement(h int, p ptr) i32
+extern "user32.dll" "SetWindowPlacement" fn _set_placement(h int, p ptr) i32
+extern "user32.dll" "GetDpiForWindow" fn _dpi(h int) i32
+extern "user32.dll" "GetDpiForSystem" fn _system_dpi() i32
+extern "user32.dll" "GetSystemMetricsForDpi" fn _metric(i int, dpi int) i32
+extern "user32.dll" "SetProcessDpiAwarenessContext" fn _aware(c int) i32
+extern "user32.dll" "MonitorFromWindow" fn _monitor(h int, how int) int
+extern "user32.dll" "MonitorFromRect" fn _monitor_of(r ptr, how int) int
+extern "user32.dll" "GetMonitorInfoW" fn _monitor_info(m int, i ptr) i32
+extern "user32.dll" "ReleaseCapture" fn _release_capture() i32
+extern "user32.dll" "LoadIconW" fn _icon(inst int, id int) int
+extern "user32.dll" "LoadCursorW" fn _cursor(inst int, id int) int
+extern "user32.dll" "FillRect" fn _fill(dc int, r ptr, brush int) i32
+extern "user32.dll" "RegisterWindowMessageW" fn _message_id(name ptr) i32
+extern "user32.dll" "AllowSetForegroundWindow" fn _allow_front(pid int) i32
+extern "gdi32.dll" "CreateSolidBrush" fn _brush(color int) int
+extern "gdi32.dll" "DeleteObject" fn _drop_object(o int) i32
+extern "dwmapi.dll" "DwmSetWindowAttribute" fn _dwm(h int, what int, v ptr, n int) i32
+extern "dwmapi.dll" "DwmExtendFrameIntoClientArea" fn _dwm_frame(h int, m ptr) i32
+extern "kernel32.dll" "GetModuleHandleW" fn _module(zero int) int
+extern "kernel32.dll" "EncodePointer" fn _pointer4(f fn(int, int, int, int) int) int
+extern "kernel32.dll" "DecodePointer" fn _plain(p int) int
+
+struct Rect { x int  y int  w int  h int }
+
+// As mensagens que outras threads mandam: a = o que é, b = um texto de held() ou um número.
+const POSTED = 0x804d
+const TRAY = 0x8029
+
+fn _rect_of(b []byte, at int) Rect {
+	x := signed32(win.get32(b, at))
+	y := signed32(win.get32(b, at + 4))
+	return Rect{x: x, y: y, w: signed32(win.get32(b, at + 8)) - x, h: signed32(win.get32(b, at + 12)) - y}
+}
+
+fn _rect_bytes(r Rect) []byte {
+	b := make([]byte, 16, 0)
+	win.put32(b, 0, r.x)
+	win.put32(b, 4, r.y)
+	win.put32(b, 8, r.x + r.w)
+	win.put32(b, 12, r.y + r.h)
+	return b
+}
+
+fn colorref(rgb int) int { return ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16 & 255) }
+
+// O Windows chama isto para cada mensagem. Só o que pede resposta na hora é resolvido aqui.
+fn _on_message(h int, m int, a int, b int) int {
+	s := _long(h, -21)
+	if s == 0 { return _default(h, m, a, b) }
+	if m == 0x83 && a != 0 && cell(s, AT_FRAMELESS) != 0 {
+		// a janela inteira é da página; maximizada, o Windows a põe maior que a tela, e a sobra sai aqui
+		if _zoomed(h) != 0 && cell(s, AT_FULL) == 0 {
+			dpi := _dpi(h)
+			extra := _metric(92, dpi)
+			dx := _metric(32, dpi) + extra
+			dy := _metric(33, dpi) + extra
+			r := _rect_of(win.peek(b, 16), 0)
+			win.poke(b, _rect_bytes(Rect{x: r.x + dx, y: r.y + dy, w: r.w - 2 * dx, h: r.h - 2 * dy}))
+		}
+		return 0
+	}
+	if m == 0x24 && cell(s, AT_LEAST_W) != 0 {
+		dpi := _dpi(h)
+		p := make([]byte, 8, 0)
+		win.put32(p, 0, cell(s, AT_LEAST_W) * dpi / 96)
+		win.put32(p, 4, cell(s, AT_LEAST_H) * dpi / 96)
+		win.poke(b + 24, p)
+		return 0
+	}
+	if m == 0x14 && cell(s, AT_BRUSH) != 0 {
+		r := make([]byte, 16, 0)
+		_client(h, r)
+		_fill(a, r, cell(s, AT_BRUSH))
+		return 1
+	}
+	if m == 5 {
+		view_fit(s)
+		push_event(s, EV_CHANGED, a, 0, "")
+		return 0
+	}
+	if m == 3 {
+		view_moved(s)
+		push_event(s, EV_CHANGED, -1, 0, "")
+		return 0
+	}
+	if m == 7 {
+		view_focus(s)
+		return 0
+	}
+	if m == 0x2e0 {
+		r := _rect_of(win.peek(b, 16), 0)
+		_place(h, 0, r.x, r.y, r.w, r.h, 0x14)
+		return 0
+	}
+	if m == 0x10 {
+		push_event(s, EV_CLOSE, 0, 0, "")
+		return 0
+	}
+	if m == 0x16 && a != 0 { push_event(s, EV_LEAVING, 0, 0, "") }
+	if m == 0x113 {
+		push_event(s, EV_TIMER, a, 0, "")
+		return 0
+	}
+	if m == POSTED {
+		push_event(s, EV_POSTED, a, b, "")
+		return 0
+	}
+	if m == TRAY {
+		push_event(s, EV_TRAY, b & 0xffff, 0, "")
+		return 0
+	}
+	if m != 0 && m == cell(s, AT_TASKBAR) { push_event(s, EV_TRAY, -1, 0, "") }
+	return _default(h, m, a, b)
+}
+
+// Antes da primeira janela: medidas de verdade em cada tela, sem o Windows esticar a imagem.
+fn dpi_aware() { _aware(-4) }
+
+fn app_icon() int {
+	i := _icon(_module(0), 1)
+	if i != 0 { return i }
+	return _icon(0, 32512)
+}
+
+const QUIET = 1
+const FRAMELESS = 2
+
+// Cria escondida. `quiet` (só nos testes) não aparece na barra de tarefas nem rouba o foco.
+fn window_new(s int, class str, title str, r Rect, flags int, back int) !int {
+	c := make([]byte, 80, 0)
+	name := held(class)
+	win.put32(c, 0, 80)
+	win.put64(c, 8, _plain(_pointer4(_on_message)))
+	win.put64(c, 24, _module(0))
+	win.put64(c, 32, app_icon())
+	win.put64(c, 40, _cursor(0, 32512))
+	win.put64(c, 64, name)
+	win.put64(c, 72, app_icon())
+	// a segunda janela da mesma classe: ela já existe, e tudo bem
+	_class(c)
+	ex := 0
+	if flags & QUIET != 0 { ex = 0x08000080 }
+	h := _create(ex, win.wide(class), win.wide(title), 0x00cf0000, r.x, r.y, r.w, r.h, 0, 0, _module(0), 0)
+	if h == 0 { fail "o Windows não criou a janela: ${win.why(win.error_code())}" }
+	set_cell(s, AT_WINDOW, h)
+	set_cell(s, AT_BRUSH, _brush(colorref(back)))
+	set_cell(s, AT_TASKBAR, _message_id(win.wide("TaskbarCreated")) & 0xffff)
+	if flags & FRAMELESS != 0 { set_cell(s, AT_FRAMELESS, 1) }
+	_set_long(h, -21, s)
+	if flags & FRAMELESS != 0 {
+		m := make([]byte, 16, 0)
+		win.put32(m, 12, 1)
+		_dwm_frame(h, m)
+	}
+	// o estilo novo só vale depois de o Windows recalcular a moldura
+	_place(h, 0, r.x, r.y, r.w, r.h, 0x34)
+	return h
+}
+
+fn window_close(s int) {
+	h := cell(s, AT_WINDOW)
+	if h == 0 { return }
+	_set_long(h, -21, 0)
+	_destroy(h)
+	_drop_object(cell(s, AT_BRUSH))
+	set_cell(s, AT_WINDOW, 0)
+}
+
+// Espera a próxima mensagem e a entrega. false quando o laço acabou.
+fn pump() bool {
+	m := make([]byte, 48, 0)
+	if _get(m, 0, 0, 0) <= 0 { return false }
+	_translate(m)
+	_dispatch(m)
+	return true
+}
+
+fn post(h int, what int, value int) bool { return _post(h, POSTED, what, value) != 0 }
+
+fn timer(h int, id int, ms int) {
+	if ms > 0 { _timer(h, id, ms, 0) } else { _untimer(h, id) }
+}
+
+fn dpi_of(h int) int { return max(96, _dpi(h)) }
+
+fn system_dpi() int { return max(96, _system_dpi()) }
+
+fn is_max(h int) bool { return _zoomed(h) != 0 }
+
+fn is_min(h int) bool { return _iconic(h) != 0 }
+
+fn is_visible(h int) bool { return _visible(h) != 0 }
+
+fn is_window(h int) bool { return _alive(h) != 0 }
+
+fn window_rect(h int) Rect {
+	b := make([]byte, 16, 0)
+	_rect(h, b)
+	return _rect_of(b, 0)
+}
+
+// Onde a janela fica quando não está maximizada nem minimizada.
+fn normal_rect(h int) Rect {
+	p := make([]byte, 44, 0)
+	win.put32(p, 0, 44)
+	_placement(h, p)
+	r := _rect_of(p, 28)
+	// o Windows conta a partir da área livre da tela, sem a barra de tarefas
+	w := work_area(h)
+	m := monitor_area(h)
+	return Rect{x: r.x + w.x - m.x, y: r.y + w.y - m.y, w: r.w, h: r.h}
+}
+
+fn _area(m int, at int) Rect {
+	i := make([]byte, 40, 0)
+	win.put32(i, 0, 40)
+	_monitor_info(m, i)
+	return _rect_of(i, at)
+}
+
+fn work_area(h int) Rect { return _area(_monitor(h, 2), 20) }
+
+fn monitor_area(h int) Rect { return _area(_monitor(h, 2), 4) }
+
+// Uma parte que dê para pegar com o mouse aparece em alguma tela?
+fn on_screen(r Rect) bool {
+	return _monitor_of(_rect_bytes(Rect{x: r.x + r.w / 4, y: r.y, w: r.w / 2, h: 40}), 0) != 0
+}
+
+fn move_to(h int, r Rect) { _place(h, 0, r.x, r.y, r.w, r.h, 0x14) }
+
+// No centro da área livre da tela em que está; w e h em pontos de 96 por polegada.
+fn centered(h int, w int, hh int) Rect {
+	a := work_area(h)
+	k := dpi_of(h)
+	pw := min(a.w, w * k / 96)
+	ph := min(a.h, hh * k / 96)
+	return Rect{x: a.x + (a.w - pw) / 2, y: a.y + (a.h - ph) / 2, w: pw, h: ph}
+}
+
+const SHOW_NORMAL = 1
+const SHOW_MAX = 3
+const SHOW_QUIET = 4
+const SHOW_MIN = 6
+const SHOW_RESTORE = 9
+
+fn show(h int, how int) { _show(h, how) }
+
+fn hide(h int) { _show(h, 0) }
+
+// Para a frente. Quando o Windows nega o foco, ao menos fica por cima das outras.
+fn bring_front(h int) {
+	if is_min(h) { _show(h, SHOW_RESTORE) } else if !is_visible(h) { _show(h, 5) }
+	if _front(h) == 0 {
+		_place(h, -1, 0, 0, 0, 0, 0x13)
+		_place(h, -2, 0, 0, 0, 0, 0x13)
+	}
+}
+
+fn let_front(pid int) { _allow_front(pid) }
+
+fn set_title(h int, t str) { _title(h, win.wide(t)) }
+
+// Arrastar pela barra da página, ou esticar por uma das bordas dela: é o Windows que faz, a partir do clique.
+fn drag(h int, edge str) {
+	codes := {"": 2, "w": 10, "e": 11, "n": 12, "nw": 13, "ne": 14, "s": 15, "sw": 16, "se": 17}
+	code := codes[edge] or return
+	_release_capture()
+	_post(h, 0xa1, code, 0)
+}
+
+// Cobre a tela inteira, por cima da barra de tarefas; devolve o que `full_leave` precisa para voltar.
+fn full_enter(s int) []byte {
+	h := cell(s, AT_WINDOW)
+	p := make([]byte, 44, 0)
+	win.put32(p, 0, 44)
+	_placement(h, p)
+	set_cell(s, AT_FULL, 1)
+	_set_long(h, -16, _long(h, -16) & 0xff30ffff | 0x80000000)
+	m := monitor_area(h)
+	_place(h, 0, m.x, m.y, m.w, m.h, 0x20)
+	return p
+}
+
+fn full_leave(s int, before []byte) {
+	h := cell(s, AT_WINDOW)
+	set_cell(s, AT_FULL, 0)
+	_set_long(h, -16, _long(h, -16) & 0x7fffffff | 0x00cf0000)
+	_set_placement(h, before)
+	_place(h, 0, 0, 0, 0, 0, 0x37)
+}
+
+fn _dwm_set(h int, what int, v int) {
+	b := make([]byte, 4, 0)
+	win.put32(b, 0, v)
+	_dwm(h, what, b, 4)
+}
+
+// A moldura no tema da página: escura ou clara, com a cor da barra de cima (Windows 11).
+fn paint_frame(h int, dark bool, caption int) {
+	d := 0
+	text := 0x1e1f22
+	if dark {
+		d = 1
+		text = 0xdfe1e5
+	}
+	_dwm_set(h, 20, d)
+	_dwm_set(h, 33, 2)
+	if caption >= 0 {
+		_dwm_set(h, 35, colorref(caption))
+		_dwm_set(h, 34, colorref(caption))
+		_dwm_set(h, 36, colorref(text))
+	}
+}
+
+// "#RRGGBB" como número; -1 quando não é uma cor.
+fn color_of(hex str) int {
+	if len(hex) != 7 || hex[0] != '#' { return -1 }
+	v := 0
+	for c in hex[1..] {
+		d := find("0123456789abcdef", lower(chr(c)))
+		if d < 0 { return -1 }
+		v = v * 16 + d
+	}
+	return v
+}
+
+test "cores e retângulos" {
+	assert color_of("#0F1A2E") == 0x0f1a2e && color_of("0F1A2E") == -1 && color_of("#0F1A2G") == -1 && color_of("") == -1
+	assert colorref(0x0f1a2e) == 0x2e1a0f
+	r := Rect{x: -8000, y: 20, w: 300, h: 200}
+	assert _rect_of(_rect_bytes(r), 0) == r
+	assert !on_screen(Rect{x: -30000, y: -30000, w: 800, h: 600}) && on_screen(Rect{x: 0, y: 0, w: 800, h: 600})
+}

@@ -1,0 +1,57 @@
+// O registro do Windows, só na parte do usuário (HKEY_CURRENT_USER): nada aqui pede administrador.
+
+import "../win"
+
+extern "advapi32.dll" "RegGetValueW" fn _reg_get(root int, key ptr, name ptr, flags int, kind int, data ptr, size ptr) i32
+extern "advapi32.dll" "RegSetKeyValueW" fn _reg_set(root int, key ptr, name ptr, kind int, data ptr, size int) i32
+extern "advapi32.dll" "RegDeleteTreeW" fn _reg_tree(root int, key ptr) i32
+extern "advapi32.dll" "RegDeleteKeyW" fn _reg_key(root int, key ptr) i32
+extern "advapi32.dll" "RegDeleteKeyValueW" fn _reg_value(root int, key ptr, name ptr) i32
+extern "shell32.dll" "SHChangeNotify" fn _shell_changed(what int, flags int, a int, b int)
+
+const USER = 0x80000001
+const MACHINE = 0x80000002
+
+// Um texto; nome "" é o valor padrão da chave.
+fn reg_read(root int, key str, name str) ?str {
+	size := make([]byte, 4, 0)
+	b := make([]byte, 8192, 0)
+	win.put32(size, 0, len(b) - 2)
+	if _reg_get(root, win.wide(key), win.wide(name), 2, 0, b, size) != 0 { return none }
+	return win.narrow_at(b, 0, win.get32(size, 0) / 2)
+}
+
+fn reg_text(key str, name str, value str) bool {
+	v := win.wide(value)
+	return _reg_set(USER, win.wide(key), win.wide(name), 1, v, len(v)) == 0
+}
+
+fn reg_number(key str, name str, value int) bool {
+	v := make([]byte, 4, 0)
+	win.put32(v, 0, value)
+	return _reg_set(USER, win.wide(key), win.wide(name), 4, v, 4) == 0
+}
+
+fn reg_drop_tree(key str) {
+	// uma chave vazia apagaria tudo do usuário; as nossas têm sempre pelo menos dois níveis
+	if len(split(key, "\\")) < 2 { return }
+	_reg_tree(USER, win.wide(key))
+	_reg_key(USER, win.wide(key))
+}
+
+fn reg_drop_value(key str, name str) { _reg_value(USER, win.wide(key), win.wide(name)) }
+
+// Avisa o Explorer de que os tipos de arquivo mudaram.
+fn shell_changed() { _shell_changed(0x08000000, 0, 0, 0) }
+
+test "registro" {
+	k := "Software\\BlueScreenTeste\\r${random(1000000000)}"
+	assert reg_read(USER, k, "") == none
+	assert reg_text(k + "\\x", "", "ação") && reg_text(k, "n", "") && reg_number(k, "num", 7)
+	assert reg_read(USER, k + "\\x", "") == "ação" && reg_read(USER, k, "n") == ""
+	reg_drop_value(k, "n")
+	assert reg_read(USER, k, "n") == none
+	reg_drop_tree(k)
+	assert reg_read(USER, k + "\\x", "") == none
+	reg_drop_tree("Software\\BlueScreenTeste")
+}
