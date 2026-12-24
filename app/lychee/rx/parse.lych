@@ -1,427 +1,277 @@
-// Expressões regulares da busca do editor. A biblioteca da linguagem é rápida, mas só conhece bytes e não tem \b,
-// (?i), olhar em volta nem \1; quando a expressão pede uma dessas coisas, entra esta: compila para um programa pequeno
-// que volta atrás (como a do VS Code) e tem limite de passos, para nenhuma expressão travar a busca.
+// Expressões regulares da busca do editor. A biblioteca da linguagem é rápida, mas não olha em volta, não tem \1 nem
+// grupos com nome, e para ela \w e \b só conhecem ASCII; quando a expressão pede uma dessas coisas, entra esta: compila
+// para um programa pequeno que volta atrás (como a do VS Code) e tem limite de passos, para nenhuma travar a busca.
 
+import "std/encoding"
 import "../base"
 
-const OP_MATCH = 0
-const OP_CHAR = 1
-const OP_ANY = 2
-const OP_CLASS = 3
-const OP_START = 4
-const OP_END = 5
-const OP_WORD = 6
-const OP_NOT_WORD = 7
-const OP_SPLIT = 8
-const OP_JUMP = 9
-const OP_SAVE = 10
-const OP_LOOK = 11
-const OP_BACK = 12
-const OP_MARK = 13
-const OP_MOVED = 14
+// Os saltos contam a partir da própria instrução, então um trecho pode ser copiado e emendado como está.
+enum Op {
+	Accept
+	Letter(int)
+	AnyLetter(bool) // também a quebra de linha?
+	OneOf(Class)
+	LineStart(bool) // por linha?
+	LineEnd(bool)
+	Edge(bool) // \b, ou false para \B
+	Split(int, int) // tenta o primeiro caminho; o segundo fica para depois
+	Jump(int)
+	Save(int) // guarda a posição; negativo: onde uma volta de laço começou
+	Moved(int) // a volta andou?
+	Look(int, bool, bool) // tamanho do trecho, para a frente?, tem de casar?
+	Again(int) // \1
+}
 
 const PROG_MAX = 20000
 
-struct Class { ranges []int  negated bool  words int }
+// `kinds`: as letras de \d \w \s e \D \W \S; `l` é \p{L}.
+struct Class { ranges [][]int  kinds str  negated bool }
 
-struct Prog { op []int  a []int  b []int  classes []Class  groups int  marks int  fold bool  names map[str]int }
+struct Prog { ops []Op  groups int  loops int  fold bool  names map[str]int }
 
-// `lines`: ^ e $ valem por linha; `all`: o ponto também pega a quebra de linha.
-struct _Parser { s str  i int  p Prog  names map[str]int  depth int  lines int  all int }
+// `lines`: ^ e $ valem por linha; `all`: o ponto também pega a quebra de linha; `fixed`: o que se leu não se repete.
+struct _Parser { s str  i int  p Prog  depth int  lines bool  all bool  fixed bool }
 
 fn compile(pattern str, fold bool) !Prog {
 	x := _Parser{s: pattern, p: Prog{fold: fold}}
-	_alternatives(x)?
+	x.p.ops = _alternatives(x)?
 	if x.i < len(pattern) { fail "parêntese ) sobrando na posição ${x.i}" }
-	_emit(x, OP_MATCH, 0, 0)?
-	x.p.names = x.names
+	append(x.p.ops, Accept)
 	return x.p
 }
 
-fn _emit(x _Parser, op int, a int, b int) !int {
-	if len(x.p.op) >= PROG_MAX { fail "expressão grande demais" }
-	append(x.p.op, op)
-	append(x.p.a, a)
-	append(x.p.b, b)
-	return len(x.p.op) - 1
-}
-
-fn _more(x _Parser) bool { return x.i < len(x.s) }
-
-fn _at(x _Parser, t str) bool { return starts_with(x.s[x.i..min(len(x.s), x.i + len(t))], t) && t != "" }
-
-// Abre espaço para uma instrução em `at`, acertando os saltos do trecho que andou.
-fn _insert(x _Parser, at int, op int, a int, b int) ! {
-	n := _emit(x, op, a, b)?
-	p := x.p
-	i := n
-	while i > at {
-		p.op[i] = p.op[i - 1]
-		p.a[i] = p.a[i - 1]
-		p.b[i] = p.b[i - 1]
-		i -= 1
-	}
-	p.op[at] = op
-	p.a[at] = a
-	p.b[at] = b
-	for k in at + 1..n + 1 { _shift(p, k, at, 1) }
-}
-
-fn _shift(p Prog, k int, from int, by int) {
-	op := p.op[k]
-	if op == OP_SPLIT || op == OP_JUMP || op == OP_LOOK {
-		if p.a[k] >= from { p.a[k] = p.a[k] + by }
-	}
-	if op == OP_SPLIT && p.b[k] >= from { p.b[k] = p.b[k] + by }
-}
-
-fn _alternatives(x _Parser) ! {
-	x.depth += 1
-	if x.depth > 100 { fail "grupos demais, um dentro do outro" }
-	start := len(x.p.op)
-	_sequence(x)?
-	ends := make([]int, 0)
-	while _more(x) && x.s[x.i] == '|' {
-		x.i += 1
-		_insert(x, start, OP_SPLIT, start + 1, 0)?
-		append(ends, _emit(x, OP_JUMP, 0, 0)?)
-		x.p.b[start] = len(x.p.op)
-		// a próxima alternativa começa aqui; o que veio antes já está fechado
-		start = len(x.p.op)
-		_sequence(x)?
-	}
-	for e in ends { x.p.a[e] = len(x.p.op) }
-	x.depth -= 1
-}
-
-fn _sequence(x _Parser) ! {
-	while _more(x) && x.s[x.i] != '|' && x.s[x.i] != ')' {
-		start := len(x.p.op)
-		can_repeat := _atom(x)?
-		_repeat(x, start, can_repeat)?
-	}
-}
-
-fn _repeat(x _Parser, start int, can bool) ! {
-	if !_more(x) { return }
-	low := 0
-	high := -1
-	c := x.s[x.i]
-	from := x.i
-	if c == '*' { x.i += 1 } else if c == '+' {
-		low = 1
-		x.i += 1
-	} else if c == '?' {
-		high = 1
-		x.i += 1
-	} else if c == '{' {
-		end := find_from(x.s, "}", x.i)
-		if end < 0 { return }
-		body := x.s[x.i + 1..end]
-		parts := split(body, ",")
-		if len(parts) > 2 || !is_digits(parts[0]) || len(parts[0]) > 4 { return }
-		low = parse_int(parts[0])?
-		high = low
-		if len(parts) == 2 {
-			high = -1
-			if parts[1] != "" {
-				if !is_digits(parts[1]) || len(parts[1]) > 4 { return }
-				high = parse_int(parts[1])?
-			}
-		}
-		if high >= 0 && high < low { fail "repetição com os números trocados na posição ${from}" }
-		x.i = end + 1
-	} else { return }
-	if !can { fail "nada para repetir na posição ${from}" }
-	lazy := _more(x) && x.s[x.i] == '?'
-	if lazy { x.i += 1 }
-	if _more(x) && (x.s[x.i] == '*' || x.s[x.i] == '+' || x.s[x.i] == '?') { fail "nada para repetir na posição ${x.i}" }
-	_expand(x, start, low, high, lazy)?
-}
-
-// Repete o trecho [start, fim): `low` cópias obrigatórias e depois opcionais ou um laço.
-fn _expand(x _Parser, start int, low int, high int, lazy bool) ! {
-	p := x.p
-	op := p.op[start..]
-	a := p.a[start..]
-	b := p.b[start..]
-	while len(p.op) > start {
-		pop(p.op)
-		pop(p.a)
-		pop(p.b)
-	}
-	for i in 0..low { _copy(x, start, op, a, b)? }
-	if high < 0 {
-		mark := p.marks
-		p.marks += 1
-		top := _emit(x, OP_SPLIT, 0, 0)?
-		_emit(x, OP_MARK, mark, 0)?
-		_copy(x, start, op, a, b)?
-		_emit(x, OP_MOVED, mark, 0)?
-		_emit(x, OP_JUMP, top, 0)?
-		_branch(p, top, top + 1, len(p.op), lazy)
-		return
-	}
-	tops := make([]int, 0)
-	for i in low..high {
-		append(tops, _emit(x, OP_SPLIT, 0, 0)?)
-		_copy(x, start, op, a, b)?
-	}
-	for t in tops { _branch(p, t, t + 1, len(p.op), lazy) }
-}
-
-fn _branch(p Prog, at int, first int, second int, lazy bool) {
-	p.a[at] = first
-	p.b[at] = second
-	if lazy {
-		p.a[at] = second
-		p.b[at] = first
-	}
-}
-
-fn _copy(x _Parser, was int, op []int, a []int, b []int) ! {
-	base_at := len(x.p.op)
-	for i in 0..len(op) {
-		_emit(x, op[i], a[i], b[i])?
-		_shift(x.p, base_at + i, was, base_at - was)
-	}
-}
-
-// Uma letra, classe, grupo ou âncora. Devolve se pode ser repetida.
-fn _atom(x _Parser) !bool {
-	c := x.s[x.i]
-	if c == '(' { return _group(x)? }
-	if c == '[' {
-		_class(x)?
-		return true
-	}
-	if c == '\\' { return _escape(x)? }
-	if c == '*' || c == '+' || c == '?' { fail "nada para repetir na posição ${x.i}" }
-	if c == '.' {
-		x.i += 1
-		_emit(x, OP_ANY, x.all, 0)?
-		return true
-	}
-	if c == '^' || c == '\$' {
-		x.i += 1
-		if c == '^' { _emit(x, OP_START, x.lines, 0)? } else { _emit(x, OP_END, x.lines, 0)? }
-		return false
-	}
-	_emit(x, OP_CHAR, _letter(x), 0)?
-	return true
-}
-
-fn _letter(x _Parser) int {
-	n := max(1, base.rune_len(x.s, x.i))
-	c := base.rune_at(x.s, x.i, n)
-	x.i += n
-	if x.p.fold { return base.lower_rune(c) }
-	return c
-}
-
-fn _group(x _Parser) !bool {
-	from := x.i
-	x.i += 1
-	look := 0
-	save := -1
-	if _at(x, "?:") { x.i += 2 } else if _at(x, "?=") {
-		look = 1
-		x.i += 2
-	} else if _at(x, "?!") {
-		look = 2
-		x.i += 2
-	} else if _at(x, "?<=") {
-		look = 3
-		x.i += 3
-	} else if _at(x, "?<!") {
-		look = 4
-		x.i += 3
-	} else if _at(x, "?<") || _at(x, "?P<") {
-		end := find_from(x.s, ">", x.i)
-		if end < 0 { fail "nome de grupo sem > na posição ${from}" }
-		name := x.s[find_from(x.s, "<", x.i) + 1..end]
-		x.p.groups += 1
-		save = x.p.groups
-		x.names[name] = save
-		x.i = end + 1
-	} else if _at(x, "?") {
-		// (?i), (?m) e (?s): valem daqui em diante, até o fim do grupo
-		end := find_from(x.s, ")", x.i)
-		if end < x.i + 2 || !all(bytes(x.s[x.i + 1..end]), c => (c == 'i' || c == 'm' || c == 's')) { fail "grupo desconhecido na posição ${from}" }
-		for c in x.s[x.i + 1..end] {
-			if c == 'i' { x.p.fold = true } else if c == 'm' { x.lines = 1 } else { x.all = 1 }
-		}
-		x.i = end + 1
-		return false
-	} else {
-		x.p.groups += 1
-		save = x.p.groups
-	}
-	lines := x.lines
-	whole := x.all
-	if look > 0 {
-		at := _emit(x, OP_LOOK, 0, look)?
-		_alternatives(x)?
-		_emit(x, OP_MATCH, 0, 0)?
-		x.p.a[at] = len(x.p.op)
-	} else {
-		if save > 0 { _emit(x, OP_SAVE, 2 * save, 0)? }
-		_alternatives(x)?
-		if save > 0 { _emit(x, OP_SAVE, 2 * save + 1, 0)? }
-	}
-	if !_more(x) { fail "falta fechar o parêntese da posição ${from}" }
-	x.i += 1
-	x.lines = lines
-	x.all = whole
-	return look == 0
-}
-
-// As classes de uma letra: 1 \d, 2 \w, 4 \s; e o contrário 8 \D, 16 \W, 32 \S.
-fn _shorthand(c byte) int {
-	if c == 'd' { return 1 }
-	if c == 'w' { return 2 }
-	if c == 's' { return 4 }
-	if c == 'D' { return 8 }
-	if c == 'W' { return 16 }
-	if c == 'S' { return 32 }
+fn _peek(x _Parser) byte {
+	if x.i < len(x.s) { return x.s[x.i] }
 	return 0
 }
 
-fn _escape(x _Parser) !bool {
-	from := x.i
-	if x.i + 1 >= len(x.s) { fail "barra invertida sobrando no fim" }
-	c := x.s[x.i + 1]
-	if words := _nonzero(_shorthand(c)) {
-		x.i += 2
-		append(x.p.classes, Class{words: words})
-		_emit(x, OP_CLASS, len(x.p.classes) - 1, 0)?
-		return true
-	}
-	if c == 'b' || c == 'B' {
-		x.i += 2
-		if c == 'b' { _emit(x, OP_WORD, 0, 0)? } else { _emit(x, OP_NOT_WORD, 0, 0)? }
-		return false
-	}
-	if c == 'A' || c == 'z' {
-		x.i += 2
-		if c == 'A' { _emit(x, OP_START, 0, 0)? } else { _emit(x, OP_END, 0, 0)? }
-		return false
-	}
-	if c == 'p' && starts_with(x.s[x.i..], "\\p{L}") {
-		x.i += 5
-		append(x.p.classes, Class{words: 64})
-		_emit(x, OP_CLASS, len(x.p.classes) - 1, 0)?
-		return true
-	}
-	if c >= '1' && c <= '9' {
-		x.i += 2
-		if int(c) - '0' > x.p.groups { fail "\\${chr(c)} sem o grupo na posição ${from}" }
-		_emit(x, OP_BACK, int(c) - '0', 0)?
-		return true
-	}
-	code := _escaped(x)?
-	if x.p.fold { code = base.lower_rune(code) }
-	_emit(x, OP_CHAR, code, 0)?
+fn _eat(x _Parser, t str) bool {
+	if !starts_with(x.s[x.i..min(len(x.s), x.i + len(t))], t) { return false }
+	x.i += len(t)
 	return true
 }
 
-fn _nonzero(n int) ?int {
-	if n == 0 { return none }
-	return n
+fn _alternatives(x _Parser) ![]Op {
+	x.depth += 1
+	if x.depth > 100 { fail "grupos demais, um dentro do outro" }
+	parts := [_sequence(x)?]
+	while _eat(x, "|") { append(parts, _sequence(x)?) }
+	x.depth -= 1
+	size := sum(map(parts, p => len(p) + 2)) - 2
+	if size > PROG_MAX { fail "expressão grande demais" }
+	out := make([]Op, 0)
+	for i, p in parts {
+		last := i + 1 == len(parts)
+		if !last { append(out, Split(1, len(p) + 2)) }
+		base.add(out, p)
+		if !last { append(out, Jump(size - len(out))) }
+	}
+	return out
 }
 
-// A letra de uma barra invertida que vale uma letra só: \n, \x41, \u00e9, \. e as outras.
-fn _escaped(x _Parser) !int {
+fn _sequence(x _Parser) ![]Op {
+	out := make([]Op, 0)
+	while x.i < len(x.s) && !contains("|)", chr(x.s[x.i])) {
+		base.add(out, _repeat(x, _atom(x)?)?)
+		if len(out) > PROG_MAX { fail "expressão grande demais" }
+	}
+	return out
+}
+
+// Quantas vezes, no mínimo e no máximo (-1: sem limite); `none` quando ali não há repetição.
+fn _times(x _Parser) !?[]int {
 	from := x.i
-	x.i += 1
-	if !_more(x) { fail "barra invertida sobrando no fim" }
-	c := x.s[x.i]
-	x.i += 1
-	if c == 'n' { return 10 }
-	if c == 'r' { return 13 }
-	if c == 't' { return 9 }
-	if c == 'f' { return 12 }
-	if c == 'v' { return 11 }
-	if c == '0' { return 0 }
-	if c == 'x' || c == 'u' {
-		n := 2
-		if c == 'u' { n = 4 }
-		if _more(x) && x.s[x.i] == '{' {
-			end := find_from(x.s, "}", x.i)
-			if end < 0 || end - x.i > 7 { fail "número hexadecimal errado na posição ${from}" }
-			v := _hex(x.s[x.i + 1..end], from)?
+	if _eat(x, "*") { return [0, -1] }
+	if _eat(x, "+") { return [1, -1] }
+	if _eat(x, "?") { return [0, 1] }
+	end := find_from(x.s, "}", x.i)
+	if _peek(x) != '{' || end < 0 { return none }
+	n := split(x.s[x.i + 1..end], ",")
+	if len(n) == 1 { append(n, n[0]) }
+	if len(n) != 2 || !is_digits(n[0]) || (n[1] != "" && !is_digits(n[1])) || max(len(n[0]), len(n[1])) > 4 { return none }
+	low := parse_int(n[0])?
+	high := parse_int(n[1]) or -1
+	if high >= 0 && high < low { fail "repetição com os números trocados na posição ${from}" }
+	x.i = end + 1
+	return [low, high]
+}
+
+// `low` cópias obrigatórias e depois opcionais ou um laço.
+fn _repeat(x _Parser, one []Op) ![]Op {
+	from := x.i
+	times := _times(x)? or return one
+	if x.fixed { fail "nada para repetir na posição ${from}" }
+	lazy := _eat(x, "?")
+	if contains("*+?", chr(_peek(x))) { fail "nada para repetir na posição ${x.i}" }
+	low := times[0]
+	more := times[1] - low
+	if low * len(one) + max(0, more) * (len(one) + 1) > PROG_MAX { fail "expressão grande demais" }
+	out := make([]Op, 0)
+	for i in 0..low { base.add(out, one) }
+	for i in 0..more {
+		append(out, _split((more - i) * (len(one) + 1), lazy))
+		base.add(out, one)
+	}
+	if times[1] < 0 {
+		x.p.loops += 1
+		append(out, _split(len(one) + 4, lazy))
+		append(out, Save(-x.p.loops))
+		base.add(out, one)
+		append(out, Moved(-x.p.loops))
+		append(out, Jump(-len(one) - 3))
+	}
+	return out
+}
+
+fn _split(away int, lazy bool) Op {
+	if lazy { return Split(away, 1) }
+	return Split(1, away)
+}
+
+// Uma letra, classe, grupo ou âncora.
+fn _atom(x _Parser) ![]Op {
+	x.fixed = false
+	from := x.i
+	if _eat(x, "(") { return _group(x)? }
+	if _eat(x, "[") { return [OneOf(_class(x)?)] }
+	if contains("*+?", chr(_peek(x))) { fail "nada para repetir na posição ${from}" }
+	if _eat(x, ".") { return [AnyLetter(x.all)] }
+	if kind := _kind(x) { return [OneOf(Class{kinds: kind})] }
+	x.fixed = true
+	if _eat(x, "^") { return [LineStart(x.lines)] }
+	if _eat(x, "\$") { return [LineEnd(x.lines)] }
+	if _eat(x, "\\A") { return [LineStart(false)] }
+	if _eat(x, "\\z") { return [LineEnd(false)] }
+	if _eat(x, "\\b") { return [Edge(true)] }
+	if _eat(x, "\\B") { return [Edge(false)] }
+	x.fixed = false
+	if x.i + 1 < len(x.s) && x.s[x.i] == '\\' && x.s[x.i + 1] >= '1' && x.s[x.i + 1] <= '9' {
+		n := int(x.s[x.i + 1]) - '0'
+		if n > x.p.groups { fail "\\${n} sem o grupo na posição ${from}" }
+		x.i += 2
+		return [Again(n)]
+	}
+	c := _letter(x)?
+	if x.p.fold { c = base.lower_rune(c) }
+	return [Letter(c)]
+}
+
+fn _kind(x _Parser) ?str {
+	if _eat(x, "\\p{L}") { return "l" }
+	if _peek(x) != '\\' || x.i + 1 >= len(x.s) || !contains("dwsDWS", chr(x.s[x.i + 1])) { return none }
+	x.i += 2
+	return chr(x.s[x.i - 1])
+}
+
+fn _group(x _Parser) ![]Op {
+	from := x.i - 1
+	lines := x.lines
+	all_ := x.all
+	out := make([]Op, 0)
+	for i, t in ["?=", "?!", "?<=", "?<!"] {
+		if !_eat(x, t) { continue }
+		out = _alternatives(x)?
+		append(out, Accept)
+		return _close(x, from, lines, all_, [Look(len(out) + 1, i < 2, i % 2 == 0)], out, true)?
+	}
+	if _eat(x, "?:") { return _close(x, from, lines, all_, [], _alternatives(x)?, false)? }
+	if !starts_with(x.s[x.i..], "?") || _eat(x, "?<") || _eat(x, "?P<") {
+		x.p.groups += 1
+		n := x.p.groups
+		if x.s[x.i - 1] == '<' {
+			end := find_from(x.s, ">", x.i)
+			if end < 0 { fail "nome de grupo sem > na posição ${from}" }
+			x.p.names[x.s[x.i..end]] = n
 			x.i = end + 1
-			return v
 		}
-		if x.i + n > len(x.s) { fail "número hexadecimal errado na posição ${from}" }
-		v := _hex(x.s[x.i..x.i + n], from)?
-		x.i += n
-		return v
+		out = _alternatives(x)?
+		append(out, Save(2 * n + 1))
+		return _close(x, from, lines, all_, [Save(2 * n)], out, false)?
 	}
-	if is_letter(c) || is_digit(c) { fail "\\${chr(c)} desconhecido na posição ${from}" }
-	if c < 128 { return int(c) }
-	x.i -= 1
-	n := max(1, base.rune_len(x.s, x.i))
-	v := base.rune_at(x.s, x.i, n)
-	x.i += n
-	return v
+	// (?i), (?m) e (?s): valem daqui em diante, até o fim do grupo
+	end := find_from(x.s, ")", x.i)
+	if end < x.i + 2 || !all(bytes(x.s[x.i + 1..end]), c => contains("ims", chr(c))) { fail "grupo desconhecido na posição ${from}" }
+	flags := x.s[x.i + 1..end]
+	x.p.fold = x.p.fold || contains(flags, "i")
+	x.lines = x.lines || contains(flags, "m")
+	x.all = x.all || contains(flags, "s")
+	x.i = end + 1
+	x.fixed = true
+	return out
 }
 
-fn _hex(s str, from int) !int {
-	v := 0
-	if s == "" { fail "número hexadecimal errado na posição ${from}" }
-	for c in lower(s) {
-		d := find("0123456789abcdef", chr(c))
-		if d < 0 { fail "número hexadecimal errado na posição ${from}" }
-		v = v * 16 + d
-	}
-	return v
+fn _close(x _Parser, from int, lines bool, all_ bool, first []Op, body []Op, fixed bool) ![]Op {
+	if !_eat(x, ")") { fail "falta fechar o parêntese da posição ${from}" }
+	x.lines = lines
+	x.all = all_
+	x.fixed = fixed
+	base.add(first, body)
+	return first
 }
 
-fn _class(x _Parser) ! {
+// Uma letra, também a que se escreve com barra invertida: \n, \x41, \u00e9, \. e as outras.
+fn _letter(x _Parser) !int {
 	from := x.i
-	x.i += 1
-	k := Class{}
-	if _more(x) && x.s[x.i] == '^' {
-		k.negated = true
-		x.i += 1
-	}
-	first := true
-	while true {
-		if !_more(x) { fail "falta fechar o colchete da posição ${from}" }
+	if _eat(x, "\\") {
+		if x.i >= len(x.s) { fail "barra invertida sobrando no fim" }
 		c := x.s[x.i]
-		if c == ']' && !first { break }
-		first = false
-		if c == '\\' && x.i + 1 < len(x.s) && _shorthand(x.s[x.i + 1]) != 0 {
-			k.words = k.words | _shorthand(x.s[x.i + 1])
-			x.i += 2
+		if at := _index("nrtfv0", c) {
+			x.i += 1
+			return [10, 13, 9, 12, 11, 0][at]
+		}
+		if c == 'x' || c == 'u' {
+			x.i += 1
+			end := x.i + 2
+			if c == 'u' { end += 2 }
+			start := x.i
+			if _eat(x, "{") {
+				start += 1
+				end = find_from(x.s, "}", x.i)
+			}
+			x.i = end
+			if end > start && end <= len(x.s) && end - start <= 6 {
+				code := hex_decode(replace(pad_left(x.s[start..end], 6), " ", "0")) or fail "número hexadecimal errado na posição ${from}"
+				if start > from + 2 { x.i += 1 }
+				return fold(code, 0, (v, b) => v << 8 | int(b))
+			}
+			fail "número hexadecimal errado na posição ${from}"
+		}
+		if is_letter(c) || is_digit(c) { fail "\\${chr(c)} desconhecido na posição ${from}" }
+	}
+	n := max(1, base.rune_len(x.s, x.i))
+	x.i += n
+	return base.rune_at(x.s, x.i - n, n)
+}
+
+fn _index(set str, c byte) ?int {
+	at := find(set, chr(c))
+	if at < 0 { return none }
+	return at
+}
+
+fn _class(x _Parser) !Class {
+	from := x.i - 1
+	k := Class{negated: _eat(x, "^")}
+	first := x.i
+	while x.i == first || !_eat(x, "]") {
+		if x.i >= len(x.s) { fail "falta fechar o colchete da posição ${from}" }
+		if kind := _kind(x) {
+			k.kinds += kind
 			continue
 		}
 		low := _class_letter(x)?
 		high := low
-		if x.i + 1 < len(x.s) && x.s[x.i] == '-' && x.s[x.i + 1] != ']' {
+		if _peek(x) == '-' && x.i + 1 < len(x.s) && x.s[x.i + 1] != ']' {
 			x.i += 1
 			high = _class_letter(x)?
 			if high < low { fail "faixa ao contrário na posição ${x.i}" }
 		}
-		append(k.ranges, low)
-		append(k.ranges, high)
+		append(k.ranges, [low, high])
 	}
-	x.i += 1
-	append(x.p.classes, k)
-	_emit(x, OP_CLASS, len(x.p.classes) - 1, 0)?
+	return k
 }
 
 fn _class_letter(x _Parser) !int {
-	if x.s[x.i] == '\\' {
-		if x.i + 1 < len(x.s) && x.s[x.i + 1] == 'b' {
-			x.i += 2
-			return 8
-		}
-		return _escaped(x)?
-	}
-	n := max(1, base.rune_len(x.s, x.i))
-	c := base.rune_at(x.s, x.i, n)
-	x.i += n
-	return c
+	if _eat(x, "\\b") { return 8 }
+	return _letter(x)?
 }

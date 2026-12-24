@@ -1,0 +1,222 @@
+// O acesso pela rede local, visto do núcleo: se está ligado, o PIN, quem tentou entrar e quem entrou. Quem está na mesma
+// rede pode ser qualquer um: um PIN se adivinha tentando, e o que passa pelo ar se lê. Por isso:
+//   - cada tentativa conta antes de ser conferida, por endereço e no total, e o login fecha por um tempo que dobra;
+//   - o PIN vale para um aparelho só: quem o viu passar não entra com ele;
+//   - a sessão só vale do endereço que entrou, por um dia, e o PC a encerra quando quiser.
+
+import "std/crypto"
+import "std/encoding"
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+struct Try { ip str  n int  since int }
+
+// `gate`: o programa que atende a rede. `secret`: o que prova ao núcleo que um pedido veio dele. `plain`: sem TLS, porque
+// a pessoa escolheu assim. `print`: a impressão do certificado.
+struct Net { on bool  pin str  port int  project str  rounds int  total int  closed int  tries []Try  gate win.Child  secret str  sessions []str  plain bool  print str }
+
+struct Session { id str  ip str  since int  last int }
+
+const _KEY = "rede"
+const DAY = 86400000
+const PER_IP = 5
+const ROUND = 10
+
+fn net_of(h hub.Hub) Net {
+	t := hub.get(h, _KEY) or return Net{gate: win.Child{}}
+	return json_decode[Net](t) or Net{gate: win.Child{}}
+}
+
+// Lê, muda e guarda, um de cada vez: mil tentativas ao mesmo tempo não passam antes de a primeira ser contada.
+fn change[T](h hub.Hub, f fn(Net) T) T {
+	turn := hub.claim(h, _KEY, 20000)
+	n := net_of(h)
+	out := f(n)
+	hub.put(h, _KEY, json_encode(n), hub.ALWAYS)
+	hub.free(h, _KEY, turn)
+	return out
+}
+
+fn _fixed_pin() str { return env("BLUESCREEN_PIN") or "" }
+
+fn new_pin() str {
+	if _fixed_pin() != "" { return _fixed_pin() }
+	n := 0
+	for b in random_bytes(7) { n = n * 256 + int(b) }
+	return "${100000 + n % 900000}"
+}
+
+// Pode tentar agora? 0 pode, e a tentativa já está contada; senão, quantos segundos esperar.
+fn may_try(n Net, ip str, now int) int {
+	if n.closed > now { return (n.closed - now) / 1000 + 1 }
+	n.tries = filter(n.tries, t => now - t.since < 60000)
+	mine := filter(n.tries, t => t.ip == ip)
+	if len(mine) > 0 {
+		if mine[0].n >= PER_IP { return (60000 - (now - mine[0].since)) / 1000 + 1 }
+		mine[0].n += 1
+	} else { append(n.tries, Try{ip: ip, n: 1, since: now}) }
+	n.total += 1
+	if n.total % ROUND == 0 {
+		n.rounds += 1
+		n.closed = now + min(3600, 60 << min(6, n.rounds - 1)) * 1000
+		n.pin = new_pin()
+	}
+	return 0
+}
+
+fn _same(a str, b str) bool {
+	if len(a) != len(b) || a == "" { return false }
+	d := 0
+	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
+	return d == 0
+}
+
+struct Entry { wait int  sid str  closed bool }
+
+// Uma tentativa de entrar. `sid` é a sessão nova; vazia, o PIN estava errado (ou `wait` diz quanto esperar).
+fn enter(h hub.Hub, pin str, ip str) Entry {
+	now := time_ms()
+	e := change(h, n => {
+		// o PIN de agora: a tentativa que fecha a rodada o troca
+		right := n.pin
+		wait_ := may_try(n, ip, now)
+		if !n.on { return Entry{wait: 1} }
+		if wait_ > 0 { return Entry{wait: wait_} }
+		if !_same(pin, right) { return Entry{closed: n.closed > now} }
+		sid := hex_encode(random_bytes(24))
+		n.tries = filter(n.tries, t => t.ip != ip)
+		n.total = 0
+		n.rounds = 0
+		n.closed = 0
+		n.pin = new_pin()
+		append(n.sessions, sid)
+		return Entry{sid: sid}
+	})
+	if e.sid != "" { _keep(h, e.sid, Session{id: hex_encode(random_bytes(5)), ip: ip, since: win.now_ms(), last: win.now_ms()}) }
+	return e
+}
+
+fn _key_of(sid str) str { return "rede-sessao:${sid}" }
+
+fn _keep(h hub.Hub, sid str, s Session) { hub.put(h, _key_of(sid), json_encode(s), DAY - (win.now_ms() - s.since)) }
+
+fn _session(h hub.Hub, sid str) ?Session {
+	if len(sid) != 48 { return none }
+	t := hub.get(h, _key_of(sid)) or return none
+	return json_decode[Session](t) or return none
+}
+
+// De qual sessão é este pedido, entre as do endereço que o mandou? "" quando de nenhuma.
+fn holder(h hub.Hub, ip str, shows fn(str) bool) str {
+	for sid in net_of(h).sessions {
+		if shows(sid) && known(h, sid, ip) { return sid }
+	}
+	return ""
+}
+
+// A sessão vale, e o pedido veio do mesmo endereço que entrou?
+// A lista manda: renovar a hora pode pôr de volta uma sessão que acabou de ser tirada, e ela não vale por isso.
+fn known(h hub.Hub, sid str, ip str) bool {
+	if !contains(net_of(h).sessions, sid) { return false }
+	s := _session(h, sid) or return false
+	if s.ip != ip { return false }
+	if win.now_ms() - s.last > 5000 {
+		s.last = win.now_ms()
+		_keep(h, sid, s)
+	}
+	return true
+}
+
+// Algum aparelho deste endereço está dentro? É o que vale para o preview, que não tem o segredo.
+fn somebody_at(h hub.Hub, ip str) bool { return any(net_of(h).sessions, sid => ((_session(h, sid) or Session{}).ip == ip)) }
+
+fn sessions_json(h hub.Hub) str {
+	n := net_of(h)
+	list := make([]Session, 0)
+	for sid in n.sessions {
+		if s := _session(h, sid) { append(list, s) }
+	}
+	sort_by(list, s => -s.last)
+	return "{\"sessions\":${base.list_of(map(list, s => json_encode(s)))}}"
+}
+
+// Encerra uma sessão pelo id da lista, ou todas ("*"). Devolve as que deixaram de valer.
+fn revoke(h hub.Hub, id str) []str {
+	return change(h, n => {
+		gone := filter(n.sessions, sid => {
+			s := _session(h, sid) or return true
+			return id == "*" || s.id == id
+		})
+		n.sessions = filter(n.sessions, sid => !contains(gone, sid))
+		real := filter(gone, sid => _session(h, sid) != none)
+		for sid in gone { hub.drop(h, _key_of(sid)) }
+		return real
+	})
+}
+
+test "PIN e tentativas" {
+	n := Net{on: true, pin: "123456", gate: win.Child{}}
+	for i in 0..5 { assert may_try(n, "a", 1000 + i) == 0 }
+	assert may_try(n, "a", 2000) == 60 && may_try(n, "a", 60999) == 1
+	first := n.pin
+	for i in 0..5 { assert may_try(n, "b", 3000) == 0 }
+	// dez erros: PIN novo e login fechado para todos
+	assert n.pin != first && n.rounds == 1 && may_try(n, "c", 3000) == 61 && may_try(n, "c", 63000) == 0
+	for i in 0..9 { may_try(n, "x${i}", 63000) }
+	assert n.rounds == 2 && n.closed == 63000 + 120000
+	n.rounds = 40
+	n.total = 9
+	n.closed = 0
+	may_try(n, "y", 999000)
+	assert n.closed == 999000 + 3600000
+	assert len(new_pin()) == 6 && new_pin() != new_pin()
+}
+
+test "entrar, valer e sair" {
+	h := hub.hub_start()
+	change(h, n => {
+		n.on = true
+		n.pin = "123456"
+		return 0
+	})
+	assert enter(h, "000000", "10.0.0.2").sid == "" && enter(h, "", "10.0.0.2").sid == ""
+	e := enter(h, "123456", "10.0.0.2")
+	assert len(e.sid) == 48 && known(h, e.sid, "10.0.0.2")
+	// de outro endereço a mesma sessão não vale, e o PIN já não serve para mais ninguém
+	assert holder(h, "10.0.0.2", s => s == e.sid) == e.sid && holder(h, "10.0.0.3", s => true) == "" && holder(h, "10.0.0.2", s => false) == ""
+	assert !known(h, e.sid, "10.0.0.3") && !known(h, "", "10.0.0.2") && !known(h, repeat("a", 48), "10.0.0.2")
+	assert enter(h, "123456", "10.0.0.3").sid == "" && net_of(h).pin != "123456"
+	assert somebody_at(h, "10.0.0.2") && !somebody_at(h, "10.0.0.3")
+	f := enter(h, net_of(h).pin, "10.0.0.4")
+	id := base.text_at(base.items_at(json_parse(sessions_json(h))?, "sessions")[0], "id")
+	assert len(id) == 10 && !contains(sessions_json(h), f.sid)
+	assert len(revoke(h, "nada")) == 0 && len(revoke(h, id)) == 1 && known(h, e.sid, "10.0.0.2") != known(h, f.sid, "10.0.0.4")
+	// quem renovava a hora no meio da saída põe o registro de volta: a sessão continua fora
+	_keep(h, e.sid, Session{ip: "10.0.0.2", since: win.now_ms(), last: win.now_ms()})
+	_keep(h, f.sid, Session{ip: "10.0.0.4", since: win.now_ms(), last: win.now_ms()})
+	assert !(known(h, e.sid, "10.0.0.2") && known(h, f.sid, "10.0.0.4"))
+	assert len(revoke(h, "*")) == 1 && !known(h, e.sid, "10.0.0.2") && !known(h, f.sid, "10.0.0.4")
+}
+
+fn _guess(h hub.Hub, pin str, done chan int) {
+	e := enter(h, pin, "10.0.0.9")
+	n := 0
+	if e.wait == 0 { n = 1 }
+	send(done, n)
+}
+
+test "tentativas ao mesmo tempo" {
+	h := hub.hub_start()
+	change(h, n => {
+		n.on = true
+		n.pin = "123456"
+		return 0
+	})
+	done := make(chan int, 64)
+	for i in 0..60 { spawn(_guess, h, "${200000 + i}", done) }
+	passed := 0
+	for i in 0..60 { passed += recv(done) or 0 }
+	assert passed == PER_IP
+}

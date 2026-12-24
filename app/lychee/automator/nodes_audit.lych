@@ -1,95 +1,75 @@
 // Auditoria de um site: responde, tem os cabeçalhos de proteção, o certificado vai vencer, a porta está aberta, há link
 // quebrado. As perguntas que um SRE ou QA faz todo dia.
-
 import "std/net"
+import "std/url"
 import "../base"
 
 fn audit_nodes(t map[str]fn(Job) !Val) {
 	t["audit.http"] = _site_up
-	t["audit.headers"] = _safety_headers
+	t["audit.headers"] = j => out(headers_report(_page_of(j.p)?))
 	t["audit.tls"] = _certificate
 	t["audit.port"] = _port_open
 	t["audit.links"] = _broken_links
 }
 
-const _PATIENCE = 20000
-
 // O endereço do campo; sem http:// na frente vale https://.
-fn site_of(p Val) !Place {
-	t := clean(text_of(p, "url"))
-	full_url := t
-	if !contains(t, "://") { full_url = "https://" + t }
-	return place_of(full_url) or fail base.oops(400, "endereço inválido: ${t}")
+fn site_url(p Val) !str {
+	t := trimmed(p, "url")
+	return web_url(pick(contains(t, "://"), t, "https://" + t)) or fail wrong("endereço inválido: ${t}")
+}
+
+fn _page_of(p Val) !Reply {
+	url := site_url(p)?
+	return visit(url, 20000) catch e { fail oops(502, "o site não respondeu: ${reason(e)}") }
 }
 
 fn host_name(s str) str {
 	t := clean(s)
-	if contains(t, "://") {
-		p := place_of(t) or return ""
-		return p.host
-	}
-	return split(split(t, "/")[0], ":")[0]
+	h := cut_at(t, "://")
+	return cut_at(cut_at(pick(h.found, h.right, t), "/").left, ":").left
 }
 
 fn _site_up(j Job) !Val {
-	at := site_of(j.p)?
+	url := site_url(j.p)?
 	began := time_ms()
-	o := Obj({"url": Txt(place_text(at)), "status": Int(0)})
-	good := false
-	r := visit(at, _PATIENCE) catch e {
-		put(o, "reason", Txt("não respondeu: ${e}"))
+	why := ""
+	r := visit(url, 20000) catch e {
+		why = "não respondeu: ${e}"
 		Reply{}
 	}
 	ms := time_ms() - began
-	put(o, "ms", Int(ms))
-	if r.status > 0 {
-		body := body_text(r)
-		want := clean(text_of(j.p, "contains"))
-		most := whole(get(j.p, "max_ms")) or 0
-		why := ""
-		if r.status < 200 || r.status >= 400 { why = "respondeu ${r.status}" } else if want != "" && !contains(body, want) { why = "a página não tem o texto esperado" } else if most > 0 && ms > most { why = "demorou ${ms} ms" }
-		good = why == ""
-		put(o, "status", Int(r.status))
+	o := Obj({"url": Txt(url), "status": Int(r.status), "ms": Int(ms)})
+	if why == "" {
+		most := int_at(j.p, "max_ms")
+		if r.status < 200 || r.status >= 400 { why = "respondeu ${r.status}" } else if !contains(body_text(r), trimmed(j.p, "contains")) { why = "a página não tem o texto esperado" } else if most > 0 && ms > most { why = "demorou ${ms} ms" }
 		put(o, "size", Int(len(r.body)))
 		put(o, "final_url", Txt(r.url))
-		put(o, "reason", Txt(why))
 	}
-	put(o, "ok", Yes(good))
-	return way(good, o)
+	put(o, "reason", Txt(why))
+	put(o, "ok", Yes(why == ""))
+	return way(why == "", o)
 }
-
-const _CHECKS = ["strict-transport-security", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"]
-const _REASONS = ["HSTS: obriga o navegador a usar HTTPS", "CSP: limita de onde a página carrega scripts", "impede o navegador de adivinhar o tipo dos arquivos", "impede a página de ser embutida em outro site (clickjacking)", "controla o que vai no Referer para outros sites", "limita câmera, microfone e localização"]
 
 fn headers_report(r Reply) Val {
 	https := starts_with(r.url, "https://")
-	present := make([]Val, 0)
-	missing := make([]Val, 0)
-	for i, name in _CHECKS {
-		// frame-ancestors na CSP vale pelo X-Frame-Options
-		framed := name == "x-frame-options" && contains(lower(r.headers["content-security-policy"] or ""), "frame-ancestors")
-		if has(r.headers, name) || framed { append(present, Txt(name)) } else { append(missing, Obj({"header": Txt(name), "why": Txt(_REASONS[i])})) }
-	}
-	points := len(present)
-	if https { points += 1 }
-	server := Nil
-	if s := r.headers["server"] { server = Txt(s) }
-	return Obj({"url": Txt(r.url), "https": Yes(https), "score": Txt("${points}/7"), "points": Int(points), "present": Arr(present), "missing": Arr(missing), "server": server, "ok": Yes(len(missing) == 0 && https)})
-}
-
-fn _safety_headers(j Job) !Val {
-	r := visit(site_of(j.p)?, _PATIENCE) catch e { fail base.oops(502, "o site não respondeu: ${base.oops_of(e).text}") }
-	return out(headers_report(r))
+	checks := table("cabeçalhos")
+	// frame-ancestors na CSP vale pelo X-Frame-Options
+	framed := contains(lower(r.headers["content-security-policy"] or ""), "frame-ancestors")
+	there := (name str) => has(r.headers, name) || (framed && name == "x-frame-options")
+	order := ["strict-transport-security", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"]
+	present := filter(order, there)
+	missing := map(filter(order, k => !there(k)), k => Obj({"header": Txt(k), "why": get(checks, k)}))
+	points := len(present) + int(https)
+	return Obj({"url": Txt(r.url), "https": Yes(https), "score": Txt("${points}/7"), "points": Int(points), "present": strs(present), "missing": Arr(missing), "server": pick(has(r.headers, "server"), Txt(r.headers["server"] or ""), Nil), "ok": Yes(len(missing) == 0 && https)})
 }
 
 fn _certificate(j Job) !Val {
 	host := host_name(text_of(j.p, "host"))
-	if host == "" || !all(bytes(host), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-')) { fail base.oops(400, "informe o site (por exemplo: example.com)") }
+	if host == "" || !all(bytes(host), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-')) { fail wrong("informe o site (por exemplo: example.com)") }
 	n := whole(get(j.p, "port")) or 443
-	if n < 1 || n > 65535 { n = 443 }
-	r := powershell_or(j.w, embed("scripts/certificado.ps1"), 30000, {"BS_HOST": host, "BS_PORT": str(n)}, "não deu para ler o certificado: ")?
-	v := val_parse(clean(r)) or fail base.oops(502, "resposta ilegível ao ler o certificado")
-	put(v, "expired", Yes((whole(get(v, "days")) or 0) < 0))
+	r := powershell_or(j.w, embed("scripts/certificado.ps1"), 30000, {"BS_HOST": host, "BS_PORT": str(pick(n < 1 || n > 65535, 443, n))}, "não deu para ler o certificado: ")?
+	v := val_parse(clean(r)) or fail oops(502, "resposta ilegível ao ler o certificado")
+	put(v, "expired", Yes(int_at(v, "days") < 0))
 	return out(v)
 }
 
@@ -103,97 +83,45 @@ fn _knock(host str, n int, done chan bool) {
 }
 
 fn _port_open(j Job) !Val {
-	host := host_name(text_of(j.p, "host"))
-	n := whole(get(j.p, "port")) or 0
-	if n < 1 || n > 65535 { fail base.oops(400, "porta inválida") }
-	if host == "" { fail base.oops(400, "informe o servidor") }
+	host := host_name(needed(j.p, "host", "informe o servidor")?)
+	n := int_at(j.p, "port")
+	if n < 1 || n > 65535 { fail wrong("porta inválida") }
 	began := time_ms()
 	done := make(chan bool)
 	spawn(_knock, host, n, done)
-	open := recv(done, min(60, max(1, whole(get(j.p, "timeout_s")) or 5)) * 1000) or false
+	open := recv(done, int_in(j.p, "timeout_s", 5, 1, 60) * 1000) or false
 	return way(open, Obj({"host": Txt(host), "port": Int(n), "open": Yes(open), "ms": Int(time_ms() - began)}))
 }
 
 // ---------- links quebrados ----------
 
 // Os endereços dos <a href="..."> de uma página, cada um uma vez, na ordem.
-fn page_links(html str, from Place, most int) []str {
-	found := make([]str, 0)
-	seen := make(map[str]bool)
-	low := lower(html)
-	at := find(low, "<a")
-	while at >= 0 && len(found) < most {
-		end := find_from(low, ">", at)
-		if end < 0 { break }
-		if at + 2 < len(low) && is_space(low[at + 2]) {
-			if p := link_from(from, _href(html[at..end], low[at..end])) {
-				u := place_text(p)
-				if !has(seen, u) {
-					seen[u] = true
-					append(found, u)
-				}
-			}
-		}
-		at = find_from(low, "<a", at + 2)
-	}
-	return found
+fn page_links(html str, from str, most int) []str {
+	found := map(_all_matches("(?i)<a\\s(?:[^>]*?\\s)?href\\s*=\\s*(?:\"([^\"]*)|'([^']*))", html), h => link_url(from, cut_at(replace(h.groups[1] + h.groups[2], "&amp;", "&"), "#").left) or "")
+	return _unique(filter(found, u => u != ""), most)
 }
 
-fn _href(tag str, low str) str {
-	at := find(low, "href")
-	while at > 0 {
-		i := at + 4
-		while i < len(low) && is_space(low[i]) { i += 1 }
-		if is_space(low[at - 1]) && i < len(low) && low[i] == '=' {
-			i += 1
-			while i < len(low) && is_space(low[i]) { i += 1 }
-			if i < len(low) && (low[i] == '"' || low[i] == '\'') {
-				end := find_from(tag, chr(tag[i]), i + 1)
-				if end < 0 { end = len(tag) }
-				u := tag[i + 1..end]
-				if find(u, "#") >= 0 { u = u[..find(u, "#")] }
-				return replace(u, "&amp;", "&")
-			}
-		}
-		at = find_from(low, "href", at + 4)
-	}
-	return ""
-}
-
-struct _Tried { at int  why str }
-
-fn _try_links(work chan _Tried, done chan _Tried) {
-	for x in work {
-		r := visit(place_of(x.why) or continue, 12000) catch e {
-			why := e
-			if contains(e, "timed out") { why = "não respondeu em 12 s" }
-			send(done, _Tried{at: x.at, why: why})
-			continue
-		}
-		if r.status >= 400 { send(done, _Tried{at: x.at, why: "respondeu ${r.status}"}) } else { send(done, _Tried{at: x.at}) }
-	}
+// O que há de errado com um endereço; "" quando ele responde.
+fn _link_fault(_ int, url str) str {
+	r := visit(url, 12000) catch e { return pick(contains(e, "timed out"), "não respondeu em 12 s", e) }
+	return pick(r.status >= 400, "respondeu ${r.status}", "")
 }
 
 fn _broken_links(j Job) !Val {
-	page := visit(site_of(j.p)?, _PATIENCE) catch e { fail base.oops(502, "o site não respondeu: ${base.oops_of(e).text}") }
-	from := place_of(page.url) or fail base.oops(502, "endereço final inválido")
-	links := page_links(body_text(page), from, min(300, max(1, whole(get(j.p, "max")) or 50)))
-	work := make(chan _Tried)
-	done := make(chan _Tried)
-	for i, u in links { send(work, _Tried{at: i, why: u}) }
-	close(work)
-	for i in 0..min(8, len(links)) { spawn(_try_links, work, done) }
-	tried := make([]_Tried, 0)
-	for _ in links { append(tried, recv(done, 60000) or break) }
-	bad := filter(tried, x => x.why != "")
-	sort_by(bad, x => x.at)
-	return out(Obj({"url": Txt(page.url), "checked": Int(len(tried)), "broken": Arr(map(bad, x => Obj({"url": Txt(links[x.at]), "reason": Txt(x.why)}))), "ok": Yes(len(bad) == 0)}))
+	page := _page_of(j.p)?
+	links := page_links(body_text(page), page.url, int_in(j.p, "max", 50, 1, 300))
+	faults := base.together(0, links, 8, _link_fault)
+	bad := make([]Val, 0)
+	for i, why in faults {
+		if why != "" { append(bad, Obj({"url": Txt(links[i]), "reason": Txt(why)})) }
+	}
+	return out(Obj({"url": Txt(page.url), "checked": Int(len(faults)), "broken": Arr(bad), "ok": Yes(len(bad) == 0)}))
 }
 
 test "auditoria" {
-	from := place_of("http://x/a/") or Place{}
+	from := "http://x/a/"
 	assert page_links("<A class=\"b\" HREF = 'c?d=1&amp;e=2#f'>x</a><abbr href=\"não\"><a data-href=\"z\" href=\"/c\"><a href=\"#topo\"><a href=\"mailto:a@b\"><a href='c?d=1&e=2'>", from, 9) == ["http://x/a/c?d=1&e=2", "http://x/c"]
 	r := headers_report(Reply{url: "https://x/", headers: {"content-security-policy": "frame-ancestors 'none'", "server": "s"}})
-	assert txt(get(r, "score")) == "3/7" && get(r, "present") == strs(["content-security-policy", "x-frame-options"]) && !flag(r, "ok")
+	assert word(r, "score") == "3/7" && get(r, "present") == strs(["content-security-policy", "x-frame-options"]) && !flag(r, "ok")
 	assert host_name("https://a.b:9/x") == "a.b" && host_name("a.b:9/x") == "a.b"
 }

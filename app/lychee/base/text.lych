@@ -1,33 +1,59 @@
 // Texto dos arquivos: codificação, BOM, letras maiúsculas com acento e contagem como o editor faz (UTF-16).
 
+import "std/encoding"
+
 struct Decoded { text str  encoding str  bom bool }
+
+const BOM = "\xEF\xBB\xBF"
 
 // Windows-1252 de 0x80 a 0x9F; os cinco bytes sem letra viram o próprio código, como no navegador, e assim qualquer
 // arquivo lido volta com exatamente os mesmos bytes.
 const CP1252 = [0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178]
 
+fn _from_1252(c byte) int {
+	if c >= 0x80 && c < 0xA0 { return CP1252[int(c) - 0x80] }
+	return int(c)
+}
+
 // Tamanho da letra UTF-8 que começa em `i`, ou 0 quando os bytes não formam uma.
 fn rune_len(s str, i int) int {
 	a := int(s[i])
-	if a < 128 { return 1 }
-	n := 0
-	low := 0x80
-	high := 0xBF
-	if a >= 0xC2 && a <= 0xDF { n = 2 } else if a >= 0xE0 && a <= 0xEF {
-		n = 3
-		if a == 0xE0 { low = 0xA0 }
-		if a == 0xED { high = 0x9F }
-	} else if a >= 0xF0 && a <= 0xF4 {
-		n = 4
-		if a == 0xF0 { low = 0x90 }
-		if a == 0xF4 { high = 0x8F }
-	} else { return 0 }
-	if i + n > len(s) { return 0 }
-	if int(s[i + 1]) < low || int(s[i + 1]) > high { return 0 }
-	for k in 2..n {
-		if int(s[i + k]) & 0xC0 != 0x80 { return 0 }
+	if a < 0x80 { return 1 }
+	n := 2
+	if a >= 0xF0 { n = 4 } else if a >= 0xE0 { n = 3 }
+	if a < 0xC2 || a > 0xF4 || i + n > len(s) { return 0 }
+	for k in 1..n {
+		if !inner(s, i + k) { return 0 }
 	}
+	c := rune_at(s, i, n)
+	if (n == 3 && (c < 0x800 || c >> 11 == 27)) || (n == 4 && (c < 0x10000 || c > 0x10FFFF)) { return 0 }
 	return n
+}
+
+// O número da letra de `n` bytes que começa em `i`.
+fn rune_at(s str, i int, n int) int {
+	c := int(s[i])
+	if n > 1 { c = c & (0x7F >> n) }
+	for k in 1..n { c = c << 6 | int(s[i + k]) & 63 }
+	return c
+}
+
+// O byte em `i` continua uma letra que começou antes?
+fn inner(s str, i int) bool { return i < len(s) && int(s[i]) & 0xC0 == 0x80 }
+
+// Onde se chega andando `n` letras a partir de `at`: para a frente, ou para trás com `n` negativo.
+fn walk(s str, at int, n int) int {
+	i := at
+	for k in 0..n {
+		if i >= len(s) { return len(s) }
+		i += 1
+		while inner(s, i) { i += 1 }
+	}
+	for k in 0..-n {
+		if i > 0 { i -= 1 }
+		while i > 0 && inner(s, i) { i -= 1 }
+	}
+	return i
 }
 
 fn is_ascii(s str) bool {
@@ -50,93 +76,33 @@ fn is_utf8(s str) bool {
 // O texto com cada byte ruim trocado por �, para mostrar ou mandar em JSON.
 fn lossy(s str) str {
 	if is_utf8(s) { return s }
-	b := make([]byte, 0)
-	i := 0
-	while i < len(s) {
-		n := rune_len(s, i)
-		if n == 0 {
-			push(b, "�")
-			i += 1
-		} else {
-			push(b, s[i..i + n])
-			i += n
-		}
-	}
-	return str(b)
+	return from_code_points(code_points(s))
 }
 
-fn put_rune(b []byte, c int) {
-	if c < 0x80 { append(b, byte(c)) } else if c < 0x800 {
-		append(b, byte(0xC0 | c >> 6))
-		append(b, byte(0x80 | c & 63))
-	} else if c < 0x10000 {
-		append(b, byte(0xE0 | c >> 12))
-		append(b, byte(0x80 | c >> 6 & 63))
-		append(b, byte(0x80 | c & 63))
-	} else {
-		append(b, byte(0xF0 | c >> 18))
-		append(b, byte(0x80 | c >> 12 & 63))
-		append(b, byte(0x80 | c >> 6 & 63))
-		append(b, byte(0x80 | c & 63))
-	}
-}
-
-// O número da letra de `n` bytes que começa em `i`.
-fn rune_at(s str, i int, n int) int {
-	if n == 1 { return int(s[i]) }
-	if n == 2 { return (int(s[i]) & 31) << 6 | int(s[i + 1]) & 63 }
-	if n == 3 { return (int(s[i]) & 15) << 12 | (int(s[i + 1]) & 63) << 6 | int(s[i + 2]) & 63 }
-	return (int(s[i]) & 7) << 18 | (int(s[i + 1]) & 63) << 12 | (int(s[i + 2]) & 63) << 6 | int(s[i + 3]) & 63
-}
+fn put_rune(b []byte, c int) { push(b, from_code_points([c])) }
 
 // UTF-8 com ou sem BOM; o que não é UTF-8 válido é lido como Windows-1252, o padrão do Windows em português.
 fn decode_text(data str) Decoded {
-	if starts_with(data, "\xEF\xBB\xBF") { return Decoded{text: lossy(data[3..]), encoding: "utf-8", bom: true} }
+	if starts_with(data, BOM) { return Decoded{text: lossy(data[3..]), encoding: "utf-8", bom: true} }
 	if is_utf8(data) { return Decoded{text: data, encoding: "utf-8"} }
-	b := make([]byte, 0)
-	for c in data {
-		if c < 128 { append(b, c) } else if c < 0xA0 { put_rune(b, CP1252[int(c) - 128]) } else { put_rune(b, int(c)) }
-	}
-	return Decoded{text: str(b), encoding: "windows-1252"}
+	return Decoded{text: from_code_points(map(bytes(data), _from_1252)), encoding: "windows-1252"}
 }
 
 // O texto do editor de volta nos bytes do arquivo. Falha com a letra que não existe no Windows-1252.
 fn encode_text(text str, encoding str, bom bool) !str {
 	if encoding != "windows-1252" {
-		if !bom { return text }
-		if starts_with(text, "\xEF\xBB\xBF") { return text }
-		return "\xEF\xBB\xBF" + text
+		if !bom || starts_with(text, BOM) { return text }
+		return BOM + text
 	}
 	if is_ascii(text) { return text }
+	known := make(map[int]int)
+	for i in 0..256 { known[_from_1252(byte(i))] = i }
 	b := make([]byte, 0)
-	i := 0
-	while i < len(text) {
-		n := max(1, rune_len(text, i))
-		c := rune_at(text, i, n)
-		if c < 0x80 || (c >= 0xA0 && c <= 0xFF) { append(b, byte(c)) } else {
-			at := -1
-			for k, x in CP1252 {
-				if x == c { at = k }
-			}
-			if at < 0 { fail text[i..i + n] }
-			append(b, byte(128 + at))
-		}
-		i += n
-	}
+	for c in code_points(text) { append(b, byte(known[c] or fail from_code_points([c]))) }
 	return str(b)
 }
 
 fn looks_binary(data str) bool { return contains(data[..min(len(data), 8000)], "\x00") }
-
-// Quantas unidades UTF-16 o texto ocupa: é assim que o editor conta colunas.
-fn utf16_len(s str) int {
-	n := 0
-	for c in s {
-		if int(c) & 0xC0 != 0x80 { n += 1 }
-		if c >= 0xF0 { n += 1 }
-	}
-	return n
-}
 
 fn rune_count(s str) int {
 	n := 0
@@ -146,24 +112,19 @@ fn rune_count(s str) int {
 	return n
 }
 
+// Quantas unidades UTF-16 o texto ocupa: é assim que o editor conta colunas.
+fn utf16_len(s str) int {
+	n := rune_count(s)
+	for c in s {
+		if c >= 0xF0 { n += 1 }
+	}
+	return n
+}
+
 // Minúsculas também para letras acentuadas, gregas e cirílicas; cada letra continua com o mesmo número de bytes.
 fn fold_case(s str) str {
-	if is_ascii(s) { return lower(s) }
-	b := make([]byte, 0)
-	i := 0
-	while i < len(s) {
-		n := rune_len(s, i)
-		if n < 2 {
-			c := s[i]
-			if c >= 'A' && c <= 'Z' { c = byte(c + 32) }
-			append(b, c)
-			i += 1
-			continue
-		}
-		if n == 2 { put_rune(b, lower_rune(rune_at(s, i, 2))) } else { push(b, s[i..i + n]) }
-		i += n
-	}
-	return str(b)
+	if is_ascii(s) || !is_utf8(s) { return lower(s) }
+	return from_code_points(map(code_points(s), lower_rune))
 }
 
 fn lower_rune(c int) int {
@@ -171,29 +132,23 @@ fn lower_rune(c int) int {
 		if c >= 'A' && c <= 'Z' { return c + 32 }
 		return c
 	}
-	if c >= 0xC0 && c <= 0xDE && c != 0xD7 { return c + 32 }
+	if (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) || (c >= 0x410 && c <= 0x42F) { return c + 32 }
 	if (c >= 0x100 && c <= 0x12F) || (c >= 0x132 && c <= 0x137) || (c >= 0x14A && c <= 0x177) { return c | 1 }
 	if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E) { return c + (c & 1) }
-	if c >= 0x391 && c <= 0x3A9 && c != 0x3A2 { return c + 32 }
-	if c >= 0x410 && c <= 0x42F { return c + 32 }
 	if c >= 0x400 && c <= 0x40F { return c + 80 }
 	return c
 }
 
-// Chave para ordenar nomes sem ligar para maiúsculas nem acentos, como a página faz.
-fn sort_key(s str) str {
-	low := fold_case(s)
-	if is_ascii(low) { return low }
-	b := make([]byte, 0)
-	i := 0
-	while i < len(low) {
-		n := max(1, rune_len(low, i))
-		c := rune_at(low, i, n)
-		if c >= 0xE0 && c <= 0xE4 { append(b, 'a') } else if c == 0xE7 { append(b, 'c') } else if c >= 0xE8 && c <= 0xEB { append(b, 'e') } else if c >= 0xEC && c <= 0xEF { append(b, 'i') } else if c >= 0xF2 && c <= 0xF6 { append(b, 'o') } else if c >= 0xF9 && c <= 0xFC { append(b, 'u') } else { push(b, low[i..i + n]) }
-		i += n
-	}
-	return str(b)
+// As letras de U+00E0 a U+00FF sem o acento; um ponto é a que fica como está.
+const PLAIN = "aaaaa..ceeeeiiii..ooooo..uuuu..."
+
+fn _plain_rune(c int) int {
+	if c < 0xE0 || c > 0xFF || PLAIN[c - 0xE0] == '.' { return c }
+	return int(PLAIN[c - 0xE0])
 }
+
+// Chave para ordenar nomes sem ligar para maiúsculas nem acentos, como a página faz.
+fn sort_key(s str) str { return from_code_points(map(code_points(fold_case(s)), _plain_rune)) }
 
 test "codificação" {
 	all := make([]byte, 0)

@@ -107,14 +107,14 @@ fn open_windows() []Seen {
 	return out
 }
 
-// Uma folha de 24 bits por ponto, de cima para baixo, em que se desenha; `bits` é onde os pontos estão, e `whole`, a
+// Uma folha de 24 bits por ponto (32 na de uma janela, que noutra só pinta preto), de cima para baixo, em que se desenha; `bits` é onde os pontos estão, e `whole`, a
 // folha em que uma janela se desenha inteira antes.
 struct Sheet { dc int  picture int  before int  bits int  w int  h int  whole ?Sheet }
 
-fn sheet_new(w int, h int) ?Sheet {
+fn sheet_new(w int, h int, depth int) ?Sheet {
 	screen := GetDC(0)
 	at := win.cell()
-	picture := CreateDIBSection(screen, win.filled(44, [0, 40, 4, w, 8, -h, 12, 24 << 16 | 1]), 0, at, 0, 0)
+	picture := CreateDIBSection(screen, win.filled(44, [0, 40, 4, w, 8, -h, 12, depth << 16 | 1]), 0, at, 0, 0)
 	dc := CreateCompatibleDC(screen)
 	ReleaseDC(0, screen)
 	if picture == 0 || dc == 0 {
@@ -129,12 +129,12 @@ fn sheet_new(w int, h int) ?Sheet {
 }
 
 // A mesma folha enquanto o tamanho não muda; senão, outra no lugar dela.
-fn sheet_sized(old ?Sheet, w int, h int) ?Sheet {
+fn sheet_sized(old ?Sheet, w int, h int, depth int) ?Sheet {
 	if s := old {
 		if s.w == w && s.h == h { return s }
 		sheet_free(s)
 	}
-	return sheet_new(w, h)
+	return sheet_new(w, h, depth)
 }
 
 fn sheet_free(s Sheet) {
@@ -165,7 +165,7 @@ fn shoot(s Sheet, area Rect, h int, cursor bool) bool {
 		ReleaseDC(0, screen)
 	} else {
 		r := window_rect(h)
-		s.whole = sheet_sized(s.whole, max(2, r.w), max(2, r.h))
+		s.whole = sheet_sized(s.whole, max(2, r.w), max(2, r.h), 32)
 		if whole := s.whole { ok = PrintWindow(h, whole.dc, 2) != 0 && _paint_from(s, whole.dc, Rect{x: area.x - r.x, y: area.y - r.y, w: area.w, h: area.h}, 0xcc0020) }
 	}
 	if ok && cursor { _draw_cursor(s, area, h) }
@@ -231,7 +231,7 @@ test "foto da tela em JPEG" {
 	all_ := monitors()
 	assert len(all_) > 0
 	size := fit(all_[0].area.w, all_[0].area.h, 320, 200)
-	s := sheet_new(size.w, size.h) or Sheet{}
+	s := sheet_new(size.w, size.h, 24) or Sheet{}
 	shoot(s, all_[0].area, 0, true)
 	j := jpeg(jpeg_maker(), s, 0x3f333333) or ""
 	assert len(j) > 500 && j[0] == 0xff && j[1] == 0xd8 && j[len(j) - 1] == 0xd9

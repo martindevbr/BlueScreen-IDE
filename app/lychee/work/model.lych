@@ -1,6 +1,8 @@
 // O que a árvore precisa saber do projeto: módulos (pom.xml, .project, build.gradle, package.json) e as pastas de
 // código, teste e recursos. Dentro de src e test, pasta vira pacote.
 
+import "std/json"
+import "std/regex"
 import "../base"
 import "../hub"
 import "../win"
@@ -9,7 +11,8 @@ const IGNORED = ["node_modules", ".git", ".svn", "dist", "build", "target", ".id
 
 struct Root { path str  kind str }
 
-struct Model { roots []Root  modules map[str]str }
+// `roots`: o tipo de cada pasta de código. `modules`: o tipo de cada módulo.
+struct Model { roots map[str]str  modules map[str]str }
 
 fn ignored(name str) bool { return contains(IGNORED, name) }
 
@@ -18,137 +21,73 @@ fn under(a str, b str) str {
 	return "${a}/${b}"
 }
 
+// Um caminho do projeto como o Windows o quer.
+fn on_disk(project str, rel str) str { return base.join(project, replace(rel, "/", "\\")) }
+
+// Um trecho do arquivo, ou "" quando ele não abre.
+fn read_part(path str, at int, n int) str {
+	h := win.open_read(path) or return ""
+	text := win.read_at(h, at, n)
+	win.close_handle(h)
+	return text
+}
+
 // O modelo vale por um minuto; `fresh` lê o disco de novo.
 fn model_of(h hub.Hub, project str, fresh bool) Model {
-	key := "modelo:${base.fold_case(project)}"
-	if !fresh {
-		if t := hub.get(h, key) { return _unpack(t) }
-	}
-	m := Model{}
-	_scan(project, m, "", 0)
-	sort_by(m.roots, r => r.path)
-	hub.put(h, key, _pack(m), 60000)
-	return m
-}
-
-fn _pack(m Model) str {
-	out := make([]str, 0)
-	for r in m.roots { append(out, "r\t${r.path}\t${r.kind}") }
-	for k, v in m.modules { append(out, "m\t${k}\t${v}") }
-	return join(out, "\n")
-}
-
-fn _unpack(t str) Model {
-	m := Model{}
-	for l in lines(t) {
-		f := split(l, "\t")
-		if len(f) != 3 { continue }
-		if f[0] == "r" { append(m.roots, Root{path: f[1], kind: f[2]}) } else { m.modules[f[1]] = f[2] }
-	}
-	return m
+	return json_decode[Model](hub.kept(h, "modelo:${base.fold_case(project)}", 60000, fresh, () => {
+		m := Model{}
+		_scan(project, m, "", 0)
+		return json_encode(m)
+	})) or Model{}
 }
 
 // A pasta de código em que `rel` está; a mais funda, quando há uma dentro da outra.
 fn root_of(m Model, rel str) ?Root {
-	best := Root{}
-	for r in m.roots {
-		if (rel == r.path || starts_with(rel, r.path + "/")) && len(r.path) > len(best.path) { best = r }
+	at := rel
+	while at != "" {
+		if kind := m.roots[at] { return Root{path: at, kind: kind} }
+		at = at[..max(0, find_last(at, "/"))]
 	}
-	if best.path == "" { return none }
-	return best
-}
-
-fn root_kind(m Model, rel str) str {
-	for r in m.roots {
-		if r.path == rel { return r.kind }
-	}
-	return ""
-}
-
-fn _inside_root(m Model, rel str) bool {
-	for r in m.roots {
-		if starts_with(rel, r.path + "/") { return true }
-	}
-	return false
+	return none
 }
 
 fn _add_root(project str, m Model, at str, path str, kind str) {
 	p := base.slashes(trim(path))
 	if starts_with(p, "./") { p = p[2..] }
-	while ends_with(p, "/") { p = p[..len(p) - 1] }
+	p = base.without_end(p, "/")
 	if p == "" || contains(p, "\${") || p[0] == '/' || p[0] == '.' || (len(p) > 1 && p[1] == ':') { return }
 	r := under(at, p)
-	if root_kind(m, r) != "" || _inside_root(m, r) || !win.folder(base.join(project, r)) { return }
-	append(m.roots, Root{path: r, kind: kind})
+	if root_of(m, r) == none && win.folder(base.join(project, r)) { m.roots[r] = kind }
 }
 
-fn _read_small(path str) str {
-	e := win.stat(path) or return ""
-	if e.size > 262144 { return "" }
-	return win.read_all_of(path) or ""
-}
-
-fn no_comments(x str) str {
-	out := make([]byte, 0)
-	at := 0
-	while true {
-		a := find_from(x, "<!--", at)
-		if a < 0 { break }
-		e := find_from(x, "-->", a + 4)
-		if e < 0 { break }
-		push(out, x[at..a])
-		at = e + 3
-	}
-	push(out, x[at..])
-	return str(out)
-}
+fn no_comments(x str) str { return regex_replace(base.re("(?s)<!--.*?-->"), x, "") }
 
 // O que há entre <tag> e </tag>, todas as vezes.
-fn between(x str, tag str) []str {
-	out := make([]str, 0)
-	open := "<${tag}>"
-	at := 0
-	while true {
-		a := find_from(x, open, at)
-		if a < 0 { return out }
-		e := find_from(x, "</${tag}>", a)
-		if e < 0 { return out }
-		append(out, x[a + len(open)..e])
-		at = e
-	}
-	return out
-}
+fn between(x str, tag str) []str { return base.all_of("(?s)<${tag}>(.*?)</${tag}>", x) }
 
 fn _module_roots(project str, m Model, rel str, names map[str]bool) {
 	here := base.join(project, rel)
 	if has(names, "pom.xml") {
-		x := no_comments(_read_small(here + "\\pom.xml"))
-		for p in between(x, "sourceDirectory") { _add_root(project, m, rel, p, "src") }
-		for p in between(x, "testSourceDirectory") { _add_root(project, m, rel, p, "test") }
-		for p in between(x, "warSourceDirectory") { _add_root(project, m, rel, p, "web") }
-		for t in between(x, "testResources") {
-			for p in between(t, "directory") { _add_root(project, m, rel, p, "testres") }
+		x := no_comments(read_part(here + "\\pom.xml", 0, 262144))
+		for t in [["sourceDirectory", "src"], ["testSourceDirectory", "test"], ["warSourceDirectory", "web"]] {
+			for p in between(x, t[0]) { _add_root(project, m, rel, p, t[1]) }
 		}
-		for t in between(x, "resources") {
-			for p in between(t, "directory") { _add_root(project, m, rel, p, "res") }
+		for t in [["testResources", "testres"], ["resources", "res"]] {
+			for p in between(join(between(x, t[0]), ""), "directory") { _add_root(project, m, rel, p, t[1]) }
 		}
 	}
 	if has(names, ".classpath") {
-		for e in split(_read_small(here + "\\.classpath"), "<classpathentry")[1..] {
-			tag := e[..max(0, find(e, ">"))]
-			at := find(tag, " path=\"")
-			if !contains(tag, "kind=\"src\"") || at < 0 { continue }
-			p := split(tag[at + 7..], "\"")[0]
+		for e in regex_find_all(base.re("<classpathentry[^>]* path=\"([^\">]*)[^>]*>"), read_part(here + "\\.classpath", 0, 262144)) {
+			if !contains(e.text, "kind=\"src\"") { continue }
 			kind := "src"
-			if contains(lower(p), "test") { kind = "test" }
-			_add_root(project, m, rel, p, kind)
+			if contains(lower(e.groups[0]), "test") { kind = "test" }
+			_add_root(project, m, rel, e.groups[0], kind)
 		}
 	}
-	for r in [["src/main/java", "src"], ["src/main/kotlin", "src"], ["src/test/java", "test"], ["src/test/kotlin", "test"], ["src/main/resources", "res"], ["src/test/resources", "testres"], ["src/main/webapp", "web"], ["WebContent", "web"]] {
-		_add_root(project, m, rel, r[0], r[1])
+	for r in ["src/main/java:src", "src/main/kotlin:src", "src/test/java:test", "src/test/kotlin:test", "src/main/resources:res", "src/test/resources:testres", "src/main/webapp:web", "WebContent:web"] {
+		_add_root(project, m, rel, split(r, ":")[0], split(r, ":")[1])
 	}
-	any_here := any(m.roots, r => rel == "" || starts_with(r.path, rel + "/"))
-	if any_here { return }
+	if any(keys(m.roots), r => rel == "" || starts_with(r, rel + "/")) { return }
 	// projeto Java sem pom nem .classpath: "src" e "test" com código Java
 	for r in [["src", "src"], ["JavaSource", "src"], ["source", "src"], ["test", "test"]] {
 		if _has_java(base.join(here, r[0]), 0) { _add_root(project, m, rel, r[0], r[1]) }
@@ -158,14 +97,7 @@ fn _module_roots(project str, m Model, rel str, names map[str]bool) {
 fn _has_java(dir str, depth int) bool {
 	if depth > 8 { return false }
 	list := win.list(dir)
-	for e in list {
-		n := lower(e.name)
-		if !e.dir && (ends_with(n, ".java") || ends_with(n, ".kt") || ends_with(n, ".groovy") || ends_with(n, ".scala")) { return true }
-	}
-	for e in list {
-		if e.dir && !e.link && !ignored(e.name) && _has_java("${dir}\\${e.name}", depth + 1) { return true }
-	}
-	return false
+	return any(list, e => !e.dir && contains(["java", "kt", "groovy", "scala"], lower(base.extension(e.name)))) || any(list, e => e.dir && !e.link && !ignored(e.name) && _has_java("${dir}\\${e.name}", depth + 1))
 }
 
 fn _scan(project str, m Model, rel str, depth int) {
@@ -173,12 +105,14 @@ fn _scan(project str, m Model, rel str, depth int) {
 	names := make(map[str]bool)
 	for e in list { names[e.name] = true }
 	kind := ""
-	if has(names, "pom.xml") { kind = "maven" } else if has(names, "build.gradle") || has(names, "build.gradle.kts") { kind = "gradle" } else if has(names, ".project") || has(names, ".classpath") { kind = "eclipse" } else if has(names, "package.json") { kind = "node" }
+	for k in ["package.json:node", ".classpath:eclipse", ".project:eclipse", "build.gradle.kts:gradle", "build.gradle:gradle", "pom.xml:maven"] {
+		if has(names, split(k, ":")[0]) { kind = split(k, ":")[1] }
+	}
 	if kind != "" && rel != "" { m.modules[rel] = kind }
 	if (kind != "" && kind != "node") || rel == "" { _module_roots(project, m, rel, names) }
 	if depth >= 3 { return }
 	for e in list {
 		r := under(rel, e.name)
-		if e.dir && !e.link && !ignored(e.name) && e.name[0] != '.' && root_kind(m, r) == "" && !_inside_root(m, r) { _scan(project, m, r, depth + 1) }
+		if e.dir && !e.link && !ignored(e.name) && e.name[0] != '.' && root_of(m, r) == none { _scan(project, m, r, depth + 1) }
 	}
 }

@@ -1,278 +1,179 @@
-// Um fluxo: nós ligados por fios. A forma gravada é a mesma de sempre, então um arquivo vale nos dois núcleos.
+// Um fluxo: nós ligados por fios. `v` é o fluxo como está gravado; o resto são os campos dele que o motor usa.
 
-import "../base"
+struct Node { v Val  id str  kind str  params Val  off bool }
 
-struct Node { id str  kind str  title ?str  params Val  place Val  off bool  locked bool  size Val }
+struct Edge { from str  from_port str  to str  to_port str }
 
-struct Edge { id str  from str  from_port str  to str  to_port str }
+struct Flow { v Val  id str  name str  nodes []Node  edges []Edge }
 
-struct Flow { id str  name str  description str  active bool  locked bool  folder str  nodes []Node  edges []Edge  ui Val  updated_at ?str  next_run ?int }
+fn no_flow() Flow { return Flow{v: Nil} }
 
-fn _want(v Val, key str, where str) !str {
-	x := get(v, key)
-	if !is_txt(x) { fail base.oops(400, "fluxo inválido: falta \"${key}\" ${where}, ou não é um texto") }
-	return txt(x)
+fn flow_of(v Val) !Flow { return flow_by(v, forms())? }
+
+fn flow_by(v Val, form Val) !Flow {
+	o := shaped_by(v, "fluxo", get(form, "fluxo"))?
+	f := Flow{v: o, id: word(o, "id"), name: word(o, "name")}
+	for n in list_at(o, "nodes") { append(f.nodes, _node_of(n, get(form, "nó"))?) }
+	put(o, "nodes", Arr(map(f.nodes, n => n.v)))
+	links := make([]Val, 0)
+	for x in list_at(o, "edges") {
+		e := shaped_by(x, "conexão", get(form, "conexão"))?
+		append(links, e)
+		append(f.edges, Edge{from: word(e, "from"), from_port: word(e, "from_port"), to: word(e, "to"), to_port: word(e, "to_port")})
+	}
+	put(o, "edges", Arr(links))
+	put_folder(o, word(o, "folder"))
+	return f
 }
 
-fn _maybe_text(v Val, key str) !str {
-	x := get(v, key)
-	if x == Nil { return "" }
-	if !is_txt(x) { fail base.oops(400, "fluxo inválido: \"${key}\" tem que ser um texto") }
-	return txt(x)
-}
-
-fn _maybe_flag(v Val, key str) !bool {
-	x := get(v, key)
-	if x == Nil || x == Yes(false) { return false }
-	if x == Yes(true) { return true }
-	fail base.oops(400, "fluxo inválido: \"${key}\" tem que ser true ou false")
-}
-
-fn _pair(v Val) Val {
-	xs := items(v)
-	if len(xs) != 2 { return Nil }
-	a := real(xs[0]) or return Nil
-	b := real(xs[1]) or return Nil
-	return Arr([Num(a), Num(b)])
-}
-
-fn _list(v Val, key str) ![]Val {
-	x := get(v, key)
-	if x != Nil && !is_arr(x) { fail base.oops(400, "fluxo inválido: \"${key}\" tem que ser uma lista") }
-	return items(x)
-}
-
-fn _node_of(v Val) !Node {
-	if !is_obj(v) { fail base.oops(400, "fluxo inválido: um dos nós não é um objeto") }
-	n := Node{id: _want(v, "id", "num nó")?, kind: _want(v, "type", "num nó")?, params: get(v, "params"), place: _pair(get(v, "position")), size: _pair(get(v, "size"))}
-	if n.place == Nil { n.place = Arr([Num(0.0), Num(0.0)]) }
-	if is_txt(get(v, "title")) { n.title = txt(get(v, "title")) }
-	n.off = _maybe_flag(v, "disabled")?
-	n.locked = _maybe_flag(v, "locked")?
-	_renamed(n)
-	return n
+fn _node_of(v Val, form Val) !Node {
+	o := shaped_by(v, "nó", form)?
+	for k in ["position", "size"] {
+		xs := map(list_at(o, k), x => Num(real(x) or 0.0))
+		if len(xs) == 2 { put(o, k, Arr(xs)) } else if k == "size" { delete(fields(o), k) } else { put(o, k, Arr([Num(0.0), Num(0.0)])) }
+	}
+	_renamed(o)
+	return Node{v: o, id: word(o, "id"), kind: word(o, "type"), params: get(o, "params"), off: flag(o, "disabled")}
 }
 
 // Nós do antigo plugin Navegador: hoje são do núcleo, e o segredo do Cofre que ele pedia virou credencial daqui.
-fn _renamed(n Node) {
-	if n.kind == "plugin.navegador.site" { n.kind = "browser.run" } else if n.kind == "plugin.navegador.test" { n.kind = "browser.test" } else { return }
-	p := _vault_to_cred(n.params)
+fn _renamed(o Val) {
+	kind := {"plugin.navegador.site": "browser.run", "plugin.navegador.test": "browser.test"}[word(o, "type")] or return
+	p := each_text(get(o, "params"), fn(s str) str {
+		for m in secret_marks(s, "vault:") {
+			if plain_name(trim(m.key[6..])) { s = replace(s, m.text, "{{cred:${trim(m.key[6..])}}}") }
+		}
+		return s
+	})
 	if !is_obj(p) { p = nothing() }
-	if txt(get(p, "profile")) == "" { put(p, "profile", Txt("keep")) }
-	if txt(get(p, "device")) == "" { put(p, "device", Txt("desktop")) }
-	if n.kind == "browser.run" && get(p, "speed") == Nil { put(p, "speed", Txt("normal")) }
-	steps := filter(items(get(p, "steps")), s => is_obj(s))
+	for k, usual in ({"profile": "keep", "device": "desktop", "speed": "normal"}) {
+		if word(p, k) == "" && (k != "speed" || (kind == "browser.run" && get(p, k) == Nil)) { put(p, k, Txt(usual)) }
+	}
+	steps := filter(list_at(p, "steps"), s => is_obj(s))
 	for s in steps {
 		if get(s, "opt") == Nil { put(s, "opt", Txt("")) }
 	}
 	put(p, "steps", Arr(steps))
-	n.params = p
+	put(o, "params", p)
+	put(o, "type", Txt(kind))
 }
 
-fn _vault_to_cred(v Val) Val {
-	match v {
-		Txt(s) {
-			b := make([]byte, 0)
-			at := 0
-			while true {
-				open := find_from(s, "{{", at)
-				if open < 0 { break }
-				end := find_from(s, "}}", open)
-				if end < 0 { break }
-				inside := trim(s[open + 2..end])
-				if starts_with(inside, "vault:") && _good_type(trim(inside[6..])) {
-					push(b, s[at..open])
-					push(b, "{{cred:${trim(inside[6..])}}}")
-					at = end + 2
-				} else {
-					push(b, s[at..open + 2])
-					at = open + 2
-				}
-			}
-			push(b, s[at..])
-			return Txt(str(b))
-		}
-		Arr(xs) { return Arr(map(xs, x => _vault_to_cred(x))) }
-		Obj(m) {
-			out := make(map[str]Val)
-			for k, x in m { out[k] = _vault_to_cred(x) }
-			return Obj(out)
-		}
-		else { return v }
+fn active(f Flow) bool { return flag(f.v, "active") }
+
+fn next_run(f Flow) ?int { return whole(get(f.v, "next_run")) }
+
+fn node_at(f Flow, id str) ?Node {
+	for n in f.nodes {
+		if n.id == id { return n }
 	}
+	return none
 }
 
-fn flow_of(v Val) !Flow {
-	if !is_obj(v) { fail base.oops(400, "fluxo inválido: não é um objeto") }
-	f := Flow{id: _maybe_text(v, "id")?, name: _maybe_text(v, "name")?, description: _maybe_text(v, "description")?, active: _maybe_flag(v, "active")?, locked: _maybe_flag(v, "locked")?, folder: _maybe_text(v, "folder")?, ui: get(v, "ui"), next_run: whole(get(v, "next_run"))}
-	if is_txt(get(v, "updated_at")) { f.updated_at = txt(get(v, "updated_at")) }
-	for n in _list(v, "nodes")? { append(f.nodes, _node_of(n)?) }
-	for e in _list(v, "edges")? { append(f.edges, Edge{id: _maybe_text(e, "id")?, from: _want(e, "from", "numa conexão")?, from_port: _want(e, "from_port", "numa conexão")?, to: _want(e, "to", "numa conexão")?, to_port: _want(e, "to_port", "numa conexão")?}) }
-	return f
-}
+// Os nós ligados deste tipo.
+fn of_kind(f Flow, kind str) []Node { return filter(f.nodes, n => (n.kind == kind && !n.off)) }
 
-fn _or_null(s ?str) str {
-	if t := s { return quoted(t) }
-	return "null"
-}
-
-fn node_text(n Node) str {
-	size := ""
-	if n.size != Nil { size = ",\"size\":${val_text(n.size)}" }
-	return "{\"id\":${quoted(n.id)},\"type\":${quoted(n.kind)},\"title\":${_or_null(n.title)},\"params\":${val_text(n.params)},\"position\":${val_text(n.place)},\"disabled\":${n.off},\"locked\":${n.locked}${size}}"
-}
-
-fn edge_text(e Edge) str { return "{\"id\":${quoted(e.id)},\"from\":${quoted(e.from)},\"from_port\":${quoted(e.from_port)},\"to\":${quoted(e.to)},\"to_port\":${quoted(e.to_port)}}" }
-
-fn flow_text(f Flow) str {
-	folder := ""
-	if f.folder != "" { folder = "\"folder\":${quoted(f.folder)}," }
-	next := "null"
-	if t := f.next_run { next = str(t) }
-	return "{\"id\":${quoted(f.id)},\"name\":${quoted(f.name)},\"description\":${quoted(f.description)},\"active\":${f.active},\"locked\":${f.locked},${folder}\"nodes\":${base.list_of(map(f.nodes, n => node_text(n)))},\"edges\":${base.list_of(map(f.edges, e => edge_text(e)))},\"ui\":${val_text(f.ui)},\"updated_at\":${_or_null(f.updated_at)},\"next_run\":${next}}"
-}
-
-fn node_title(x Specs, n Node) str {
-	if t := n.title {
-		if clean(t) != "" { return t }
-	}
-	return spec_name(x, n.kind)
-}
+fn node_title(x Specs, n Node) str { return either(word(n.v, "title"), spec_name(x, n.kind)) }
 
 fn is_trigger(n Node) bool { return starts_with(n.kind, "trigger.") }
 
-fn has_trigger(f Flow) bool { return any(f.nodes, n => (is_trigger(n) && !n.off)) }
-
-// Nós com um trecho do fluxo dentro deles: o que sai desta porta roda várias vezes (laços) ou sob proteção (Tentar).
-fn body_port(kind str) str {
-	if kind == "logic.each" { return "item" }
-	if kind == "logic.while" || kind == "logic.repeat" { return "loop" }
-	if kind == "logic.try" { return "try" }
-	return ""
+fn need_trigger(f Flow, why str) ! {
+	if !any(f.nodes, n => (is_trigger(n) && !n.off)) { fail wrong(why) }
 }
 
-// Os nós alcançados a partir de um nó, por uma porta ("": por todas), por qualquer caminho.
-fn reach(f Flow, from str, port str) map[str]bool {
-	next := make(map[str][]str)
-	for e in f.edges {
-		if !has(next, e.from) { next[e.from] = [] }
-		append(next[e.from], e.to)
-	}
+// Nós com um trecho do fluxo dentro deles: o que sai desta porta roda várias vezes (laços) ou sob proteção (Tentar).
+fn body_port(kind str) str { return {"logic.each": "item", "logic.while": "loop", "logic.repeat": "loop", "logic.try": "try"}[kind] or "" }
+
+// Estes nós e todos os que vêm depois deles.
+fn reach(edges []Edge, stack []str) map[str]bool {
 	seen := make(map[str]bool)
-	stack := make([]str, 0)
-	for e in f.edges {
-		if e.from == from && (port == "" || e.from_port == port) { append(stack, e.to) }
-	}
 	while len(stack) > 0 {
 		x := pop(stack)
 		if has(seen, x) { continue }
 		seen[x] = true
-		for y in (next[x] or []) { append(stack, y) }
+		add_all(stack, map(filter(edges, e => e.from == x), e => e.to))
 	}
 	return seen
 }
 
-fn endpoint_name_ok(s str) bool {
-	t := clean(s)
-	return len(t) <= 60 && _good_type(t)
-}
+// O que vem depois de um nó por uma porta ("": por todas), e o que vem antes dele.
+fn after(f Flow, id str, port str) map[str]bool { return reach(f.edges, map(filter(f.edges, e => (e.from == id && (port == "" || e.from_port == port))), e => e.to)) }
 
-fn _bad(text str) str { return base.oops(400, text) }
+fn before(f Flow, id str) map[str]bool { return reach(map(f.edges, e => Edge{from: e.to, to: e.from}), map(filter(f.edges, e => e.to == id), e => e.from)) }
+
+fn endpoint_name_ok(s str) bool { return len(clean(s)) <= 60 && plain_name(clean(s)) }
+
+fn plain_name(s str) bool { return s != "" && all(bytes(s), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')) }
 
 fn _check_node(n Node, x Specs) ! {
-	if !has(x.of, n.kind) { fail _bad("tipo de nó não suportado: ${n.kind}") }
+	if !has(x.of, n.kind) { fail wrong("tipo de nó não suportado: ${n.kind}") }
 	if n.off { return }
 	p := n.params
-	if n.kind == "trigger.file" && clean(txt(get(p, "path"))) == "" { fail _bad("\"Quando um arquivo mudar\": informe o arquivo ou a pasta") }
-	if n.kind == "trigger.webhook" && !endpoint_name_ok(txt(get(p, "name"))) { fail _bad("Endpoint HTTP: o nome aceita letras, números, hífen e sublinhado (até 60)") }
-	if n.kind == "trigger.schedule" {
-		every := whole(get(p, "every_minutes")) or 0
-		if txt(get(p, "mode")) == "daily" {
-			if clock(txt(get(p, "time"))) == none { fail _bad("agenda: informe o horário como HH:MM") }
-		} else if every < 1 || every > 525600 { fail _bad("agenda: o intervalo vai de 1 a 525600 minutos") } else if error_of(window_of(p)) != none { fail _bad("agenda: informe os horários do intervalo como HH:MM") }
-	}
+	if n.kind == "trigger.file" && trimmed(p, "path") == "" { fail wrong("\"Quando um arquivo mudar\": informe o arquivo ou a pasta") }
+	if n.kind == "trigger.webhook" && !endpoint_name_ok(word(p, "name")) { fail wrong("Endpoint HTTP: o nome aceita letras, números, hífen e sublinhado (até 60)") }
+	if n.kind != "trigger.schedule" { return }
+	every := int_at(p, "every_minutes")
+	if word(p, "mode") == "daily" {
+		if clock(word(p, "time")) == none { fail wrong("agenda: informe o horário como HH:MM") }
+	} else if every < 1 || every > 525600 { fail wrong("agenda: o intervalo vai de 1 a 525600 minutos") } else if error_of(window_of(p)) != none { fail wrong("agenda: informe os horários do intervalo como HH:MM") }
 }
 
 // A estrutura (nós, portas, ciclos) e a ordem de execução. Rascunho sem gatilho pode ser salvo: quem exige o gatilho é
 // a execução.
 fn validate(f Flow, x Specs) ![]int {
-	if clean(f.name) == "" { fail _bad("dê um nome ao fluxo") }
-	if len(f.nodes) == 0 { fail _bad("o fluxo ainda não tem nós") }
-	if len(f.nodes) > 200 || len(f.edges) > 1000 { fail _bad("fluxo grande demais: até 200 nós e 1000 conexões") }
+	if clean(f.name) == "" { fail wrong("dê um nome ao fluxo") }
+	if len(f.nodes) == 0 { fail wrong("o fluxo ainda não tem nós") }
+	if len(f.nodes) > 200 || len(f.edges) > 1000 { fail wrong("fluxo grande demais: até 200 nós e 1000 conexões") }
 	place := make(map[str]int)
 	for i, n in f.nodes {
-		if n.id == "" || has(place, n.id) { fail _bad("identificador de nó vazio ou repetido") }
+		if n.id == "" || has(place, n.id) { fail wrong("identificador de nó vazio ou repetido") }
 		place[n.id] = i
 		_check_node(n, x)?
 	}
-	if len(filter(f.nodes, n => (n.kind == "trigger.schedule" && !n.off))) > 1 { fail _bad("use uma única Agenda por fluxo") }
-	degree := make([]int, len(f.nodes), 0)
-	next := map(f.nodes, _ => make([]int, 0))
-	seen := make(map[str]bool)
-	for e in f.edges {
-		a := place[e.from] or fail _bad("conexão aponta para nó inexistente")
-		b := place[e.to] or fail _bad("conexão aponta para nó inexistente")
-		if !has_port(x, f.nodes[a].kind, "outputs", e.from_port) || !has_port(x, f.nodes[b].kind, "inputs", e.to_port) { fail _bad("porta inválida na conexão") }
-		key := "${a}/${e.from_port}/${b}/${e.to_port}"
-		if has(seen, key) { fail _bad("conexão repetida") }
-		seen[key] = true
-		degree[b] += 1
-		append(next[a], b)
+	if len(of_kind(f, "trigger.schedule")) > 1 { fail wrong("use uma única Agenda por fluxo") }
+	waits := make([]int, len(f.nodes), 0)
+	for i, e in f.edges {
+		a := place[e.from] or fail wrong("conexão aponta para nó inexistente")
+		b := place[e.to] or fail wrong("conexão aponta para nó inexistente")
+		if !contains(ports(x, f.nodes[a].kind, "outputs"), e.from_port) || !contains(ports(x, f.nodes[b].kind, "inputs"), e.to_port) { fail wrong("porta inválida na conexão") }
+		if contains(f.edges[..i], e) { fail wrong("conexão repetida") }
+		waits[b] += 1
 	}
-	order := _in_order(degree, next)
-	if len(order) != len(f.nodes) { fail _bad("o fluxo tem um ciclo: uma conexão volta para um nó anterior. Para repetir um trecho, use Para cada item, Repetir ou Repetir enquanto.") }
+	order := make([]int, 0)
+	// entre os nós prontos, vai primeiro o que aparece antes no documento
+	while contains(waits, 0) {
+		at := 0
+		while waits[at] != 0 { at += 1 }
+		waits[at] = -1
+		append(order, at)
+		for e in f.edges {
+			if place[e.from] == at { waits[place[e.to] or 0] -= 1 }
+		}
+	}
+	if len(order) != len(f.nodes) { fail wrong("o fluxo tem um ciclo: uma conexão volta para um nó anterior. Para repetir um trecho, use Para cada item, Repetir ou Repetir enquanto.") }
 	_check_bodies(f, x)?
 	return order
-}
-
-// Entre os nós prontos, vai primeiro o que aparece antes no documento.
-fn _in_order(degree []int, next [][]int) []int {
-	out := make([]int, 0)
-	done := make([]bool, len(degree), false)
-	while true {
-		at := -1
-		for i in 0..len(degree) {
-			if degree[i] == 0 && !done[i] {
-				at = i
-				break
-			}
-		}
-		if at < 0 { return out }
-		done[at] = true
-		append(out, at)
-		for b in next[at] { degree[b] -= 1 }
-	}
-	return out
-}
-
-fn _title_at(f Flow, x Specs, id str) str {
-	for n in f.nodes {
-		if n.id == id { return node_title(x, n) }
-	}
-	return ""
 }
 
 // O trecho de dentro de um laço (ou de um Tentar) não se mistura com o que vem depois nem recebe fio de fora: o de
 // dentro roda várias vezes, o de fora uma só.
 fn _check_bodies(f Flow, x Specs) ! {
-	loops := map(filter(f.nodes, n => (!n.off && contains(["logic.each", "logic.while", "logic.repeat"], n.kind))), n => reach(f, n.id, body_port(n.kind)))
-	for n in f.nodes {
-		if n.off { continue }
+	on := filter(f.nodes, n => !n.off)
+	loops := filter(on, n => (body_port(n.kind) != "" && n.kind != "logic.try"))
+	for n in on {
 		title := node_title(x, n)
-		if (n.kind == "logic.break" || n.kind == "logic.next") && !any(loops, b => has(b, n.id)) { fail _bad("\"${title}\" só funciona dentro de um laço: ligue-o depois da saída de repetição de Para cada item, Repetir ou Repetir enquanto") }
+		if (n.kind == "logic.break" || n.kind == "logic.next") && !any(loops, l => has(after(f, l.id, body_port(l.kind)), n.id)) { fail wrong("\"${title}\" só funciona dentro de um laço: ligue-o depois da saída de repetição de Para cada item, Repetir ou Repetir enquanto") }
 		port := body_port(n.kind)
 		if port == "" { continue }
-		body := reach(f, n.id, port)
+		body := after(f, n.id, port)
 		inside := {"item": "cada item", "loop": "repetir", "try": "tentar"}[port] or port
+		called := (id str) => node_title(x, node_at(f, id) or n)
 		for e in f.edges {
 			if e.from == n.id && e.from_port != port {
-				after := keys(reach(f, e.to, ""))
-				append(after, e.to)
-				for y in after {
-					if has(body, y) { fail _bad("\"${title}\": o nó \"${_title_at(f, x, y)}\" está ligado ao trecho de dentro (saída ${inside}) e também ao que vem depois dele. Separe os dois caminhos.") }
+				for y in keys(reach(f.edges, [e.to])) {
+					if has(body, y) { fail wrong("\"${title}\": o nó \"${called(y)}\" está ligado ao trecho de dentro (saída ${inside}) e também ao que vem depois dele. Separe os dois caminhos.") }
 				}
 			}
-			if has(body, e.to) && e.from != n.id && !has(body, e.from) { fail _bad("\"${title}\": o nó \"${_title_at(f, x, e.to)}\" roda dentro dele (saída ${inside}) e recebe uma conexão de fora. Dentro do trecho, leia um nó de fora com {{nodes.ID.out}} em vez de ligar.") }
+			if has(body, e.to) && e.from != n.id && !has(body, e.from) { fail wrong("\"${title}\": o nó \"${called(e.to)}\" roda dentro dele (saída ${inside}) e recebe uma conexão de fora. Dentro do trecho, leia um nó de fora com {{nodes.ID.out}} em vez de ligar.") }
 		}
 	}
 }

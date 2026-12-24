@@ -1,0 +1,18 @@
+// Um agente de IA de mentira: guarda o que recebeu e responde o que está preparado. Fica na pasta do lado que o chama.
+//   <pasta>\falso.exe [argumentos]   lê a entrada, escreve pedido-N.txt e responde resposta-N.txt (ou espera, se for "esperar")
+
+import "std/fs"
+
+fn main() ! {
+	dir := path_parent(exe_path())
+	n := 1
+	while file_exists("${dir}/pedido-${n}.txt") { n += 1 }
+	write_file("${dir}/pedido-${n}.txt", "${join(args(), " ")}\n${read_all()}")?
+	text := read_file("${dir}/resposta-${n}.txt") or "sem resposta preparada"
+	if text == "esperar" { sleep(60000) }
+	if text == "falhar" {
+		eprintln("sem crédito")
+		exit(3)
+	}
+	print(text)
+}

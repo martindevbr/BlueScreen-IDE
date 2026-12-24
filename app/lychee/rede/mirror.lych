@@ -1,0 +1,165 @@
+// O espelho: o que uma janela faz (abrir projeto e abas, editar, rolar) se repete nas outras. O núcleo repassa as
+// mensagens sem entendê-las, menos nas que vêm da rede ou vão para ela: a janela do PC obedece ao que chega, e um
+// aparelho não pode fazê-la abrir um arquivo de fora da pasta do BlueScreen e receber o texto dele de volta.
+
+import "std/json"
+import "std/ws"
+import "../base"
+import "../hub"
+import "../win"
+
+// `sid`: a sessão de quem veio da rede; "" numa janela deste PC.
+struct Guest { hub hub.Hub  room Room  yard Yard  home str  sid str  ip str }
+
+struct _Peer { id int  ws Ws  g Guest }
+
+enum _Said {
+	In(int, Ws, Guest)
+	Expel([]str, chan bool)
+	Out(int)
+	Say(int, str, bool)
+}
+
+struct Room { inbox chan _Said }
+
+fn room_new() Room {
+	r := Room{inbox: make(chan _Said, 256)}
+	spawn(_host, r.inbox)
+	return r
+}
+
+// Quem perdeu a sessão sai do espelho, e só então isto volta: o PC recebe a resposta com o espelho já fechado.
+fn expel(r Room, sids []str) {
+	done := make(chan bool, 1)
+	send(r.inbox, Expel(sids, done))
+	recv(done, 3000) catch e { false }
+}
+
+fn _may_stay(g Guest) bool { return g.sid == "" || known(g.hub, g.sid, g.ip) }
+
+fn _count(peers []_Peer) {
+	for p in peers { ws_send(p.ws, "{\"t\":\"peers\",\"n\":${len(peers)}}") catch e { } }
+}
+
+// Um aparelho lento não prende os outros: quem tem 4 MB esperando é desligado pela biblioteca.
+fn _host(inbox chan _Said) {
+	peers := make([]_Peer, 0)
+	for m in inbox {
+		match m {
+			In(id, ws, g) {
+				// a sessão pode ter acabado enquanto ele chegava
+				if _may_stay(g) {
+					append(peers, _Peer{id: id, ws: ws, g: g})
+					_count(peers)
+				} else { ws_close(ws, 1008, "") }
+			}
+			Out(id) {
+				peers = filter(peers, p => p.id != id)
+				_count(peers)
+			}
+			Expel(sids, done) {
+				for p in peers {
+					if contains(sids, p.g.sid) { ws_close(p.ws, 1008, "") }
+				}
+				peers = filter(peers, p => !contains(sids, p.g.sid))
+				send(done, true)
+				_count(peers)
+			}
+			Say(id, text, near_only) {
+				for p in peers {
+					if p.id == id || (near_only && p.g.sid != "") { continue }
+					if _may_stay(p.g) { ws_send(p.ws, text) catch e { } } else { ws_close(p.ws, 1008, "") }
+				}
+			}
+		}
+	}
+}
+
+const _KINDS = ["hello", "state", "project", "tool", "open", "close", "edit", "need", "full", "save", "sel", "scroll"]
+
+// A chave de uma aba tem o projeto e o arquivo; o que ela disser de fora da pasta não atravessa.
+fn _place_ok(y Yard, project str, path str) bool {
+	if project == "" { return path == "" }
+	p := base.absolute(project, y.root)
+	if base.is_unc(project) || !base.is_absolute(project) || !inside(y, p) || any(split(base.slashes(p), "/"), private_part) { return false }
+	return path == "" || path_refusal(y, p, path) == ""
+}
+
+// A chave da aba é "projeto|arquivo::modo": uma de outro arquivo faria a janela trocar para uma aba que não é esta.
+fn _tab_ok(y Yard, j Json) bool {
+	project := base.text_at(j, "project")
+	path := base.text_at(j, "path")
+	return project != "" && path != "" && starts_with(base.text_at(j, "k"), "${project}|${path}::") && _place_ok(y, project, path)
+}
+
+// Uma mensagem que cruza a rede, num sentido ou no outro.
+fn may_cross(y Yard, text str, keys_ map[str]bool) bool {
+	j := json_parse(text) or return false
+	t := base.text_at(j, "t")
+	if !contains(_KINDS, t) { return false }
+	tab := json_get(j, "tab") or JNull
+	if t == "project" { return _place_ok(y, base.text_at(j, "path"), "") }
+	if t == "state" {
+		if !_place_ok(y, base.text_at(j, "project"), "") { return false }
+		if tab == JNull { return true }
+		if !_tab_ok(y, tab) { return false }
+		keys_[base.text_at(tab, "k")] = true
+		return true
+	}
+	if t == "open" {
+		if !_tab_ok(y, j) { return false }
+		if len(keys_) > 5000 { return false }
+		keys_[base.text_at(j, "k")] = true
+		return true
+	}
+	if t == "hello" || t == "tool" { return true }
+	// o resto fala de uma aba pela chave: só das que já se viu abrir dentro da pasta
+	return has(keys_, base.text_at(j, "k"))
+}
+
+fn mirror(ws Ws, g Guest) ! {
+	far := g.sid != ""
+	ws.max = 8388608
+	id := hub.bump(g.hub, "espelho")
+	who := "deste PC"
+	if far { who = "da rede (${g.ip})" }
+	base.note(g.home, "espelho: entrou uma janela ${who}")
+	send(g.room.inbox, In(id, ws, g))
+	_relay(ws, g, id, far) catch e { }
+	send(g.room.inbox, Out(id))
+}
+
+fn _relay(ws Ws, g Guest, id int, far bool) ! {
+	seen := make(map[str]bool)
+	while true {
+		text := ws_read(ws)?
+		if ws.binary { continue }
+		if far {
+			if !known(g.hub, g.sid, g.ip) {
+				ws_close(ws, 1008, "a sessão acabou")
+				return
+			}
+			if may_cross(g.yard, text, seen) { send(g.room.inbox, Say(id, text, false)) }
+			continue
+		}
+		// o que esta janela faz fora da pasta fica entre as janelas deste PC
+		send(g.room.inbox, Say(id, text, !may_cross(g.yard, text, seen)))
+	}
+}
+
+test "o que o espelho deixa passar" {
+	d := "${env("TEMP") or "."}\\bs-espelho-${win.unique()}"
+	win.make_dirs(d + "\\raiz\\p")?
+	win.make_dirs(d + "\\fora")?
+	root := d + "\\raiz"
+	y := Yard{root: root}
+	k := make(map[str]bool)
+	open := fn(p str, f str, key str) str { return "{\"t\":\"open\",\"k\":${base.quote("${p}|${f}::${key}")},\"project\":${base.quote(p)},\"path\":\"${f}\",\"mode\":\"editor\"}" }
+	assert may_cross(y, open(root + "\\p", "a.txt", "k1"), k) && may_cross(y, "{\"t\":\"need\",\"k\":${base.quote("${root}\\p|a.txt::k1")}}", k) && !may_cross(y, replace(open(root + "\\p", "a.txt", "k1"), "|a.txt::", "|outro::"), k)
+	assert !may_cross(y, open(d + "\\fora", "s.txt", "k2"), k) && !may_cross(y, "{\"t\":\"full\",\"k\":\"k2\",\"x\":\"\"}", k)
+	assert !may_cross(y, open(root + "\\p", "../../fora/s.txt", "k3"), k) && !may_cross(y, open("", "C:/x", "k4"), k) && !may_cross(y, open(root + "\\p", ".git/config", "k5"), k)
+	assert !may_cross(y, "{\"t\":\"project\",\"path\":${base.quote(d + "\\fora")}}", k) && may_cross(y, "{\"t\":\"project\",\"path\":null}", k)
+	assert !may_cross(y, "{\"t\":\"run\"}", k) && !may_cross(y, "lixo", k) && may_cross(y, "{\"t\":\"state\",\"project\":null,\"tab\":null}", k)
+	assert !may_cross(y, "{\"t\":\"state\",\"project\":null,\"tab\":{\"k\":\"k9\",\"project\":${base.quote(d + "\\fora")},\"path\":\"s\"}}", k)
+	win.delete_all(d)
+}

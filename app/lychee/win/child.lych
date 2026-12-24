@@ -24,8 +24,9 @@ extern "kernel32.dll" "CancelIoEx" fn _cancel_read(h int, ov int) i32
 const _HANDLES_ATTRIBUTE = 0x20002
 
 // `vars` acrescenta ou troca variáveis do ambiente da IDE ("" tira). `joined`: os erros vêm junto da saída.
-// `no_input`: a entrada nasce fechada, como a de um programa que não espera nada.
-struct ChildOptions { dir str  vars map[str]str  joined bool  no_input bool }
+// `no_input`: a entrada nasce fechada, como a de um programa que não espera nada. `memory`: o mais que o programa e os
+// filhos dele podem usar, em bytes.
+struct ChildOptions { dir str  vars map[str]str  joined bool  no_input bool  memory int }
 
 // 0 no lugar de um cano que não existe (entrada fechada, erros junto).
 struct Child { process int  pid int  job int  input int  output int  errors int }
@@ -121,17 +122,21 @@ fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
 	if ok == 0 { fail why(code) }
 	c.process = get64(info, 0)
 	c.pid = get32(info, 16)
-	c.job = _job()
+	c.job = _job(o.memory)
 	_job_add(c.job, c.process)
 	_resume(get64(info, 8))
 	close_handle(get64(info, 8))
 }
 
 // O grupo do programa: quando a última porta para ele se fecha, também por uma queda da IDE, o Windows encerra todos.
-fn _job() int {
+fn _job(memory int) int {
 	job := _job_new(0, 0)
 	limits := make([]byte, 144, 0)
 	put32(limits, 16, 0x2000)
+	if memory > 0 {
+		put32(limits, 16, 0x2200)
+		put64(limits, 120, memory)
+	}
 	_job_set(job, 9, limits, 144)
 	return job
 }

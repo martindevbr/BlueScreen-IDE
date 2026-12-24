@@ -28,7 +28,7 @@ app\lychee\montar.ps1 -Testes                                    compila e roda 
 app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e instalador em app\target\lychee\pacote
 ```
 
-`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `tests/estacao.py <comando>` roda um comando numa estação de janelas à parte: outra tela e outra área de transferência, sem tocar na de quem está no PC.
+`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `tests/estacao.py <comando>` roda um comando numa estação de janelas à parte: outra tela e outra área de transferência, sem tocar na de quem está no PC. Um teste com navegador roda por vez neste computador, e tudo o que ele abriu acaba junto com ele, mesmo que falhe ou seja morto.
 
 | Teste | O que cobre |
 |---|---|
@@ -45,6 +45,7 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `tests/resto_navegador.mjs` | o processo do navegador sai junto com a IDE |
 | `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.py` | DLLs com nome do Windows ao lado do instalador |
+| `tests/captura_igual.mjs` | cada janela e a tela mostram o mesmo que no núcleo em Rust |
 | `tests/captura_medir.mjs` | quadros por segundo e processador, contra o núcleo em Rust |
 | `tests/comparar_janela.lych`, `tests/seguranca.lych` | as rotas, contra o núcleo em Rust e contra pedidos hostis |
 
@@ -154,4 +155,6 @@ Feito em `entry/`, `srv/gate.lych` e `wwwroot/door.js`: veja Segurança em [LYCH
 - Uma página travada ou que caiu não prende a pessoa: ela volta sozinha, e sair funciona.
 - As caixas do cofre rolam em telas baixas, com os botões sempre à vista. Uma pergunta que não cabe na tela só aceita "sim" depois de se ver o fim dela.
 - O WebView2 nasce com a entrada pela conta do Windows desligada, e só com a pasta de dados da IDE.
+- As janelas que uma página abre fecham com a IDE, e o processo do navegador sai junto.
+- Painéis do próprio Windows (Iniciar, avisos) não aparecem entre as janelas que se podem gravar.
 - O instalador não escreve numa pasta com outras coisas, nem com o programa aberto.

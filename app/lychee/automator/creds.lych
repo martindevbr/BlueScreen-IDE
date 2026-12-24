@@ -1,230 +1,159 @@
 // As credenciais do Automator: senhas e tokens que os fluxos usam como {{cred:nome}} ({{cred:nome.user}} é o usuário).
 // Ficam ao lado do arquivo dos fluxos, cada valor cifrado pelo Windows. O valor nunca volta para a página, entra no nó
 // na hora de usar e sai do que o nó devolve antes de ir para o histórico.
-
 import "std/encoding"
-import "std/url"
 import "../base"
+import "../cofre"
 import "../hub"
 import "../win"
 
 const _PURPOSE = "bluescreen-automator-creds"
 
-const HIDDEN = "••••••"
-
 fn creds_file(file str) str { return base.join(base.parent(file), "automator-credentials.json") }
 
-fn _creds(file str) !Val {
-	path := creds_file(file)
+// Um arquivo JSON daqui; vazio quando não existe. O que não dá para ler nunca é gravado por cima.
+fn read_json(path str, what str) !Val {
+	return _kept_val(path) catch e { fail oops(500, "${what} (${path}) não deu para ler: ${e}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
+}
+
+fn _kept_val(path str) !Val {
 	text := base.kept(base.parent(path), path)?
 	if text == "" { return nothing() }
-	v := val_parse(text)?
-	if !is_obj(get(v, "creds")) && get(v, "creds") != Nil { fail "formato inesperado" }
-	if !is_obj(get(v, "creds")) { return nothing() }
-	return get(v, "creds")
+	return val_parse(text)?
 }
 
-fn _load_creds(file str) !Val { return _creds(file) catch e { fail base.oops(500, "as credenciais do Automator não puderam ser lidas: ${e}; nada foi gravado") } }
-
-fn cred_name_ok(s str) bool { return len(s) <= 64 && _good_type(s) }
-
-struct CredMark { mark str  name str  field str }
-
-// As referências {{cred:nome}} e {{cred:nome.user}} de um texto, cada uma uma vez.
-fn cred_marks(s str) []CredMark {
-	out := make([]CredMark, 0)
-	at := find(s, "{{")
-	while at >= 0 {
-		end := find_from(s, "}}", at)
-		if end < 0 { break }
-		inside := trim(s[at + 2..end])
-		if starts_with(inside, "cred:") {
-			name := trim(inside[5..])
-			field := "value"
-			if ends_with(name, ".user") { field = "user" }
-			if ends_with(name, ".user") || ends_with(name, ".value") { name = name[..find_last(name, ".")] }
-			m := CredMark{mark: s[at..end + 2], name: name, field: field}
-			if cred_name_ok(name) && !contains(out, m) { append(out, m) }
-		}
-		at = find_from(s, "{{", at + 1)
-	}
-	return out
+fn _load_creds(file str) !Val {
+	all := get(read_json(creds_file(file), "o arquivo das credenciais do Automator")?, "creds")
+	if all == Nil { return nothing() }
+	if !is_obj(all) { fail oops(500, "as credenciais do Automator não puderam ser lidas: formato inesperado; nada foi gravado") }
+	return all
 }
 
-struct Secret { mark str  value str }
+fn cred_name_ok(s str) bool { return len(s) <= 64 && plain_name(s) }
 
-// Os valores das referências do texto. Credencial que falta é erro, com o nome.
-fn resolve_creds(file str, s str) ![]Secret {
-	marks := cred_marks(s)
-	out := make([]Secret, 0)
-	if len(marks) == 0 { return out }
-	all := _load_creds(file)?
-	for m in marks {
-		c := get(all, m.name)
-		if c == Nil { fail base.oops(404, "a credencial \"${m.name}\" não existe. Guarde em Credenciais, no Automator.") }
-		if m.field == "user" { append(out, Secret{mark: m.mark, value: txt(get(c, "user"))}) } else { append(out, Secret{mark: m.mark, value: _open_cred(c) or fail base.oops(500, "não deu para decifrar a credencial \"${m.name}\" (o arquivo veio de outro usuário ou PC?). Guarde o valor de novo.")}) }
-	}
-	return out
+// O nome dentro de "cred:nome", "cred:nome.user" ou "cred:nome.value".
+fn cred_name(m Mark) str {
+	name := trim(cut_at(m.key, ":").right)
+	return pick(ends_with(name, ".user") || ends_with(name, ".value"), name[..max(0, find_last(name, "."))], name)
 }
 
-fn _open_cred(c Val) !str { return win.unseal(str(base64_decode(txt(get(c, "value")))?), _PURPOSE)? }
+fn cred_marks(s str) []Mark { return filter(secret_marks(s, "cred:"), m => cred_name_ok(cred_name(m))) }
 
-// Troca as referências pelos valores, em todo texto dentro de `v`.
-fn put_creds(v Val, found []Secret) Val {
-	match v {
-		Txt(s) {
-			if !contains(s, "cred:") { return v }
-			for f in found { s = replace(s, f.mark, f.value) }
-			return Txt(s)
-		}
-		Arr(xs) { return Arr(map(xs, x => put_creds(x, found))) }
-		Obj(m) {
-			out := make(map[str]Val)
-			for k, x in m { out[k] = put_creds(x, found) }
-			return Obj(out)
-		}
-		else { return v }
+// O valor de cada referência do texto, pela referência como foi escrita. Credencial que falta é erro, com o nome.
+fn resolve_creds(file str, s str) !map[str]str {
+	found := make(map[str]str)
+	for m in cred_marks(s) {
+		name := cred_name(m)
+		c := get(_load_creds(file)?, name)
+		if c == Nil { fail oops(404, "a credencial \"${name}\" não existe. Guarde em Credenciais, no Automator.") }
+		if ends_with(m.key, ".user") { found[m.text] = word(c, "user") } else { found[m.text] = _open_cred(c) or fail oops(500, "não deu para decifrar a credencial \"${name}\" (o arquivo veio de outro usuário ou PC?). Guarde o valor de novo.") }
 	}
+	return found
 }
 
-// O valor como ele costuma voltar: como é, em URL, dentro de um JSON e em base64. As formas mais longas primeiro.
-fn _forms(v str) []str {
-	q := quoted(v)
-	b64 := base64_encode(bytes(v))
-	all := [v, url_encode(v), q[1..len(q) - 1], b64, replace(b64, "=", ""), base64url_encode(bytes(v))]
-	out := make([]str, 0)
-	for f in all {
-		if len(f) >= 4 && !contains(out, f) { append(out, f) }
-	}
-	sort_by(out, f => -len(f))
-	return out
-}
+fn _open_cred(c Val) !str { return win.unseal(str(base64_decode(word(c, "value"))?), _PURPOSE)? }
 
-fn hide_text(s str, values []str) str {
-	for v in values {
-		if len(v) < 4 { continue }
-		for f in _forms(v) {
-			if contains(s, f) { s = replace(s, f, HIDDEN) }
-		}
-	}
+fn swapped(s str, found map[str]str) str {
+	for k, v in found { s = replace(s, k, v) }
 	return s
 }
 
+// Uma página com cada {{nome}} trocado.
+fn _filled(page str, parts map[str]str) str {
+	for k, v in parts { page = replace(page, "{{${k}}}", v) }
+	return page
+}
+
+fn swap_all(v Val, found map[str]str) Val { return each_text(v, s => swapped(s, found)) }
+
+fn values_of(found map[str]str) []str { return map(keys(found), k => found[k]) }
+
+fn hide_text(s str, values []str) str { return cofre.scrub(s, values) }
+
 fn hide(v Val, values []str) Val {
 	if len(values) == 0 { return v }
-	match v {
-		Txt(s) { return Txt(hide_text(s, values)) }
-		Arr(xs) { return Arr(map(xs, x => hide(x, values))) }
-		Obj(m) {
-			out := make(map[str]Val)
-			for k, x in m { out[k] = hide(x, values) }
-			return Obj(out)
-		}
-		else { return v }
-	}
+	return each_text(v, s => hide_text(s, values))
 }
 
 // ---------- do lado do núcleo ----------
 
-fn _edit_creds[T](d Desk, change fn(Val) !T) !T {
-	ticket := hub.claim(d.hub, "automator-creds", 10000)
-	got := _change_creds(d, change) catch e {
-		hub.free(d.hub, "automator-creds", ticket)
-		fail e
-	}
-	hub.free(d.hub, "automator-creds", ticket)
-	return got
-}
-
-fn _change_creds[T](d Desk, change fn(Val) !T) !T {
-	all := _load_creds(d.file)?
-	got := change(all)?
-	base.keep_only(creds_file(d.file), val_pretty(Obj({"creds": all})))?
-	return got
+// Uma mudança por vez: `change` recebe todas e as muda no lugar.
+fn _edit_creds(d Desk, change fn(Val) !) ! {
+	in_turn(d, "creds", fn() ! {
+		all := _load_creds(d.file)?
+		change(all)?
+		base.keep_only(creds_file(d.file), val_pretty(Obj({"creds": all})))?
+	})?
 }
 
 fn add_cred(d Desk, name str, user str, value str, label str, origin str) ! {
-	if !cred_name_ok(name) { fail base.oops(400, "nome de credencial inválido: use letras, números, - e _ (até 64)") }
-	if value == "" || base.rune_count(value) > 16384 { fail base.oops(400, "valor vazio ou grande demais para uma credencial") }
-	now := win.now_ms()
-	c := Obj({"value": Txt(base64_encode(bytes(win.seal(value, _PURPOSE)?))), "user": Txt(user), "label": Txt(label), "length": Int(base.rune_count(value)), "origin": Txt(origin), "created": Int(now), "updated": Int(now), "last_used": Nil, "last_by": Nil})
-	_edit_creds(d, all => _add_new(all, name, c))?
+	if !cred_name_ok(name) { fail wrong("nome de credencial inválido: use letras, números, - e _ (até 64)") }
+	size := base.rune_count(value)
+	if value == "" || size > 16384 { fail wrong("valor vazio ou grande demais para uma credencial") }
+	c := shaped(Obj({"value": Txt(base64_encode(bytes(win.seal(value, _PURPOSE)?))), "user": Txt(user), "label": Txt(label), "length": Int(size), "origin": Txt(origin), "created": Int(now_ms()), "updated": Int(now_ms())}), "credencial")?
+	_edit_creds(d, fn(all Val) ! {
+		if has_key(all, name) { fail oops(409, "a credencial \"${name}\" já existe") }
+		put(all, name, c)
+	})?
 	base.note(d.home, "automator: credencial \"${name}\" guardada")
 }
 
-fn _add_new(all Val, name str, c Val) !bool {
-	if has_key(all, name) { fail base.oops(409, "a credencial \"${name}\" já existe") }
-	put(all, name, c)
-	return true
-}
+const _USES = "automator:uso"
+
+fn _uses(d Desk) []Val { return items(val_parse(hub.get(d.hub, _USES) or "[]") or Nil) }
 
 // Anota quem usou, ou não conseguiu usar: { names, who, ok, why }.
 fn cred_used(d Desk, v Val) {
-	list := items(val_parse(hub.get(d.hub, "automator:uso") or "[]") or Nil)
-	for n in items(get(v, "names")) { append(list, Obj({"at": Int(win.now_ms()), "by": get(v, "who"), "name": n, "ok": get(v, "ok"), "why": get(v, "why")})) }
-	hub.put(d.hub, "automator:uso", val_text(Arr(list[max(0, len(list) - 200)..])), 30 * DAY)
+	now := Int(now_ms())
+	list := _uses(d)
+	add_all(list, map(list_at(v, "names"), n => Obj({"at": now, "by": get(v, "who"), "name": n, "ok": get(v, "ok"), "why": get(v, "why")})))
+	hub.put(d.hub, _USES, val_text(Arr(list[max(0, len(list) - 200)..])), 30 * DAY)
 	if !flag(v, "ok") { return }
-	_edit_creds(d, all => _mark_used(all, v)) catch e { }
-}
-
-fn _mark_used(all Val, v Val) !bool {
-	for n in items(get(v, "names")) {
-		c := get(all, txt(n))
-		put(c, "last_used", Int(win.now_ms()))
-		put(c, "last_by", get(v, "who"))
-	}
-	return true
+	_edit_creds(d, fn(all Val) ! {
+		for n in list_at(v, "names") {
+			put(get(all, txt(n)), "last_used", now)
+			put(get(all, txt(n)), "last_by", get(v, "who"))
+		}
+	}) catch e { }
 }
 
 // O que a tela de Credenciais mostra: nunca o valor.
 fn creds_page(d Desk) !str {
 	all := _load_creds(d.file)?
-	using := make(map[str][]Val)
-	for f in load(d)?.flows {
-		for m in cred_marks(join(map(f.nodes, n => val_text(n.params)), "\n")) {
-			if !has(using, m.name) { using[m.name] = [] }
-			if !contains(using[m.name], Txt(f.name)) { append(using[m.name], Txt(f.name)) }
-		}
-	}
+	flows := load(d)?.flows
 	list := make([]Val, 0)
 	for k in names(all) {
 		c := get(all, k)
-		append(list, Obj({"name": Txt(k), "label": get(c, "label"), "user": get(c, "user"), "length": get(c, "length"), "origin": get(c, "origin"), "created": get(c, "created"), "updated": get(c, "updated"), "lastUsed": get(c, "last_used"), "lastBy": get(c, "last_by"), "flows": Arr(using[k] or [])}))
+		o := Obj({"name": Txt(k), "lastUsed": get(c, "last_used"), "lastBy": get(c, "last_by"), "flows": strs(map(filter(flows, f => any(cred_marks(_params_text(f)), m => cred_name(m) == k)), f => f.name))})
+		for x in ["label", "user", "length", "origin", "created", "updated"] { put(o, x, get(c, x)) }
+		append(list, o)
 	}
-	audit := items(val_parse(hub.get(d.hub, "automator:uso") or "[]") or Nil)
+	audit := _uses(d)
 	reverse(audit)
 	return val_text(Obj({"entries": Arr(list), "audit": Arr(audit[..min(100, len(audit))]), "file": Txt(creds_file(d.file))}))
 }
 
+fn _params_text(f Flow) str { return val_text(Arr(map(f.nodes, n => n.params))) }
+
 fn change_cred(d Desk, v Val) ! {
-	name := clean(txt(get(v, "name")))
-	if !cred_name_ok(name) { fail base.oops(400, "dê um nome à credencial: letras, números, - e _ (sem espaços, até 64)") }
-	what := txt(get(v, "action"))
-	if what == "enter" { fail base.oops(501, "digitar uma senha pede a janela própria do BlueScreen, que o núcleo em Lychee ainda não tem (etapa 6). Guarde a credencial na versão atual; o arquivo é o mesmo.") }
-	if what == "label" { _edit_creds(d, all => _set_label(all, name, txt(get(v, "label"))))? } else if what == "delete" {
-		_edit_creds(d, all => _drop_cred(all, name))?
+	name := trimmed(v, "name")
+	what := word(v, "action")
+	if !cred_name_ok(name) { fail wrong("dê um nome à credencial: letras, números, - e _ (sem espaços, até 64)") }
+	if what == "enter" { enter_cred(d, name, get(v, "label"))? } else if what == "label" {
+		_edit_creds(d, fn(all Val) ! {
+			if !has_key(all, name) { fail oops(404, "a credencial \"${name}\" não existe") }
+			put(get(all, name), "label", Txt(trimmed(v, "label")))
+		})?
+	} else if what == "delete" {
+		_edit_creds(d, fn(all Val) ! { delete(fields(all), name) })?
 		base.note(d.home, "automator: credencial \"${name}\" apagada")
-	} else { fail base.oops(400, "ação desconhecida") }
-}
-
-fn _set_label(all Val, name str, label str) !bool {
-	if !has_key(all, name) { fail base.oops(404, "a credencial \"${name}\" não existe") }
-	put(get(all, name), "label", Txt(clean(label)))
-	return true
-}
-
-fn _drop_cred(all Val, name str) !bool {
-	match all {
-		Obj(m) { delete(m, name) }
-		else { }
-	}
-	return true
+	} else { fail wrong("ação desconhecida") }
 }
 
 test "credenciais" {
-	m := cred_marks("a {{cred:loja}} b {{ cred:loja.user }} c {{cred:loja}} {{vault:x}} {{cred:ruim nome}}")
-	assert len(m) == 2 && m[0] == CredMark{mark: "{{cred:loja}}", name: "loja", field: "value"} && m[1].field == "user" && m[1].name == "loja"
-	assert put_creds(_j("{\"a\":[\"x {{cred:loja}}\"],\"n\":1}"), [Secret{mark: "{{cred:loja}}", value: "s3nh@!"}]) == _j("{\"a\":[\"x s3nh@!\"],\"n\":1}")
+	m := cred_marks("a {{cred:loja}} b {{ cred:loja.user }} c {{vault:x}} {{cred:ruim nome}}")
+	assert map(m, x => cred_name(x)) == ["loja", "loja"] && m[1].text == "{{ cred:loja.user }}"
+	assert swap_all(_j("{\"a\":[\"x {{cred:loja}}\"],\"n\":1}"), {"{{cred:loja}}": "s3nh@!"}) == _j("{\"a\":[\"x s3nh@!\"],\"n\":1}")
 	v := "s3nh@ \"é\""
 	for f in [v, "s3nh%40%20%22%C3%A9%22", "s3nh@ \\\"é\\\"", base64_encode(bytes(v))] { assert hide_text("veio ${f} aqui", [v]) == "veio •••••• aqui" }
 	assert hide(_j("{\"n\":2,\"x\":[\"abc\"]}"), ["abc"]) == _j("{\"n\":2,\"x\":[\"abc\"]}")

@@ -1,0 +1,11 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{nome}} · relatório de teste</title><style>:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--fg:#1c1f26;--mu:#6b7385;--ln:#e3e7ef;--ok:#1f9d61;--bad:#d6453d}@media(prefers-color-scheme:dark){:root{--bg:#14161c;--card:#1e2129;--fg:#e6e8ee;--mu:#8a92a3;--ln:#2c313d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI",system-ui,sans-serif}main{max-width:920px;margin:0 auto;padding:28px 16px 48px}
+h1{margin:0 0 4px;font-size:22px;overflow-wrap:anywhere}.sub{color:var(--mu);font-size:13px;overflow-wrap:anywhere}.kp{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+.k{flex:1 1 120px;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px 14px}.k b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.k span{color:var(--mu);font-size:12px}
+.k.res.ok b{color:var(--ok)}.k.res.bad b{color:var(--bad)}table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--ln);border-radius:12px;overflow:hidden}
+td{padding:9px 10px;border-top:1px solid var(--ln);vertical-align:top;overflow-wrap:anywhere}tr:first-child td{border-top:0}.st{width:28px;font-weight:700;text-align:center}.ok .st{color:var(--ok)}.bad .st{color:var(--bad)}
+.n,.ms{color:var(--mu);white-space:nowrap;font-variant-numeric:tabular-nums}.ms{text-align:right}.skip{opacity:.55}code{font:12px Consolas,monospace;background:var(--bg);padding:1px 5px;border-radius:5px}
+.v{color:var(--mu)}.err{margin-top:4px;color:var(--bad)}.note{color:var(--mu);font-size:12.5px}img{display:block;max-width:100%;margin-top:8px;border:1px solid var(--ln);border-radius:8px}h2{font-size:14px;margin:24px 0 8px}ul{margin:0;padding-left:20px}</style><main><h1>{{nome}}</h1><div class="sub">{{quando}} · {{url}}</div>
+<div class="kp"><div class="k res {{cor}}"><b>{{resultado}}</b><span>resultado</span></div><div class="k"><b>{{passaram}}</b><span>passaram</span></div><div class="k"><b>{{falharam}}</b><span>falharam</span></div><div class="k"><b>{{tempo}}</b><span>duração</span></div></div>
+<table>{{linhas}}</table>
+{{mais}}</main></html>

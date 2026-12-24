@@ -4,12 +4,11 @@
 
 enum Ask {
 	Put(str, str, int)
-	Get(str, bool, chan str)
+	Get(str, bool, chan ?str)
 	Drop(str)
 	Claim(str, int, chan int)
 	Free(str, int)
-	Bump(str, chan int)
-	Count(str, chan int)
+	Bump(str, int, chan int)
 }
 
 struct Hub { ask chan Ask }
@@ -24,6 +23,7 @@ struct _State { kept map[str]_Kept  size int  claims map[str]_Claim  counts map[
 
 // Bytes guardados ao todo; passou disso, os mais antigos saem. O que vale por um ano ou mais não é cache e fica.
 const HUB_MAX = 134217728
+const YEAR = 31536000000
 const ALWAYS = 1000000000000
 
 fn hub_start() Hub {
@@ -41,11 +41,19 @@ fn get(h Hub, key str) ?str { return _get(h, key, false) }
 fn touch(h Hub, key str) ?str { return _get(h, key, true) }
 
 fn _get(h Hub, key str, renew bool) ?str {
-	reply := make(chan str)
+	reply := make(chan ?str)
 	send(h.ask, Get(key, renew, reply))
-	v := recv(reply) or return none
-	if v == "" { return none }
-	return v[1..]
+	return recv(reply) or none
+}
+
+// O que está guardado em `key` ou, se não houver, o que `work` der, guardado por `ttl` ms. `fresh` faz de novo.
+fn kept(h Hub, key str, ttl int, fresh bool, work fn() str) str {
+	if !fresh {
+		if v := get(h, key) { return v }
+	}
+	v := work()
+	put(h, key, v, ttl)
+	return v
 }
 
 fn drop(h Hub, key str) { send(h.ask, Drop(key)) }
@@ -60,16 +68,25 @@ fn claim(h Hub, key str, hold int) int {
 
 fn free(h Hub, key str, ticket int) { send(h.ask, Free(key, ticket)) }
 
-// Soma um ao contador e devolve o valor novo.
-fn bump(h Hub, key str) int {
-	reply := make(chan int)
-	send(h.ask, Bump(key, reply))
-	return recv(reply) or 0
+// Faz `work` na sua vez em `key` e devolve a vez, dê certo ou não.
+fn alone[T](h Hub, key str, hold int, work fn() !T) !T {
+	ticket := claim(h, key, hold)
+	v := work() catch e {
+		free(h, key, ticket)
+		fail e
+	}
+	free(h, key, ticket)
+	return v
 }
 
-fn count(h Hub, key str) int {
+// Soma um ao contador e devolve o valor novo.
+fn bump(h Hub, key str) int { return _bump(h, key, 1) }
+
+fn count(h Hub, key str) int { return _bump(h, key, 0) }
+
+fn _bump(h Hub, key str, by int) int {
 	reply := make(chan int)
-	send(h.ask, Count(key, reply))
+	send(h.ask, Bump(key, by, reply))
 	return recv(reply) or 0
 }
 
@@ -92,60 +109,52 @@ fn _run(asks chan Ask) {
 			Drop(key) { _forget(s, key) }
 			Claim(key, hold, reply) {
 				w := _Wait{reply: reply, hold: hold}
-				if c := s.claims[key] { append(c.queue, w) } else { _grant(s, key, w, []) }
+				if c := s.claims[key] { append(c.queue, w) } else { _grant(s, key, [w]) }
 			}
 			Free(key, ticket) {
 				if c := s.claims[key] {
-					if c.ticket == ticket { _next(s, key, c) }
+					if c.ticket == ticket { _grant(s, key, c.queue) }
 				}
 			}
-			Bump(key, reply) {
-				s.counts[key] = (s.counts[key] or 0) + 1
+			Bump(key, by, reply) {
+				s.counts[key] = (s.counts[key] or 0) + by
 				send(reply, s.counts[key])
 			}
-			Count(key, reply) { send(reply, s.counts[key] or 0) }
 		}
 	}
 }
 
-fn _find(s _State, key str, renew bool) str {
-	if k := s.kept[key] {
-		now := time_ms()
-		if k.until > now {
-			if renew { k.until = now + k.ttl }
-			return "=" + k.value
-		}
+fn _find(s _State, key str, renew bool) ?str {
+	k := s.kept[key] or return none
+	if k.until <= time_ms() {
 		_forget(s, key)
+		return none
 	}
-	return ""
+	if renew { k.until = time_ms() + k.ttl }
+	return k.value
 }
 
 fn _forget(s _State, key str) {
-	if k := s.kept[key] {
-		s.size -= len(key) + len(k.value)
-		delete(s.kept, key)
-	}
+	k := s.kept[key] or return
+	s.size -= len(key) + len(k.value)
+	delete(s.kept, key)
 }
 
 fn _shrink(s _State) {
 	for k in keys(s.kept) {
-		if s.size <= HUB_MAX / 2 { return }
-		if s.kept[k].ttl < 31536000000 { _forget(s, k) }
+		if s.size > HUB_MAX / 2 && s.kept[k].ttl < YEAR { _forget(s, k) }
 	}
 }
 
-fn _grant(s _State, key str, w _Wait, rest []_Wait) {
-	s.ticket += 1
-	s.claims[key] = _Claim{ticket: s.ticket, until: time_ms() + w.hold, queue: rest}
-	send(w.reply, s.ticket)
-}
-
-fn _next(s _State, key str, c _Claim) {
-	if len(c.queue) == 0 {
+// A vez passa ao primeiro da fila; sem ninguém nela, a chave fica livre.
+fn _grant(s _State, key str, queue []_Wait) {
+	if len(queue) == 0 {
 		delete(s.claims, key)
 		return
 	}
-	_grant(s, key, c.queue[0], c.queue[1..])
+	s.ticket += 1
+	s.claims[key] = _Claim{ticket: s.ticket, until: time_ms() + queue[0].hold, queue: queue[1..]}
+	send(queue[0].reply, s.ticket)
 }
 
 fn _sweep(s _State) {
@@ -154,7 +163,7 @@ fn _sweep(s _State) {
 		if s.kept[k].until <= now { _forget(s, k) }
 	}
 	for k in keys(s.claims) {
-		if s.claims[k].until <= now { _next(s, k, s.claims[k]) }
+		if s.claims[k].until <= now { _grant(s, k, s.claims[k].queue) }
 	}
 }
 
@@ -186,5 +195,9 @@ test "guarda, vence e faz fila" {
 	t := time_ms()
 	claim(h, "y", 50)
 	assert time_ms() - t < 4000
+	// falhou no meio: a vez volta na hora
+	t = time_ms()
+	assert error_of(alone(h, "z", 60000, () => parse_int("x")?)) != none && alone(h, "z", 60000, () => 7)? == 7
+	assert time_ms() - t < 900
 	close(h.ask)
 }

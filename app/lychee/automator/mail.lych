@@ -1,54 +1,36 @@
 // E-mail: enviar por SMTP e ler por IMAP, os dois pelo curl do Windows, e o bastante do formato MIME para remetente,
 // assunto, texto e anexos.
-
-import "std/crypto"
 import "std/encoding"
 import "std/time"
 import "std/url"
 import "../base"
 import "../win"
 
-// Servidor, porta e segurança. O provedor escolhido traz os certos; "Outro", e o fluxo antigo com o servidor escrito,
-// seguem com o que está nos campos.
+// Servidor, porta e segurança. O provedor escolhido traz os certos (tabelas.json); "Outro", e o fluxo antigo com o
+// servidor escrito, seguem com o que está nos campos.
 struct MailSite { host str  port int  security str }
 
-fn _known_site(name str, reading bool) MailSite {
-	if reading {
-		if name == "outlook" { return MailSite{host: "outlook.office365.com", port: 993, security: "ssl"} }
-		if name == "yahoo" { return MailSite{host: "imap.mail.yahoo.com", port: 993, security: "ssl"} }
-		if name == "icloud" { return MailSite{host: "imap.mail.me.com", port: 993, security: "ssl"} }
-		return MailSite{host: "imap.gmail.com", port: 993, security: "ssl"}
+fn mail_site(p Val, reading bool) !MailSite {
+	name := word(p, "provider")
+	if name != "custom" && (name != "" || trimmed(p, "host") == "") {
+		known := get(table("correio"), pick(reading, "ler", "enviar"))
+		x := items(pick(has_key(known, name), get(known, name), get(known, "gmail")))
+		return MailSite{host: txt(x[0]), port: whole(x[1]) or 0, security: txt(x[2])}
 	}
-	if name == "outlook" { return MailSite{host: "smtp.office365.com", port: 587, security: "starttls"} }
-	if name == "yahoo" { return MailSite{host: "smtp.mail.yahoo.com", port: 465, security: "ssl"} }
-	if name == "icloud" { return MailSite{host: "smtp.mail.me.com", port: 587, security: "starttls"} }
-	return MailSite{host: "smtp.gmail.com", port: 465, security: "ssl"}
+	security := either(word(p, "security"), pick(reading, "ssl", "starttls"))
+	usual := pick(security == "ssl", pick(reading, 993, 465), pick(reading, 143, 587))
+	return MailSite{host: server_of(p, "host")?, port: port_of(p, usual)?, security: security}
 }
 
-fn mail_site(p Val, reading bool) !MailSite {
-	name := txt(get(p, "provider"))
-	if name != "custom" && !(name == "" && clean(txt(get(p, "host"))) != "") { return _known_site(name, reading) }
-	security := txt(get(p, "security"))
-	if security == "" {
-		security = "starttls"
-		if reading { security = "ssl" }
-	}
-	usual := 587
-	if security == "ssl" { usual = 465 }
-	if reading {
-		usual = 143
-		if security == "ssl" { usual = 993 }
-	}
-	return MailSite{host: server_of(p)?, port: port_of(p, usual)?, security: security}
-}
+// O endereço para o curl; `kind` é smtp ou imap.
+fn _mail_url(m MailSite, kind str) str { return "${kind}${pick(m.security == "ssl", "s", "")}://${m.host}:${m.port}" }
+
+fn _mail_login(p Val, m MailSite) !str { return pick(m.security == "starttls", "ssl-reqd\n", "") + curl_login(p)? }
 
 // ---------- enviar ----------
 
 // Cabeçalho com acento vira =?UTF-8?B?...?= (RFC 2047).
-fn mime_word(s str) str {
-	if base.is_ascii(s) { return s }
-	return "=?UTF-8?B?${base64_encode(bytes(s))}?="
-}
+fn mime_word(s str) str { return pick(base.is_ascii(s), s, "=?UTF-8?B?${base64_encode(bytes(s))}?=") }
 
 struct Address { head str  mail str }
 
@@ -57,26 +39,19 @@ fn address(s str) !Address {
 	t := clean(s)
 	a := find_last(t, "<")
 	b := find_last(t, ">")
-	name := ""
-	mail := t
-	if a >= 0 && a < b {
-		name = bare_path(t[..a])
-		mail = clean(t[a + 1..b])
-	}
-	if mail == "" || !contains(mail, "@") || any(bytes(mail), c => (is_space(c) || c < 32 || contains("<>\"", chr(c)))) || contains(name, "\n") || contains(name, "\r") { fail base.oops(400, "endereço de e-mail inválido: ${t}") }
-	if name == "" { return Address{head: mail, mail: mail} }
-	return Address{head: "${mime_word(name)} <${mail}>", mail: mail}
+	named := a >= 0 && a < b
+	name := pick(named, bare_path(t[..max(0, a)]), "")
+	mail := clean(pick(named, t[a + 1..max(a + 1, b)], t))
+	if !contains(mail, "@") || any(bytes(mail), c => (c <= 32 || contains("<>\"", chr(c)))) || has_any(name, ["\n", "\r"]) { fail wrong("endereço de e-mail inválido: ${t}") }
+	return Address{head: pick(name == "", mail, "${mime_word(name)} <${mail}>"), mail: mail}
 }
 
-fn _b64_lines(data str) str {
+// Um corpo ou um anexo em base64, em linhas de 76 letras.
+fn _mime_part(heads str, data str) str {
 	e := base64_encode(bytes(data))
 	b := make([]byte, 0)
-	i := 0
-	while i < len(e) {
-		if i > 0 { push(b, "\r\n") }
-		push(b, e[i..min(len(e), i + 76)])
-		i += 76
-	}
+	push(b, "${heads}\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+	for i in 0..(len(e) + 75) / 76 { push(b, e[i * 76..min(len(e), i * 76 + 76)] + "\r\n") }
 	return str(b)
 }
 
@@ -84,27 +59,20 @@ fn _b64_lines(data str) str {
 struct Letter { text str  from str  to []str  subject str  files int }
 
 fn write_mail(p Val) !Letter {
-	from_text := text_of(p, "from")
-	if clean(from_text) == "" { from_text = text_of(p, "user") }
-	from := address(from_text) catch e { fail base.oops(400, "informe o remetente (campo De) com um endereço de e-mail") }
+	from := address(either(text_of(p, "from"), text_of(p, "user"))) catch e { fail wrong("informe o remetente (campo De) com um endereço de e-mail") }
 	m := Letter{from: from.mail, subject: clean(replace(replace(text_of(p, "subject"), "\r", " "), "\n", " "))}
 	heads := ["From: ${from.head}"]
-	for k in ["to", "cc", "bcc"] {
+	for k in ["To", "Cc", "Bcc"] {
 		list := make([]Address, 0)
-		for x in split_items(get(p, k)) { append(list, address(x)?) }
-		for a in list { append(m.to, a.mail) }
+		for x in split_items(get(p, lower(k))) { append(list, address(x)?) }
+		add_all(m.to, map(list, a => a.mail))
 		// a cópia oculta não aparece no cabeçalho
-		if k != "bcc" && len(list) > 0 { append(heads, "${upper(k[..1])}${k[1..]}: ${join(map(list, a => a.head), ", ")}") }
+		if k != "Bcc" && len(list) > 0 { append(heads, "${k}: ${join(map(list, a => a.head), ", ")}") }
 	}
-	if len(m.to) == 0 { fail base.oops(400, "informe pelo menos um destinatário em Para") }
-	stamp := "${win.now_ms()}.${new_id()}"
-	append(heads, "Subject: ${mime_word(m.subject)}")
-	append(heads, "Date: ${rfc2822_text(unix_time(), here())}")
-	append(heads, "Message-ID: <${stamp}@${m.from[find_last(m.from, "@") + 1..]}>")
-	append(heads, "MIME-Version: 1.0")
-	kind := "plain"
-	if txt(get(p, "format")) == "html" { kind = "html" }
-	body := "Content-Type: text/${kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${_b64_lines(replace(replace(text_of(p, "body"), "\r\n", "\n"), "\n", "\r\n"))}\r\n"
+	if len(m.to) == 0 { fail wrong("informe pelo menos um destinatário em Para") }
+	stamp := "${now_ms()}.${new_id()}"
+	add_all(heads, ["Subject: ${mime_word(m.subject)}", "Date: ${rfc2822_text(unix_time(), here())}", "Message-ID: <${stamp}@${m.from[find_last(m.from, "@") + 1..]}>", "MIME-Version: 1.0"])
+	body := _mime_part("Content-Type: text/${pick(word(p, "format") == "html", "html", "plain")}; charset=utf-8", replace(replace(text_of(p, "body"), "\r\n", "\n"), "\n", "\r\n"))
 	files := split_items(get(p, "attachments"))
 	m.files = len(files)
 	if len(files) == 0 {
@@ -117,11 +85,11 @@ fn write_mail(p Val) !Letter {
 	total := 0
 	for f in files {
 		path := full(bare_path(f))
-		data := win.read_all_of(path) catch e { fail base.oops(400, "anexo ${f}: ${e}") }
+		data := win.read_all_of(path) catch e { fail wrong("anexo ${f}: ${e}") }
 		total += len(data)
-		if total > 26214400 { fail base.oops(400, "os anexos passam de 25 MB somados") }
+		if total > 26214400 { fail wrong("os anexos passam de 25 MB somados") }
 		name := mime_word(replace(base.file_name(path), "\"", ""))
-		push(b, "--${bound}\r\nContent-Type: application/octet-stream; name=\"${name}\"\r\nContent-Disposition: attachment; filename=\"${name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n${_b64_lines(data)}\r\n")
+		push(b, "--${bound}\r\n${_mime_part("Content-Type: application/octet-stream; name=\"${name}\"\r\nContent-Disposition: attachment; filename=\"${name}\"", data)}")
 	}
 	push(b, "--${bound}--\r\n")
 	m.text = str(b)
@@ -131,19 +99,9 @@ fn write_mail(p Val) !Letter {
 fn _mail_send(j Job) !Val {
 	site := mail_site(j.p, false)?
 	m := write_mail(j.p)?
-	scheme := "smtp"
-	cfg := ""
-	if site.security == "ssl" { scheme = "smtps" } else if site.security == "starttls" { cfg = "ssl-reqd\n" }
-	cfg += "url = ${curl_text("${scheme}://${site.host}:${site.port}")?}\n${curl_login(j.p)?}mail-from = ${curl_text("<${m.from}>")?}\n"
-	for r in m.to { cfg += "mail-rcpt = ${curl_text("<${r}>")?}\n" }
-	file := "${j.w.tmp}\\carta-${win.unique()}.eml"
-	cfg += "upload-file = ${curl_text(file)?}\n"
-	win.save(file, m.text)?
-	curl(cfg, secs_of(j.p, 60), "o envio do e-mail falhou") catch e {
-		win.erase(file)
-		fail e
-	}
-	win.erase(file)
+	cfg := option("url", _mail_url(site, "smtp"))? + _mail_login(j.p, site)? + option("mail-from", "<${m.from}>")?
+	for r in m.to { cfg += option("mail-rcpt", "<${r}>")? }
+	curl_with(j.w, m.text, f => cfg + option("upload-file", f)?, secs_of(j.p, 60), "o envio do e-mail falhou")?
 	return out(Obj({"sent": Yes(true), "to": strs(m.to), "subject": Txt(m.subject), "attachments": Int(m.files)}))
 }
 
@@ -152,116 +110,57 @@ fn _mail_send(j Job) !Val {
 // Os conjuntos de letras que aparecem em e-mail daqui: UTF-8 e os latinos.
 fn _in_charset(data str, charset str) str {
 	c := lower(bare_path(charset))
-	latin := contains(c, "8859") || contains(c, "1252") || c == "latin1" || (c == "us-ascii" && !base.is_ascii(data))
-	if !latin { return base.lossy(data) }
+	if !has_any(c, ["8859", "1252"]) && c != "latin1" && (c != "us-ascii" || base.is_ascii(data)) { return base.lossy(data) }
 	b := make([]byte, 0)
-	for x in data {
-		if x >= 0x80 && x < 0xA0 { base.put_rune(b, base.CP1252[int(x) - 0x80]) } else { base.put_rune(b, int(x)) }
-	}
+	for x in data { base.put_rune(b, pick(x >= 0x80 && x < 0xA0, base.CP1252[int(x) & 31], int(x))) }
 	return str(b)
 }
 
-fn _quoted_printable(s str, header bool) str {
-	b := make([]byte, 0)
-	i := 0
-	while i < len(s) {
-		if s[i] == '=' {
-			if i + 2 < len(s) {
-				if n := parse_hex(s[i + 1..i + 3]) {
-					append(b, byte(n))
-					i += 3
-					continue
-				}
-			}
-			if starts_with(s[i + 1..min(len(s), i + 3)], "\r\n") {
-				i += 3
-				continue
-			}
-			if i + 1 < len(s) && s[i + 1] == '\n' {
-				i += 2
-				continue
-			}
-		}
-		if header && s[i] == '_' { append(b, ' ') } else { append(b, s[i]) }
-		i += 1
-	}
+fn _quoted_printable(s str) str {
+	parts := split(replace(replace(s, "=\r\n", ""), "=\n", ""), "=")
+	b := bytes(parts[0])
+	for x in parts[1..] { push(b, pick(len(x) >= 2, str(hex_decode(x[..min(2, len(x))]) or bytes("=" + x[..min(2, len(x))])) + x[min(2, len(x))..], "=" + x)) }
 	return str(b)
 }
 
 fn _loose_base64(s str) str {
 	t := str(filter(bytes(s), c => (is_letter(c) || is_digit(c) || c == '+' || c == '/')))
-	while len(t) % 4 != 0 { t += "=" }
-	return str(base64_decode(t) or return "")
+	return str(base64_decode(t + repeat("=", (4 - len(t) % 4) % 4)) or return "")
 }
 
 // =?charset?B?...?= e =?charset?Q?...?= dentro de um cabeçalho.
 fn decode_words(s str) str {
 	b := make([]byte, 0)
 	at := 0
-	joined := false
-	while at < len(s) {
-		open := find_from(s, "=?", at)
-		if open < 0 { break }
-		q1 := find_from(s, "?", open + 2)
-		if q1 < 0 { break }
-		q2 := find_from(s, "?", q1 + 1)
-		if q2 < 0 { break }
-		end := find_from(s, "?=", q2 + 1)
-		if end < 0 { break }
-		how := lower(s[q1 + 1..q2])
-		between := s[at..open]
+	for h in _all_matches("(?i)=\\?([^?]*)\\?([bq])\\?([^?]*)\\?=", s) {
 		// palavras codificadas vizinhas se juntam sem o espaço que as separa
-		if !joined || clean(between) != "" { push(b, between) }
-		if how == "b" { push(b, _in_charset(_loose_base64(s[q2 + 1..end]), s[open + 2..q1])) } else if how == "q" { push(b, _in_charset(_quoted_printable(s[q2 + 1..end], true), s[open + 2..q1])) } else { push(b, s[open..end + 2]) }
-		joined = true
-		at = end + 2
+		if at == 0 || clean(s[at..h.start]) != "" { push(b, s[at..h.start]) }
+		push(b, _in_charset(pick(lower(h.groups[2]) == "b", _loose_base64(h.groups[3]), _quoted_printable(replace(h.groups[3], "_", " "))), h.groups[1]))
+		at = h.end
 	}
-	push(b, s[min(at, len(s))..])
+	push(b, s[at..])
 	return str(b)
 }
 
 // Parâmetro de um cabeçalho: boundary="x", charset=utf-8, filename="a.pdf".
-fn _header_param(value str, name str) ?str {
-	low := lower(value)
-	at := find(low, name + "=")
-	while at >= 0 {
-		// tem que ser o nome inteiro (name= não é filename=)
-		if at == 0 || !(is_letter(low[at - 1]) || is_digit(low[at - 1])) {
-			rest := value[at + len(name) + 1..]
-			if starts_with(rest, "\"") { return decode_words(clean(split(rest[1..], "\"")[0])) }
-			return decode_words(clean(split(split(split(rest, ";")[0], " ")[0], "\t")[0]))
-		}
-		at = find_from(low, name + "=", at + 1)
-	}
-	return none
+fn _header_param(value str, name str) str {
+	h := first(_all_matches("(?i)(?:^|[^a-z0-9])${name}=(?:\"([^\"]*)|([^; \\t]*))", value)) or return ""
+	return decode_words(clean(h.groups[1] + h.groups[2]))
 }
 
 struct _MailPart { headers map[str]str  body str }
 
 fn _part_of(raw str) _MailPart {
-	x := _MailPart{headers: make(map[str]str)}
-	cut := find(raw, "\r\n\r\n")
-	skip := 4
-	other := find(raw, "\n\n")
-	if cut < 0 || (other >= 0 && other < cut) {
-		cut = other
-		skip = 2
-	}
-	head := raw
-	if cut >= 0 {
-		head = raw[..cut]
-		x.body = raw[cut + skip..]
-	}
-	last := ""
-	for l in split(replace(base.lossy(head), "\r\n", "\n"), "\n") {
-		if l != "" && (l[0] == ' ' || l[0] == '\t') {
-			if last != "" { x.headers[last] = "${x.headers[last]} ${clean(l)}" }
-			continue
-		}
-		colon := find(l, ":")
-		if colon < 0 { continue }
-		last = lower(clean(l[..colon]))
-		if has(x.headers, last) { last = "" } else { x.headers[last] = clean(l[colon + 1..]) }
+	crlf := cut_at(raw, "\r\n\r\n")
+	cut := cut_at(raw, "\n\n")
+	if crlf.found && (!cut.found || len(crlf.left) < len(cut.left)) { cut = crlf }
+	x := _MailPart{headers: make(map[str]str), body: cut.right}
+	// uma linha que começa com espaço continua a anterior
+	head := replace(replace(replace(base.lossy(cut.left), "\r\n", "\n"), "\n\t", " "), "\n ", " ")
+	for l in split(head, "\n") {
+		h := cut_at(l, ":")
+		name := lower(clean(h.left))
+		if h.found && !has(x.headers, name) { x.headers[name] = clean(h.right) }
 	}
 	return x
 }
@@ -269,169 +168,106 @@ fn _part_of(raw str) _MailPart {
 fn _content(x _MailPart) str {
 	how := lower(clean(x.headers["content-transfer-encoding"] or ""))
 	if how == "base64" { return _loose_base64(x.body) }
-	if how == "quoted-printable" { return _quoted_printable(x.body, false) }
-	return x.body
+	return pick(how == "quoted-printable", _quoted_printable(x.body), x.body)
+}
+
+// Sem uma quebra de linha em cada ponta.
+fn _between_marks(s str) str {
+	s = pick(starts_with(s, "\r\n"), s[min(2, len(s))..], pick(starts_with(s, "\n"), s[min(1, len(s))..], s))
+	return pick(ends_with(s, "\r\n"), s[..max(0, len(s) - 2)], pick(ends_with(s, "\n"), s[..max(0, len(s) - 1)], s))
 }
 
 fn _children(x _MailPart) []_MailPart {
-	list := make([]_MailPart, 0)
-	bound := _header_param(x.headers["content-type"] or "", "boundary") or return list
-	if bound == "" { return list }
+	bound := _header_param(x.headers["content-type"] or "", "boundary")
 	pieces := split(x.body, "--" + bound)
-	for i, s in pieces {
-		// antes da primeira marca e depois da última não há parte
-		if i == 0 || i == len(pieces) - 1 { continue }
-		if starts_with(s, "\r\n") { s = s[2..] } else if starts_with(s, "\n") { s = s[1..] }
-		if ends_with(s, "\r\n") { s = s[..len(s) - 2] } else if ends_with(s, "\n") { s = s[..len(s) - 1] }
-		append(list, _part_of(s))
-	}
-	return list
+	// antes da primeira marca e depois da última não há parte
+	if bound == "" || len(pieces) < 3 { return [] }
+	return map(pieces[1..len(pieces) - 1], s => _part_of(_between_marks(s)))
 }
 
-fn _safe_name(s str) str {
-	t := str(map(bytes(s), c => _safe_letter(c)))
-	while ends_with(t, ".") || ends_with(t, " ") { t = t[..len(t) - 1] }
-	if t == "" { return "anexo" }
-	return t
-}
-
-fn _safe_letter(c byte) byte {
-	if c < 32 || c == 127 || contains("\\/:*?\"<>|", chr(c)) { return byte('_') }
-	return c
-}
+fn _safe_name(s str) str { return either(strip_end(strip_end(str(map(bytes(s), c => pick(c < 32 || c == 127 || contains("\\/:*?\"<>|", chr(c)), byte('_'), c))), " "), "."), "anexo") }
 
 // Grava sem escrever por cima: nota.pdf, nota (2).pdf…
 fn _save_attachment(dir str, name str, data str) !str {
-	win.make_dirs(dir)?
-	ext := base.extension(name)
-	stem := name
-	if ext != "" {
-		stem = name[..len(name) - len(ext) - 1]
-		ext = "." + ext
-	}
 	path := base.join(dir, name)
 	k := 2
 	while win.exists(path) {
-		path = base.join(dir, "${stem} (${k})${ext}")
+		path = base.join(dir, "${_stem(name)} (${k})${name[len(_stem(name))..]}")
 		k += 1
 	}
-	win.save(path, data)?
+	save_file(path, data)?
 	return path
 }
 
-fn _html_to_text(html str) str {
-	t := html
-	for tag in ["<br>", "<br/>", "<br />", "</p>", "</div>"] { t = replace(t, tag, "\n") }
-	low := lower(t)
-	b := make([]byte, 0)
-	i := 0
-	while i < len(t) {
-		if t[i] != '<' {
-			append(b, t[i])
-			i += 1
-			continue
-		}
-		end := find_from(t, ">", i)
-		for tag in ["script", "style"] {
-			if starts_with(low[i..min(len(low), i + 8)], "<" + tag) {
-				stop := find_from(low, "</" + tag, i)
-				if stop >= 0 { end = find_from(t, ">", stop) }
-			}
-		}
-		if end < 0 {
-			push(b, t[i..])
-			break
-		}
-		i = end + 1
-	}
-	return replace(replace(replace(replace(replace(str(b), "&nbsp;", " "), "&amp;", "&"), "&lt;", "<"), "&gt;", ">"), "&quot;", "\"")
+fn _html_to_text(html str) !str {
+	t := replace_all(regex("(?i)<br ?/?>|</p>|</div>")?, html, "\n")?
+	t = replace_all(regex("(?is)<(?:script.*?</script|style.*?</style)[^>]*>|<[^>]*>")?, t, "")?
+	return replace(_unxml(replace(t, "&nbsp;", " ")), "&amp;", "&")
 }
 
 // Uma mensagem inteira em campos. Com `save_dir`, os anexos são gravados lá.
 fn parse_mail(raw str, save_dir str) !Val {
 	root := _part_of(raw)
-	text := ""
-	html := ""
+	bodies := {"text/plain": "", "text/html": ""}
 	files := make([]Val, 0)
 	stack := [root]
-	seen := 0
-	while len(stack) > 0 && seen < 1000 {
-		seen += 1
+	for _ in 0..1000 {
+		if len(stack) == 0 { break }
 		x := pop(stack)
 		ctype := x.headers["content-type"] or ""
-		kind := lower(clean(split(ctype, ";")[0]))
+		kind := either(lower(clean(split(ctype, ";")[0])), "text/plain")
+		disp := x.headers["content-disposition"] or ""
+		name := either(_header_param(disp, "filename"), _header_param(ctype, "name"))
 		if starts_with(kind, "multipart/") {
 			kids := _children(x)
 			reverse(kids)
-			for k in kids { append(stack, k) }
-			continue
-		}
-		disp := x.headers["content-disposition"] or ""
-		name := _header_param(disp, "filename") or _header_param(ctype, "name") or ""
-		if name != "" || starts_with(lower(disp), "attachment") {
+			add_all(stack, kids)
+		} else if name != "" || starts_with(lower(disp), "attachment") {
 			data := _content(x)
-			if name == "" { name = "anexo" }
-			name = _safe_name(name)
-			item := Obj({"name": Txt(name), "size": Int(len(data))})
-			if save_dir != "" { put(item, "path", Txt(_save_attachment(save_dir, name, data)?)) }
+			item := Obj({"name": Txt(_safe_name(name)), "size": Int(len(data))})
+			if save_dir != "" { put(item, "path", Txt(_save_attachment(save_dir, word(item, "name"), data)?)) }
 			append(files, item)
-		} else if kind == "text/html" && html == "" { html = _in_charset(_content(x), _header_param(ctype, "charset") or "") } else if (kind == "text/plain" || kind == "") && text == "" { text = _in_charset(_content(x), _header_param(ctype, "charset") or "") }
+		} else if (bodies[kind] or "x") == "" { bodies[kind] = _in_charset(_content(x), _header_param(ctype, "charset")) }
 	}
-	if clean(text) == "" && html != "" { text = _html_to_text(html) }
-	from := decode_words(root.headers["from"] or "")
-	mail := clean(from)
-	if find(from, "<") >= 0 && find_last(from, ">") > find_last(from, "<") { mail = clean(from[find_last(from, "<") + 1..find_last(from, ">")]) }
-	date := decode_words(root.headers["date"] or "")
-	when := date
-	if t := _mail_time(date) { when = iso_local(t * 1000) }
-	return Obj({"from": Txt(from), "from_email": Txt(mail), "to": Txt(decode_words(root.headers["to"] or "")), "cc": Txt(decode_words(root.headers["cc"] or "")), "subject": Txt(decode_words(root.headers["subject"] or "")), "date": Txt(when), "text": Txt(clean(replace(text, "\r\n", "\n"))), "html": Txt(html), "attachments": Arr(files)})
+	head := (key str) => decode_words(root.headers[key] or "")
+	from := head("from")
+	inner := cut_at(from[max(0, find_last(from, "<"))..], ">")
+	text := bodies["text/plain"]
+	if clean(text) == "" { text = _html_to_text(bodies["text/html"])? }
+	return Obj({"from": Txt(from), "from_email": Txt(clean(pick(inner.found && starts_with(inner.left, "<"), inner.left[min(1, len(inner.left))..], from))), "to": Txt(head("to")), "cc": Txt(head("cc")), "subject": Txt(head("subject")), "date": Txt(_mail_date(head("date"))), "text": Txt(clean(replace(text, "\r\n", "\n"))), "html": Txt(bodies["text/html"]), "attachments": Arr(files)})
 }
 
-fn _mail_time(s str) ?int { return rfc2822_to_unix(clean(split(s, " (")[0])) or return none }
+fn _mail_date(s str) str { return iso_local((rfc2822_to_unix(clean(split(s, " (")[0])) or return s) * 1000) }
 
 fn _search_words(p Val) !str {
-	s := "UNSEEN"
-	if txt(get(p, "which")) == "all" { s = "ALL" }
-	for k in ["from", "subject"] {
-		t := clean(text_of(p, k))
-		if t == "" { continue }
-		label := "Assunto contém"
-		if k == "from" { label = "Remetente contém" }
-		if !base.is_ascii(t) || contains(t, "\"") || contains(t, "\\") { fail base.oops(400, "no filtro \"${label}\", use um trecho sem acentos nem aspas") }
-		s += " ${upper(k)} \"${t}\""
+	s := pick(word(p, "which") == "all", "ALL", "UNSEEN")
+	for k, label in ({"from": "Remetente", "subject": "Assunto"}) {
+		t := trimmed(p, k)
+		if !base.is_ascii(t) || has_any(t, ["\"", "\\"]) { fail wrong("no filtro \"${label} contém\", use um trecho sem acentos nem aspas") }
+		if t != "" { s += " ${upper(k)} \"${t}\"" }
 	}
 	return s
 }
 
 fn _mail_read(j Job) !Val {
+	needed(j.p, "user", "informe o usuário da caixa de e-mail")?
 	site := mail_site(j.p, true)?
-	login := curl_login(j.p)?
-	if login == "" { fail base.oops(400, "informe o usuário da caixa de e-mail") }
-	folder := clean(text_of(j.p, "folder"))
-	if folder == "" { folder = "INBOX" }
-	scheme := "imap"
-	if site.security == "ssl" { scheme = "imaps" }
-	box := "${scheme}://${site.host}:${site.port}/${url_encode(folder)}"
-	if site.security == "starttls" { login = "ssl-reqd\n" + login }
-	secs := secs_of(j.p, 60)
-	found := curl("url = ${curl_text(box)?}\n${login}request = ${curl_text("UID SEARCH ${_search_words(j.p)?}")?}\n", secs, "não deu para abrir a caixa de e-mail")?
+	login := _mail_login(j.p, site)?
+	box := "${_mail_url(site, "imap")}/${url_encode(either(trimmed(j.p, "folder"), "INBOX"))}"
+	ask := fn(at str, request str, what str) !str { return curl(option("url", at)? + login + pick(request == "", "", option("request", request)?), secs_of(j.p, 60), what)? }
+	found := ask(box, "UID SEARCH ${_search_words(j.p)?}", "não deu para abrir a caixa de e-mail")?
 	ids := make([]int, 0)
-	for l in lines(base.lossy(found)) {
-		if !starts_with(upper(l), "* SEARCH") { continue }
-		for w in split(l[8..], " ") { append(ids, parse_int(trim(w)) or continue) }
-	}
+	for l in filter(lines(base.lossy(found)), l => starts_with(upper(l), "* SEARCH")) { add_all(ids, map(_all_matches("\\d+", l), h => parse_int(h.text) or 0)) }
 	sort_ints(ids)
 	reverse(ids)
-	most := int(_between(number_of(get(j.p, "limit")) or 10.0, 1.0, 50.0))
 	dir := bare_path(text_of(j.p, "save_dir"))
-	if dir != "" { dir = full(dir) }
 	list := make([]Val, 0)
-	for id in ids[..min(most, len(ids))] {
-		m := parse_mail(curl("url = ${curl_text("${box}/;UID=${id}")?}\n${login}", secs, "não deu para ler a mensagem")?, dir)?
+	for id in ids[..min(int(_num(j.p, "limit", 10.0, 1.0, 50.0)), len(ids))] {
+		m := parse_mail(ask("${box}/;UID=${id}", "", "não deu para ler a mensagem")?, pick(dir == "", "", full(dir)))?
 		put(m, "uid", Int(id))
 		append(list, m)
 		// ler a mensagem inteira marca como lida; quem pediu para deixar como estava tem a marca tirada
-		if txt(get(j.p, "mark")) == "keep" { curl("url = ${curl_text(box)?}\n${login}request = ${curl_text("UID STORE ${id} -FLAGS (\\Seen)")?}\n", secs, "") catch e { continue } }
+		if word(j.p, "mark") == "keep" { ask(box, "UID STORE ${id} -FLAGS (\\Seen)", "") or continue }
 	}
 	return out(Arr(list))
 }
@@ -441,8 +277,8 @@ const _SAMPLE = "From: =?UTF-8?B?Sm/Do28=?= <joao@exemplo.com>\r\nTo: voce@exemp
 test "mensagem de e-mail em campos" {
 	dir := win.temp_dir("carta")
 	m := parse_mail(_SAMPLE, dir)?
-	assert txt(get(m, "from")) == "João <joao@exemplo.com>" && txt(get(m, "from_email")) == "joao@exemplo.com" && txt(get(m, "subject")) == "Reunião de amanhã"
-	assert txt(get(m, "text")) == "Olá, segue a nota fiscal." && txt(get(m, "html")) == "<p>Olá</p>" && starts_with(txt(get(m, "date")), "2026-11-12T")
+	assert word(m, "from") == "João <joao@exemplo.com>" && word(m, "from_email") == "joao@exemplo.com" && word(m, "subject") == "Reunião de amanhã"
+	assert word(m, "text") == "Olá, segue a nota fiscal." && word(m, "html") == "<p>Olá</p>" && starts_with(word(m, "date"), "2026-11-12T")
 	path := txt(get(items(get(m, "attachments"))[0], "path"))
 	// um nome que tenta sair da pasta fica dentro dela
 	assert base.within(dir, path) && base.parent(path) == dir && win.read_all_of(path)? == "%PDF-1.4"
@@ -459,7 +295,7 @@ test "escrever um e-mail" {
 	m := write_mail(_j("{\"from\":\"Loja São <a@b.com>\",\"to\":\"x@y.com, Zé <z@y.com>\",\"bcc\":[\"o@y.com\"],\"subject\":\"Olá\\r\\nBcc: mal@x.com\",\"body\":\"corpo\"}"))?
 	assert m.to == ["x@y.com", "z@y.com", "o@y.com"] && !contains(m.text, "o@y.com") && !contains(m.text, "\nBcc") && m.from == "a@b.com"
 	back := parse_mail(m.text, "")?
-	assert txt(get(back, "from")) == "Loja São <a@b.com>" && txt(get(back, "text")) == "corpo" && txt(get(back, "subject")) == "Olá  Bcc: mal@x.com"
+	assert word(back, "from") == "Loja São <a@b.com>" && word(back, "text") == "corpo" && word(back, "subject") == "Olá  Bcc: mal@x.com"
 	assert error_of(address("sem arroba")) != none && error_of(write_mail(_j("{\"from\":\"a@b.com\"}"))) != none
 	assert mail_site(_j("{\"provider\":\"outlook\"}"), true)?.port == 993 && mail_site(_j("{\"host\":\"h\",\"security\":\"none\"}"), false)?.port == 587
 }

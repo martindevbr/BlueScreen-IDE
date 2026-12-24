@@ -1,0 +1,120 @@
+// Duas coisas que passam de uma execução para outra: o último valor visto pelo nó "Mudou desde a última vez?" e a falha
+// de um fluxo, que chega aos fluxos com o gatilho "Quando um fluxo falhar".
+import "../base"
+
+// ---------- mudou desde a última vez? ----------
+
+const _MEMORY_MOST = 5000
+const _MEMORY_VALUE = 200000
+
+fn memory_file(file str) str { return base.parent(file) + "\\automation-memoria.json" }
+
+fn load_memory(file str) !Val { return read_json(memory_file(file), "a memória dos fluxos")? }
+
+// O nó só lê; o valor novo é guardado quando a execução (ou o evento de um serviço) termina bem. Assim um aviso que não
+// saiu é tentado de novo na próxima vez, em vez de a mudança se perder.
+fn _changed(r Run, n Node, p Val) !Val {
+	now := get(p, "value")
+	if contains(val_text(p), "{{cred:") { fail wrong("este nó guarda o valor no disco: não use uma credencial nele") }
+	if len(val_text(now)) > _MEMORY_VALUE { fail wrong("o valor é grande demais para comparar (até 200 mil caracteres): escolha só o campo que interessa") }
+	key := "${r.f.id}/${n.id}/${_cut(trimmed(p, "key"), 200)}"
+	// em sequência, dentro da mesma execução, vale o que ela já viu
+	was := get(r.w.fresh, key)
+	if was == Nil { was = get(load_memory(r.w.file)?, key) }
+	first := was == Nil
+	different := pick(first, word(p, "first") == "yes", get(was, "value") != now)
+	put(r.w.fresh, key, Obj({"value": now, "at": pick(first || different, Int(now_ms()), get(was, "at"))}))
+	return way(different, Obj({"now": now, "before": get(was, "value"), "since": get(was, "at"), "first": Yes(first)}))
+}
+
+// Manda ao núcleo o que a execução viu, para a próxima.
+fn keep_memory(w Worker) {
+	if w.fresh == nothing() { return }
+	ask_core(w, "remember", {"seen": hide(w.fresh, w.secrets)}) catch e { return }
+	w.fresh = nothing()
+}
+
+fn remember(d Desk, seen Val) ! {
+	flows := map(load(d)?.flows, f => f.id)
+	locked(d, "memoria", fn() !bool {
+		all := load_memory(d.file) or nothing()
+		for k, v in fields(seen) { put(all, k, v) }
+		// o que era de um fluxo que não existe mais sai; e há um teto
+		ks := filter(names(all), k => contains(flows, split(k, "/")[0]))
+		sort_by(ks, k => -int_at(get(all, k), "at"))
+		kept := nothing()
+		for k in ks[..min(_MEMORY_MOST, len(ks))] { put(kept, k, get(all, k)) }
+		base.keep(memory_file(d.file), val_pretty(kept))?
+		return true
+	})?
+}
+
+// ---------- quando um fluxo falhar ----------
+
+const FAILURE = "trigger.failure"
+
+fn _hears(n Node, flow Flow, via str, times int) bool {
+	want := trimmed(n.params, "flow")
+	return (want == "" || want == flow.id || want == flow.name) && (word(n.params, "which") == "all" || via != "") && (times == 1 || word(n.params, "repeat") == "every")
+}
+
+// A falha entra na fila dos fluxos que a esperam. Um fluxo de aviso que falha não avisa ninguém: assim não há círculo.
+fn tell_failure(d Desk, id str, head Val, nodes []str) { _tell_failure(d, id, head, nodes) catch e { base.note(d.home, "automator: não avisou a falha: ${reason(e)}") } }
+
+fn _tell_failure(d Desk, id str, head Val, nodes []str) ! {
+	via := word(head, "via")
+	b := load(d)?
+	flow := flow_at(b, id) or return
+	listeners := filter(b.flows, f => (f.id != id && active(f) && len(of_kind(f, FAILURE)) > 0))
+	if via == FAILURE || len(listeners) == 0 { return }
+	// quantas vezes seguidas, contando a de agora
+	times := 0
+	for x in items(val_parse(runs_text(d, id, 200)?)?) {
+		if word(x, "status") == "completed" { break }
+		times += int(word(x, "status") == "failed")
+	}
+	times = max(1, times)
+	where := ""
+	for n in map(nodes, t => val_parse(t) or Nil) {
+		if word(n, "status") == "failed" { where = node_title(specs_of([], []), node_at(flow, word(n, "id")) or continue) }
+	}
+	error := cut_at(word(head, "error"), DETAIL)
+	due := Obj({"flow": Txt(flow.name), "flow_id": Txt(id), "node": Txt(where), "error": Txt(error.left), "detail": Txt(error.right), "times": Int(times), "via": Txt(via), "run_id": get(head, "id"), "started_at": get(head, "started_at"), "finished_at": Int(now_ms())})
+	edit(d, fn(x Book) !bool {
+		for f in listeners {
+			waits := len(filter(list_at(x.v, "pending"), p => word(p, "flow_id") == f.id))
+			// cada falha é um aviso; uma enxurrada para em 20
+			if waits < 20 && any(of_kind(f, FAILURE), n => _hears(n, flow, via, times)) { _wait_turn(x, f.id, FAILURE, due, now_ms()) }
+		}
+		return true
+	})?
+}
+
+test "mudou desde a última vez" {
+	w := _test_worker()
+	w.file = "${w.tmp}\\mem-${new_id()}\\automation.json"
+	r := Run{w: w, f: Flow{v: Nil, id: "f1"}, seen: Seen{input: Nil, vars: nothing()}, last: Nil, payload: Nil}
+	n := _test_node("logic.changed", "")
+	p := (v str, more str) => _j("{\"value\":${v}${more}}")
+	assert has_key(_changed(r, n, p("1", ""))?, "false") && has_key(_changed(r, n, p("1", ""))?, "false")
+	c := get(_changed(r, n, p("2", ""))?, "true")
+	assert get(c, "before") == Int(1) && get(c, "now") == Int(2) && get(c, "first") == Yes(false)
+	assert has_key(_changed(r, n, p("1", ",\"key\":\"b\",\"first\":\"yes\""))?, "true") && has_key(_changed(r, n, p("{\"a\":[1]}", ",\"key\":\"c\""))?, "false") && has_key(_changed(r, n, p("{\"a\":[1]}", ",\"key\":\"c\""))?, "false")
+	assert error_of(_changed(r, n, p("\"{{cred:x}}\"", ""))) != none
+	d := test_desk(base.parent(w.file), w.file)
+	save_file(w.file, "{\"flows\":[{\"id\":\"f1\",\"name\":\"x\",\"nodes\":[],\"edges\":[]}]}")?
+	remember(d, w.fresh)?
+	remember(d, _j("{\"outro/n/\":{\"value\":1,\"at\":1}}"))?
+	assert names(load_memory(w.file)?) == ["f1/n/", "f1/n/b", "f1/n/c"]
+	w.fresh = nothing()
+	assert has_key(_changed(r, n, p("2", ""))?, "false") && has_key(_changed(r, n, p("3", ""))?, "true")
+	erase_tree(base.parent(w.file))
+}
+
+test "quem ouve uma falha" {
+	n := _test_node("", "{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"}")
+	f := Flow{v: Nil, id: "a", name: "A"}
+	assert _hears(n, f, "trigger.file", 1) && !_hears(n, f, "", 1) && !_hears(n, f, "trigger.file", 2)
+	n.params = _j("{\"flow\":\"a\",\"which\":\"all\",\"repeat\":\"every\"}")
+	assert _hears(n, f, "", 5) && !_hears(n, Flow{v: Nil, id: "b"}, "", 1)
+}

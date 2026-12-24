@@ -6,76 +6,94 @@ const STEPS = 2000000
 
 struct Span { start int  end int }
 
-struct _Run { p Prog  s str  caps []int  marks []int  stack []int  steps int }
+// `slots`: início e fim de cada grupo e, no fim da lista, onde cada laço começou a volta. `stack`: pares; (instrução,
+// posição) para tentar depois, ou (-1 - lugar, valor) para devolver a `slots`. `end`: o texto acaba aqui.
+struct _Run { p Prog  s str  end int  slots []int  stack []int  steps int }
 
 fn _word(c int) bool {
-	if c < 128 { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+	if c < 128 { return is_letter(byte(c)) || is_digit(byte(c)) || c == '_' }
 	if c < 0xC0 { return c == 0xAA || c == 0xB5 || c == 0xBA }
-	if c == 0xD7 || c == 0xF7 { return false }
-	return !((c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x3004) || (c >= 0x3008 && c <= 0x3020) || (c >= 0xFE30 && c <= 0xFF0F) || (c >= 0x1F000 && c <= 0x1FAFF) || c == 0xFFFD)
+	return !(c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x3004) || (c >= 0x3008 && c <= 0x3020) || (c >= 0xFE30 && c <= 0xFF0F) || (c >= 0x1F000 && c <= 0x1FAFF) || c == 0xFFFD)
 }
 
-fn _space(c int) bool { return c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 }
+const SPACES = [32, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 
-fn _in_ranges(k Class, c int) bool {
-	i := 0
-	while i + 1 < len(k.ranges) {
-		if c >= k.ranges[i] && c <= k.ranges[i + 1] { return true }
-		i += 2
-	}
-	return false
+fn _is(kind byte, c int) bool {
+	if kind == 'd' { return c >= '0' && c <= '9' }
+	if kind == 'w' { return _word(c) }
+	if kind == 'l' { return _word(c) && c != '_' && !_is('d', c) }
+	if kind == 's' { return (c >= 9 && c <= 13) || (c >= 0x2000 && c <= 0x200A) || contains(SPACES, c) }
+	return !_is(byte(kind + 32), c)
 }
 
 fn _in_class(k Class, c int, fold bool) bool {
-	hit := _in_ranges(k, c)
-	if !hit && fold {
-		low := base.lower_rune(c)
-		hit = _in_ranges(k, low)
+	for kind in k.kinds {
+		if _is(kind, c) { return !k.negated }
+	}
+	low := c
+	high := c
+	if fold {
+		low = base.lower_rune(c)
 		// a maiúscula fica 32 abaixo nas letras latinas, gregas e cirílicas comuns
-		if !hit && low >= 32 && base.lower_rune(low - 32) == low { hit = _in_ranges(k, low - 32) }
+		high = low
+		if low >= 32 && base.lower_rune(low - 32) == low { high = low - 32 }
 	}
-	w := k.words
-	if !hit && w != 0 {
-		digit := c >= '0' && c <= '9'
-		hit = (w & 1 != 0 && digit) || (w & 2 != 0 && _word(c)) || (w & 4 != 0 && _space(c)) || (w & 8 != 0 && !digit) || (w & 16 != 0 && !_word(c)) || (w & 32 != 0 && !_space(c)) || (w & 64 != 0 && !digit && c != '_' && _word(c))
+	for r in k.ranges {
+		if (c >= r[0] && c <= r[1]) || (low >= r[0] && low <= r[1]) || (high >= r[0] && high <= r[1]) { return !k.negated }
 	}
-	return hit != k.negated
+	return k.negated
 }
 
-fn _word_before(s str, at int) bool {
-	if at <= 0 { return false }
-	i := at - 1
-	while i > 0 && int(s[i]) & 0xC0 == 0x80 { i -= 1 }
-	return _word(base.rune_at(s, i, max(1, base.rune_len(s, i))))
-}
-
-fn _word_after(s str, at int) bool {
-	if at >= len(s) { return false }
-	return _word(base.rune_at(s, at, max(1, base.rune_len(s, at))))
+fn _edge(r _Run, at int) bool {
+	before := false
+	after := false
+	if at > 0 {
+		i := base.walk(r.s, at, -1)
+		before = _word(base.rune_at(r.s, i, at - i))
+	}
+	if at < r.end { after = _word(base.rune_at(r.s, at, max(1, base.rune_len(r.s, at)))) }
+	return before != after
 }
 
 // A primeira ocorrência em `s` a partir de `from`.
 fn search(p Prog, s str, from int) ?Span {
-	r := _Run{p: p, s: s, caps: make([]int, 2 * p.groups + 2, -1), marks: make([]int, p.marks, -1)}
+	c := _find(p, s, from, false) or return none
+	if x := c { return Span{start: x[0], end: x[1]} }
+	return none
+}
+
+// Como `search`, com os grupos: pares início e fim, o da ocorrência inteira primeiro, -1 num grupo que não entrou. O
+// limite de passos vale por posição, e passar dele é erro: num texto grande, desistir calado seria um resultado errado.
+fn captures(p Prog, s str, from int) !?[]int { return _find(p, s, from, true)? }
+
+fn _find(p Prog, s str, from int, each bool) !?[]int {
+	r := _Run{p: p, s: s, end: len(s), slots: make([]int, 2 * p.groups + 2 + p.loops, -1)}
 	at := from
 	first := -1
-	if p.op[0] == OP_CHAR && p.a[0] < 128 { first = p.a[0] }
+	at_start := false
+	match p.ops[0] {
+		Letter(c) { if c < 128 { first = c } }
+		LineStart(lines) { at_start = !lines }
+		else { }
+	}
 	while at <= len(s) {
-		if first >= 0 {
-			while at < len(s) && int(s[at]) != first && !(p.fold && base.lower_rune(int(s[at])) == first) { at += 1 }
-			if at >= len(s) { return none }
-		}
+		while first >= 0 && at < len(s) && int(s[at]) != first && !(p.fold && base.lower_rune(int(s[at])) == first) { at += 1 }
+		if each { r.steps = 0 }
+		for i in 0..len(r.slots) { r.slots[i] = -1 }
 		end := _match(r, 0, at)
-		if end >= 0 { return Span{start: at, end: end} }
-		if r.steps > STEPS || (p.op[0] == OP_START && p.a[0] == 0) { return none }
-		if at >= len(s) { return none }
+		if end >= 0 {
+			r.slots[0] = at
+			r.slots[1] = end
+			return r.slots[..2 * p.groups + 2]
+		}
+		if r.steps > STEPS { fail "a expressão regular é pesada demais para este texto" }
+		if at == len(s) || at_start { return none }
 		at += max(1, base.rune_len(s, at))
 	}
 	return none
 }
 
-// Roda a partir de `pc`; o fim da ocorrência, ou -1. A pilha guarda trios: (tipo, x, y); tipo 0 volta para a
-// instrução x na posição y, 1 devolve o grupo x ao valor y, 2 a marca x ao valor y.
+// Roda a partir de `from_pc`; o fim da ocorrência, ou -1.
 fn _match(r _Run, from_pc int, from_at int) int {
 	p := r.p
 	s := r.s
@@ -84,118 +102,124 @@ fn _match(r _Run, from_pc int, from_at int) int {
 	at := from_at
 	while true {
 		r.steps += 1
-		ok := true
-		op := p.op[pc]
-		if r.steps > STEPS { ok = false } else if op == OP_CHAR || op == OP_CLASS || op == OP_ANY {
-			ok = at < len(s)
-			if ok {
-				c := int(s[at])
-				n := 1
-				if c >= 128 {
-					n = max(1, base.rune_len(s, at))
-					c = base.rune_at(s, at, n)
-				}
-				if op == OP_CHAR { ok = c == p.a[pc] || (p.fold && base.lower_rune(c) == p.a[pc]) } else if op == OP_CLASS { ok = _in_class(p.classes[p.a[pc]], c, p.fold) } else { ok = c != 10 || p.a[pc] == 1 }
+		c := -1
+		n := 0
+		if at < r.end {
+			c = int(s[at])
+			n = 1
+			if c >= 128 {
+				n = max(1, base.rune_len(s, at))
+				c = base.rune_at(s, at, n)
+			}
+		}
+		ok := r.steps <= STEPS
+		next := pc + 1
+		match p.ops[pc] {
+			Accept {
+				while len(r.stack) > bottom { pop(r.stack) }
+				return at
+			}
+			Letter(x) {
+				ok = ok && (c == x || (p.fold && c >= 0 && base.lower_rune(c) == x))
 				at += n
-				pc += 1
 			}
-		} else if op == OP_MATCH {
-			while len(r.stack) > bottom { pop(r.stack) }
-			return at
-		} else if op == OP_SPLIT {
-			_push(r, 0, p.b[pc], at)
-			pc = p.a[pc]
-		} else if op == OP_JUMP { pc = p.a[pc] } else if op == OP_SAVE {
-			_push(r, 1, p.a[pc], r.caps[p.a[pc]])
-			r.caps[p.a[pc]] = at
-			pc += 1
-		} else if op == OP_MARK {
-			_push(r, 2, p.a[pc], r.marks[p.a[pc]])
-			r.marks[p.a[pc]] = at
-			pc += 1
-		} else if op == OP_MOVED {
+			AnyLetter(all_) {
+				ok = ok && c >= 0 && (c != 10 || all_)
+				at += n
+			}
+			OneOf(k) {
+				ok = ok && c >= 0 && _in_class(k, c, p.fold)
+				at += n
+			}
+			LineStart(lines) { ok = ok && (at == 0 || (lines && s[at - 1] == '\n')) }
+			LineEnd(lines) { ok = ok && (at == r.end || (lines && c == 10)) }
+			Edge(want) { ok = ok && _edge(r, at) == want }
+			Split(a, b) {
+				append(r.stack, pc + b)
+				append(r.stack, at)
+				next = pc + a
+			}
+			Jump(by) { next = pc + by }
+			Save(slot) {
+				i := _slot(r, slot)
+				append(r.stack, -1 - i)
+				append(r.stack, r.slots[i])
+				r.slots[i] = at
+			}
 			// uma volta que não andou não se repete
-			ok = r.marks[p.a[pc]] != at
-			pc += 1
-		} else if op == OP_START {
-			ok = at == 0 || (p.a[pc] == 1 && s[at - 1] == '\n')
-			pc += 1
-		} else if op == OP_END {
-			ok = at == len(s) || (p.a[pc] == 1 && s[at] == '\n')
-			pc += 1
-		} else if op == OP_WORD || op == OP_NOT_WORD {
-			ok = (_word_before(s, at) != _word_after(s, at)) == (op == OP_WORD)
-			pc += 1
-		} else if op == OP_BACK {
-			a := r.caps[2 * p.a[pc]]
-			b := r.caps[2 * p.a[pc] + 1]
-			ok = a >= 0 && b >= a && at + b - a <= len(s) && _same(p, s[a..b], s[at..at + b - a])
-			if ok { at += b - a }
-			pc += 1
-		} else {
-			ok = _look(r, pc, at)
-			pc = p.a[pc]
-		}
-		if ok { continue }
-		// volta ao último ponto de escolha
-		found := false
-		while len(r.stack) > bottom {
-			y := pop(r.stack)
-			x := pop(r.stack)
-			kind := pop(r.stack)
-			if kind == 1 { r.caps[x] = y } else if kind == 2 { r.marks[x] = y } else {
-				pc = x
-				at = y
-				found = true
-				break
+			Moved(slot) { ok = ok && r.slots[_slot(r, slot)] != at }
+			Look(size, ahead, want) {
+				ok = ok && _look(r, pc + 1, at, ahead) == want
+				next = pc + size
+			}
+			Again(group) {
+				a := r.slots[2 * group]
+				b := r.slots[2 * group + 1]
+				ok = ok && a >= 0 && b >= a && at + b - a <= r.end && _same(p, s[a..b], s[at..at + b - a])
+				at += b - a
 			}
 		}
-		if !found { return -1 }
+		if ok {
+			pc = next
+			continue
+		}
+		// volta ao último ponto de escolha
+		pc = -1
+		while pc < 0 && len(r.stack) > bottom {
+			at = pop(r.stack)
+			pc = pop(r.stack)
+			if pc < 0 { r.slots[-1 - pc] = at }
+		}
+		if pc < 0 { return -1 }
 	}
 	return -1
 }
 
-fn _push(r _Run, kind int, x int, y int) {
-	append(r.stack, kind)
-	append(r.stack, x)
-	append(r.stack, y)
+fn _slot(r _Run, slot int) int {
+	if slot < 0 { return len(r.slots) + slot }
+	return slot
 }
 
-fn _same(p Prog, a str, b str) bool {
-	if p.fold { return base.fold_case(a) == base.fold_case(b) }
-	return a == b
-}
+fn _same(p Prog, a str, b str) bool { return a == b || (p.fold && base.fold_case(a) == base.fold_case(b)) }
 
-fn _look(r _Run, pc int, at int) bool {
-	kind := r.p.b[pc]
-	if kind <= 2 { return (_match(r, pc + 1, at) >= 0) == (kind == 1) }
+fn _look(r _Run, pc int, at int, ahead bool) bool {
+	if ahead { return _match(r, pc, at) >= 0 }
 	// para trás: algum começo cuja ocorrência termina exatamente aqui
+	end := r.end
+	r.end = at
 	hit := false
-	i := at
-	while i >= 0 && !hit && at - i <= 255 {
-		if i == len(r.s) || int(r.s[i]) & 0xC0 != 0x80 {
-			sub := _Run{p: r.p, s: r.s[..at], caps: r.caps[..], marks: r.marks[..], steps: r.steps}
-			hit = _match(sub, pc + 1, i) == at
-			r.steps = sub.steps
-		}
-		i -= 1
+	for back in 0..min(at, 255) + 1 {
+		if !hit && !base.inner(r.s, at - back) { hit = _match(r, pc, at - back) == at }
 	}
-	return hit == (kind == 3)
+	r.end = end
+	return hit
 }
 
 // O maior trecho de letras que toda ocorrência tem de conter, ou "": deixa pular depressa o que não interessa.
 fn required(p Prog) str {
 	best := ""
-	run_ := make([]byte, 0)
-	for i, op in p.op {
-		if op == OP_CHAR { base.put_rune(run_, p.a[i]) } else if op == OP_WORD || op == OP_NOT_WORD || op == OP_START || op == OP_END || op == OP_SAVE { continue } else {
-			if len(run_) > len(best) { best = str(run_) }
-			run_ = make([]byte, 0)
-			// daqui em diante o caminho se divide: nada mais é certo
-			if op == OP_SPLIT || op == OP_JUMP || op == OP_LOOK || op == OP_MATCH { break }
+	now := make([]byte, 0)
+	for op in p.ops {
+		match op {
+			Letter(c) { base.put_rune(now, c) }
+			Edge(_) | LineStart(_) | LineEnd(_) | Save(_) { }
+			else {
+				if len(now) > len(best) { best = str(now) }
+				now = make([]byte, 0)
+				// daqui em diante o caminho se divide: nada mais é certo
+				if !_steady(op) { break }
+			}
 		}
 	}
+	if p.fold { return base.fold_case(best) }
 	return best
+}
+
+fn _steady(op Op) bool {
+	match op {
+		AnyLetter(_) | OneOf(_) | Again(_) { return true }
+		else { return false }
+	}
 }
 
 fn _show(pattern str, s str) str {
@@ -218,7 +242,7 @@ test "expressões" {
 	assert _show("i:AÇÃO", "fez a ação") == "ação"
 	assert _show("(?i)foo", "FOO") == "FOO"
 	assert _show("(?mi)^b.*\$", "a\nBc\nd") == "Bc" && _show("(?s)a.c", "a\nc") == "a\nc" && _show("a.c", "a\nc") == "-" && _show("^b", "a\nb") == "-"
-	assert _show("\\p{L}+", "12 é_") == "é" && _show("b\\z", "b\nb") == "b"
+	assert _show("[\\p{L}\\d-]+", "_é-1 x") == "é-1" && _show("\\p{L}+", "12 é_") == "é" && _show("b\\z", "b\nb") == "b"
 	assert _show("foo(?=bar)", "foo foobar") == "foo"
 	assert _show("foo(?!bar)\\w+", "foobar foobaz") == "foobaz"
 	assert _show("(?<=\\\$)\\d+", "a1 \$42") == "42"
@@ -243,29 +267,6 @@ test "trecho obrigatório" {
 
 test "expressões erradas" {
 	for bad in ["(", "a)", "[a", "*a", "a**", "\\", "(?z)", "\\2", "a{3,1}", "[z-a]", "\\q"] { assert starts_with(_show(bad, "x"), "erro: ") }
-}
-
-// Como `search`, com os grupos: pares início e fim, o da ocorrência inteira primeiro, -1 num grupo que não entrou. O
-// limite de passos vale por posição, e passar dele é erro: num texto grande, desistir calado seria um resultado errado.
-fn captures(p Prog, s str, from int) !?[]int {
-	r := _Run{p: p, s: s, caps: make([]int, 2 * p.groups + 2, -1), marks: make([]int, p.marks, -1)}
-	at := from
-	while at <= len(s) {
-		r.steps = 0
-		for i in 0..len(r.caps) { r.caps[i] = -1 }
-		for i in 0..len(r.marks) { r.marks[i] = -1 }
-		end := _match(r, 0, at)
-		if end >= 0 {
-			out := r.caps[..]
-			out[0] = at
-			out[1] = end
-			return out
-		}
-		if r.steps > STEPS { fail "a expressão regular é pesada demais para este texto" }
-		if at >= len(s) || (p.op[0] == OP_START && p.a[0] == 0) { return none }
-		at += max(1, base.rune_len(s, at))
-	}
-	return none
 }
 
 test "grupos" {

@@ -1,0 +1,4 @@
+<!doctype html><html lang="pt-BR"><title>Login</title><h1>Entrar</h1><label for="c">Código</label><input id="c"><button onclick="document.getElementById('r').textContent='código '+c.value">Enviar</button><p id="r"></p>
+<script>const c=document.getElementById('c');let n=0;
+// faz o papel da pessoa: responde à caixa que o fluxo põe por cima do site
+setInterval(()=>{const h=document.getElementById('bs-ask');if(!h)return;const s=h.shadowRoot,i=s.querySelector('input');n++;document.title='Pedido '+n+': '+s.querySelector('p').textContent;if(i)i.value='4321';s.querySelector('button').click()},400)</script>

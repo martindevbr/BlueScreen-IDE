@@ -4,14 +4,13 @@ import "std/http"
 import "std/ws"
 import "../base"
 import "../entry"
+import "../rede"
 import "../term"
 import "../win"
 
-// O que ainda não foi feito, pelo começo do nome da rota, e a etapa em que entra (docs/LYCHEE.md).
-const LATER = ["network:Rede local:7", "mirror/:Espelho:7", "login:Rede local:7"]
-
 fn handle(req Request, app App) !Response {
 	out := _answer(req, app)?
+	if out.status == 101 && starts_with(req.headers["sec-websocket-protocol"] or "", WS_NAME + ",") { out.headers["Sec-WebSocket-Protocol"] = WS_NAME }
 	if out.status != 101 && !starts_with(req.path, "/api/preview/") { _unframed(req, out) }
 	return out
 }
@@ -31,30 +30,36 @@ fn _unframed(req Request, out Response) {
 }
 
 fn _answer(req Request, app App) !Response {
+	if has(req.headers, rede.H_LAN) { return from_lan(req, app)? }
+	if req.path == "/api/mirror/ws" && starts_with(req.query, "senha=") { return mirror_far(req, app) }
 	no := gate(app, req)
 	if no.status != 0 { return refuse(no.status, no.why) }
-	if req.path == "/" || req.path == "/index.html" { return _front_door(app, req)? }
+	if req.path == "/" || req.path == "/index.html" { return _front_door(app, req, false)? }
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
-	if starts_with(req.path, "/plugins/") && ends_with(req.path, ".js") {
-		b := plugin_bundle(app, req.path[9..max(9, len(req.path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
-		return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store, no-transform"}}
-	}
+	if starts_with(req.path, "/plugins/") { return _bundle(app, req.path) }
 	if !starts_with(req.path, "/api/") { return page(app, req) }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}
 	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
 	if r.name == "terminal/ws" { return _terminal(r) }
-	return _route(r) catch e {
-		o := base.oops_of(e)
-		if o.status >= 500 { base.note(app.home, "${req.method} /api/${r.name}: ${o.text}") }
-		refuse(o.status, o.text)
-	}
+	return _route(r) catch e { _refusal(r, e) }
+}
+
+fn _refusal(r Req, e str) Response {
+	o := base.oops_of(e)
+	if o.status >= 500 { base.note(r.app.home, "${r.http.method} /api/${r.name}: ${o.text}") }
+	return refuse(o.status, o.text)
+}
+
+fn _bundle(app App, path str) Response {
+	b := plugin_bundle(app, path[9..max(9, len(path) - 3)]) or return refuse(404, "plugin sem interface ou desligado")
+	return Response{status: 200, type: "text/javascript; charset=utf-8", body: b, headers: {"Cache-Control": "no-store, no-transform"}}
 }
 
 // A página. Com uma entrada boa no endereço, leva o segredo; sem ela, fica com o que já tinha guardado (door.js).
-fn _front_door(app App, req Request) !Response {
+fn _front_door(app App, req Request, far bool) !Response {
 	given := "-"
 	if t := parse_query(req.query)[entry.PARAM] {
-		if entry.redeem(app.hub, t) { given = entry.for_page(app.key) }
+		if !far && entry.redeem(app.hub, t) { given = entry.for_page(app.key) }
 	}
 	text := replace(read_file(app.www + "\\index.html")?, "data-chave=\"\"", "data-chave=\"${given}\"")
 	return Response{status: 200, type: "text/html; charset=utf-8", body: text, headers: {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}}
@@ -72,11 +77,8 @@ fn _route(r Req) !Response {
 	if x := sdks(r)? { return x }
 	if x := language(r)? { return x }
 	if x := flows(r)? { return x }
+	if x := network(r)? { return x }
 	if x := extensions(r)? { return x }
-	for l in LATER {
-		f := split(l, ":")
-		if starts_with(r.name, f[0]) { return reply(501, "{\"error\":${base.quote("${f[1]}: ainda não existe no núcleo em Lychee (etapa ${f[2]})")},\"missing\":true}") }
-	}
 	return refuse(404, "rota desconhecida")
 }
 

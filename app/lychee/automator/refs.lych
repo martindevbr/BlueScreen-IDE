@@ -1,0 +1,60 @@
+// Quem pode pedir um segredo: só o que está escrito no próprio nó. {{cred:nome}} ou {{vault:nome}} que chega nos dados
+// (o corpo de uma chamada de endpoint, um arquivo, uma página) é só texto; trocá-lo pelo valor entregaria a senha a quem
+// mandou o dado.
+import "std/crypto"
+import "std/encoding"
+
+const _SECRETS = ["cred:", "vault:", "secret:"]
+
+fn _may_hold(s str) bool { return any(_SECRETS, k => contains(s, k)) }
+
+// As referências a segredos de um texto; `kind` escolhe uma ("cred:"), "" todas.
+fn secret_marks(s str, kind str) []Mark {
+	if !_may_hold(s) { return [] }
+	return marks(s, key => any(_SECRETS, k => (starts_with(key, k) && (kind == "" || kind == k))))
+}
+
+// `v` tem as referências do nó intactas e, nos dados, "{{" partido por `cut`: nada mais adiante as toma por referência.
+struct Filled { v Val  cut str  foreign str }
+
+// O nó com as expressões resolvidas. `foreign`: uma referência que veio nos dados, se há.
+fn fill_node(params Val, x Seen) !Filled {
+	key := hex_encode(random_bytes(12))
+	// as do nó passam a "\x01<sorteio>...\x02<sorteio>", que nenhum dado de fora consegue imitar
+	v := fill(each_text(params, s => _set_aside(s, key)), x)?
+	found := secret_marks(val_text(v), "")
+	back := (s str) => replace(replace(s, "\x01${key}", "{{"), "\x02${key}", "}}")
+	if len(found) == 0 { return Filled{v: each_text(v, back)} }
+	cut := "\x03${key}"
+	return Filled{v: each_text(v, s => back(pick(_may_hold(s), replace(s, "{{", "{{${cut}"), s))), cut: cut, foreign: cut_at(found[0].key, ":").left + ":"}
+}
+
+fn _set_aside(s str, key str) str {
+	for m in secret_marks(s, "") { s = replace(s, m.text, "\x01${key}${m.text[2..len(m.text) - 2]}\x02${key}") }
+	return s
+}
+
+// O texto de fora volta a ser como veio.
+fn plain(f Filled, v Val) Val {
+	if f.cut == "" { return v }
+	return each_text(v, s => replace(s, f.cut, ""))
+}
+
+// Estes nós trocam a referência eles mesmos, no último momento, e não teriam como saber de quem ela é.
+const _READ_CREDS = ["windows.powershell", "browser.test"]
+const _READ_VAULT = ["http.request", "http.download", "qa.api", "mcp.call", "notify.chat", "sec.token", "sec.hmac"]
+
+fn refuse_foreign(kind str, f Filled) ! {
+	if f.foreign != "" && (contains(_READ_CREDS, kind) || starts_with(kind, "plugin.") || (contains(_READ_VAULT, kind) && f.foreign != "cred:")) { fail wrong("o que chegou neste nó traz escrita uma referência a um segredo ({{${f.foreign}…}}). Ele só vale escrito no próprio nó: se você confia no dado, tire esse trecho antes.") }
+}
+
+test "um segredo só vale escrito no nó" {
+	x := Seen{input: _j("{\"raw\":\"{{cred:loja}} {{ vault:x }}\",\"a\":\"{{cr\",\"b\":\"ed:loja}}\",\"n\":3,\"cred\":\"cred:\"}"), out: make(map[str]Val), vars: nothing()}
+	f := fill_node(_j("{\"t\":\"{{cred:minha}} {{input.raw}}\",\"u\":\"{{input.a}}{{input.b}}\",\"n\":\"{{input.n}}\",\"m\":\"{{{{input.cred}}loja}}\"}"), x)?
+	assert map(cred_marks(val_text(f.v)), m => cred_name(m)) == ["minha"] && f.foreign == "cred:" && get(f.v, "n") == Int(3) && !contains(val_text(f.v), "{{ vault:")
+	p := plain(f, swap_all(f.v, {"{{cred:minha}}": "S"}))
+	assert get(p, "t") == Txt("S {{cred:loja}} {{ vault:x }}") && get(p, "u") == Txt("{{cred:loja}}") && get(p, "m") == Txt("{{cred:loja}}")
+	assert error_of(refuse_foreign("windows.powershell", f)) != none && error_of(refuse_foreign("http.request", f)) == none && error_of(refuse_foreign("plugin.a.b", f)) != none
+	g := fill_node(_j("{\"t\":\"{{ cred:minha.user }} {{ {{cred:a}} {{vault:b}} {{input.n}}\"}"), x)?
+	assert g.v == _j("{\"t\":\"{{ cred:minha.user }} {{ {{cred:a}} {{vault:b}} 3\"}") && g.cut == "" && plain(g, g.v) == g.v
+}

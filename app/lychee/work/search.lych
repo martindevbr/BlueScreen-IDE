@@ -8,102 +8,61 @@ import "../win"
 const MAX_HITS = 300
 const MAX_BYTES = 1572864
 const DEADLINE = 8000
-const BATCH = 32
 const BINARY = ["png", "jpg", "jpeg", "gif", "ico", "webp", "bmp", "pdf", "jar", "war", "ear", "zip", "gz", "7z", "rar", "tar", "class", "exe", "dll", "so", "woff", "woff2", "ttf", "eot", "otf", "mp3", "mp4", "avi", "mov", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "dnx"]
 
-// `paths`: um caminho por linha.
-struct _Batch { number int  paths str }
+// `col`, `len` e `off` em UTF-16, como o editor conta; `text` é a linha perto do achado, que começa em `off`.
+struct Hit { p str  line int  col int  len int  text str  off int  cut bool }
 
-struct _Part { number int  hits []str  files int }
-
-fn _worker(project str, q Query, jobs chan _Batch, done chan _Part, until int) {
-	m := matcher(q) catch e { return }
-	for b in jobs {
-		p := _Part{number: b.number}
-		for rel in lines(b.paths) {
-			// um lote com mais do que cabe na resposta já pode parar
-			if time_ms() > until || len(p.hits) > MAX_HITS { break }
-			hits := search_file(m, base.join(project, replace(rel, "/", "\\")), rel, MAX_HITS)
-			if len(hits) == 0 { continue }
-			p.files += 1
-			for h in hits { append(p.hits, h) }
-		}
-		send(done, p)
-	}
-}
-
-// Os caminhos que a busca abre, um por linha.
-fn _paths_of(h hub.Hub, project str) str { return hub.get(h, _paths_key(project)) or "" }
+struct _Answer { hits []Hit  files int  truncated bool }
 
 fn search(h hub.Hub, project str, q Query, tmp str) !str {
-	if q.text == "" { return "{\"hits\":[],\"files\":0,\"truncated\":false}" }
+	if q.text == "" { return base.json(_Answer{}) }
 	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
-	matcher(q)?
+	m := matcher(q)?
 	// uma busca por vez: ela já ocupa todos os processadores, e várias juntas só gastariam mais memória
-	turn := hub.claim(h, "busca", DEADLINE + 2000)
-	ix := index_of(h, project, false, tmp) catch e {
-		hub.free(h, "busca", turn)
-		fail e
+	return hub.alone(h, "busca", DEADLINE + 2000, () => {
+		cut := index_of(h, project, false, tmp)?.cut
+		w := _Want{m: m, project: project, until: time_ms() + DEADLINE}
+		return base.json(_search_all(lines(hub.get(h, _paths_key(project)) or ""), w, cut))
+	})?
+}
+
+struct _Want { m Matcher  project str  until int }
+
+fn _search_all(paths []str, w _Want, cut bool) _Answer {
+	out := _Answer{truncated: cut}
+	at := 0
+	many := 4 * cpus()
+	while at < len(paths) && len(out.hits) < MAX_HITS && time_ms() < w.until {
+		// cada vez mais arquivos juntos: quando os primeiros já bastam, o resto nem é lido
+		end := min(len(paths), at + many)
+		for hits in base.together(w, paths[at..end], cpus(), _search_file) {
+			if len(hits) > 0 { out.files += 1 }
+			base.add(out.hits, hits)
+		}
+		at = end
+		many *= 16
 	}
-	out := _search_all(_paths_of(h, project), project, q, ix.cut)
-	hub.free(h, "busca", turn)
+	out.truncated = cut || at < len(paths) || len(out.hits) > MAX_HITS || time_ms() > w.until
+	out.hits = out.hits[..min(MAX_HITS, len(out.hits))]
 	return out
 }
 
-fn _search_all(paths str, project str, q Query, cut bool) str {
-	// onde começa cada lote: cortar a lista em 10.000 textos aqui os deixaria na memória deste pedido
-	starts := [0]
-	n := 0
-	for i in 0..len(paths) {
-		if paths[i] != '\n' { continue }
-		n += 1
-		if n % BATCH == 0 && i + 1 < len(paths) { append(starts, i + 1) }
-	}
-	append(starts, len(paths))
-	total := len(starts) - 1
-	if paths == "" { total = 0 }
-	jobs := make(chan _Batch)
-	done := make(chan _Part)
-	workers := min(cpus(), total)
-	until := time_ms() + DEADLINE
-	for i in 0..workers { spawn(_worker, project, q, jobs, done, until) }
-	truncated := cut
-	hits := make([]str, 0)
-	files := 0
-	ready := make(map[int]_Part)
-	sent := 0
-	next := 0
-	while next < total && len(hits) < MAX_HITS {
-		// poucos lotes na frente: quando os primeiros já bastam, o resto nem é lido
-		while sent < total && sent < next + 4 * workers {
-			send(jobs, _Batch{number: sent, paths: paths[starts[sent]..starts[sent + 1]]})
-			sent += 1
-		}
-		got := recv(done) or break
-		ready[got.number] = got
-		while p := ready[next] {
-			delete(ready, next)
-			next += 1
-			files += p.files
-			for x in p.hits {
-				if len(hits) < MAX_HITS { append(hits, x) } else { truncated = true }
-			}
-		}
-	}
-	close(jobs)
-	if next < total || time_ms() > until { truncated = true }
-	return "{\"hits\":${base.list_of(hits)},\"files\":${files},\"truncated\":${truncated}}"
-}
-
-// Até `most` achados de um arquivo, um por linha, já em JSON.
-fn search_file(m Matcher, path str, rel str, most int) []str {
-	out := make([]str, 0)
-	data := read_file(win.native(path)) or return out
-	if base.looks_binary(data) { return out }
+fn _search_file(w _Want, rel str) []Hit {
+	if time_ms() > w.until { return [] }
+	data := read_file(win.native(on_disk(w.project, rel))) or return []
+	if base.looks_binary(data) { return [] }
 	// arquivo em Windows-1252: os acentos também são achados e aparecem certos
 	if !base.is_ascii(data) { data = base.decode_text(data).text }
-	for x in scan(m, data, true, most) { append(out, _hit(rel, x.text, x.line + 1, Hit{start: x.start, end: x.end})) }
-	return out
+	return map(scan(w.m, data, true, MAX_HITS), x => _hit(rel, x))
+}
+
+// O trecho mostrado começa até 60 letras antes do achado.
+fn _hit(rel str, x Spot) Hit {
+	from := base.walk(x.text, x.start, -60)
+	piece := x.text[from..base.walk(x.text, from, 220)]
+	size := max(1, base.utf16_len(x.text[x.start..x.end]))
+	return Hit{p: rel, line: x.line + 1, col: base.utf16_len(x.text[..x.start]) + 1, len: size, text: piece, off: base.utf16_len(x.text[from..x.start]), cut: from > 0}
 }
 
 // Quebras de linha em s[from..to].
@@ -118,26 +77,4 @@ fn newlines(s str, from int, to int) int {
 fn _no_cr(s str, start int, end int) str {
 	if end > start && s[end - 1] == '\r' { return s[start..end - 1] }
 	return s[start..end]
-}
-
-// Colunas em UTF-16, como o editor conta; o trecho mostrado começa até 60 letras antes do achado.
-fn _hit(rel str, line str, number int, h Hit) str {
-	from := h.start
-	left := 60
-	while from > 0 && left > 0 {
-		from -= 1
-		while from > 0 && int(line[from]) & 0xC0 == 0x80 { from -= 1 }
-		left -= 1
-	}
-	to := from
-	right := 220
-	while to < len(line) && right > 0 {
-		to += max(1, base.rune_len(line, to))
-		right -= 1
-	}
-	piece := line[from..min(to, len(line))]
-	col := base.utf16_len(line[..h.start]) + 1
-	size := max(1, base.utf16_len(line[h.start..h.end]))
-	off := base.utf16_len(line[from..h.start])
-	return "{\"p\":${base.quote(rel)},\"line\":${number},\"col\":${col},\"len\":${size},\"text\":${base.quote(piece)},\"off\":${off},\"cut\":${from > 0}}"
 }

@@ -1,0 +1,88 @@
+// Achar os outros BlueScreen da rede: cada um se anuncia por UDP, e quem abre "Conectar" escuta por alguns segundos.
+// Qualquer aparelho pode mandar um anúncio falso: dele só se usam textos, e o endereço é sempre o de quem mandou.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+const _HEARD = "rede-achados"
+const _LISTENING = "rede-escuta"
+
+struct _Seen { ip str  text str  at int }
+
+// Guarda o último recado de cada endereço. Escuta enquanto alguém pergunta; a tomada fecha quando ninguém mais quer.
+fn _listen(h hub.Hub, host str, port int) {
+	s := win.udp_new(host, port)
+	if s == 0 {
+		hub.put(h, _LISTENING, "não deu para escutar a porta UDP ${port}", 5000)
+		return
+	}
+	list := make([]_Seen, 0)
+	while hub.get(h, _LISTENING) != none {
+		m := win.udp_hear(s)
+		now := time_ms()
+		list = filter(list, x => x.ip != m.ip && now - x.at < 7000)
+		if m.text != "" && len(m.text) < 1500 && len(list) < 64 { append(list, _Seen{ip: m.ip, text: base.lossy(m.text), at: now}) }
+		hub.put(h, _HEARD, json_encode(list), 7000)
+	}
+	win.udp_end(s)
+}
+
+// `me`: o id deste BlueScreen, para não achar a si mesmo.
+fn found_json(h hub.Hub, me str, host str, port int) str {
+	state := hub.get(h, _LISTENING)
+	why := state or ""
+	if why == "" { hub.put(h, _LISTENING, "", 60000) }
+	if state == none { spawn(_listen, h, host, port) }
+	list := make([]str, 0)
+	for x in (json_decode[[]_Seen](hub.get(h, _HEARD) or "[]") or []) {
+		j := json_parse(x.text) or continue
+		p := int(base.number_at(j, "port") or 0.0)
+		if base.text_at(j, "bs") != "bluescreen" || base.text_at(j, "id") == me || p < 1 || p > 65535 { continue }
+		name := "null"
+		if base.text_at(j, "project") != "" { name = base.quote(_short(base.text_at(j, "project"))) }
+		way := "http"
+		if base.flag_at(j, "tls") { way = "https" }
+		append(list, base.object(["host", base.quote(_short(base.text_at(j, "host"))), "project", name, "version", base.quote(_short(base.text_at(j, "v"))), "url", base.quote("${way}://${x.ip}:${p}")]))
+	}
+	error := "null"
+	if why != "" { error = base.quote(why) }
+	return "{\"found\":${base.list_of(list)},\"error\":${error}}"
+}
+
+fn _short(s str) str { return win.whole_letters(s[..min(80, len(s))]) }
+
+// "192.168.0.10", "pc:4748" ou "http://192.168.0.10:4748/x" viram "http://192.168.0.10:4748".
+fn address_of(typed str, port int) ?str {
+	a := trim(typed)
+	if starts_with(lower(a), "http://") { a = a[7..] }
+	a = trim(split(a, "/")[0])
+	if a == "" || !all(bytes(a), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-' || c == ':')) { return none }
+	p := split(a, ":")
+	if len(p) > 2 || (len(p) == 2 && (parse_int(p[1]) or 0) < 1) { return none }
+	if len(p) == 2 { return "http://${a}" }
+	return "http://${a}:${port}"
+}
+
+test "endereços digitados" {
+	assert (address_of(" http://192.168.0.10:4748/x ", 1) or "") == "http://192.168.0.10:4748" && (address_of("pc", 4791) or "") == "http://pc:4791"
+	for bad in ["", "a b", "x@y", "a?b", "a:b", "a:1:2", "https://x"] { assert address_of(bad, 1) == none }
+}
+
+test "anúncios" {
+	h := hub.hub_start()
+	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
+	sleep(200)
+	s := win.udp_new("", 0)
+	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"eu\",\"port\":1}")
+	sleep(100)
+	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
+	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"host\":\"PC <b>\",\"port\":4748,\"project\":null,\"url\":\"http://evil\"}")
+	sleep(100)
+	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"host\":\"PC <b>\",\"project\":null,\"version\":\"\",\"url\":\"http://127.0.0.1:4748\"")
+	win.udp_say(s, "127.0.0.1", 4827, "{\"bs\":\"bluescreen\",\"id\":\"outro\",\"port\":99999}")
+	sleep(100)
+	assert contains(found_json(h, "eu", "127.0.0.1", 4827), "\"found\":[]")
+	win.udp_end(s)
+}

@@ -374,13 +374,14 @@ function docMode(file) {
 }
 // neste PC não há PIN: um 401 quer dizer que o BlueScreen foi aberto de novo e esta aba é a de antes
 function showLogin() {
+  if (S.remote === undefined) return; // um 401 antes de /api/session responder: é boot() que diz se há PIN
   if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>Abra pelo BlueScreen</h3><p>O programa foi aberto de novo depois desta aba, ou ela não entrou por ele. Copie o que não salvou e abra a IDE pelo atalho.</p></div></div>`); return; }
   $('#login').hidden = false; $('#loginPin').focus();
 }
 $('#loginBtn').onclick = async () => {
   const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ pin: $('#loginPin').value.trim() }) });
   // login de novo no meio do uso (a sessão expirou): recarrega, em vez de rodar start() de novo (plugins em dobro)
-  if (r.ok) { $('#login').hidden = true; if (S.started) location.reload(); else start(); }
+  if (r.ok) { const j = await r.json().catch(() => ({})); if (j.entrada) door.keep(j.entrada); $('#login').hidden = true; if (S.started) location.reload(); else start(); }
   else { let m = 'PIN incorreto'; try { m = (await r.json()).error || m; } catch {} $('#loginErr').textContent = m; }
 };
 $('#loginPin').addEventListener('keydown', e => e.key === 'Enter' && $('#loginBtn').click());
@@ -1899,6 +1900,7 @@ $('#present-exit').onclick = () => present(false);
 // a tela da rede é uma seção das Configurações (settings.js); o item do rodapé leva até ela
 $('#stNet').onclick = () => BS.settings && BS.settings.open('rede');
 $('#netToggle').onclick = async () => { try { S.net = await api('network', {}, { method: 'POST', body: JSON.stringify({ enable: !S.net.enabled }) }); renderNet(); toast(S.net.enabled ? 'Rede ligada' : 'Rede desligada'); } catch (e) { toast(e.message); } };
+$('#netPlain').onclick = async () => { try { S.net = await api('network', {}, { method: 'POST', body: JSON.stringify({ enable: true, plain: !S.net.plain }) }); renderNet(); } catch (e) { toast(e.message); } };
 function renderNet() {
   const n = S.net || { enabled: false, urls: [] };
   $('#netToggle').classList.toggle('on', n.enabled); $('#netInfo').hidden = !n.enabled;
@@ -1913,6 +1915,10 @@ function renderNet() {
     $('#netQr').innerHTML = BS_QR.svg(inst, { label: 'QR code para instalar no celular' }); $('#netQr').dataset.u = inst;
     $('#netAppUrl').href = inst; $('#netAppUrl').textContent = inst;
   }
+  // `print` só existe num núcleo que fala HTTPS
+  const tls = n.enabled && n.print, choice = n.enabled && n.print != null;
+  $('#netTls').hidden = !tls; $('#netPrint').textContent = n.print || ''; $('#netClear').hidden = !!tls;
+  $('#netPlain').hidden = !choice; $('#netPlain').classList.toggle('on', !!n.plain); if (choice) $('#netPinFor').textContent = 'PIN de acesso (vale para um aparelho; depois aparece outro)';
   // PIN trocado depois de muitas tentativas erradas: o novo aparece aqui na hora (o popover se atualiza sozinho)
   const pinEl = $('#netPin'), changed = n.enabled && S.netPinChanges != null && (n.pinChanges || 0) > S.netPinChanges;
   pinEl.textContent = n.pin || '';

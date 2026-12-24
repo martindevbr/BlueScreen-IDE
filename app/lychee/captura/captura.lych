@@ -16,7 +16,7 @@ const _SMALL = 0x3f333333
 
 fn _thumb(maker int, area nativo.Rect, h int) str {
 	size := nativo.fit(area.w, area.h, 320, 200)
-	s := nativo.sheet_new(size.w, size.h) or return "null"
+	s := nativo.sheet_new(size.w, size.h, 24) or return "null"
 	data := ""
 	if nativo.shoot(s, area, h, false) { data = nativo.jpeg(maker, s, _SMALL) or "" }
 	nativo.sheet_free(s)
@@ -111,7 +111,7 @@ fn _frames(ws Ws, w Wanted, h int, screen nativo.Rect, k _Tools) ! {
 		if h == 0 || !nativo.is_min(h) {
 			if h != 0 { area = nativo.visible_rect(h) }
 			size := nativo.fit(area.w, area.h, w.most, w.most)
-			k.now = nativo.sheet_sized(k.now, size.w, size.h)
+			k.now = nativo.sheet_sized(k.now, size.w, size.h, 24)
 			if s := k.now {
 				if nativo.shoot(s, area, h, true) {
 					if size != said {

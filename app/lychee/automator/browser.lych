@@ -1,7 +1,6 @@
 // O Edge (ou o Chrome) aberto num perfil próprio e comandado pelo protocolo de depuração (CDP), sem programa nenhum no
 // meio. A janela pertence à execução do fluxo: o primeiro nó Navegador abre, os seguintes continuam na mesma página, e
 // ela fecha no fim. Tudo numa thread só: enquanto espera uma resposta, anota os avisos que chegam.
-
 import "std/encoding"
 import "std/http"
 import "std/ws"
@@ -9,114 +8,99 @@ import "../base"
 import "../win"
 
 fn find_js() str { return embed("scripts/achar.js") }
+
 fn all_js() str { return embed("scripts/todos.js") }
+
 const TEXT_OF = "String(/^(INPUT|TEXTAREA|SELECT)\$/.test(el.tagName) ? el.value : el.innerText || el.textContent || '').trim()"
 
 // Um quadro (iframe): a sessão dele, se roda em outro processo; o contexto de JavaScript; o id do quadro.
 struct Frame { session str  context int  id str }
 
 // Uma aba. `loaded` e `built` contam os avisos de página carregada e montada; `errors` e `bad` são os erros de
-// JavaScript e os pedidos que voltaram com erro, para o relatório do teste.
-struct Tab { ws ?Ws  inbox chan str  seq int  open bool  main str  frames []Frame  answers map[int]Val  loaded int  built int  errors []str  bad []Val }
+// JavaScript e os pedidos que voltaram com erro, para o relatório do teste. `calls`: o que o gravador de passos mandou.
+struct Tab { ws Ws  inbox chan str  seq int  open bool  main str  frames []Frame  answers map[int]Val  loaded int  built int  errors []str  bad []Val  calls []Val }
 
-fn closed_text() str { return base.oops(409, "o navegador foi fechado no meio do caminho") }
+fn closed_text() str { return oops(409, "o navegador foi fechado no meio do caminho") }
 
-fn tab_open(url str) !Tab {
-	w := ws_connect(url) catch e { fail base.oops(502, "não deu para falar com o navegador: ${e}") }
+fn _tab(url str) !Tab {
+	w := ws_connect(url) catch e { fail oops(502, "não deu para falar com o navegador: ${e}") }
 	// uma tela inteira em base64 passa do limite de costume
 	w.max = 268435456
-	t := Tab{ws: w, inbox: ws_messages(w), open: true, answers: make(map[int]Val)}
-	cdp(t, "Page.enable", nothing())?
-	cdp(t, "Runtime.enable", nothing())?
-	tree := cdp(t, "Page.getFrameTree", nothing()) or Nil
-	t.main = txt(dig(tree, "frameTree.frame.id") or Nil)
-	// quadros de outro site ganham uma sessão própria nesta mesma conexão
-	try_cdp(t, "Target.setAutoAttach", _attach_params())
-	return t
+	return Tab{ws: w, inbox: ws_messages(w), open: true, answers: make(map[int]Val)}
 }
 
-fn _attach_params() Val { return Obj({"autoAttach": Yes(true), "waitForDebuggerOnStart": Yes(false), "flatten": Yes(true)}) }
+const _ATTACH = "{\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true}"
+
+fn tab_open(url str) !Tab {
+	t := _tab(url)?
+	cdp(t, "Page.enable", {})?
+	cdp(t, "Runtime.enable", {})?
+	t.main = txt(dig(try_cdp(t, "Page.getFrameTree"), "frameTree.frame.id") or Nil)
+	// quadros de outro site ganham uma sessão própria nesta mesma conexão
+	cdp(t, "Target.setAutoAttach", fields(_j(_ATTACH))) or Nil
+	return t
+}
 
 fn _post_cdp(t Tab, session str, method str, params Val) !int {
 	t.seq += 1
 	m := Obj({"id": Int(t.seq), "method": Txt(method), "params": params})
 	if session != "" { put(m, "sessionId", Txt(session)) }
-	w := t.ws or fail closed_text()
-	ws_send(w, val_text(m)) catch e {
+	ws_send(t.ws, val_text(m)) catch e {
 		t.open = false
 		fail closed_text()
 	}
 	return t.seq
 }
 
-fn cdp(t Tab, method str, params Val) !Val { return cdp_in(t, "", method, params)? }
+fn cdp(t Tab, method str, params map[str]Val) !Val { return cdp_in(t, "", method, params)? }
 
 // Quando não faz diferença se deu certo.
-fn try_cdp(t Tab, method str, params Val) Val { return cdp(t, method, params) or Nil }
+fn try_cdp(t Tab, method str) Val { return cdp(t, method, {}) or Nil }
 
-fn cdp_in(t Tab, session str, method str, params Val) !Val {
+fn cdp_in(t Tab, session str, method str, params map[str]Val) !Val {
 	if !t.open { fail closed_text() }
-	id := _post_cdp(t, session, method, params)?
+	id := _post_cdp(t, session, method, Obj(params))?
 	until := time_ms() + 60000
 	while !has(t.answers, id) {
-		if time_ms() > until { fail base.oops(504, "o navegador não respondeu") }
+		if time_ms() > until { fail oops(504, "o navegador não respondeu") }
 		listen(t, until - time_ms() + 1)
 		if !t.open { fail closed_text() }
 	}
 	v := t.answers[id]
 	delete(t.answers, id)
-	if get(v, "error") != Nil {
-		why := txt(get(get(v, "error"), "message"))
-		if why == "" { why = "erro do navegador" }
-		fail base.oops(422, why)
-	}
+	if get(v, "error") != Nil { fail oops(422, either(word(get(v, "error"), "message"), "erro do navegador")) }
 	return get(v, "result")
 }
 
 // Trata um aviso ou uma resposta, se chegar em `ms`.
-fn listen(t Tab, ms int) bool {
+fn listen(t Tab, ms int) {
 	text := recv(t.inbox, max(1, ms)) catch e {
 		if e != "timeout" { t.open = false }
-		return false
+		return
 	}
-	v := val_parse(text) or return true
-	if id := whole(get(v, "id")) { t.answers[id] = v } else { _heard(t, txt(get(v, "method")), txt(get(v, "sessionId")), get(v, "params")) }
-	return true
+	v := val_parse(text) or return
+	if id := whole(get(v, "id")) { t.answers[id] = v } else { _heard(t, word(v, "method"), word(v, "sessionId"), get(v, "params")) }
 }
 
-fn _heard(t Tab, method str, session str, p Val) {
-	if method == "Target.attachedToTarget" {
-		child := txt(get(p, "sessionId"))
-		if child == "" || get(get(p, "targetInfo"), "type") != Txt("iframe") { return }
+fn _heard(t Tab, what str, session str, p Val) {
+	child := word(p, "sessionId")
+	if what == "Target.attachedToTarget" && child != "" && word(get(p, "targetInfo"), "type") == "iframe" {
 		_post_cdp(t, child, "Runtime.enable", nothing()) or 0
-		_post_cdp(t, child, "Target.setAutoAttach", _attach_params()) or 0
-	} else if method == "Target.detachedFromTarget" {
-		child := txt(get(p, "sessionId"))
-		t.frames = filter(t.frames, f => (f.session != child || child == ""))
-	} else if method == "Runtime.executionContextCreated" {
-		c := get(p, "context")
-		about := get(c, "auxData")
-		if flag(about, "isDefault") && len(t.frames) < 200 { append(t.frames, Frame{session: session, context: whole(get(c, "id")) or 0, id: txt(get(about, "frameId"))}) }
-	} else if method == "Runtime.executionContextDestroyed" {
-		id := whole(get(p, "executionContextId")) or -1
-		t.frames = filter(t.frames, f => !(f.session == session && f.context == id))
-	} else if method == "Runtime.executionContextsCleared" { t.frames = filter(t.frames, f => f.session != session) } else if session != "" { return } else if method == "Page.loadEventFired" { t.loaded += 1 } else if method == "Page.domContentEventFired" { t.built += 1 } else if method == "Runtime.exceptionThrown" {
-		if len(t.errors) < 50 { append(t.errors, _cut(_first_line(_js_error(get(p, "exceptionDetails"), "erro")), 300)) }
-	} else if method == "Network.responseReceived" {
+		_post_cdp(t, child, "Target.setAutoAttach", _j(_ATTACH)) or 0
+	} else if what == "Target.detachedFromTarget" && child != "" { t.frames = filter(t.frames, f => f.session != child) } else if what == "Runtime.bindingCalled" && word(p, "name") == "bsRec" { append(t.calls, val_parse(word(p, "payload")) or return) } else if what == "Page.frameNavigated" && session == "" && word(get(p, "frame"), "parentId") == "" { append(t.calls, Obj({"opened": get(get(p, "frame"), "url")})) } else if what == "Runtime.executionContextCreated" {
+		about := get(get(p, "context"), "auxData")
+		if flag(about, "isDefault") && len(t.frames) < 200 { append(t.frames, Frame{session: session, context: int_at(get(p, "context"), "id"), id: word(about, "frameId")}) }
+	} else if what == "Runtime.executionContextDestroyed" { t.frames = filter(t.frames, f => !(f.session == session && f.context == int_at(p, "executionContextId"))) } else if what == "Runtime.executionContextsCleared" { t.frames = filter(t.frames, f => f.session != session) } else if session != "" { return } else if what == "Page.loadEventFired" { t.loaded += 1 } else if what == "Page.domContentEventFired" { t.built += 1 } else if what == "Runtime.exceptionThrown" {
+		if len(t.errors) < 50 { append(t.errors, _cut(_js_error(get(p, "exceptionDetails"), "erro"), 300)) }
+	} else if what == "Network.responseReceived" {
 		r := get(p, "response")
-		status := whole(get(r, "status")) or 0
-		if status >= 400 && len(t.bad) < 30 { append(t.bad, Obj({"status": Int(status), "url": Txt(_cut(txt(get(r, "url")), 300))})) }
+		if int_at(r, "status") >= 400 && len(t.bad) < 30 { append(t.bad, Obj({"status": get(r, "status"), "url": Txt(_cut(word(r, "url"), 300))})) }
 	}
+	t.calls = t.calls[..min(2000, len(t.calls))]
 }
 
-fn _first_line(s str) str { return split(replace(s, "\r", ""), "\n")[0] }
-
-fn _js_error(d Val, other str) str {
-	e := txt(get(get(d, "exception"), "description"))
-	if e == "" { e = txt(get(d, "text")) }
-	if e == "" { return other }
-	return e
-}
+// A primeira linha do que a página disse.
+fn _js_error(d Val, other str) str { return trim_end(split(either(word(get(d, "exception"), "description"), either(word(d, "text"), other)), "\n")[0]) }
 
 // ---------- JavaScript na página ----------
 
@@ -125,69 +109,53 @@ fn js(t Tab, code str) !Val { return _js_in(t, Frame{}, code)? }
 fn try_js(t Tab, code str) Val { return js(t, code) or Nil }
 
 fn _js_in(t Tab, f Frame, code str) !Val {
-	p := Obj({"expression": Txt(code), "awaitPromise": Yes(true), "returnByValue": Yes(true)})
-	if f.context != 0 { put(p, "contextId", Int(f.context)) }
+	p := {"expression": Txt(code), "awaitPromise": Yes(true), "returnByValue": Yes(true)}
+	if f.context != 0 { p["contextId"] = Int(f.context) }
 	r := cdp_in(t, f.session, "Runtime.evaluate", p)?
-	if get(r, "exceptionDetails") != Nil { fail base.oops(422, _first_line(_js_error(get(r, "exceptionDetails"), "erro na página"))) }
+	if get(r, "exceptionDetails") != Nil { fail oops(422, _js_error(get(r, "exceptionDetails"), "erro na página")) }
 	return get(get(r, "result"), "value")
-}
-
-fn _poor(v Val) bool {
-	match v {
-		Nil { return true }
-		Txt(s) { return clean(s) == "" }
-		Arr(xs) { return len(xs) == 0 }
-		Int(n) { return n == 0 }
-		else { return flag(v, "missing") }
-	}
 }
 
 // Pergunta à página e, se ela não tiver o que se procura, aos quadros de outro site.
 fn js_deep(t Tab, code str) !Val {
+	poor := (v Val) => _empty(v) || v == Int(0) || flag(v, "missing")
+	why := ""
 	first := js(t, code) catch e {
-		for f in _others(t) {
-			v := _js_in(t, f, code) or continue
-			if !_poor(v) { return v }
-		}
-		fail e
+		why = e
+		Nil
 	}
-	if !_poor(first) { return first }
+	if !poor(first) { return first }
 	for f in _others(t) {
 		v := _js_in(t, f, code) or continue
-		if !_poor(v) { return v }
+		if !poor(v) { return v }
 	}
+	if why != "" { fail why }
 	return first
 }
 
 // Os quadros fora o da própria página.
 fn _others(t Tab) []Frame { return filter(t.frames, f => (f.session != "" || f.id != t.main)) }
 
-// Acha o elemento e roda `body` com ele em `el`. Sem elemento: { missing: true }.
-fn on_element(t Tab, sel str, body str) !Val { return js_deep(t, "(() => { const el = (${find_js()})(${quoted(sel)}); if (!el) return { missing: true }; ${body} })()")? }
+// O JavaScript que acha o elemento e roda `body` com ele em `el`. Sem elemento: { missing: true }.
+fn code_on(sel str, body str) str { return "(() => { const el = (${find_js()})(${quoted(sel)}); if (!el) return { missing: true }; ${body} })()" }
+
+fn on_element(t Tab, sel str, body str) !Val { return js_deep(t, code_on(sel, body))? }
 
 // O que está escrito nos quadros que a página não alcança.
-fn frames_text(t Tab) str {
-	b := make([]byte, 0)
-	for f in _others(t) {
-		v := _js_in(t, f, "(() => { try { if (window.top.document) return ''; } catch (x) { } return document.body ? document.body.innerText.trim() : ''; })()") or continue
-		if txt(v) != "" { push(b, "\n${txt(v)}") }
-	}
-	return str(b)
-}
+fn frames_text(t Tab) str { return join(map(_others(t), f => "\n" + txt(_js_in(t, f, "(() => { try { if (window.top.document) return ''; } catch (x) { } return document.body ? document.body.innerText.trim() : ''; })()") or Nil)), "") }
 
 fn has_scheme(s str) bool {
-	cut := find(s, ":")
-	return cut > 0 && is_letter(s[0]) && all(bytes(s[..cut]), c => (is_letter(c) || is_digit(c) || c == '+' || c == '.' || c == '-'))
+	h := cut_at(s, ":")
+	return h.found && h.left != "" && is_letter(s[0]) && all(bytes(h.left), c => (is_letter(c) || is_digit(c) || contains("+.-", chr(c))))
 }
 
 fn go_to(t Tab, address str) ! {
 	to := clean(address)
-	if to == "" { fail base.oops(400, "diga o endereço") }
-	if !has_scheme(to) { to = "https://" + to }
+	if to == "" { fail wrong("diga o endereço") }
 	loaded := t.loaded
 	built := t.built
-	r := cdp(t, "Page.navigate", Obj({"url": Txt(to)}))?
-	if txt(get(r, "errorText")) != "" { fail base.oops(422, "o endereço não abriu (${txt(get(r, "errorText"))})") }
+	r := cdp(t, "Page.navigate", {"url": Txt(pick(has_scheme(to), to, "https://" + to))})?
+	if word(r, "errorText") != "" { fail oops(422, "o endereço não abriu (${word(r, "errorText")})") }
 	if get(r, "loaderId") == Nil {
 		sleep(150)
 		return
@@ -204,7 +172,7 @@ fn go_to(t Tab, address str) ! {
 fn settle(t Tab) {
 	pause(t, 150)
 	for i in 0..100 {
-		v := js(t, "document.readyState") or Nil
+		v := try_js(t, "document.readyState")
 		if is_txt(v) && v != Txt("loading") { return }
 		pause(t, 60)
 	}
@@ -214,29 +182,17 @@ fn settle(t Tab) {
 fn pause(t Tab, ms int) {
 	until := time_ms() + ms
 	while time_ms() < until {
-		if !t.open {
-			sleep(until - time_ms())
-			return
-		}
-		listen(t, until - time_ms())
+		if t.open { listen(t, until - time_ms()) } else { sleep(until - time_ms()) }
 	}
 }
 
-fn picture(t Tab) !str {
-	r := cdp(t, "Page.captureScreenshot", Obj({"format": Txt("png")}))?
-	return str(base64_decode(txt(get(r, "data"))) or fail base.oops(500, "o navegador não entregou a imagem"))
-}
+fn picture(t Tab) !str { return str(base64_decode(word(cdp(t, "Page.captureScreenshot", {"format": Txt("png")})?, "data")) or fail oops(500, "o navegador não entregou a imagem")) }
 
 // ---------- abrir e fechar ----------
 
 struct Device { w int  h int  touch bool }
 
-fn device(name str) Device {
-	if name == "wide" { return Device{w: 1920, h: 1080} }
-	if name == "tablet" { return Device{w: 820, h: 1180, touch: true} }
-	if name == "phone" { return Device{w: 390, h: 844, touch: true} }
-	return Device{w: 1280, h: 900}
-}
+fn device(name str) Device { return {"wide": Device{w: 1920, h: 1080}, "tablet": Device{w: 820, h: 1180, touch: true}, "phone": Device{w: 390, h: 844, touch: true}}[name] or Device{w: 1280, h: 900} }
 
 fn find_browser() str {
 	for name in ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe"] {
@@ -261,36 +217,61 @@ fn browser_ask(port int, method str, path str) !Val {
 fn _port_in(profile str) int {
 	text := win.read_all_of(profile + "\\DevToolsActivePort") or return 0
 	n := parse_int(trim(split(text, "\n")[0])) or return 0
-	if error_of(browser_ask(n, "GET", "/json/version")) != none { return 0 }
-	return n
+	return pick(error_of(browser_ask(n, "GET", "/json/version")) == none, n, 0)
 }
 
-// Abre o navegador naquele perfil, ou aproveita o que já está aberto nele: o perfil só aceita um por vez. Quem abre é o
-// núcleo, para a janela poder ficar depois do fluxo quando o nó pede.
-fn launch_browser(w Worker, profile str, hidden bool, d Device) !int {
-	win.make_dirs(profile)?
-	n := _port_in(profile)
-	if n > 0 { return n }
-	win.erase(profile + "\\DevToolsActivePort")
-	ask_core(w, Obj({"what": Txt("browser"), "profile": Txt(profile), "hidden": Yes(hidden), "w": Int(d.w), "h": Int(d.h)}))?
-	until := time_ms() + 20000
-	while time_ms() < until {
-		n = _port_in(profile)
-		if n > 0 { return n }
+// Espera até `ms` o navegador deste perfil responder; 0 se não respondeu.
+fn _wait_port(profile str, ms int) int {
+	until := time_ms() + ms
+	while true {
+		n := _port_in(profile)
+		if n > 0 || time_ms() >= until { return n }
 		sleep(50)
 	}
-	fail base.oops(500, "o navegador não abriu a porta de controle. Feche as janelas dele abertas pelo Automator e tente de novo.")
+	return 0
 }
 
-fn pages(port int) []Val { return filter(items(browser_ask(port, "GET", "/json") or Nil), t => get(t, "type") == Txt("page")) }
+// Abre o navegador naquele perfil, ou aproveita o que já está aberto nele: o perfil só aceita um por vez. Quem abre
+// (`launch`) é o núcleo, para a janela poder ficar depois do fluxo quando o nó pede.
+fn open_profile(profile str, hidden bool, d Device, launch fn(Val) !) !int {
+	win.make_dirs(profile)?
+	n := _wait_port(profile, 0)
+	if n > 0 { return n }
+	win.erase(profile + "\\DevToolsActivePort")
+	launch(Obj({"profile": Txt(profile), "hidden": Yes(hidden), "w": Int(d.w), "h": Int(d.h)}))?
+	n = _wait_port(profile, 20000)
+	if n > 0 { return n }
+	fail oops(500, "o navegador não abriu a porta de controle. Feche as janelas dele abertas pelo Automator e tente de novo.")
+}
+
+fn pages(port int) []Val { return filter(items(browser_ask(port, "GET", "/json") or Nil), t => word(t, "type") == "page") }
 
 struct NewTab { tab Tab  id str }
 
-fn new_tab(port int) !NewTab {
-	t := browser_ask(port, "PUT", "/json/new?about:blank") catch e { fail closed_text() }
-	at := txt(get(t, "webSocketDebuggerUrl"))
-	if at == "" { fail base.oops(500, "o navegador não abriu uma aba nova") }
-	return NewTab{tab: tab_open(at)?, id: txt(get(t, "id"))}
+// Só nos testes: a aba nova na janela privada. A de /json/new abriria no perfil comum.
+fn _private_tab(port int) !NewTab {
+	b := _tab(word(browser_ask(port, "GET", "/json/version")?, "webSocketDebuggerUrl"))?
+	usual := get(cdp(b, "Target.getBrowserContexts", {})?, "defaultBrowserContextId")
+	for p in list_at(cdp(b, "Target.getTargets", {})?, "targetInfos") {
+		if word(p, "type") != "page" || get(p, "browserContextId") == usual { continue }
+		known := map(pages(port), x => word(x, "id"))
+		from := tab_open("ws://127.0.0.1:${port}/devtools/page/${word(p, "targetId")}")?
+		cdp(from, "Runtime.evaluate", {"expression": Txt("void window.open('about:blank', '_blank', 'noopener')"), "userGesture": Yes(true)})?
+		until := time_ms() + 5000
+		while time_ms() < until {
+			for x in pages(port) {
+				if !contains(known, word(x, "id")) { return NewTab{tab: tab_open(word(x, "webSocketDebuggerUrl"))?, id: word(x, "id")} }
+			}
+			sleep(30)
+		}
+	}
+	fail oops(500, "não consegui uma aba na janela privada do navegador de teste")
 }
 
-fn close_page(port int, id str) { browser_ask(port, "GET", "/json/close/${id}") catch e { Nil } }
+fn new_tab(port int) !NewTab {
+	if env("BLUESCREEN_PROVA_PRIVADO") != none { return _private_tab(port)? }
+	t := browser_ask(port, "PUT", "/json/new?about:blank") catch e { fail closed_text() }
+	return NewTab{tab: tab_open(word(t, "webSocketDebuggerUrl"))?, id: word(t, "id")}
+}
+
+fn close_page(port int, id str) { browser_ask(port, "GET", "/json/close/${id}") or Nil }

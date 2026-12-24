@@ -1,32 +1,9 @@
-// Planilhas do Excel sem o Excel: um .xlsx é um .zip com arquivos XML. Os números continuam números e as datas chegam
-// como a pessoa as vê (25/12/2026).
-
+// Planilhas do Excel sem o Excel: um .xlsx é um .zip com arquivos XML. O módulo da biblioteca entrega tudo como texto;
+// aqui os números continuam números e as datas chegam como a pessoa as vê (25/12/2026).
 import "std/time"
 import "std/zip"
 import "../base"
 import "../win"
-
-// Uma marca do XML: nome, atributos, onde começa e onde acaba. `closing` é </nome>, `empty` é <nome/>.
-struct _Tag { name str  attrs str  start int  end int  closing bool  empty bool }
-
-fn _next_tag(s str, from int) ?_Tag {
-	at := find_from(s, "<", from)
-	if at < 0 { return none }
-	end := find_from(s, ">", at)
-	if end < 0 { return none }
-	t := _Tag{start: at, end: end + 1}
-	i := at + 1
-	if i < end && s[i] == '/' {
-		t.closing = true
-		i += 1
-	}
-	start := i
-	while i < end && !is_space(s[i]) && s[i] != '/' { i += 1 }
-	t.name = s[start..i]
-	t.attrs = s[i..end]
-	t.empty = !t.closing && s[end - 1] == '/'
-	return t
-}
 
 struct _Element { attrs str  inner str }
 
@@ -35,296 +12,201 @@ fn _elements(s str, name str) []_Element {
 	list := make([]_Element, 0)
 	at := find(s, "<" + name)
 	while at >= 0 {
-		t := _next_tag(s, at) or break
-		at = t.end
-		if t.name == name {
-			if t.empty { append(list, _Element{attrs: t.attrs}) } else {
-				close := find_from(s, "</${name}>", t.end)
-				if close < 0 { break }
-				append(list, _Element{attrs: t.attrs, inner: s[t.end..close]})
-				at = close
-			}
+		start := at + len(name) + 1
+		end := find_from(s, ">", start)
+		if end < 0 { break }
+		at = end
+		if contains(" \t\r\n/>", chr(s[start])) {
+			close := pick(s[end - 1] == '/', end, find_from(s, "</${name}>", end))
+			if close < 0 { break }
+			append(list, _Element{attrs: s[start..end], inner: s[min(end + 1, close)..close]})
+			at = close
 		}
 		at = find_from(s, "<" + name, at)
 	}
 	return list
 }
 
+// O conteúdo do primeiro.
+fn _first_inner(s str, name str) str { return (first(_elements(s, name)) or _Element{}).inner }
+
+const _SIGNS = [["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&apos;", "'"], ["&#10;", "\n"], ["&#13;", ""], ["&amp;", "&"]]
+
 fn _unxml(s str) str {
-	if !contains(s, "&") { return s }
-	return replace(replace(replace(replace(replace(replace(replace(s, "&lt;", "<"), "&gt;", ">"), "&quot;", "\""), "&apos;", "'"), "&#10;", "\n"), "&#13;", ""), "&amp;", "&")
+	if contains(s, "&") {
+		for x in _SIGNS { s = replace(s, x[0], x[1]) }
+	}
+	return s
 }
 
-fn _xml(s str) str {
-	b := make([]byte, 0)
-	for c in s {
-		if c == '&' { push(b, "&amp;") } else if c == '<' { push(b, "&lt;") } else if c == '>' { push(b, "&gt;") } else if c == '"' { push(b, "&quot;") } else if c >= 32 && c != 127 || c == '\n' || c == '\t' { append(b, c) }
-	}
-	return str(b)
-}
+fn _xml(s str) str { return _esc(str(filter(bytes(s), c => (c >= 32 && c != 127 || c == '\n' || c == '\t')))) }
 
 fn _attr(attrs str, name str) ?str {
-	at := find(attrs, " ${name}=\"")
-	if at < 0 { return none }
-	from := at + len(name) + 3
-	end := find_from(attrs, "\"", from)
-	if end < 0 { return none }
-	return _unxml(attrs[from..end])
+	h := cut_at(attrs, " ${name}=\"")
+	if !h.found { return none }
+	return _unxml(cut_at(h.right, "\"").left)
 }
 
 // Os textos de dentro de <t>; um texto pode vir em vários pedaços, um por formatação. A leitura fonética fica de fora.
 fn _texts(part str) str {
-	s := part
-	while contains(s, "<rPh") {
-		at := find(s, "<rPh")
-		end := find_from(s, "</rPh>", at)
-		if end < 0 { break }
-		s = s[..at] + s[end + 6..]
-	}
-	return join(map(_elements(s, "t"), e => _unxml(e.inner)), "")
+	parts := split(part, "<rPh")
+	return join(map(_elements(parts[0] + join(map(parts[1..], p => cut_at(p, "</rPh>").right), ""), "t"), e => _unxml(e.inner)), "")
 }
 
 // Coluna "AB" é a 27 (A é 0).
 fn _col_index(cell str) int {
 	n := 0
-	for c in cell {
+	for c in upper(cell) {
 		if !is_letter(c) || n > 100000 { break }
-		n = n * 26 + int(upper(chr(c))[0]) - 64
+		n = n * 26 + int(c) - 64
 	}
 	return max(0, n - 1)
 }
 
-fn _col_name(i int) str {
-	s := ""
-	n := i
-	while true {
-		s = chr(65 + n % 26) + s
-		if n < 26 { return s }
-		n = n / 26 - 1
-	}
-	return s
+fn _col_name(i int) str { return pick(i < 26, "", _col_name_before(i)) + chr(65 + i % 26) }
+
+fn _col_name_before(i int) str {
+	if i < 26 { return "" }
+	return _col_name(i / 26 - 1)
 }
 
 // O número de data do Excel como a pessoa vê: dia, dia e hora, ou só a hora.
 fn _excel_date(v float, clock bool) ?str {
 	if v < 0.0 || v > 2958466.0 { return none }
-	ms := round(v * 86400000.0) - 25569 * DAY
-	d := date_from_unix(_floor(ms))
-	if v < 1.0 { return date_format(d, "%H:%M") }
-	if clock && v != float(int(v)) { return date_format(d, "%d/%m/%Y %H:%M") }
-	return date_format(d, "%d/%m/%Y")
+	d := date_from_unix(_secs(round(v * 86400000.0) - 25569 * DAY))
+	return date_format(d, pick(v < 1.0, "%H:%M", pick(clock && v != float(int(v)), "%d/%m/%Y %H:%M", "%d/%m/%Y")))
 }
 
-struct _Look { date bool  clock bool }
-
-// Os estilos de célula que são data ou hora.
-fn _looks(styles str) []_Look {
-	custom := make(map[str]str)
+// De cada estilo de célula, o que nele é data ("d") e hora ("h").
+fn _looks(styles str) ![]str {
+	custom := {"0": ""}
+	for n in 14..48 {
+		if n <= 17 { custom[str(n)] = "d" } else if n <= 22 || n >= 45 { custom[str(n)] = "dh" }
+	}
+	// o que está entre aspas, entre colchetes ou depois de \ não é código
+	extra := regex("\"[^\"]*\"|\\[[^\\]]*\\]|\\\\.")?
 	for f in _elements(styles, "numFmt") {
-		code := lower(_attr(f.attrs, "formatCode") or "")
-		b := make([]byte, 0)
-		i := 0
-		// o que está entre aspas, entre colchetes ou depois de \ não é código
-		while i < len(code) {
-			end := ""
-			if code[i] == '"' { end = "\"" } else if code[i] == '[' { end = "]" }
-			if end != "" {
-				stop := find_from(code, end, i + 1)
-				if stop > 0 {
-					i = stop + 1
-					continue
-				}
-			}
-			if code[i] == '\\' { i += 1 } else { append(b, code[i]) }
-			i += 1
-		}
-		custom[_attr(f.attrs, "numFmtId") or ""] = str(b)
+		code := replace_all(extra, lower(_attr(f.attrs, "formatCode") or ""), "")?
+		custom[_attr(f.attrs, "numFmtId") or ""] = pick(has_any(code, ["y", "d", "h"]), "d", "") + pick(contains(code, "h"), "h", "")
 	}
-	list := make([]_Look, 0)
-	at := find(styles, "<cellXfs")
-	if at < 0 { return list }
-	end := find_from(styles, "</cellXfs>", at)
-	if end < 0 { return list }
-	i := at
-	while t := _next_tag(styles, i) {
-		if t.start >= end { break }
-		i = t.end
-		if t.name != "xf" || t.closing { continue }
-		id := _attr(t.attrs, "numFmtId") or "0"
-		if code := custom[id] { append(list, _Look{date: contains(code, "y") || contains(code, "d") || contains(code, "h"), clock: contains(code, "h")}) } else {
-			n := parse_int(id) or 0
-			append(list, _Look{date: (n >= 14 && n <= 22) || (n >= 45 && n <= 47), clock: (n >= 18 && n <= 22) || (n >= 45 && n <= 47)})
-		}
-	}
-	return list
+	return map(_elements(_first_inner(styles, "cellXfs"), "xf"), x => custom[_attr(x.attrs, "numFmtId") or "0"] or "")
 }
 
-fn _cell_value(c _Element, shared []str, looks []_Look) Val {
-	raw := ""
-	v := _elements(c.inner, "v")
-	if len(v) > 0 { raw = _unxml(v[0].inner) }
+fn _cell_value(c _Element, shared []str, looks []str) Val {
+	raw := _unxml(_first_inner(c.inner, "v"))
 	kind := _attr(c.attrs, "t") or ""
-	if kind == "s" {
-		i := parse_int(trim(raw)) or -1
-		if i < 0 || i >= len(shared) { return Txt("") }
-		return Txt(shared[i])
-	}
+	if kind == "s" { return Txt(nth(shared, parse_int(trim(raw)) or -1) or "") }
 	if kind == "inlineStr" { return Txt(_texts(c.inner)) }
 	if kind == "b" { return Yes(trim(raw) == "1") }
 	if kind == "str" || kind == "e" { return Txt(raw) }
 	x := parse_float(trim(raw)) or return Txt(raw)
-	i := parse_int(_attr(c.attrs, "s") or "") or -1
-	if i >= 0 && i < len(looks) && looks[i].date {
-		if d := _excel_date(x, looks[i].clock) { return Txt(d) }
-	}
+	look := nth(looks, parse_int(_attr(c.attrs, "s") or "") or -1) or ""
+	if look != "" { return Txt(_excel_date(x, contains(look, "h")) or return number_val(x)) }
 	return number_val(x)
 }
 
-fn _entry(z Zip, name str) str { return zip_read(z, name) or "" }
-
 fn read_xlsx(path str, want str, header bool) !Val {
-	if !win.regular(path) { fail base.oops(404, "arquivo não encontrado: ${path}") }
+	if !win.regular(path) { fail oops(404, "arquivo não encontrado: ${path}") }
 	ext := lower(base.extension(path))
-	if ext == "xls" { fail base.oops(400, "este é o formato antigo do Excel (.xls). Abra no Excel e salve como .xlsx.") }
-	if ext == "csv" { fail base.oops(400, "este arquivo é um CSV: use Ler arquivo e depois Ler CSV.") }
-	z := zip_from(win.read_all_of(path)?) catch e { fail base.oops(400, "o arquivo não é uma planilha .xlsx (ou está protegido com senha)") }
-	book := _entry(z, "xl/workbook.xml")
-	if book == "" { fail base.oops(400, "o arquivo não é uma planilha .xlsx") }
-	data := _entry(z, _sheet_path(z, book, want)?)
-	if data == "" { fail base.oops(500, "não consegui abrir a aba da planilha") }
-	shared := map(_elements(_entry(z, "xl/sharedStrings.xml"), "si"), e => _texts(e.inner))
-	looks := _looks(_entry(z, "xl/styles.xml"))
+	if ext == "xls" { fail wrong("este é o formato antigo do Excel (.xls). Abra no Excel e salve como .xlsx.") }
+	if ext == "csv" { fail wrong("este arquivo é um CSV: use Ler arquivo e depois Ler CSV.") }
+	z := zip_from(win.read_all_of(path)?) catch e { fail wrong("o arquivo não é uma planilha .xlsx (ou está protegido com senha)") }
+	entry := (name str) => zip_read(z, name) or ""
+	book := entry("xl/workbook.xml")
+	if book == "" { fail wrong("o arquivo não é uma planilha .xlsx") }
+	data := entry(_sheet_path(book, entry("xl/_rels/workbook.xml.rels"), clean(want))?)
+	if data == "" { fail oops(500, "não consegui abrir a aba da planilha") }
+	shared := map(_elements(entry("xl/sharedStrings.xml"), "si"), e => _texts(e.inner))
+	looks := _looks(entry("xl/styles.xml"))?
 	rows := make([][]Val, 0)
 	for r in _elements(data, "row") {
 		row := make([]Val, 0)
 		for n, c in _elements(r.inner, "c") {
 			at := n
-			if ref := _attr(c.attrs, "r") { at = _col_index(ref) }
-			at = min(at, 2000)
+			if ref := _attr(c.attrs, "r") { at = min(2000, _col_index(ref)) }
 			while len(row) <= at { append(row, Txt("")) }
 			row[at] = _cell_value(c, shared, looks)
 		}
 		if any(row, v => clean(shown(v)) != "") { append(rows, row) }
-		if len(rows) > 100000 { fail base.oops(413, "planilha grande demais: até 100 mil linhas") }
+		if len(rows) > 100000 { fail oops(413, "planilha grande demais: até 100 mil linhas") }
 	}
 	return _as_items(rows, header)
 }
 
-fn _sheet_path(z Zip, book str, want str) !str {
+fn _sheet_path(book str, rels str, want str) !str {
 	sheets := filter(_elements(book, "sheet"), e => _attr(e.attrs, "r:id") != none)
-	key := base.fold_case(clean(want))
-	rid := ""
-	for s in sheets {
-		if key == "" || base.fold_case(clean(_attr(s.attrs, "name") or "")) == key {
-			rid = _attr(s.attrs, "r:id") or ""
-			break
-		}
-	}
-	if rid == "" { fail base.oops(404, "a planilha não tem a aba \"${clean(want)}\". Abas: ${join(map(sheets, s => _attr(s.attrs, "name") or ""), ", ")}") }
-	target := "worksheets/sheet1.xml"
-	for r in _elements(_entry(z, "xl/_rels/workbook.xml.rels"), "Relationship") {
-		if _attr(r.attrs, "Id") == rid { target = _attr(r.attrs, "Target") or target }
-	}
-	while starts_with(target, "/") { target = target[1..] }
-	if starts_with(target, "xl/") { return target }
-	return "xl/" + target
+	name := (e _Element) => _attr(e.attrs, "name") or ""
+	sheet := first(filter(sheets, s => (want == "" || folded(clean(name(s))) == folded(want)))) or fail oops(404, "a planilha não tem a aba \"${want}\". Abas: ${join(map(sheets, s => name(s)), ", ")}")
+	id := _attr(sheet.attrs, "r:id")
+	found := first(filter(_elements(rels, "Relationship"), r => _attr(r.attrs, "Id") == id)) or _Element{}
+	target := strip_start(_attr(found.attrs, "Target") or "worksheets/sheet1.xml", "/")
+	return pick(starts_with(target, "xl/"), target, "xl/" + target)
 }
 
 // Uma linha por item, com os nomes da primeira linha (ou as letras das colunas) como campos.
 fn _as_items(rows [][]Val, header bool) Val {
-	width := 0
-	for r in rows { width = max(width, len(r)) }
+	width := fold(rows, 0, (n, r) => max(n, len(r)))
 	cols := make([]str, 0)
-	first := 0
 	for i in 0..width {
 		n := _col_name(i)
 		if header {
-			n = ""
-			if i < len(rows[0]) { n = clean(shown(rows[0][i])) }
-			if n == "" { n = "coluna ${_col_name(i)}" }
+			n = either(clean(shown(nth(rows[0], i) or Nil)), "coluna ${n}")
+			if n == "null" { n = "coluna ${_col_name(i)}" }
 			while contains(cols, n) { n += " (${_col_name(i)})" }
 		}
 		append(cols, n)
 	}
-	if header && len(rows) > 0 { first = 1 }
 	list := make([]Val, 0)
-	for r in rows[first..] {
-		o := make(map[str]Val)
-		for i, n in cols {
-			if i < len(r) { o[n] = r[i] } else { o[n] = Txt("") }
-		}
-		append(list, Obj(o))
+	for r in rows[min(len(rows), int(header))..] {
+		o := nothing()
+		for i, n in cols { put(o, n, nth(r, i) or Txt("")) }
+		append(list, o)
 	}
 	return Arr(list)
 }
 
-fn _read_sheet(j Job) !Val { return out(read_xlsx(path_of(j.p, "path")?, text_of(j.p, "sheet"), txt(get(j.p, "header")) != "no")?) }
+fn _read_sheet(j Job) !Val { return out(read_xlsx(path_of(j.p, "path")?, text_of(j.p, "sheet"), word(j.p, "header") != "no")?) }
 
 // ---------- gravar ----------
 
 // Número escrito como texto ("1.234,56") entra como número, para o Excel somar; código com zero na frente fica texto.
-fn _number_text(s str) ?float {
-	t := clean(s)
-	if !contains(s, ",") || starts_with(t, "0") || !all(bytes(t), c => (is_digit(c) || c == '.' || c == ',' || c == '-')) { return none }
-	return br_num(s)
+fn _as_number(v Val) Val {
+	t := clean(txt(v))
+	if !contains(t, ",") || starts_with(t, "0") || !all(bytes(t), c => (is_digit(c) || contains(".,-", chr(c)))) { return v }
+	return number_val(br_num(t) or return v)
 }
+
+fn _text_cell(at str, s str, style str) str { return "<c r=\"${at}\" t=\"inlineStr\"${style}><is><t xml:space=\"preserve\">${_xml(_cut(s, 32000))}</t></is></c>" }
 
 fn _cell_xml(at str, v Val) str {
-	match v {
-		Nil { return "" }
-		Int(n) { return "<c r=\"${at}\"><v>${n}</v></c>" }
-		Num(x) { return "<c r=\"${at}\"><v>${num_text(x)}</v></c>" }
-		Yes(b) {
-			if b { return "<c r=\"${at}\" t=\"b\"><v>1</v></c>" }
-			return "<c r=\"${at}\" t=\"b\"><v>0</v></c>"
-		}
-		else { }
-	}
-	t := shown(v)
-	if is_txt(v) {
-		if x := _number_text(t) { return "<c r=\"${at}\"><v>${val_text(number_val(x))}</v></c>" }
-	}
-	if t == "" { return "" }
-	return "<c r=\"${at}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${_xml(_cut(t, 32000))}</t></is></c>"
+	v = _as_number(v)
+	if shown(v) == "" || v == Nil { return "" }
+	if is_num(v) { return "<c r=\"${at}\"><v>${val_text(v)}</v></c>" }
+	return pick(v == Yes(true) || v == Yes(false), "<c r=\"${at}\" t=\"b\"><v>${int(v == Yes(true))}</v></c>", _text_cell(at, shown(v), ""))
 }
-
-const _HEAD = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
-const _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-const _RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-const _PACK = "http://schemas.openxmlformats.org/package/2006"
-const _KINDS = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 
 fn write_xlsx(path str, list []Val, sheet str) ! {
 	cols := columns_of(list)
 	if len(cols) == 0 && len(list) > 0 { append(cols, "valor") }
-	if len(cols) > 1000 { fail base.oops(413, "colunas demais para uma planilha: até mil") }
+	if len(cols) > 1000 { fail oops(413, "colunas demais para uma planilha: até mil") }
 	letters := make([]str, 0)
-	for i in 0..max(1, len(cols)) { append(letters, _col_name(i)) }
 	b := make([]byte, 0)
-	push(b, "${_HEAD}<worksheet xmlns=\"${_MAIN}\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><sheetData><row r=\"1\">")
-	for i, c in cols { push(b, "<c r=\"${letters[i]}1\" t=\"inlineStr\" s=\"1\"><is><t xml:space=\"preserve\">${_xml(c)}</t></is></c>") }
-	push(b, "</row>")
+	push(b, "<row r=\"1\">")
+	for i, c in cols {
+		append(letters, _col_name(i))
+		push(b, _text_cell(letters[i] + "1", c, " s=\"1\""))
+	}
 	for n, x in list {
-		push(b, "<row r=\"${n + 2}\">")
+		push(b, "</row><row r=\"${n + 2}\">")
 		if is_obj(x) {
 			for i, c in cols { push(b, _cell_xml("${letters[i]}${n + 2}", get(x, c))) }
 		} else { push(b, _cell_xml("A${n + 2}", x)) }
-		push(b, "</row>")
 	}
-	push(b, "</sheetData></worksheet>")
-	name := _cut(str(filter(bytes(clean(sheet)), c => !contains("[]:*?/\\", chr(c)))), 31)
-	if name == "" { name = "Planilha" }
-	part := "ContentType=\"${_KINDS}"
-	files := {
-		"[Content_Types].xml": "${_HEAD}<Types xmlns=\"${_PACK}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ${part}.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ${part}.worksheet+xml\"/><Override PartName=\"/xl/styles.xml\" ${part}.styles+xml\"/></Types>",
-		"_rels/.rels": "${_HEAD}<Relationships xmlns=\"${_PACK}/relationships\"><Relationship Id=\"rId1\" Type=\"${_RELS}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
-		"xl/workbook.xml": "${_HEAD}<workbook xmlns=\"${_MAIN}\" xmlns:r=\"${_RELS}\"><sheets><sheet name=\"${_xml(name)}\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
-		"xl/_rels/workbook.xml.rels": "${_HEAD}<Relationships xmlns=\"${_PACK}/relationships\"><Relationship Id=\"rId1\" Type=\"${_RELS}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"${_RELS}/styles\" Target=\"styles.xml\"/></Relationships>",
-		"xl/styles.xml": "${_HEAD}<styleSheet xmlns=\"${_MAIN}\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs></styleSheet>",
-		"xl/worksheets/sheet1.xml": str(b)
-	}
-	win.make_dirs(base.parent(path))?
-	win.save(path, zip_files(files)?)?
+	push(b, "</row>")
+	name := either(_cut(str(filter(bytes(clean(sheet)), c => !contains("[]:*?/\\", chr(c)))), 31), "Planilha")
+	files := make(map[str]str)
+	for part, text in fields(_j(embed("planilha.json"))) { files[part] = _filled(txt(text), {"nome": _xml(name), "linhas": str(b)}) }
+	save_file(path, zip_files(files)?)?
 }
 
 fn _write_sheet(j Job) !Val {

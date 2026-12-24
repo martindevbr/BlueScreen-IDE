@@ -117,7 +117,7 @@ fn announce(c Choices) ! {
 // Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
 fn note_version(dir str, version str) {
 	w := places()
-	if base.same(nativo.reg_read(w.uninstall, "InstallLocation") or "", dir) && (nativo.reg_read(w.uninstall, "DisplayVersion") or "") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
+	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) && win.reg_text(win.REG_USER, w.uninstall, "DisplayVersion") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
 }
 
 // O BlueScreen aparece em "Abrir com" para planilhas. Não vira o programa padrão: isso quem escolhe é a pessoa.
@@ -135,7 +135,7 @@ fn register_types(exe str) {
 // Só sai o que aponta para esta instalação: outra pasta com o mesmo programa pode ter registrado por último.
 fn unregister_types(exe str) {
 	c := places().classes
-	if !contains(nativo.reg_read("${c}\\${_PROGID}\\shell\\open\\command", "") or "", "\"${exe}\"") { return }
+	if !contains(win.reg_text(win.REG_USER, "${c}\\${_PROGID}\\shell\\open\\command", ""), "\"${exe}\"") { return }
 	nativo.reg_drop_tree("${c}\\${_PROGID}")
 	for e in EXTENSIONS { nativo.reg_drop_value("${c}\\${e}\\OpenWithProgids", _PROGID) }
 	nativo.shell_changed()
@@ -161,7 +161,7 @@ fn remove_all(dir str) {
 	unregister_types(exe)
 	w := places()
 	for p in [w.menu, w.desktop] { win.erase("${p}\\${TITLE}.lnk") }
-	if base.same(nativo.reg_read(w.uninstall, "InstallLocation") or "", dir) { nativo.reg_drop_tree(w.uninstall) }
+	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) { nativo.reg_drop_tree(w.uninstall) }
 	atualizar.remove_installed(dir, files)
 }
 

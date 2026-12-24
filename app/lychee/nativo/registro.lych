@@ -1,50 +1,40 @@
-// O registro do Windows, só na parte do usuário (HKEY_CURRENT_USER): nada aqui pede administrador.
+// O registro do Windows, só na parte do usuário (HKEY_CURRENTwin.REG_USER): nada aqui pede administrador.
 
 import "../win"
 
-extern "advapi32.dll" fn RegGetValueW(root int, key ptr, name ptr, flags int, kind int, data ptr, size ptr) i32
 extern "advapi32.dll" fn RegSetKeyValueW(root int, key ptr, name ptr, kind int, data ptr, size int) i32
 extern "advapi32.dll" fn RegDeleteTreeW(root int, key ptr) i32
 extern "advapi32.dll" fn RegDeleteKeyW(root int, key ptr) i32
 extern "advapi32.dll" fn RegDeleteKeyValueW(root int, key ptr, name ptr) i32
 extern "shell32.dll" fn SHChangeNotify(what int, flags int, a int, b int)
 
-const _USER = 0x80000001
-
-// Um texto; nome "" é o valor padrão da chave.
-fn reg_read(key str, name str) ?str {
-	b := make([]byte, 8192, 0)
-	size := win.filled(4, [0, len(b) - 2])
-	if RegGetValueW(_USER, win.wide(key), win.wide(name), 2, 0, b, size) != 0 { return none }
-	return win.narrow_at(b, 0, win.get32(size, 0) / 2)
-}
-
+// Nome "" é o valor padrão da chave. Para ler, win.reg_text.
 fn reg_text(key str, name str, value str) bool { return _put(key, name, 1, win.wide(value)) }
 
 fn reg_number(key str, name str, value int) bool { return _put(key, name, 4, win.filled(4, [0, value])) }
 
-fn _put(key str, name str, kind int, v []byte) bool { return RegSetKeyValueW(_USER, win.wide(key), win.wide(name), kind, v, len(v)) == 0 }
+fn _put(key str, name str, kind int, v []byte) bool { return RegSetKeyValueW(win.REG_USER, win.wide(key), win.wide(name), kind, v, len(v)) == 0 }
 
 fn reg_drop_tree(key str) {
 	// uma chave vazia apagaria tudo do usuário; as nossas têm sempre pelo menos dois níveis
 	if len(split(key, "\\")) < 2 { return }
-	RegDeleteTreeW(_USER, win.wide(key))
-	RegDeleteKeyW(_USER, win.wide(key))
+	RegDeleteTreeW(win.REG_USER, win.wide(key))
+	RegDeleteKeyW(win.REG_USER, win.wide(key))
 }
 
-fn reg_drop_value(key str, name str) { RegDeleteKeyValueW(_USER, win.wide(key), win.wide(name)) }
+fn reg_drop_value(key str, name str) { RegDeleteKeyValueW(win.REG_USER, win.wide(key), win.wide(name)) }
 
 // Avisa o Explorer de que os tipos de arquivo mudaram.
 fn shell_changed() { SHChangeNotify(0x08000000, 0, 0, 0) }
 
 test "registro" {
 	k := "Software\\BlueScreenTesteUnidade-${win.unique()}\\r"
-	assert reg_read(k, "") == none
-	assert reg_text(k + "\\x", "", "ação") && reg_text(k, "n", "") && reg_number(k, "num", 7)
-	assert reg_read(k + "\\x", "") == "ação" && reg_read(k, "n") == ""
+	assert reg_text(k + "\\x", "", "ação") && reg_text(k, "n", "v") && reg_number(k, "num", 7)
+	assert win.reg_text(win.REG_USER, k + "\\x", "") == "ação"
+	assert win.reg_text(win.REG_USER, k, "n") == "v"
 	reg_drop_value(k, "n")
-	assert reg_read(k, "n") == none
+	assert win.reg_text(win.REG_USER, k, "n") == ""
 	reg_drop_tree(k)
-	assert reg_read(k + "\\x", "") == none
+	assert win.reg_text(win.REG_USER, k + "\\x", "") == ""
 	reg_drop_tree(k[..find_last(k, "\\")])
 }

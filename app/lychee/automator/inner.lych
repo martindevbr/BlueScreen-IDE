@@ -1,9 +1,7 @@
 // O que só o próprio Automator chama: o processo de um fluxo contando o que fez, e o relógio da agenda. Cada processo tem
 // uma senha que só vale para a execução dele, e nenhuma página nem projeto a vê.
-
 import "../base"
 import "../win"
-import "../hub"
 
 fn _secret_ok(a str, b str) bool {
 	if len(a) != len(b) || a == "" { return false }
@@ -15,110 +13,79 @@ fn _secret_ok(a str, b str) bool {
 fn _inner(d Desk, a Ask, plugins []Plugin) !str {
 	what := a.name[16..]
 	key := a.headers[H_KEY] or ""
-	if a.method != "POST" { fail base.oops(405, "use POST") }
+	run := a.q["run"] or ""
+	if a.method != "POST" { fail oops(405, "use POST") }
 	if _secret_ok(key, d.secret) {
-		if what == "boot" { 
+		if what == "boot" {
 			open_history(d)?
-			return "{}"
-		}
-		if what == "save" {
-			save_history(d)?
-			return "{}"
-		}
-		if what == "tick" { return tick(d, plugins, (a.q["first"] or "") == "1")? }
-		if what == "gone" {
-			gone(d, a.q["run"] or "", parse_int(a.q["code"] or "") or -1)
-			return "{}"
-		}
+			sweep_old_profiles(env("TEMP") or "")
+		} else if what == "save" { save_history(d)? } else if what == "tick" { tick(d, plugins, (a.q["first"] or "") == "1")? } else if what == "gone" { gone(d, run, parse_int(a.q["code"] or "") or -1) }
+		return "{}"
 	}
-	l := look(d, a.q["run"] or "") or fail base.oops(403, "rota interna")
-	if !_secret_ok(key, l.key) { fail base.oops(403, "rota interna") }
+	l := look(d, run) or fail oops(403, "rota interna")
+	if !_secret_ok(key, l.key) { fail oops(403, "rota interna") }
 	if what == "take" { return l.job }
 	if what == "log" { return _log(d, l, a.body)? }
-	if what == "ask" { return val_text(_help(d, l, val_parse(a.body)?, plugins)?) }
-	fail base.oops(404, "rota desconhecida")
+	if what == "ask" { return val_text(_help(d, l, val_parse(a.body)?)?) }
+	fail oops(404, "rota desconhecida")
 }
 
-// Uma linha por aviso: "n <execução> <posição> <nó>", "o <execução> <registro>" (fluxo chamado por outro) e
-// "e <execução> <fim>".
+// Uma linha por aviso: "n <execução> <posição> <nó>", "o <execução> <registro>" (fluxo chamado por outro),
+// "r <execução> <resposta do endpoint>" e "e <execução> <fim>".
 fn _log(d Desk, l Live, body str) !str {
 	for line in split(body, "\n") {
 		if len(line) < 4 { continue }
-		p := split(line[..min(len(line), 80)], " ")
-		if len(p) < 3 { continue }
-		run := p[1]
-		rest := line[len(p[0]) + len(run) + 2..]
-		if p[0] == "o" {
-			v := val_parse(rest)?
-			send(d.keep, Nested(Live{run: run, flow: txt(get(v, "flow_id")), head: rest, parent: l.run, began: win.now_ms(), saved: win.now_ms()}))
+		what := line[..1]
+		h := cut_at(line[2..], " ")
+		if what == "o" {
+			send(d.keep, Nested(Live{run: h.left, flow: word(val_parse(h.right)?, "flow_id"), head: h.right, parent: l.run, began: now_ms(), saved: now_ms()}))
 			continue
 		}
-		x := look(d, run) or continue
-		if x.over != "" { continue }
-		if run != l.run && x.parent != l.run { continue }
-		if p[0] == "n" { send(d.keep, Entry(run, parse_int(p[2]) or continue, rest[len(p[2]) + 1..])) }
-		if p[0] == "r" { hub.put(d.hub, "automator:resposta:${run}", rest, 600000) }
-		if p[0] == "e" {
-			v := val_parse(rest)?
-			finish(d, x, txt(get(v, "status")), get(v, "error"))
+		x := look(d, h.left) or continue
+		if x.over != "" || (x.run != l.run && x.parent != l.run) { continue }
+		if what == "n" {
+			n := cut_at(h.right, " ")
+			send(d.keep, Entry(x.run, parse_int(n.left) or continue, n.right))
+			continue
 		}
+		v := val_parse(h.right)?
+		if what == "r" { keep_for(d, "resposta:${x.run}", v) } else { finish(d, x, word(v, "status"), get(v, "error")) }
 	}
 	// de tempos em tempos o andamento vai para o disco
-	if win.now_ms() - l.saved > 5000 { send(d.bell, 1) }
+	if now_ms() - l.saved > 5000 { send(d.bell, 1) }
 	return "{}"
 }
 
 // O que o processo do fluxo pede ao núcleo no meio do caminho.
-fn _help(d Desk, l Live, v Val, plugins []Plugin) !Val {
-	what := txt(get(v, "what"))
+fn _help(d Desk, l Live, v Val) !Val {
+	what := word(v, "what")
+	browser := "navegador:${l.run}"
 	if what == "flow" {
-		want := txt(get(v, "want"))
 		for f in load(d)?.flows {
-			if f.id == want || f.name == want { return val_parse(flow_text(f))? }
+			if f.id == word(v, "want") || f.name == word(v, "want") { return f.v }
 		}
-		return Nil
-	}
-	if what == "count" { return Int(count_call(d, "${l.flow}/${txt(get(v, "key"))}", whole(get(v, "window")) or 60000, whole(get(v, "limit")) or 1)) }
-	if what == "notice" {
-		show_notice(d, txt(get(v, "title")), txt(get(v, "text")))
-		return Nil
-	}
-	if what == "open" {
-		target := txt(get(v, "target"))
-		if !win.open_with_shell(target, "") { fail base.oops(422, "o Windows não abriu ${target}: confira o endereço ou o caminho") }
-		return Nil
-	}
-	if what == "alarm" {
-		launch_alarm(d, get(v, "setup")) catch e { fail base.oops(500, "o alarme não abriu: ${e}") }
-		return Nil
-	}
-	if what == "browser" {
-		open_browser(d, v)?
-		return Nil
-	}
-	if what == "browser_page" {
+	} else if what == "vault" { return vault_help(d, l, v)? } else if what == "vault_fetch" { return core_fetch(d, get(v, "request"))? } else if what == "count" { return Int(count_call(d, "${l.flow}/${word(v, "key")}", int_at(v, "window"), int_at(v, "limit"))?) } else if what == "notice" { show_notice(d, word(v, "title"), word(v, "text")) } else if what == "open" {
+		if !win.open_with_shell(word(v, "target"), "") { fail oops(422, "o Windows não abriu ${word(v, "target")}: confira o endereço ou o caminho") }
+	} else if what == "alarm" { launch_alarm(d, get(v, "setup")) catch e { fail oops(500, "o alarme não abriu: ${e}") } } else if what == "browser" {
+		// já se sabe de quem ele é antes de a aba existir: se pararem o fluxo agora, ele também fecha
+		profile := word(v, "profile")
+		keep_for(d, browser, Obj({"port": Int(0), "profile": Txt(profile), "clean": Txt(once_only(profile))}))
+		open_browser(d.file, v)?
+	} else if what == "browser_page" {
 		// de quem é a janela aberta, para fechá-la se o fluxo for parado
-		key := "automator:navegador:${l.run}"
-		if (whole(get(v, "port")) or 0) > 0 { hub.put(d.hub, key, val_text(v), DAY) } else {
-			hub.drop(d.hub, key)
-			spawn(sweep_profile, txt(get(v, "clean")))
+		if int_at(v, "port") > 0 { keep_for(d, browser, v) } else {
+			take_kept(d, browser) or Nil
+			spawn(sweep_profile, word(v, "clean"))
 		}
-		return Nil
-	}
-	if what == "used" {
-		cred_used(d, v)
-		return Nil
-	}
-	fail base.oops(400, "pedido desconhecido")
+	} else if what == "folder" { need_trust(d, word(v, "dir"))? } else if what == "remember" { remember(d, get(v, "seen"))? } else if what == "used" { cred_used(d, v) } else { fail wrong("pedido desconhecido") }
+	return Nil
 }
 
-// Um aviso para a pessoa. Quem o mostra é a janela (etapa 6); até lá fica no registro da IDE.
-fn show_notice(d Desk, title str, text str) { base.note(d.home, "${title}: ${replace(text, "\n", " · ")}") }
-
-// O que o nó Responder ao endpoint definiu nesta execução.
-fn take_answer(d Desk, run str) ?Val {
-	key := "automator:resposta:${run}"
-	t := hub.get(d.hub, key) or return none
-	hub.drop(d.hub, key)
-	return val_parse(t) or return none
+// Um aviso para a pessoa, no canto da tela; fica também no registro da IDE.
+fn show_notice(d Desk, title str, text str) {
+	base.note(d.home, "${title}: ${replace(text, "\n", " · ")}")
+	if s := d.shell {
+		tell := s.notify
+		tell(title, text)
+	}
 }
