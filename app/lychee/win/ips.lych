@@ -1,0 +1,51 @@
+// Os endereços deste PC na rede local, o da saída para a internet na frente.
+
+extern "iphlpapi.dll" "GetIpAddrTable" fn _addr_table(table ptr, size ptr, sorted int) u32
+extern "iphlpapi.dll" "GetBestInterface" fn _best_way(addr int, index ptr) u32
+
+// `everyone`: o endereço que chega a todos os aparelhos desta rede.
+struct Net4 { ip str  everyone str }
+
+fn _dotted(b []byte, at int, or_ []byte) str { return join(map([0, 1, 2, 3], i => "${int(b[at + i]) | int(or_[i])}"), ".") }
+
+// A tabela do Windows: a quantidade e, de 24 em 24 bytes, endereço, placa, máscara.
+fn _nets(b []byte, best int) []Net4 {
+	out := make([]Net4, 0)
+	rest := make([]Net4, 0)
+	for i in 0..get32(b, 0) {
+		at := 4 + 24 * i
+		if at + 24 > len(b) { break }
+		ip := _dotted(b, at, [0, 0, 0, 0])
+		if ip == "0.0.0.0" || starts_with(ip, "127.") || starts_with(ip, "169.254.") { continue }
+		n := Net4{ip: ip, everyone: _dotted(b, at, map([0, 1, 2, 3], k => byte(255 - int(b[at + 8 + k]))))}
+		if get32(b, at + 4) == best { append(out, n) } else { append(rest, n) }
+	}
+	for n in rest { append(out, n) }
+	return out
+}
+
+fn local_nets() []Net4 {
+	size := make([]byte, 4, 0)
+	_addr_table(make([]byte, 4, 0), size, 0)
+	b := make([]byte, get32(size, 0) + 240, 0)
+	put32(size, 0, len(b))
+	if _addr_table(b, size, 0) != 0 { return [] }
+	best := make([]byte, 4, 0)
+	// 8.8.8.8: só se pergunta por onde se iria; nada é mandado
+	_best_way(0x08080808, best)
+	return _nets(b, get32(best, 0))
+}
+
+test "endereços" {
+	b := make([]byte, 4 + 24 * 3, 0)
+	put32(b, 0, 3)
+	for i, row in [[127, 0, 0, 1], [10, 1, 2, 3], [192, 168, 0, 10]] {
+		for k in 0..4 { b[4 + 24 * i + k] = byte(row[k]) }
+		put32(b, 8 + 24 * i, i + 1)
+		put32(b, 12 + 24 * i, 0x00ffffff)
+	}
+	b[12 + 24 + 2] = 0
+	n := _nets(b, 3)
+	assert len(n) == 2 && n[0].ip == "192.168.0.10" && n[0].everyone == "192.168.0.255" && n[1].everyone == "10.1.255.255"
+	assert all(local_nets(), x => ip_parts(x.ip) != none)
+}

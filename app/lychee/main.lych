@@ -19,6 +19,7 @@ import "janela"
 import "kits"
 import "nativo"
 import "plugins"
+import "rede"
 import "srv"
 import "tasks"
 import "watch"
@@ -104,7 +105,7 @@ fn _post(port int, name str, token str) ?str {
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
-	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), desk: automator.open_desk(flows, port)}
+	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, home, false)
 	return app
@@ -161,6 +162,9 @@ fn _wake_plugins(port int, token str) {
 	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token}, "") catch e { }
 }
 
+// --lan: a rede ligada desde o começo.
+fn _open_lan(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token}, "{\"enable\":true}") catch e { } }
+
 fn _ide(x Start, window bool, web bool) {
 	started := time_ms()
 	app := _app(x.dir, x.root, x.home, x.port, x.home)
@@ -173,6 +177,7 @@ fn _ide(x Start, window bool, web bool) {
 	if why != "" { _fatal(x.home, "Não foi possível iniciar na porta ${x.port}: ${why}. Use BLUESCREEN_PORT para escolher outra.") }
 	if !entry.open_door(x.port, x.home, app.token) { base.note(x.home, "o cano deste BlueScreen já tem dono: um segundo início não vai achá-lo") }
 	spawn(_wake_plugins, x.port, app.token)
+	if contains(args(), "--lan") { spawn(_open_lan, x.port, app.token) }
 	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
 	base.note(x.home, "pasta: ${x.root}")
 	here := base.parent(base.absolute(exe_path(), x.dir))
@@ -238,6 +243,10 @@ fn main() {
 	if len(a) == 3 && a[0] == "--remover" {
 		instalar.remove_all(a[1])
 		return
+	}
+	if len(a) == 1 && a[0] == rede.FLAG {
+		win.enter("${_home(here)}\\tmp")
+		rede.run_gate()
 	}
 	if contains(a, "--desinstalar") {
 		_uninstall(contains(a, "--silencioso"))

@@ -9,7 +9,8 @@ import "../win"
 struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str }
 
 // Um pedido, já separado.
-struct Ask { name str  method str  q map[str]str  headers map[str]str  body str  url str }
+// `far`: veio de um aparelho da rede, de `ip`.
+struct Ask { name str  method str  q map[str]str  headers map[str]str  body str  url str  ip str  far bool }
 
 // Quantas coisas rodam ao mesmo tempo (fluxos e pedidos à IA).
 const SLOTS = 4

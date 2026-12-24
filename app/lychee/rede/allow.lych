@@ -1,0 +1,128 @@
+// O que um aparelho da rede pode pedir depois de entrar. O que não está aqui é só do PC: uma rota nova nasce fechada.
+// A regra: ver e editar os projetos da pasta do BlueScreen, sem rodar nada, sem sair dela e sem ler segredos.
+
+import "std/json"
+import "../base"
+import "../win"
+
+const _OPEN = ["GET session config settings plugins projects project/info tree index search overview watch summary changes log diff blame repos timeline vcs/branches file file/pkg raw preview lint big/info big/lines big/search build/info update/status", "POST file/stat file/new lint blame big/edit big/history big/save", "PUT file"]
+
+// Com um plugin que diz `"lan": true`, também os dados e os arquivos dele. As senhas, nunca.
+const _OF_PLUGIN = ["GET plugin/data plugin/files plugin/info plugin/settings", "POST plugin/data"]
+
+fn allowed(method str, name str) bool { return _in(_OPEN, method, name) }
+
+fn allowed_of_plugin(method str, name str) bool { return _in(_OF_PLUGIN, method, name) }
+
+fn _in(list []str, method str, name str) bool {
+	for l in list {
+		cut := find(l, " ")
+		if l[..cut] == method { return contains(l[cut..] + " ", " ${name} ") }
+	}
+	return false
+}
+
+// Pastas de controle de versão: gravar nelas (um gancho, uma configuração) é rodar um programa no próximo commit.
+// O Windows abre a mesma pasta por outros nomes: com pontos e espaços no fim, e pelo nome curto (GIT~1).
+fn private_part(name str) bool {
+	n := base.fold_case(name)
+	while n != "" && (n[len(n) - 1] == '.' || n[len(n) - 1] == ' ') { n = n[..len(n) - 1] }
+	return contains([".git", ".svn", ".hg"], n) || starts_with(n, "git~") || starts_with(n, "svn~") || starts_with(n, "hg~")
+}
+
+// O caminho de verdade, com junções e atalhos resolvidos. O que ainda não existe conta pela pasta que o vai ter.
+fn _real(path str) ?str {
+	p := path
+	while !win.exists(p) {
+		up := base.parent(p)
+		if up == "" || up == p { return none }
+		p = up
+	}
+	return win.real_path(p)
+}
+
+// `closed`: as pastas da própria IDE. Quem grava nelas muda o programa, os plugins ou as senhas.
+struct Yard { root str  closed []str }
+
+fn inside(y Yard, path str) bool {
+	r := win.real_path(y.root) or return false
+	p := _real(path) or return false
+	return base.within(r, p) && !any(y.closed, c => base.within(win.real_path(c) or c, p))
+}
+
+fn _bare(rel str) str {
+	t := base.slashes(trim(rel))
+	while starts_with(t, "/") { t = trim(t[1..]) }
+	return t
+}
+
+// "" quando o aparelho pode mexer neste caminho do projeto; senão, por que não.
+fn path_refusal(y Yard, project str, rel str) str {
+	// a rota limpa o começo e o fim do nome antes de usar: aqui também
+	p := base.absolute(_bare(rel), project)
+	if !base.within(project, p) { return "fora do projeto" }
+	if any(split(base.slashes(p), "/"), private_part) { return "pela rede, as pastas .git, .svn e .hg ficam fechadas" }
+	if contains(p[min(2, len(p))..], ":") || !inside(y, p) { return "pela rede, só arquivos da pasta do BlueScreen" }
+	return ""
+}
+
+fn _project_ok(y Yard, given str) bool {
+	p := base.absolute(given, y.root)
+	return inside(y, p) && !any(split(base.slashes(p), "/"), private_part)
+}
+
+// O pedido inteiro: os projetos têm de estar dentro da pasta, e cada caminho dentro do projeto.
+fn refusal(y Yard, method str, name str, q map[str]str, body str) str {
+	if !allowed(method, name) { return "só pelo PC: esta parte não atende pela rede" }
+	for k in ["project", "root", "path"] {
+		v := q[k] or ""
+		if v != "" && !_project_ok(y, v) { return "pela rede, só projetos dentro da pasta do BlueScreen" }
+	}
+	paths := make([]str, 0)
+	for k in ["file", "dir", "start"] {
+		v := q[k] or ""
+		if v != "" { append(paths, v) }
+	}
+	if method == "POST" && starts_with(name, "file/") {
+		j := json_parse(body) or JNull
+		append(paths, base.text_at(j, "path"))
+		for f in base.texts_at(j, "files") { append(paths, f) }
+	}
+	if (q["project"] or "") == "" && len(paths) > 0 { return "project obrigatório" }
+	project := base.absolute(q["project"] or "", y.root)
+	for p in paths {
+		why := path_refusal(y, project, p)
+		if why != "" { return why }
+	}
+	return ""
+}
+
+test "o que a rede pode" {
+	assert allowed("GET", "file") && allowed("PUT", "file") && allowed("POST", "file/new") && !allowed("POST", "file")
+	for n in ["terminal/shells", "plugin/exec", "plugin/secrets", "vault", "vault/status", "build/run", "vcs/commit", "file/delete", "file/move", "network", "project/new", "automator/run", "automator/flows", "plugin/data", "build/read", "logs/heavy", "", "fil", "file/new session"] { assert !allowed("GET", n) && !allowed("POST", n) && !allowed("DELETE", n) }
+	assert !allowed("POST", "settings") && !allowed("POST", "automator/flows") && !allowed("POST", "plugins")
+	for n in [".git", ".GIT", ".git. .", "GIT~1", ".svn", ".hg "] { assert private_part(n) }
+	assert !private_part("git") && !private_part(".gitignore") && !private_part("a~1")
+}
+
+test "dentro da pasta" {
+	d := "${env("TEMP") or "."}\\bs-rede-${win.unique()}"
+	win.make_dirs(d + "\\raiz\\p\\.git\\hooks")?
+	win.make_dirs(d + "\\fora")?
+	win.save(d + "\\fora\\segredo.txt", "x")?
+	win.save(d + "\\raiz\\p\\a.txt", "x")?
+	run(["cmd", "/c", "mklink", "/J", d + "\\raiz\\p\\atalho", d + "\\fora"])?
+	root := d + "\\raiz"
+	ask := fn(root str, m str, n str, q map[str]str, b str) str { return refusal(Yard{root: root, closed: [root + "\\casa"]}, m, n, q, b) }
+	p := root + "\\p"
+	assert ask(root, "GET", "file", {"project": p, "file": "a.txt"}, "") == "" && ask(root, "PUT", "file", {"project": p, "file": "nova/b.txt"}, "") == ""
+	for bad in ["../../fora/segredo.txt", "atalho/segredo.txt", "atalho/novo.txt", ".git/hooks/pre-commit", ".GIT./config", "GIT~1/config", "C:/Windows/win.ini", "a.txt:x", " .git/config", "/.git/config", " / .git/config", ".git"] {
+		assert ask(root, "GET", "file", {"project": p, "file": bad}, "") != "" && ask(root, "POST", "file/new", {"project": p}, "{\"path\":${base.quote(bad)}}") != ""
+	}
+	assert ask(root, "GET", "tree", {"project": d + "\\fora"}, "") != "" && ask(root, "GET", "tree", {"project": p + "\\atalho"}, "") != "" && ask(root, "GET", "tree", {"project": p + "\\.git"}, "") != "" && ask(root, "GET", "tree", {"project": p, "dir": ".."}, "") != ""
+	assert ask(root, "GET", "file", {"file": "a.txt"}, "") != "" && ask(root, "GET", "project/info", {"path": d}, "") != "" && ask(root, "GET", "project/info", {"path": p}, "") == ""
+	win.make_dirs(root + "\\casa\\plugins")?
+	assert ask(root, "GET", "tree", {"project": root + "\\casa"}, "") != "" && ask(root, "GET", "file", {"project": root, "file": "casa/plugins.json"}, "") != "" && ask(root, "GET", "file", {"project": root, "file": "casarao.txt"}, "") == ""
+	run(["cmd", "/c", "rmdir", p + "\\atalho"])?
+	win.delete_all(d)
+}

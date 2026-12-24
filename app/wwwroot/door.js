@@ -5,14 +5,16 @@
 const door = (() => {
   const me = document.currentScript, NAME = 'entrada', given = me.dataset.chave;
   me.removeAttribute('data-chave');
-  if (given === '') return { url: (u) => u }; // núcleo sem entrada
+  if (given === '') return { url: (u) => u, keep() {} }; // núcleo sem entrada
   const at = new URL(location.href);
   if (at.searchParams.has('entrar')) { at.searchParams.delete('entrar'); history.replaceState(history.state, '', at); }
   let kept = '';
   try { if (given !== '-') localStorage.setItem(NAME, given); kept = localStorage.getItem(NAME) || ''; } catch { kept = given; }
-  const [key, files] = kept.split('.');
+  let [key, files] = kept.split('.');
+  // o segredo de quem entrou com o PIN, pela rede
+  const keep = (v) => { [key, files] = v.split('.'); try { localStorage.setItem(NAME, v); } catch { /* vale até recarregar */ } };
   const ours = (u) => u.origin === location.origin && /^\/(api|plugins)\//.test(u.pathname);
-    const plain = window.fetch.bind(window);
+  const plain = window.fetch.bind(window);
   window.fetch = (what, opt) => {
     const r = what instanceof Request; if (!ours(new URL(r ? what.url : what, location.href))) return plain(what, opt);
     const h = new Headers((opt && opt.headers) || (r ? what.headers : undefined)); h.set('x-bluescreen-chave', key || '');
@@ -44,5 +46,5 @@ const door = (() => {
     const t = e.target; if (!t || !/^(IMG|VIDEO|AUDIO|SOURCE)$/.test(t.tagName || '')) return;
     const u = new URL(t.src, location.href); if (ours(u) && !u.searchParams.has('chave')) t.src = url(u);
   }, true);
-  return { url };
+  return { url, keep };
 })();

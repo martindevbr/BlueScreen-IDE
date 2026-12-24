@@ -42,6 +42,11 @@ fn _token_of(a Ask) str {
 	return clean(a.headers["x-api-key"] or a.q["token"] or "")
 }
 
+fn _ip_of(a Ask) str {
+	if a.far { return a.ip }
+	return "127.0.0.1"
+}
+
 // Tudo o que dá para saber de uma chamada, em campos, para o fluxo decidir o que fazer com ela.
 fn hook_payload(a Ask, endpoint str) Val {
 	h := nothing()
@@ -73,7 +78,7 @@ fn hook_payload(a Ask, endpoint str) Val {
 		question = a.url[find(a.url, "?") + 1..]
 	}
 	now := win.now_ms()
-	return Obj({"endpoint": Txt(endpoint), "method": Txt(a.method), "url": Txt(a.url), "path": Txt(path), "query_string": Txt(question), "query": query, "headers": h, "cookies": _pairs(a.headers["cookie"] or "", ";"), "body": body, "form": form, "raw": Txt(raw), "content_type": Txt(kind), "content_length": Int(len(a.body)), "is_json": Yes(is_obj(body) || is_arr(body)), "token": Txt(_token_of(a)), "auth": Obj({"scheme": Txt(scheme), "user": Txt(user)}), "ip": Txt("127.0.0.1"), "remote": Yes(false), "host": Txt(a.headers["host"] or ""), "user_agent": Txt(a.headers["user-agent"] or ""), "referer": Txt(a.headers["referer"] or ""), "origin": Txt(a.headers["origin"] or ""), "language": Txt(a.headers["accept-language"] or ""), "time": Txt(iso_local(now)), "timestamp": Int(now)})
+	return Obj({"endpoint": Txt(endpoint), "method": Txt(a.method), "url": Txt(a.url), "path": Txt(path), "query_string": Txt(question), "query": query, "headers": h, "cookies": _pairs(a.headers["cookie"] or "", ";"), "body": body, "form": form, "raw": Txt(raw), "content_type": Txt(kind), "content_length": Int(len(a.body)), "is_json": Yes(is_obj(body) || is_arr(body)), "token": Txt(_token_of(a)), "auth": Obj({"scheme": Txt(scheme), "user": Txt(user)}), "ip": Txt(_ip_of(a)), "remote": Yes(a.far), "host": Txt(a.headers["host"] or ""), "user_agent": Txt(a.headers["user-agent"] or ""), "referer": Txt(a.headers["referer"] or ""), "origin": Txt(a.headers["origin"] or ""), "language": Txt(a.headers["accept-language"] or ""), "time": Txt(iso_local(now)), "timestamp": Int(now)})
 }
 
 struct _Hook { flow Flow  node Node }
@@ -95,6 +100,7 @@ fn hook(d Desk, a Ask, plugins []Plugin) !Response {
 	h := _find_hook(b, name) or return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado")
 	if !endpoint_name_ok(name) { return _no(404, "endpoint não encontrado, ou o fluxo dele está desligado") }
 	p := h.node.params
+	if a.far && txt(get(p, "who")) != "lan" { return _no(403, "este endpoint só atende chamadas deste PC") }
 	want := txt(get(p, "method"))
 	if want != "" && want != "any" && upper(want) != a.method { return _no(405, "método não aceito por este endpoint") }
 	if len(a.body) > 1048576 { return _no(413, "corpo grande demais (mais de 1 MB)") }

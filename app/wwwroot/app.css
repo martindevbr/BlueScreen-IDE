@@ -496,6 +496,8 @@ body.ly-dragging, body.ly-dragging * { cursor: grabbing !important; user-select:
 .netp .net-err { color: var(--del); min-height: 0; }
 .netp .net-err:empty { display: none; }
 .netp .net-warn { display: flex; gap: 6px; margin-top: 8px; padding: 6px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--fg-2); font-size: 11.5px; line-height: 1.4; }
+.netp .net-warn[hidden] { display: none; }
+.netp #netPrint { display: block; font: 11px/1.6 var(--mono); overflow-wrap: anywhere; color: var(--fg-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 8px; margin: 4px 0 10px; }
 .netp .net-lock { color: var(--warn); font-size: 12px; text-align: center; }
 .netp .net-lock[hidden], #netDevs[hidden] { display: none; }
 .netp .pin.flash { animation: net-pin 1.2s ease-out 2; }
