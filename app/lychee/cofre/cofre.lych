@@ -7,6 +7,8 @@
 //   - o plugin usa o segredo sem vê-lo (resolve e check, para {{vault:nome}}), e ler o valor é só para um servidor de
 //     plugin, reconhecido pelo token que recebeu ao nascer, e só com "pode ver o valor";
 //   - cada uso e cada recusa entram no registro, sem o valor.
+// O que isto NÃO impede: um ui.js roda com a origem da página, que tem terminal e automações. Um plugin mal-intencionado
+// consegue o valor por ali. O cofre evita o vazamento por descuido e o segredo escrito no plugin, e não um plugin hostil.
 // Limite: quem já roda como o mesmo usuário do Windows consegue decifrar o arquivo. O DPAPI protege contra outro usuário,
 // outro PC e cópia do arquivo, e não contra um programa malicioso desta conta.
 

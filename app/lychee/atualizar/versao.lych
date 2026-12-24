@@ -205,23 +205,37 @@ fn download(s Source, o Offer, step fn(int, int)) !str {
 	return data
 }
 
-// Extrai em .bs-update\novo e deixa anotado que está pronto. As entradas com nomes que saem da pasta a biblioteca recusa.
+// Extrai e deixa anotado que está pronto. A anotação da versão anterior cai antes de se mexer em qualquer arquivo, e a
+// nova nasce ao lado: só muda para .bs-update\novo inteira e conferida. Quem cai no meio deixa, no pior caso, nada pronto.
+// As entradas com nomes que saem da pasta a biblioteca recusa.
 fn prepare(dir str, data str, version str) ! {
 	stage := "${work_dir(dir)}\\novo"
-	if win.exists(stage) { delete_tree(stage)? }
-	win.make_dirs(stage)?
-	z := zip_from(data) catch e { fail "o pacote está estragado: ${e}" }
-	zip_extract(z, stage) catch e {
-		delete_tree(stage) catch x { }
-		fail "não deu para extrair o pacote: ${e}"
+	part := "${work_dir(dir)}\\chegando"
+	if !win.erase("${work_dir(dir)}\\pronta.txt") && win.exists("${work_dir(dir)}\\pronta.txt") { fail "a anotação da versão anterior está presa por outro programa" }
+	for old in [stage, part] {
+		if win.exists(old) { delete_tree(old)? }
 	}
-	for need in [EXE, "wwwroot\\index.html"] {
-		if !win.regular("${stage}\\${need}") {
-			delete_tree(stage) catch x { }
-			fail "o pacote não tem ${need}"
-		}
+	win.make_dirs(part)?
+	_unpack(data, part) catch e {
+		delete_tree(part) catch x { }
+		fail e
 	}
+	win.move(part, stage)?
 	win.save("${work_dir(dir)}\\pronta.txt", version)?
+}
+
+fn _unpack(data str, to str) ! {
+	z := zip_from(data) catch e { fail "o pacote está estragado: ${e}" }
+	zip_extract(z, to) catch e { fail "não deu para extrair o pacote: ${e}" }
+	for need in [EXE, "wwwroot\\index.html"] {
+		if !win.regular("${to}\\${need}") { fail "o pacote não tem ${need}" }
+	}
+	// tudo o que o pacote diz ter está no disco, com o tamanho dito
+	for f in z.entries {
+		if ends_with(f.name, "/") { continue }
+		e := win.stat("${to}\\${replace(f.name, "/", "\\")}") or fail "faltou ${f.name} ao extrair o pacote"
+		if e.size != f.size { fail "${f.name} ficou incompleto ao extrair o pacote" }
+	}
 }
 
 // A versão já conferida e extraída, à espera do reinício; "" quando não há.

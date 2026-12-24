@@ -19,7 +19,7 @@ struct Places { menu str  desktop str  classes str  uninstall str }
 
 fn places() Places {
 	t := env("BLUESCREEN_INSTALAR_TESTE") or ""
-	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenTeste\\Classes", uninstall: "Software\\BlueScreenTeste\\Uninstall\\${_KEY}"} }
+	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenCiclo\\Classes", uninstall: "Software\\BlueScreenCiclo\\Uninstall\\${_KEY}"} }
 	return Places{menu: nativo.special_folder(2), desktop: nativo.special_folder(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
 }
 
@@ -34,7 +34,48 @@ fn dir_problem(dir str) str {
 	if base.within(win_dir, dir) { return "Essa pasta é do Windows." }
 	if win.regular(dir) { return "Já existe um arquivo com esse nome." }
 	if len(win.list(dir)) > 0 && len(atualizar.installed(dir)) == 0 && !win.exists(atualizar.work_dir(dir)) { return "Essa pasta já tem outras coisas. Escolha uma vazia ou nova." }
+	if !nativo.keeps_rights(dir) { return "Esse disco não guarda permissões (pendrive ou cartão): outra pessoa poderia trocar o programa. Escolha uma pasta no disco do Windows." }
+	if win.exists(dir) && !nativo.owned_by_us(dir) { return "Essa pasta foi criada por outra conta deste PC. Escolha uma nova." }
+	return way_problem(dir)
+}
+
+// Fechar a pasta do programa não basta se outra conta consegue tirar do lugar uma das de cima e pôr outra igual: os
+// atalhos abririam o que ela pusesse. "" quando o caminho é seguro.
+fn way_problem(dir str) str {
+	stop := base.parent(env("BLUESCREEN_INSTALAR_TESTE") or "")
+	at := base.parent(dir)
+	while len(at) >= 3 && !(stop != "" && base.same(at, stop)) {
+		root := len(at) == 3
+		if win.exists(at) && (nativo.others_delete_inside(at) || (!root && nativo.others_move(at))) { return "Outras contas deste PC conseguem trocar a pasta ${at}. Escolha a sugerida, ou uma direto em ${at[..3]}, como ${at[..3]}BlueScreen." }
+		if root { break }
+		at = base.parent(at)
+	}
 	return ""
+}
+
+// Faz a pasta e a fecha para as outras contas antes de haver qualquer arquivo nela: em D:\, por exemplo, o Windows deixa
+// todas mexerem no que é novo.
+fn make_dir(dir str) ! {
+	top := ""
+	at := dir
+	while len(at) > 3 && !win.exists(at) {
+		top = at
+		at = base.parent(at)
+	}
+	win.make_dirs(dir)?
+	why := way_problem(dir)
+	if why == "" && nativo.others_change(dir) {
+		nativo.close_folder(dir) catch e { why = "não deu para fechar a pasta às outras contas deste PC: ${e}" }
+		if why == "" && nativo.others_change(dir) { why = "outras contas deste PC ainda conseguem mexer nessa pasta" }
+	}
+	if why == "" { return }
+	// só o que nasceu agora, e vazio
+	at = dir
+	while top != "" && len(at) >= len(top) {
+		delete_dir(at) catch e { break }
+		at = base.parent(at)
+	}
+	fail why
 }
 
 fn running(dir str) bool {
@@ -144,4 +185,25 @@ test "pastas que não servem" {
 	win.save(d + "\\BlueScreen.exe", "x")?
 	assert dir_problem(d) != ""
 	delete_tree(d)?
+}
+
+fn _open_to_all(d str) ! {
+	if run(["icacls", d, "/grant", "*S-1-5-11:(OI)(CI)M"])?.code != 0 { fail "icacls" }
+}
+
+test "a pasta do programa é só de quem instala" {
+	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	win.make_dirs(d + "\\aberta")?
+	_open_to_all(d + "\\aberta")?
+	// uma pasta de cima que qualquer conta troca: recusada, exista ou não a do meio, e sem deixar nada
+	assert contains(dir_problem(d + "\\aberta\\BlueScreen"), "Outras contas") && error_of(make_dir(d + "\\aberta\\BlueScreen")) != none && !win.exists(d + "\\aberta\\BlueScreen")
+	assert contains(error_of(make_dir(d + "\\aberta\\nova\\BlueScreen")) or "", "Outras contas") && !win.exists(d + "\\aberta\\nova")
+	// a própria, aberta: é fechada antes de receber arquivos
+	win.make_dirs(d + "\\BlueScreen")?
+	_open_to_all(d + "\\BlueScreen")?
+	assert nativo.others_change(d + "\\BlueScreen")
+	make_dir(d + "\\BlueScreen")?
+	win.save(d + "\\BlueScreen\\BlueScreen.exe", "x")?
+	assert !nativo.others_change(d + "\\BlueScreen") && !nativo.others_change(d + "\\BlueScreen\\BlueScreen.exe")
+	win.delete_all(d)
 }

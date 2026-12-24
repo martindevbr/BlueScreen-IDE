@@ -1,4 +1,5 @@
 # Toda caixa mostra os botões inteiros, dentro dela, em qualquer escala e altura de tela; e quem anda com Tab vê onde está.
+# Só dentro de estacao.py: as caixas abrem na tela dela (fora de qualquer tela o Windows nem pede que se desenhem).
 #   python estacao.py python caixas.py <caixas.exe> <pasta das fotos> [rapido]
 import ctypes as C, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,9 +24,9 @@ def frames_of(im, kids, panel, view, ox, oy):
         if y <= view[1] + 2 or y >= view[3] - 2 or k[3][3] < view[1]: continue
         row = [im.getpixel((k[3][0] - ox + x, y - oy)) for x in range(7)]; looks.add(tuple(row))
     return looks
-def one(kind, theme, scale, room, screen=False):
+def one(kind, theme, scale, room, walk=False):
     global bad, n; n += 1; what = f'{kind} {theme} {scale * 100 // 96}% altura {room or "inteira"}'; errs = []
-    p = subprocess.Popen([exe, kind, theme, str(scale), str(room)] + (['na-tela'] if screen else []), stdout=subprocess.DEVNULL)
+    p = subprocess.Popen([exe, kind, theme, str(scale), str(room)] + ['na-tela'], stdout=subprocess.DEVNULL)
     try:
         h = None; t = time.time()
         while not h and time.time() - t < 8:
@@ -61,7 +62,7 @@ def one(kind, theme, scale, room, screen=False):
         im.save(name + '.png')
         if foot and not any(sum(q for q, v in im.crop((k[3][0] - ox, k[3][1] - oy, k[3][2] - ox, k[3][3] - oy)).getcolors(1 << 20) if v == accent) > 500 * (scale / 96) ** 2 for k in foot): errs.append('nenhum botão principal pintado')
         if len(looks) > 1: errs.append(f'molduras diferentes: {len(looks)}')
-        if screen:
+        if walk:
             first = None
             for step in range(24):
                 f = focus(h)

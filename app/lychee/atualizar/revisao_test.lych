@@ -1,0 +1,81 @@
+// O que um atacante com o servidor das atualizações, ou com a rede, tentaria contra a assinatura.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "../win"
+
+struct _Signer { private []byte  public str }
+
+fn _signer() !_Signer {
+	k := random_bytes(32)
+	return _Signer{private: k, public: hex_encode(ecdsa_public("P-256", k)?)}
+}
+
+fn _sign(s _Signer, version str, sum str) !str { return base64_encode(ecdsa_sign("P-256", s.private, sha256(bytes(signed_text(version, sum))))?) }
+
+test "revisão: só vale a assinatura desta versão, desta soma e desta chave" {
+	s := _signer()?
+	sum := hex_encode(sha256(bytes("pacote")))
+	good := _sign(s, "3.0.1", sum)?
+	assert signature_ok(s.public, "3.0.1", sum, good) && signature_ok(s.public, "3.0.1", sum, good + "\r\n")
+	for v in ["3.0.2", "3.0.10", "3.0.1 ", "3.0.1\n", "", "v3.0.1"] { assert !signature_ok(s.public, v, sum, good) }
+	assert !signature_ok(s.public, "3.0.1", hex_encode(sha256(bytes("outro"))), good) && !signature_ok(s.public, "3.0.1", upper(sum), good)
+	assert !signature_ok(_signer()?.public, "3.0.1", sum, good)
+	// mudar a fronteira entre versão e soma não reaproveita a assinatura
+	assert !version_ok("3.0.1\n${sum}")
+	// a soma assinada sem a versão, como um programa mais simples faria
+	assert !signature_ok(s.public, "3.0.1", sum, base64_encode(ecdsa_sign("P-256", s.private, sha256(bytes("pacote")))?))
+}
+
+test "revisão: assinaturas e chaves tortas" {
+	s := _signer()?
+	sum := hex_encode(sha256(bytes("pacote")))
+	raw := base64_decode(_sign(s, "3.0.1", sum)?)?
+	// cada bit trocado é recusado
+	for i in 0..len(raw) {
+		for b in 0..8 {
+			x := raw[..]
+			x[i] = byte(int(x[i]) ^ 1 << b)
+			assert !signature_ok(s.public, "3.0.1", sum, base64_encode(x))
+		}
+	}
+	for n in 0..len(raw) { assert !signature_ok(s.public, "3.0.1", sum, base64_encode(raw[..n])) }
+	order := "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+	for h in ["3006020100020100", "3006020101020100", "3006020100020101", "3006020101020101", "3026022100${order}020101", "3026020101022100${order}", "3046022100${order}022100${order}", "30800201010201010000", ""] { assert !signature_ok(s.public, "3.0.1", sum, base64_encode(hex_decode(h)?)) }
+	longer := raw[..]
+	append(longer, byte(0))
+	assert !signature_ok(s.public, "3.0.1", sum, base64_encode(longer)) && !signature_ok(s.public, "3.0.1", sum, "não é base64")
+	good := base64_encode(raw)
+	for k in ["", "04", "04${repeat("0", 128)}", "00${repeat("0", 128)}", "02${s.public[2..66]}", "04${repeat("f", 128)}", s.public[..128] + "zz", s.public + "00"] { assert !signature_ok(k, "3.0.1", sum, good) }
+}
+
+test "revisão: a oferta não manda buscar fora do https nem numa versão torta" {
+	for u in ["http://exemplo.invalid/a", "http://127.0.0.1:1/a", "file:///C:/a", "HTTPS://x/a", "//x/a", "ftp://x/a"] {
+		j := "{\"tag_name\":\"v9.0.0\",\"assets\":[{\"name\":\"B-windows-x64.zip\",\"browser_download_url\":\"${u}\",\"size\":1}]}"
+		assert error_of(read_offer(j, "3.0.0", false)) != none
+	}
+	for v in ["v../../x", "v", "v3.0.1\\u000a", "vv1", "v1/../..", "v1 2", "v${repeat("1", 41)}"] {
+		assert error_of(read_offer("{\"tag_name\":\"${v}\",\"assets\":[{\"name\":\"B-windows-x64.zip\",\"browser_download_url\":\"https://x/a\"}]}", "3.0.0", false)) != none
+	}
+	for old in ["3.0.0", "2.99.99", "3.0.0-lychee.9", "0.0.0"] { assert !newer(old, "3.0.0") }
+	assert !newer("3.0.0-lychee.1", "3.0.0-lychee.1") && newer("3.0.0-lychee.10", "3.0.0-lychee.9")
+}
+
+// Uma versão pronta espera o reinício e a pessoa manda baixar outra mais nova. Se a IDE sai no meio da extração, o que
+// sobra em novo\ é meia versão: a anotação "pronta" da anterior tem de cair antes de se mexer ali.
+test "revisão: meia extração não fica pronta com o nome da versão anterior" {
+	d := "${env("TEMP") or "."}\\bs-revisao-${win.unique()}"
+	win.make_dirs(work_dir(d) + "\\novo")?
+	win.save("${work_dir(d)}\\novo\\${EXE}", "3.0.1")?
+	win.save("${work_dir(d)}\\pronta.txt", "3.0.1")?
+	assert ready(d) == "3.0.1"
+	// um arquivo preso para a extração nova logo no começo, com o programa da anterior ainda ali
+	h := win.create_new("${work_dir(d)}\\novo\\A.txt")?
+	failed := error_of(prepare(d, "", "3.0.2")) != none
+	win.close_handle(h)
+	there := win.exists("${work_dir(d)}\\novo\\${EXE}")
+	left := ready(d)
+	win.delete_all(d)
+	assert failed && (!there || left == "")
+}

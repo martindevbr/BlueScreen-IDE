@@ -261,6 +261,7 @@ fn _scroll_to(d Dialog, y int) {
 	win.put32(i, 20, to)
 	_set_scroll(d.panel, 1, i, 1)
 	_scroll(d.panel, 0, was - to, 0, 0, 0, 0, 7)
+	_redraw(d.panel, 0, 0, 0x185)
 }
 
 // O fim do conteúdo já esteve à vista? Uma pergunta que rola não pode ser aceita sem isso.
