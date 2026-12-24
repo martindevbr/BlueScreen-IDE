@@ -54,7 +54,7 @@ def main():
         home = os.path.join(lab, "home-medir-" + name)
         shutil.rmtree(home, ignore_errors=True)
         os.makedirs(home)
-        env = dict(os.environ, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
+        env = juntos.limpo(BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
         t = time.time()
         p = subprocess.Popen([exe, lab, "--no-open", "--web"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = f"http://127.0.0.1:{o.porta}/api/"
