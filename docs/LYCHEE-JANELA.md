@@ -7,6 +7,7 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 | Pacote | O que é |
 |---|---|
 | `nativo/` | o que fala com o Windows nestas partes: janela, WebView2, bandeja, caixas, registro, DPAPI, fotos da tela, som, recursos do programa. Junto com `win/`, os únicos com `extern` |
+| `rascunho/` | o que se digitou e ainda não foi salvo; as rotas ficam em `srv/drafts.lych`, a página em `wwwroot/rascunhos.js` |
 | `janela/` | a janela da IDE, do Estúdio e de um documento; sem WebView2, o navegador com o ícone na bandeja |
 | `cofre/` | formato, valor, caixas e ações do cofre |
 | `captura/` | telas, janelas e som por WebSocket |
@@ -14,7 +15,11 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 | `instalar/` | atalhos, "Abrir com", Configurações > Aplicativos, desinstalar |
 | `ferramentas/` | programas de quem monta e publica: instalador, ícone e versão, assinatura |
 
-**A regra das funções que o Windows chama.** Um erro dentro delas encerra a IDE. Por isso só enfileiram (`nativo/fila.lych`) e respondem o que não pode esperar; quem decide é o laço da janela. Mensagens de outros programas trazem só um número, nunca um endereço.
+**A regra das funções que o Windows chama.** Um erro dentro delas encerra a IDE. Por isso só enfileiram (`nativo/fila.lych`) e respondem o que não pode esperar; quem decide é o laço da janela. As funções do Windows têm no código o nome dele (`SetWindowPos`), sem apelido.
+
+**As caixas.** Quem abre uma descreve o que vai nela (`nativo.Form` com as linhas em `parts`); medir, desenhar, rolar, Tab e Enter são iguais para todas, em `nativo/dialogo.lych`.
+
+ Mensagens de outros programas trazem só um número, nunca um endereço.
 
 ## Montar e testar
 
@@ -23,7 +28,7 @@ app\lychee\montar.ps1 -Testes                                    roda os testes 
 app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e instalador em app\target\lychee\pacote
 ```
 
-`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `tests/estacao.py <comando>` roda um comando numa estação de janelas à parte: outra tela e outra área de transferência, sem tocar na de quem está no PC.
+`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `tests/estacao.py <comando>` roda um comando numa estação de janelas à parte: outra tela e outra área de transferência, sem tocar na de quem está no PC. Um teste com navegador roda por vez neste computador, e tudo o que ele abriu acaba junto com ele, mesmo que falhe ou seja morto.
 
 | Teste | O que cobre |
 |---|---|
@@ -33,8 +38,14 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa, desinstalar |
 | `tests/caixas.py` | todas as caixas, em 4 escalas, 3 alturas de tela, clara e escura: botões inteiros e pintados, molduras iguais, Tab sempre à vista |
 | `tests/meia_extracao.py` | 60 quedas em instantes ao acaso enquanto se extrai |
+| `tests/rascunhos_uso.mjs` | o texto volta depois de o programa ser morto digitando, com o arquivo mudado ou apagado por fora |
+| `tests/gravacao_quedas.py` | 400 mortes durante gravações: o arquivo está sempre inteiro |
+| `tests/uma_so.mjs` | dez inícios ao mesmo tempo: sobra um programa e uma janela |
+| `tests/tecla_medir.mjs` | da tecla à tinta, com e sem guardar o texto |
+| `tests/resto_navegador.mjs` | o processo do navegador sai junto com a IDE |
 | `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.py` | DLLs com nome do Windows ao lado do instalador |
+| `tests/captura_igual.mjs` | cada janela e a tela mostram o mesmo que no núcleo em Rust |
 | `tests/captura_medir.mjs` | quadros por segundo e processador, contra o núcleo em Rust |
 | `tests/comparar_janela.lych`, `tests/seguranca.lych` | as rotas, contra o núcleo em Rust e contra pedidos hostis |
 
@@ -50,6 +61,26 @@ O pedido e a resposta são os do GitHub Releases. Onde procurar e a chave públi
 6. A versão anterior fica em `.bs-update\antes` até a próxima.
 
 Para publicar é preciso criar a chave uma vez (`ferramentas/assinar.lych chave <arquivo>`) e assinar cada zip (`... pacote <zip> <versão> <arquivo>`). Quem perde a chave não atualiza mais as instalações existentes: guarde uma cópia fora do PC.
+
+## O que não foi salvo
+
+Enquanto se digita, o texto vai para `<dados>\rascunhos`, no máximo cerca de um segundo depois. Ao abrir de novo, a aba volta com ele e a página diz o que voltou. Sair, fechar a aba ou desfazer até o que está no disco apaga o rascunho.
+
+- Se o arquivo mudou por fora, as duas mudanças se juntam; na mesma linha, a página mostra as duas. Se ele foi apagado, a aba volta e salvar o recria.
+- Limites: 8 MB por arquivo, 200 MB ao todo, 30 dias.
+- **Os textos ficam legíveis no disco**, com a proteção da pasta do usuário. Por isso arquivos de senhas (`.env`, `*.pem`, `id_rsa*`…) nunca são guardados. A lista e a chave que desliga tudo estão em Configurações › Geral.
+
+## Os arquivos da própria IDE
+
+Configurações, plugins, fluxos, cofre e o resto passam por um lugar só, `base/keep.lych`: o texto novo nasce ao lado e troca o velho num passo, e a última versão inteira fica em `<nome>.antes`. Um arquivo estragado volta da cópia, o ruim fica ao lado como `.estragado-<data>`, e a pessoa é avisada. A troca usa `MoveFileEx`: com `ReplaceFile`, 14 de 250 mortes no meio deixaram o arquivo sem existir.
+
+O cofre e as confianças não têm versão mais velha ao lado, e sim uma cópia igual: um segredo apagado não pode continuar no disco.
+
+## Um programa por pasta de dados
+
+Quem abre segura `<dados>\aberto.trava`; o Windows a solta quando ele sai, mesmo morto. Quem não consegue segurar pede ao primeiro que venha para a frente e sai. Enquanto o primeiro ainda abre, ou já fecha, o segundo espera: se ele sair, assume.
+
+Um segundo início com uma pasta abre o projeto dela: na janela aberta, se ela está sem projeto, ou numa nova.
 
 ## Um segredo por início
 
@@ -124,4 +155,6 @@ Feito em `entry/`, `srv/gate.lych` e `wwwroot/door.js`: veja Segurança em [LYCH
 - Uma página travada ou que caiu não prende a pessoa: ela volta sozinha, e sair funciona.
 - As caixas do cofre rolam em telas baixas, com os botões sempre à vista. Uma pergunta que não cabe na tela só aceita "sim" depois de se ver o fim dela.
 - O WebView2 nasce com a entrada pela conta do Windows desligada, e só com a pasta de dados da IDE.
+- As janelas que uma página abre fecham com a IDE, e o processo do navegador sai junto.
+- Painéis do próprio Windows (Iniciar, avisos) não aparecem entre as janelas que se podem gravar.
 - O instalador não escreve numa pasta com outras coisas, nem com o programa aberto.

@@ -17,33 +17,18 @@ fn language(id str) Language {
 	return Language{pairs: "()[]{}"}
 }
 
-fn _has_at(s str, i int, what str) bool {
-	if i + len(what) > len(s) { return false }
-	for k in 0..len(what) {
-		if s[i + k] != what[k] { return false }
-	}
-	return true
-}
-
-fn _one_of(set str, c byte) bool {
-	for x in set {
-		if x == c { return true }
-	}
-	return false
-}
-
-fn _starts(s str, i int, marks []str) bool { return any(marks, m => _has_at(s, i, m)) }
+fn _starts(s str, i int, marks []str) bool { return any(marks, m => has_at(s, i, m)) }
 
 // Depois do comentário de bloco que abre em `i`; -1 se ele não fecha.
 fn _after_block(s str, i int, open str, close str, nest bool) int {
 	depth := 1
 	k := i + len(open)
 	while k < len(s) {
-		if _has_at(s, k, close) {
+		if has_at(s, k, close) {
 			depth -= 1
 			k += len(close)
 			if depth == 0 || !nest { return k }
-		} else if nest && _has_at(s, k, open) {
+		} else if nest && has_at(s, k, open) {
 			depth += 1
 			k += len(open)
 		} else { k += 1 }
@@ -62,23 +47,23 @@ fn pairs(s str, l Language) []Problem {
 		x := s[i]
 		next := 0
 		for k in 0..len(l.block) / 2 {
-			if next != 0 || x != l.block[2 * k][0] || !_has_at(s, i, l.block[2 * k]) { continue }
+			if next != 0 || x != l.block[2 * k][0] || !has_at(s, i, l.block[2 * k]) { continue }
 			next = _after_block(s, i, l.block[2 * k], l.block[2 * k + 1], nest)
 			if next < 0 { bad(c, i, "Comentário ${l.block[2 * k]} não fechado") }
 		}
-		if next == 0 && (_starts(s, i, l.line) || (l.first != "" && (i == 0 || s[i - 1] == '\n') && _one_of(l.first, x))) {
+		if next == 0 && (_starts(s, i, l.line) || (l.first != "" && (i == 0 || s[i - 1] == '\n') && one_of(l.first, x))) {
 			next = find_from(s, "\n", i)
 			if next < 0 { break }
 		}
 		if next == 0 && escape_out && x == '\\' { next = i + 2 }
-		if next == 0 && prime && x == '\'' && i > 0 && (is_letter(s[i - 1]) || is_digit(s[i - 1]) || _one_of("_)]}.'", s[i - 1])) { next = i + 1 }
-		if next == 0 && _one_of(l.quotes, x) { next = _after_text(c, i, l.options) }
+		if next == 0 && prime && x == '\'' && i > 0 && (is_letter(s[i - 1]) || is_digit(s[i - 1]) || one_of("_)]}.'", s[i - 1])) { next = i + 1 }
+		if next == 0 && one_of(l.quotes, x) { next = _after_text(c, i, l.options) }
 		if next < 0 { break }
 		if next > 0 {
 			i = next
 			continue
 		}
-		if _one_of(l.pairs, x) {
+		if one_of(l.pairs, x) {
 			at := find(l.pairs, chr(x))
 			if at % 2 == 0 { opens(c, chr(x), i) } else {
 				want := l.pairs[at - 1..at]
@@ -96,7 +81,7 @@ fn _after_text(c Check, i int, options str) int {
 	s := c.s
 	q := s[i]
 	three := repeat(chr(q), 3)
-	if contains(options, "t") && _has_at(s, i, three) {
+	if contains(options, "t") && has_at(s, i, three) {
 		e := find_from(s, three, i + 3)
 		if e >= 0 { return e + 3 }
 		bad(c, i, "String de três aspas não fechada")

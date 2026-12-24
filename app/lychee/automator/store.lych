@@ -3,6 +3,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/json"
+import "../base"
 import "../hub"
 import "../win"
 
@@ -56,8 +57,8 @@ fn in_turn(d Desk, what str, work fn() !) ! {
 fn load(d Desk) !Book { return locked(d, "fluxos", () => _read_book(d)?)? }
 
 fn _read_book(d Desk) !Book {
-	if !win.exists(d.file) { return book_of("{}")? }
-	return book_of(win.read_all_of(d.file)?) catch e { fail oops(500, "${d.file} não pôde ser lido: ${reason(e)}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
+	text := base.kept(base.parent(d.file), d.file)?
+	return book_of(pick(text == "", "{}", text)) catch e { fail oops(500, "${d.file} não pôde ser lido: ${reason(e)}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
 }
 
 // Lê, muda e grava, um de cada vez. Se `change` falhar, nada é gravado.
@@ -67,7 +68,7 @@ fn edit[T](d Desk, change fn(Book) !T) !T {
 		was := book_text(b)
 		got := change(b)?
 		now := book_text(b)
-		if now != was { save_file(d.file, now) catch e { fail oops(500, "não deu para gravar ${d.file}: ${e}") } }
+		if now != was { base.keep(d.file, now) catch e { fail oops(500, "não deu para gravar ${d.file}: ${e}") } }
 		return got
 	})?
 }

@@ -44,9 +44,9 @@ fn jsp_code(text str) []Problem {
 		open := find_from(text, "<%", k)
 		if open < 0 { open = len(b) }
 		from := open + 2
-		skip := _has_at(text, from, "--") || _has_at(text, from, "@") || _has_at(text, from, "=")
-		if _has_at(text, from, "!") { from += 1 }
-		close := find_from(text, pick(_has_at(text, open, "<%--"), "--%>", "%>"), min(len(b), open + 2))
+		skip := has_at(text, from, "--") || has_at(text, from, "@") || has_at(text, from, "=")
+		if has_at(text, from, "!") { from += 1 }
+		close := find_from(text, pick(has_at(text, open, "<%--"), "--%>", "%>"), min(len(b), open + 2))
 		if close < 0 { close = len(b) }
 		for i in k..pick(skip, close, min(from, len(b))) {
 			if b[i] != '\n' { b[i] = ' ' }
@@ -257,7 +257,7 @@ fn _short_def(x Code, i int) bool {
 	if _word(x, k) == "." { k += 2 }
 	if contains(["?", "!"], _word(x, k)) { k += 1 }
 	if _word(x, k) == "(" { k = x.toks[k].mate + 1 }
-	return _word(x, k) == "=" && !x.toks[k].nl && _blank(x.s[x.toks[k].at - 1])
+	return _word(x, k) == "=" && !x.toks[k].nl && blank(x.s[x.toks[k].at - 1])
 }
 
 fn _said_of(name str, text str) str {

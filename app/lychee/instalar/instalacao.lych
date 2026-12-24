@@ -78,25 +78,16 @@ fn make_dir(dir str) ! {
 	fail why
 }
 
-fn running(dir str) bool {
-	exe := "${dir}\\${atualizar.EXE}"
-	for p in win.processes() {
-		if lower(p.name) == lower(atualizar.EXE) && base.same(nativo.program_of(p.id), exe) { return true }
-	}
-	return false
-}
-
 fn shortcut(path str, exe str) bool {
 	win.com_start()
 	l := win.com_create("00021401-0000-0000-c000-000000000046", "000214f9-0000-0000-c000-000000000046") or 0
-	if l == 0 { return false }
 	nativo.com_text(l, 20, exe)
 	nativo.com_text(l, 9, base.parent(exe))
 	nativo.com_text(l, 7, "BlueScreen IDE")
 	f := nativo.com_as(l, "0000010b-0000-0000-c000-000000000046")
 	p := nativo.held(path)
 	win.make_dirs(base.parent(path)) catch e { }
-	ok := f != 0 && win.com_call(f, 6, [p, 1]) == 0
+	ok := win.com_call(f, 6, [p, 1]) == 0
 	win.release(p)
 	win.com_free(f)
 	win.com_free(l)
@@ -126,7 +117,7 @@ fn announce(c Choices) ! {
 // Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
 fn note_version(dir str, version str) {
 	w := places()
-	if base.same(nativo.reg_read(nativo.USER, w.uninstall, "InstallLocation") or "", dir) && (nativo.reg_read(nativo.USER, w.uninstall, "DisplayVersion") or "") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
+	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) && win.reg_text(win.REG_USER, w.uninstall, "DisplayVersion") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
 }
 
 // O BlueScreen aparece em "Abrir com" para planilhas. Não vira o programa padrão: isso quem escolhe é a pessoa.
@@ -144,7 +135,7 @@ fn register_types(exe str) {
 // Só sai o que aponta para esta instalação: outra pasta com o mesmo programa pode ter registrado por último.
 fn unregister_types(exe str) {
 	c := places().classes
-	if !contains(nativo.reg_read(nativo.USER, "${c}\\${_PROGID}\\shell\\open\\command", "") or "", "\"${exe}\"") { return }
+	if !contains(win.reg_text(win.REG_USER, "${c}\\${_PROGID}\\shell\\open\\command", ""), "\"${exe}\"") { return }
 	nativo.reg_drop_tree("${c}\\${_PROGID}")
 	for e in EXTENSIONS { nativo.reg_drop_value("${c}\\${e}\\OpenWithProgids", _PROGID) }
 	nativo.shell_changed()
@@ -163,20 +154,20 @@ fn remove_all(dir str) {
 	files := atualizar.installed(dir)
 	if len(files) == 0 { return }
 	for i in 0..100 {
-		if !running(dir) { break }
+		if !atualizar.running(dir) { break }
 		sleep(100)
 	}
 	exe := "${dir}\\${atualizar.EXE}"
 	unregister_types(exe)
 	w := places()
 	for p in [w.menu, w.desktop] { win.erase("${p}\\${TITLE}.lnk") }
-	if base.same(nativo.reg_read(nativo.USER, w.uninstall, "InstallLocation") or "", dir) { nativo.reg_drop_tree(w.uninstall) }
+	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) { nativo.reg_drop_tree(w.uninstall) }
 	atualizar.remove_installed(dir, files)
 }
 
 test "pastas que não servem" {
 	for bad in ["", "C:\\", "pasta", "\\\\srv\\x", "C:\\Windows\\x", "C:\\a|b", "C:\\a%b", "C:\\x:y"] { assert dir_problem(bad) != "" }
-	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	d := win.temp_dir("pasta")
 	assert dir_problem(d) == ""
 	win.make_dirs(d)?
 	assert dir_problem(d) == ""
@@ -192,7 +183,7 @@ fn _open_to_all(d str) ! {
 }
 
 test "a pasta do programa é só de quem instala" {
-	d := "${env("TEMP") or "."}\\bs-pasta-${win.unique()}"
+	d := win.temp_dir("pasta")
 	win.make_dirs(d + "\\aberta")?
 	_open_to_all(d + "\\aberta")?
 	// uma pasta de cima que qualquer conta troca: recusada, exista ou não a do meio, e sem deixar nada

@@ -13,7 +13,10 @@ extern "kernel32.dll" "ReadFile" fn _read_text(h int, buf ptr, n int, got ptr, o
 extern "kernel32.dll" "WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
 extern "kernel32.dll" "FlushFileBuffers" fn _flush(h int) i32
 extern "kernel32.dll" "MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
-extern "kernel32.dll" "ReplaceFileW" fn _replace(to ptr, from ptr, backup int, flags int, a int, b int) i32
+extern "kernel32.dll" "SetFileInformationByHandle" fn _set_info(h int, class int, info ptr, n int) i32
+extern "kernel32.dll" "CreateHardLinkW" fn _hard_link(new ptr, old ptr, sec int) i32
+extern "advapi32.dll" "GetFileSecurityW" fn _get_rights(path ptr, what int, sd ptr, n int, need ptr) i32
+extern "advapi32.dll" "SetKernelObjectSecurity" fn _set_rights(h int, what int, sd ptr) i32
 extern "kernel32.dll" "DeleteFileW" fn _delete(path ptr) i32
 extern "kernel32.dll" "RemoveDirectoryW" fn _remove_dir(path ptr) i32
 extern "kernel32.dll" "SetFileAttributesW" fn _set_attributes(path ptr, a int) i32
@@ -171,9 +174,23 @@ fn sync(h int) ! {
 
 // Cria um arquivo que ainda não existe, para gravar.
 fn create_new(path str) !int {
-	h := _create_file(wide_path(path), 0x40000000, 0, 0, 1, 0x80, 0)
+	h := _create_file(wide_path(path), 0x40050000, 0, 0, 1, 0x80, 0)
 	if h == -1 { fail why(error_code()) }
 	return h
+}
+
+// Um arquivo que existe só enquanto este programa viver, e que ninguém mais abre: o sinal de "estou aqui".
+fn hold_file(path str) !int {
+	h := _create_file(wide_path(path), 0x40010000, 0, 0, 2, 0x4000080, 0)
+	if h == -1 { fail why(error_code()) }
+	return h
+}
+
+fn in_use(path str) bool {
+	h := _create_file(wide_path(path), 0x80000000, 7, 0, 3, 0x80, 0)
+	if h == -1 { return error_code() == 32 }
+	close_handle(h)
+	return false
 }
 
 // Abre um arquivo que existe, para mudar no lugar.
@@ -186,18 +203,53 @@ fn open_write(path str) !int {
 // Outro programa com o arquivo aberto (o antivírus olhando o que acabou de nascer) solta em instantes.
 fn _held(code int) bool { return code == 5 || code == 32 || code == 33 || code == 1175 || code == 1176 || code == 1224 }
 
-// Troca `path` pelo arquivo `from`. Um arquivo que já existia mantém as permissões, os atributos e a data de criação.
+// Troca `path` pelo arquivo `from`, num passo só e já no disco ao voltar. Um arquivo que já existia mantém as permissões,
+// os atributos e a data de criação. (O ReplaceFile do Windows faz isso em vários passos: morto no meio dele, o programa
+// deixava a pasta sem arquivo nenhum, 14 vezes em 250.)
 fn put_in_place(from str, path str) ! {
+	h := _create_file(wide_path(from), 0x40100, 7, 0, 3, 0x80, 0)
+	if h != -1 {
+		_dress_as(h, path)
+		close_handle(h)
+	}
+	move_over(from, path)?
+}
+
+fn move_over(from str, path str) ! {
 	wait := 1
-	while true {
-		if _replace(wide_path(path), wide_path(from), 0, 2, 0, 0) != 0 { return }
-		if _move(wide_path(from), wide_path(path), 1) != 0 { return }
+	while _move(wide_path(from), wide_path(path), 9) == 0 {
 		code := error_code()
 		if !_held(code) || wait > 300 { fail why(code) }
 		sleep(wait)
 		wait *= 2
 	}
 }
+
+// Passa para o arquivo aberto em `h` a data de criação, os atributos e as permissões de `path`.
+fn _dress_as(h int, path str) {
+	old := make([]byte, 64, 0)
+	if _attributes(wide_path(path), 0, old) == 0 { return }
+	// datas (nascer, e zero para as que ficam) e atributos
+	basic := make([]byte, 40, 0)
+	for i in 0..8 { basic[i] = old[4 + i] }
+	put32(basic, 32, get32(old, 0))
+	_set_info(h, 0, basic, 40)
+	rights := _rights(path)
+	if len(rights) == 0 { return }
+	// "continua herdando da pasta" só passa adiante quando se pede
+	if int(rights[3]) & 4 != 0 { rights[3] = byte(int(rights[3]) | 1) }
+	_set_rights(h, 4, rights)
+}
+
+fn _rights(path str) []byte {
+	sd := make([]byte, 65536, 0)
+	n := make([]byte, 4, 0)
+	if _get_rights(wide_path(path), 4, sd, len(sd), n) == 0 { return [] }
+	return sd[..get32(n, 0)]
+}
+
+// O mesmo arquivo com mais um nome, sem copiar nada. `false` onde o disco não sabe fazer isso (FAT).
+fn link_file(new str, old str) bool { return _hard_link(wide_path(new), wide_path(old), 0) != 0 }
 
 fn erase(path str) bool {
 	wait := 1
@@ -266,35 +318,45 @@ fn unique() str {
 }
 
 // Grava num arquivo ao lado e troca: quem lê no meio, ou uma queda de energia, encontra o antigo ou o novo inteiro.
-// Atalho, ou troca recusada (arquivo preso por outro programa, pasta sem permissão): grava direto.
+// Num atalho, quem é trocado é o arquivo para onde ele aponta. Só grava direto quando a pasta não deixa criar ao lado.
 fn save(path str, data str) ! {
-	old := stat(path)
-	link := false
-	if e := old { link = e.link }
-	if !link {
-		cut := max(find_last(path, "\\"), find_last(path, "/"))
-		tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${unique()}.tmp"
-		_save_beside(path, tmp, data) catch e {
-			erase(tmp)
-			_save_direct(path, data)?
-		}
-		return
+	at := path
+	if e := stat(path) {
+		if e.link { at = real_path(path) or path }
 	}
-	_save_direct(path, data)?
+	save_whole(at, data) catch e { _save_direct(at, data)? }
 }
 
-fn _save_beside(path str, tmp str, data str) ! {
+// O mesmo, sem a saída de gravar direto: ou fica inteiro, ou falha e o antigo continua lá.
+fn save_whole(path str, data str) ! {
+	cut := max(find_last(path, "\\"), find_last(path, "/"))
+	tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${unique()}.tmp"
 	h := create_new(tmp)?
-	write_all(h, data) catch e {
+	// se o programa morrer aqui, o próprio Windows apaga o que ficou pela metade
+	_doomed(h, true)
+	_fill_new(h, data) catch e {
 		close_handle(h)
+		erase(tmp)
 		fail e
 	}
-	sync(h) catch e {
-		close_handle(h)
-		fail e
-	}
+	_dress_as(h, path)
+	_doomed(h, false)
 	close_handle(h)
-	put_in_place(tmp, path)?
+	move_over(tmp, path) catch e {
+		erase(tmp)
+		fail e
+	}
+}
+
+fn _fill_new(h int, data str) ! {
+	write_all(h, data)?
+	sync(h)?
+}
+
+fn _doomed(h int, yes bool) {
+	b := make([]byte, 4, 0)
+	if yes { b[0] = byte(1) }
+	_set_info(h, 4, b, 1)
 }
 
 fn _save_direct(path str, data str) ! {
@@ -313,7 +375,7 @@ fn _save_direct(path str, data str) ! {
 }
 
 test "arquivos" {
-	import_dir := "${env("TEMP") or "."}\\bs-lych-${unique()}"
+	import_dir := temp_dir("lych")
 	make_dirs("${import_dir}\\a\\ação 日本")?
 	f := "${import_dir}\\a\\ação 日本\\x.txt"
 	save(f, "um")?
@@ -337,4 +399,33 @@ test "arquivos" {
 	assert list(long)[0].name == "f.txt"
 	assert erase("${long}\\f.txt")
 	assert delete_all(import_dir) && !exists(import_dir) && delete_all(import_dir)
+}
+
+test "trocar um arquivo mantém o que é dele" {
+	d := temp_dir("lych")
+	make_dirs(d)?
+	f := d + "\\x.txt"
+	save(f, "um")?
+	assert run(["icacls", f, "/grant", "*S-1-1-0:R"])?.code == 0
+	_set_attributes(wide_path(f), 0x2002)
+	rights := _rights(f)
+	before := make([]byte, 64, 0)
+	_attributes(wide_path(f), 0, before)
+	sleep(30)
+	save(f, "dois")?
+	after := make([]byte, 64, 0)
+	_attributes(wide_path(f), 0, after)
+	// a marca de "mudou" (32) é do Windows
+	assert read_all_of(f)? == "dois" && _rights(f) == rights && get32(after, 0) & 0x2002 == 0x2002 && after[4..12] == before[4..12] && after[20..28] != before[20..28]
+	// por um atalho: quem muda é o arquivo de verdade
+	if run(["cmd", "/c", "mklink", d + "\\atalho.txt", f])?.code == 0 {
+		save(d + "\\atalho.txt", "tres")?
+		assert read_all_of(f)? == "tres" && (stat(d + "\\atalho.txt") or Entry{}).link
+	}
+	// preso por outro programa: falha e o antigo continua inteiro
+	h := open_write(f)?
+	assert error_of(save_whole(f, "quatro")) != none
+	close_handle(h)
+	assert starts_with(read_all_of(f)?, "dois") || read_all_of(f)? == "tres"
+	assert len(list(d)) <= 2 && delete_all(d)
 }

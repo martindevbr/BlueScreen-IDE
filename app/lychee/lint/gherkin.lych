@@ -49,7 +49,7 @@ fn _head_of(f _Feature, t str) ?_Head {
 		end := ":"
 		if kind >= _STEP { end = " " }
 		for w in list {
-			if starts_with(t, w + end) { return _Head{kind: min(kind, _GOES_ON), name: trim(t[len(w) + 1..]), word: w} }
+			if starts_with(t, w) && has_at(t, len(w), end) { return _Head{kind: min(kind, _GOES_ON), name: trim(t[len(w) + 1..]), word: w} }
 		}
 	}
 	return none
@@ -58,7 +58,12 @@ fn _head_of(f _Feature, t str) ?_Head {
 // Os <nomes> usados na linha.
 fn _uses_here(f _Feature, l str) {
 	if len(f.open) == 0 || f.open[0].background { return }
-	for m in tokens("<([^<>\\s][^<>]*)>", l) { append(f.open[0].uses, _Use{name: m.groups[0], line: f.line, col: spot(l, m.start).col}) }
+	at := 0
+	for piece in split(l, "<") {
+		end := find(piece, ">")
+		if at > 0 && end > 0 && !blank(piece[0]) { append(f.open[0].uses, _Use{name: piece[..end], line: f.line, col: spot(l, at - 1).col}) }
+		at += len(piece) + 1
+	}
 }
 
 fn _end_scenario(f _Feature) {
@@ -190,7 +195,8 @@ fn _tag_line(f _Feature, t str) {
 
 fn _table_line(f _Feature, l str, t str) {
 	// \| é um | dentro da célula
-	cells := map(tokens("\\|((?:\\\\.|[^|\\\\])*)", t), m => trim(regex_replace(base.re("\\\\([|\\\\])"), m.groups[0], "$1")))
+	plain := replace(replace(t, "\\\\", "\x01"), "\\|", "\x02")
+	cells := map(split(plain, "|")[1..], x => trim(replace(replace(x, "\x02", "|"), "\x01", "\\")))
 	if pop(cells) != "" { _put(f, WARNING, "Texto depois do último '|' da tabela é ignorado", "gherkin") }
 	if len(f.words) > 0 && f.owner == Nobody {
 		_wrong_here(f, "Tabela fora de um passo ou de Exemplos (Examples)")

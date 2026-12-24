@@ -1,27 +1,25 @@
 // VB, VBA e VBScript: o que abre precisa fechar.
 
-import "std/regex"
-import "../base"
-
-const _BEFORE = "public|private|friend|protected|static|shared|overrides|overridable|overloads|shadows|notinheritable|mustinherit|partial|default|readonly|writeonly|async|iterator"
-
-fn _title(said str) str {
-	word := base.all_of("^(\\w+)", said)[0]
-	return upper(word[..1]) + word[1..]
-}
+// Os nomes que abrem um bloco; depois dos acessos (Public Shared Sub), que se pulam.
+const _BLOCKS = " sub function property if for do while with interface select "
+const _BEFORE = " public private friend protected static shared overrides overridable overloads shadows notinheritable mustinherit partial default readonly writeonly async iterator "
 
 fn vb(s str) []Problem {
 	c := Check{rule: "vb"}
-	noise := base.re("(\")[^\"]*(\")|'.*")
-	// o que vem depois das palavras de acesso: um fim, ou o começo de um bloco
-	line := base.re("^(?:(?:${_BEFORE})\\s+)*(?:end\\s+(sub|function|property|if|with|select|while|interface)\\b|(next|loop|wend)\\b|(sub|function|for|do|while|with|interface|property\\s+(?:get|let|set)|select\\s+case|if\\b.*\\sthen$)(?:\\s|$|\\W))")
 	ends := {"next": "For", "loop": "Do", "wend": "While"}
 	joined := ""
 	start := 0
 	for i, l in rows(s) {
 		if joined == "" { start = i + 1 }
 		// a linha sem o comentário e com os textos vazios
-		code := trim_end(regex_replace(noise, l, "$1$2"))
+		code := ""
+		for k, part in split(l, "\"") {
+			if k > 0 { code += "\"" }
+			if k % 2 == 1 { continue }
+			code += split(part, "'")[0]
+			if contains(part, "'") { break }
+		}
+		code = trim_end(code)
 		if len(split(code, "\"")) % 2 == 0 { bad(c, i + 1, "String não fechada nesta linha") }
 		// " _" no fim continua na linha de baixo
 		if ends_with(code, " _") {
@@ -32,19 +30,26 @@ fn vb(s str) []Problem {
 		joined = ""
 		if t == "" || t[0] == '#' || t == "rem" || starts_with(t, "rem ") { continue }
 		for one in split(t, ":") {
-			m := regex_find(line, trim(one)) or continue
+			w := words(one)
+			while len(w) > 0 && contains(_BEFORE, " ${w[0]} ") { remove(w, 0) }
+			if len(w) == 0 { continue }
+			word := w[0][..word_end(w[0], 0, "")]
+			next := ""
+			if len(w) > 1 { next = w[1][..word_end(w[1], 0, "")] }
+			title := fn(word str) str { return upper(word[..min(1, len(word))]) + word[min(1, len(word))..] }
 			has_open := fn(name str) bool { return any(c.open, o => o.name == name) }
-			if m.groups[0] != "" {
-				name := _title(m.groups[0])
-				// a Property do VB.NET pode ser automática
-				if name != "Property" || has_open(name) { closes(c, name, start, "End ${name} sem ${name} correspondente", "{} não fechado (veio End ${name} antes)") }
-			} else if name := ends[m.groups[1]] {
-				said := _title(m.groups[1])
+			if name := ends[word] {
+				said := title(word)
 				closes(c, name, start, "${said} sem ${name} correspondente", "{} não fechado (veio ${said} antes)")
-			} else {
-				name := _title(m.groups[2])
+			} else if word == "end" {
+				name := title(next)
+				// a Property do VB.NET pode ser automática
+				if contains(_BLOCKS, " ${next} ") && !contains(["for", "do"], next) && (name != "Property" || has_open(name)) { closes(c, name, start, "End ${name} sem ${name} correspondente", "{} não fechado (veio End ${name} antes)") }
+			} else if contains(_BLOCKS, " ${word} ") {
+				// o If de uma linha só, a Property automática e o "select" de uma consulta não abrem bloco
+				if (word == "if" && (len(w) < 2 || w[len(w) - 1] != "then")) || (word == "property" && !contains(["get", "let", "set"], next)) || (word == "select" && next != "case") { continue }
 				// dentro de Interface, Sub e Function são só assinaturas
-				if !(contains(["Sub", "Function", "Property"], name) && has_open("Interface")) { opens(c, name, start) }
+				if !(contains(["sub", "function", "property"], word) && has_open("Interface")) { opens(c, title(word), start) }
 			}
 		}
 	}

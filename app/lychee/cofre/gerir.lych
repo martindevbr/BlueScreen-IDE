@@ -25,17 +25,17 @@ fn manage(v Vault, b Json) ! {
 		_boxed(v, fn() ! { _paste(v, b, name)? })?
 	} else if action == "enter" {
 		_boxed(v, fn() ! { _enter(v, b, name)? })?
-	} else if action == "edit" { _edit(v, b, name)? } else if action == "grant" { _grant(v, b, name)? } else if action == "grantMany" { _grant_many(v, b, name)? } else { fail base.oops(400, "ação desconhecida: ${plain_line(action, 40)}") }
+	} else if action == "edit" { _edit(v, b, name)? } else if action == "grant" { _grant(v, name, [b], false)? } else if action == "grantMany" { _grant(v, name, base.items_at(b, "grants"), true)? } else { fail base.oops(400, "ação desconhecida: ${plain_line(action, 40)}") }
 }
 
 fn _known(v Vault, name str) !Entry { return entry_of(_read(v)?, name) or fail base.oops(404, "\"${name}\" não está no cofre") }
 
 fn _given(b Json, key str) bool { return (json_get(b, key) or JNull) != JNull }
 
-fn _is_text(b Json, key str) bool {
+fn _text_or(b Json, key str, old str) str {
 	match json_get(b, key) or JNull {
-		JStr(t) { return true }
-		else { return false }
+		JStr(t) { return trim(t) }
+		else { return old }
 	}
 }
 
@@ -54,9 +54,11 @@ fn _reach(b Json, cur ?Entry) !_Reach {
 	return r
 }
 
-fn _describe(e Entry, b Json) {
-	if _is_text(b, "label") { e.label = trim(base.text_at(b, "label")) }
-	if _is_text(b, "note") { e.note = trim(base.text_at(b, "note")) }
+fn _describe(e Entry, b Json, r _Reach) {
+	e.hosts = r.hosts
+	e.programs = r.programs
+	e.label = _text_or(b, "label", e.label)
+	e.note = _text_or(b, "note", e.note)
 	e.updated = now_ms()
 }
 
@@ -72,26 +74,30 @@ fn _wider(v Vault, cur Entry, r _Reach) str {
 	return t + "Plugins que usam este segredo: ${_list_or(users, "nenhum")}"
 }
 
-fn _edit(v Vault, b Json, name str) ! {
-	cur := _known(v, name)?
-	r := _reach(b, cur)?
-	t := _wider(v, cur, r)
-	save := fn() ! {
-		_change(v, fn(s Store) ! {
-			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
-			e.hosts = r.hosts
-			e.programs = r.programs
-			_describe(e, b)
-		})?
-	}
-	if t == "" {
-		save()?
+// Faz já ou, quando há o que perguntar, só depois do "Sim".
+fn _after_yes(v Vault, title str, text str, yes str, act fn() !) ! {
+	if text == "" {
+		act()?
 		return
 	}
 	_boxed(v, fn() ! {
-		_confirm(v, "Liberar \"${name}\" para mais destinos?", t, "Liberar")?
-		save()?
+		_confirm(v, title, text, yes)?
+		act()?
 	})?
+}
+
+fn _change_one(v Vault, name str, f fn(Entry)) ! {
+	_change(v, fn(s Store) ! { f(entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")) })?
+}
+
+fn _more_places(name str) str { return "Liberar \"${name}\" para mais destinos?" }
+
+fn _where(r _Reach) str { return "Pode ir para: ${_list_or(r.hosts, "nenhum site ainda")}\n\nProgramas: ${_list_or(r.programs, "nenhum")}" }
+
+fn _edit(v Vault, b Json, name str) ! {
+	cur := _known(v, name)?
+	r := _reach(b, cur)?
+	_after_yes(v, _more_places(name), _wider(v, cur, r), "Liberar", fn() ! { _change_one(v, name, e => _describe(e, b, r))? })?
 }
 
 // Troca ou cria o segredo com o valor já cifrado.
@@ -103,9 +109,7 @@ fn _store(v Vault, b Json, name str, r _Reach, sealed str, fields []Field, hint 
 		e.fields = fields
 		e.hint = hint
 		e.length = letters
-		e.hosts = r.hosts
-		e.programs = r.programs
-		_describe(e, b)
+		_describe(e, b, r)
 	})?
 	base.note(v.home, "cofre: \"${name}\" gravado")
 }
@@ -132,7 +136,7 @@ fn _hint(w []byte, m Wide) str {
 fn _paste(v Vault, b Json, name str) ! {
 	cur := entry_of(_read(v)?, name)
 	r := _reach(b, cur)?
-	number := nativo.clipboard_number()
+	number := nativo.GetClipboardSequenceNumber()
 	w := nativo.clipboard_wide()
 	_paste_text(v, b, name, cur != none, r, w, number) catch e {
 		nativo.wipe(w)
@@ -151,14 +155,14 @@ fn _paste_text(v Vault, b Json, name str, exists bool, r _Reach, w []byte, numbe
 	if hint != "" { size += ", começa com \"${plain_line(hint, 8)}\"" }
 	verb := "Guardar \"${name}\" no cofre?"
 	if exists { verb = "Trocar o valor de \"${name}\"?" }
-	t := "O valor é o texto da área de transferência (${size}).\n\nPode ir para: ${_list_or(r.hosts, "nenhum site ainda")}\n\nProgramas: ${_list_or(r.programs, "nenhum")}"
+	t := "O valor é o texto da área de transferência (${size}).\n\n${_where(r)}"
 	if clear { t += "\n\nA área de transferência será limpa." }
 	_confirm(v, verb, t, "Guardar")?
 	o := out_new(3 * (m.to - m.from) + 1)
 	put_wide(o, w, m, false)
 	_store(v, b, name, r, seal_out(o)?, [], hint, m.letters)?
 	// se a pessoa copiou outra coisa enquanto a caixa estava aberta, a cópia nova é dela
-	if clear && nativo.clipboard_number() == number { nativo.clipboard_clear() }
+	if clear && nativo.GetClipboardSequenceNumber() == number { nativo.clipboard_clear() }
 }
 
 fn _enter(v Vault, b Json, name str) ! {
@@ -171,7 +175,7 @@ fn _enter(v Vault, b Json, name str) ! {
 		was = e.fields
 		if len(fields) == 0 { fields = e.fields }
 		t := _wider(v, e, r)
-		if t != "" { _confirm(v, "Liberar \"${name}\" para mais destinos?", t, "Liberar")? }
+		if t != "" { _confirm(v, _more_places(name), t, "Liberar")? }
 		// um valor que não se decifra mais (cofre de outro PC) só pode ser trocado inteiro
 		old = open_value(e) or []
 	}
@@ -200,7 +204,7 @@ fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, was []
 	})
 	verb := "Guardar"
 	if cur != none { verb = "Trocar" }
-	text := "Pode ir para: ${_list_or(r.hosts, "nenhum site ainda")}\n\nProgramas: ${_list_or(r.programs, "nenhum")}\n\nO que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen."
+	text := "${_where(r)}\n\nO que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen."
 	typed := type_box("${verb} \"${name}\" no cofre", text, asks, v.look) or fail base.oops(409, "cancelado")
 	_typed(v, b, name, cur, r, fields, at, old, len(was) > 0, typed) catch e {
 		wipe_all(typed)
@@ -279,80 +283,55 @@ fn _alias(j Json, name str, old str) str {
 
 fn _choice(j Json, key str, other bool) bool {
 	x := json_get(j, key) or return other
-	match x {
-		JBool(v) { return v }
-		else { return other }
-	}
-}
-
-fn _grant(v Vault, b Json, name str) ! {
-	cur := _known(v, name)?
-	plugin := base.text_at(b, "plugin")
-	if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
-	old := cur.grants[plugin] or Grant{}
-	g := Grant{use_: _choice(b, "use", old.use_), reveal: _choice(b, "reveal", old.reveal), alias: _alias(b, name, old.alias)}
-	save := fn() ! {
-		_change(v, fn(s Store) ! {
-			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
-			if g.use_ || g.reveal { e.grants[plugin] = g } else { delete(e.grants, plugin) }
-		})?
-		base.note(v.home, "cofre: \"${name}\" para ${plugin}: usar=${g.use_} ver=${g.reveal}")
-	}
-	who := _plugin_name(v, plugin)
-	if g.reveal && !old.reveal {
-		_boxed(v, fn() ! {
-			_confirm(v, "Deixar um plugin VER \"${name}\"?", "Plugin: ${who}\n\nEle vai poder copiar o valor e mandá-lo para qualquer lugar. Só permita a plugins em que você confia.", "Deixar ver")?
-			save()?
-		})?
-	} else if g.use_ && !old.use_ {
-		_boxed(v, fn() ! {
-			_confirm(v, "Permitir o uso de \"${name}\"?", "Plugin: ${who}\n\nEle não recebe o valor: o BlueScreen o coloca nos pedidos.\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}\n\nProgramas: ${_list_or(cur.programs, "nenhum")}", "Permitir")?
-			save()?
-		})?
-	} else { save()? }
+	if x == JBool(!other) { return !other }
+	return other
 }
 
 struct _Given { plugin str  old Grant  new Grant }
 
-// Vários plugins de uma vez, com uma pergunta só.
-fn _grant_many(v Vault, b Json, name str) ! {
+// Um pedido de liberação. `many`: é um de vários, que só acrescentam; sozinho, também tira, e o que não diz fica como era.
+fn _given_to(cur Entry, j Json, many bool) !_Given {
+	plugin := base.text_at(j, "plugin")
+	if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
+	old := cur.grants[plugin] or Grant{}
+	new := Grant{use_: _choice(j, "use", many || old.use_), reveal: _choice(j, "reveal", old.reveal), alias: _alias(j, cur.name, old.alias)}
+	if many {
+		new.use_ = new.use_ || old.use_
+		new.reveal = new.reveal || old.reveal
+	}
+	return _Given{plugin: plugin, old: old, new: new}
+}
+
+// Libera um plugin ou vários, com uma pergunta só, e só quando alguém ganha alguma coisa.
+fn _grant(v Vault, name str, asked []Json, many bool) ! {
 	cur := _known(v, name)?
 	list := make([]_Given, 0)
-	for g in _items(json_get(b, "grants") or JNull) {
-		plugin := base.text_at(g, "plugin")
-		if !valid_plugin(plugin) { fail base.oops(400, "plugin obrigatório") }
-		old := cur.grants[plugin] or Grant{}
-		append(list, _Given{plugin: plugin, old: old, new: Grant{use_: _choice(g, "use", true) || old.use_, reveal: base.flag_at(g, "reveal") || old.reveal, alias: _alias(g, name, old.alias)}})
-	}
+	for j in asked { append(list, _given_to(cur, j, many)?) }
 	if len(list) == 0 { fail base.oops(400, "nenhum plugin") }
 	if len(list) > 12 { fail base.oops(400, "plugins demais de uma vez: até 12") }
 	wider := make([]str, 0)
-	reveal := false
+	how := "Quem usa não recebe o valor: o BlueScreen o coloca nos pedidos."
+	title := "Permitir o uso de \"${name}\"?"
 	for x in list {
-		if !((x.new.use_ && !x.old.use_) || (x.new.reveal && !x.old.reveal)) { continue }
+		sees := x.new.reveal && !x.old.reveal
+		if !sees && (x.old.use_ || !x.new.use_) { continue }
 		t := "• ${_plugin_name(v, x.plugin)}"
 		if x.new.alias != "" { t += ", que o chama de \"${x.new.alias}\"" }
 		if x.new.reveal {
 			t += " — também VÊ o valor"
-			reveal = true
+			title = "Deixar um plugin VER \"${name}\"?"
+			how = "Quem VÊ o valor pode copiá-lo e mandá-lo para qualquer lugar. Só permita a plugins em que você confia."
 		}
 		append(wider, t)
 	}
-	save := fn() ! {
-		_change(v, fn(s Store) ! {
-			e := entry_of(s, name) or fail base.oops(404, "\"${name}\" sumiu do cofre")
-			for x in list { e.grants[x.plugin] = x.new }
+	text := ""
+	if len(wider) > 0 { text = "${join(wider, "\n")}\n\n${how}\n\n${_where(_Reach{hosts: cur.hosts, programs: cur.programs})}" }
+	_after_yes(v, title, text, "Permitir", fn() ! {
+		_change_one(v, name, e => {
+			for x in list {
+				if x.new.use_ || x.new.reveal { e.grants[x.plugin] = x.new } else { delete(e.grants, x.plugin) }
+			}
 		})?
-		base.note(v.home, "cofre: \"${name}\" liberado para vários plugins")
-	}
-	if len(wider) == 0 {
-		save()?
-		return
-	}
-	how := "Os plugins não recebem o valor: o BlueScreen o coloca nos pedidos."
-	if reveal { how = "Quem VÊ o valor pode copiá-lo e mandá-lo para qualquer lugar. Só permita a plugins em que você confia." }
-	_boxed(v, fn() ! {
-		_confirm(v, "Permitir o uso de \"${name}\"?", "${join(wider, "\n")}\n\n${how}\n\nPode ir para: ${_list_or(cur.hosts, "nenhum site liberado ainda")}", "Permitir")?
-		save()?
+		for x in list { base.note(v.home, "cofre: \"${name}\" para ${x.plugin}: usar=${x.new.use_} ver=${x.new.reveal}") }
 	})?
 }

@@ -1,0 +1,14 @@
+# Tipos prontos de segredo: id | rótulo | campos, separados por " + " (chave;rótulo;s=secreto o=opcional;formato)
+token | Um token (ou chave de API) | value;Token;s;
+basic | Usuário e senha | user;Usuário;; + password;Senha;s;
+domain | Usuário, senha e domínio (Windows/AD) | user;Usuário;; + password;Senha;s; + domain;Domínio;o;
+apiKeySecret | Chave e segredo de API | key;Chave (key / id);; + secret;Segredo (secret);s;
+oauthClient | OAuth: client ID e client secret | client_id;Client ID;; + client_secret;Client secret;s; + tenant;Tenant / realm;o;
+aws | AWS: access key e secret key | access_key_id;Access key ID;; + secret_access_key;Secret access key;s; + session_token;Session token;so; + region;Região;o;
+database | Banco de dados: servidor, usuário e senha | host;Servidor;; + port;Porta;o;number + database;Banco;o; + user;Usuário;; + password;Senha;s;
+connectionString | String de conexão | value;String de conexão;s;
+webhook | URL de webhook (com o segredo na URL) | value;URL do webhook;s;url
+sshKey | Chave SSH ou privada (PEM) | private_key;Chave privada (cole o texto inteiro);s;multiline + passphrase;Senha da chave;so;
+certificate | Certificado e chave (PEM) | cert;Certificado (PEM);;multiline + key;Chave privada (PEM);s;multiline + passphrase;Senha da chave;so;
+pin | PIN ou código numérico | value;PIN;s;number
+text | Texto livre (várias linhas) | value;Texto;s;multiline

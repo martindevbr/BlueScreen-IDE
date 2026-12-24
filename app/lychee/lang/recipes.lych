@@ -1,19 +1,14 @@
 // Instalar uma ferramenta de linguagem sem console: pelo gerenciador oficial da linguagem, quando ele existe, ou
-// baixando o pacote publicado para tools\<id>. Roda numa thread; a página pergunta como vai.
+// baixando o pacote publicado para tools\<id>; de onde vem cada uma está em recipes.txt. Roda numa thread; a página pergunta como vai.
 
 import "std/json"
 import "../base"
 import "../hub"
 import "../kits"
 import "../win"
+import "../work"
 
-// id | cmd | programa e argumentos | o que precisa haver
-// id | github | repositório | começo do nome do pacote | fim
-// id | url | endereço           (zip ou tar.gz)
-// id | file | endereço          (guardado como veio)
-const RECIPES = ["rust-analyzer|cmd|rustup component add rust-analyzer|Rust (rustup)", "rust-analyzer|github|rust-lang/rust-analyzer|rust-analyzer-x86_64-pc-windows-msvc|.zip", "tsserver|cmd|npm install -g typescript typescript-language-server|Node.js (npm)", "basedpyright|cmd|pip install --upgrade basedpyright|Python (pip)", "pyright|cmd|npm install -g pyright|Node.js (npm)", "pylsp|cmd|pip install --upgrade python-lsp-server|Python (pip)", "gopls|cmd|go install golang.org/x/tools/gopls@latest|Go", "clangd|github|clangd/clangd|clangd-windows-|.zip", "csharp-ls|cmd|dotnet tool install --global csharp-ls|.NET SDK", "kotlin|github|fwcd/kotlin-language-server|server|.zip", "intelephense|cmd|npm install -g intelephense|Node.js (npm)", "ruby-lsp|cmd|gem install ruby-lsp|Ruby (gem)", "solargraph|cmd|gem install solargraph|Ruby (gem)", "lua|github|LuaLS/lua-language-server||-win32-x64.zip", "html|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "css|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "json|cmd|npm install -g vscode-langservers-extracted|Node.js (npm)", "yaml|cmd|npm install -g yaml-language-server|Node.js (npm)", "bash|cmd|npm install -g bash-language-server|Node.js (npm)", "zls|github|zigtools/zls||x86_64-windows.zip", "js-debug|github|microsoft/vscode-js-debug|js-debug-dap-v|.tar.gz", "rdbg|cmd|gem install debug|Ruby (gem)", "java-debug|file|https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar", "jdtls|url|https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz"]
-
-fn _recipes(id str) [][]str { return filter(map(RECIPES, r => split(r, "|")), p => p[0] == id) }
+fn _recipes(id str) [][]str { return filter(map(work.rows(embed("recipes.txt")), work.cells), p => p[0] == id) }
 
 // A que dá para usar nesta máquina.
 fn _pick(id str) ?[]str {

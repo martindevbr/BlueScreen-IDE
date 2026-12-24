@@ -1,0 +1,32 @@
+# tipo | id | nome | linguagens do editor | programas | argumentos | como instalar à mão | tcp
+# Os programas são procurados na ordem; {port} e {data} são preenchidos ao abrir.
+lsp | jdtls | Eclipse JDT LS (Java) | java |  |  | scoop install jdtls |
+lsp | tsserver | TypeScript Language Server | typescript,javascript | typescript-language-server,tsc | --stdio | npm i -g typescript typescript-language-server |
+lsp | basedpyright | basedpyright (Python) | python | basedpyright-langserver | --stdio | pip install basedpyright |
+lsp | pyright | Pyright (Python) | python | pyright-langserver | --stdio | npm i -g pyright |
+lsp | pylsp | Python LSP Server | python | pylsp |  | pip install python-lsp-server |
+lsp | rust-analyzer | rust-analyzer | rust | rust-analyzer |  | rustup component add rust-analyzer |
+lsp | gopls | gopls (Go) | go | gopls |  | go install golang.org/x/tools/gopls@latest |
+lsp | clangd | clangd (C/C++) | c,cpp | clangd |  | winget install LLVM.LLVM |
+lsp | csharp-ls | csharp-ls (C#) | csharp | csharp-ls |  | dotnet tool install -g csharp-ls |
+lsp | kotlin | Kotlin Language Server | kotlin | kotlin-language-server |  | scoop install kotlin-language-server |
+lsp | intelephense | Intelephense (PHP) | php | intelephense | --stdio | npm i -g intelephense |
+lsp | ruby-lsp | Ruby LSP | ruby | ruby-lsp |  | gem install ruby-lsp |
+lsp | solargraph | Solargraph (Ruby) | ruby | solargraph | stdio | gem install solargraph |
+lsp | lua | Lua Language Server | lua | lua-language-server |  | winget install LuaLS.lua-language-server |
+lsp | html | HTML (VS Code) | html | vscode-html-language-server | --stdio | npm i -g vscode-langservers-extracted |
+lsp | css | CSS, SCSS e Less (VS Code) | css,scss,less | vscode-css-language-server | --stdio | npm i -g vscode-langservers-extracted |
+lsp | json | JSON (VS Code) | json | vscode-json-language-server | --stdio | npm i -g vscode-langservers-extracted |
+lsp | yaml | YAML Language Server | yaml | yaml-language-server | --stdio | npm i -g yaml-language-server |
+lsp | bash | Bash Language Server | shell | bash-language-server | start | npm i -g bash-language-server |
+lsp | lemminx | LemMinX (XML) | xml | lemminx |  | scoop install lemminx |
+lsp | dart | Dart Analysis Server | dart | dart | language-server --protocol=lsp | instale o Dart SDK ou o Flutter |
+lsp | zls | ZLS (Zig) | zig | zls |  | winget install zigtools.zls |
+dap | debugpy | debugpy (Python) | python | python,py | -m debugpy.adapter | pip install debugpy |
+dap | delve | Delve (Go) | go | dlv | dap --listen=127.0.0.1:{port} | go install github.com/go-delve/delve/cmd/dlv@latest | tcp
+dap | lldb-dap | LLDB (C, C++ e Rust) | c,cpp,rust | lldb-dap,lldb-vscode |  | winget install LLVM.LLVM |
+dap | codelldb | CodeLLDB (C, C++ e Rust) | c,cpp,rust | codelldb | --port {port} | baixe o CodeLLDB (github.com/vadimcn/codelldb) e ponha adapter/ no PATH | tcp
+dap | netcoredbg | netcoredbg (.NET) | csharp | netcoredbg | --interpreter=vscode | scoop install netcoredbg |
+dap | java-debug | Java Debug (jdtls) | java |  |  | a IDE baixa o plugin de depuração do jdtls (com.microsoft.java.debug.plugin) | tcp
+dap | js-debug | js-debug (Node.js) | javascript,typescript | node |  | a IDE baixa o js-debug do GitHub (microsoft/vscode-js-debug) | tcp
+dap | rdbg | rdbg (Ruby) | ruby | rdbg |  | gem install debug | tcp

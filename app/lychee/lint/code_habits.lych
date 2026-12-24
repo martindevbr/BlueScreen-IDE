@@ -152,7 +152,7 @@ fn _keys(f _Found) {
 				j = k + 3
 			}
 			name := key.text
-			if key.kind == 's' && len(name) > 1 && _one_of("'\"", name[0]) { name = name[1..len(name) - 1] } else if id == "py" || id == "php" { name = "#" + name }
+			if key.kind == 's' && len(name) > 1 && one_of("'\"", name[0]) { name = name[1..len(name) - 1] } else if id == "py" || id == "php" { name = "#" + name }
 			mark := _word(x, j)
 			good := key.kind == 's' || key.kind == 'n' || (key.kind == 'w' && (id != "py" && id != "php"))
 			// "x" => 1 e x: 1 são chaves diferentes no Ruby
@@ -333,7 +333,7 @@ fn _used(s str, name str, from int, to int) bool {
 	at := find(s, name)
 	while at >= 0 {
 		end := at + len(name)
-		if (at < from || at >= to) && (at == 0 || !(_word_byte(s[at - 1]) || s[at - 1] == '$')) && _word_end(s, end, "$") == end { return true }
+		if (at < from || at >= to) && (at == 0 || !(word_byte(s[at - 1]) || s[at - 1] == '$')) && word_end(s, end, "$") == end { return true }
 		at = find_from(s, name, end)
 	}
 	return false

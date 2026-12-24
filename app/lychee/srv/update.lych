@@ -33,18 +33,19 @@ fn _log_line(j _Job, text str) {
 	append(j.lines, text)
 }
 
+fn _no_offer(why str) str { return "{\"available\":false,\"reason\":${base.quote(why)}}" }
+
 fn _check(app App, fresh bool) str {
 	if !fresh {
 		if t := hub.get(app.hub, "atualizacao-ultima") { return t }
 	}
 	dir := _installed_dir()
-	if dir == "" { return "{\"available\":false,\"reason\":\"Rodando do código-fonte: atualize pelo repositório.\"}" }
-	s := atualizar.source_of(dir) catch e { return base.object(["available", "false", "reason", base.quote(e)]) }
-	t := ""
-	o := atualizar.check_source(s, app.version) catch e { return base.object(["available", "false", "reason", base.quote("Não deu para consultar as versões publicadas: ${e}")]) }
+	if dir == "" { return _no_offer("Rodando do código-fonte: atualize pelo repositório.") }
+	s := atualizar.source_of(dir) catch e { return _no_offer(e) }
+	o := atualizar.check_source(s, app.version) catch e { return _no_offer("Não deu para consultar as versões publicadas: ${e}") }
 	// a que já falhou neste PC só volta a aparecer quando a pessoa procura
 	if !fresh && atualizar.refused(dir) == o.version { o.newer = false }
-	t = atualizar.offer_json(o, app.version, dir)
+	t := atualizar.offer_json(o, app.version, dir)
 	hub.put(app.hub, "atualizacao-ultima", t, 600000)
 	return t
 }
@@ -58,11 +59,13 @@ fn _offer(r Req) str {
 	return _check(app, flag(r, "fresh"))
 }
 
+struct _Shown { running bool  step int  steps []str  progress float  line str  error ?str  done bool  restart bool  release bool  elapsed int  tail []str }
+
 fn _progress(app App) str {
 	j := _job(app)
-	seconds := 0
-	if j.started > 0 { seconds = (time_ms() - j.started) / 1000 }
-	return base.object(["running", "${j.running}", "step", "${j.step}", "steps", json_encode(j.steps), "progress", "${j.progress}", "line", base.quote(j.line), "error", json_encode(j.error), "done", "${j.done}", "restart", "${j.restart}", "release", "${j.release}", "elapsed", "${seconds}", "tail", json_encode(j.lines[max(0, len(j.lines) - 80)..])])
+	x := _Shown{running: j.running, step: j.step, steps: j.steps, progress: j.progress, line: j.line, error: j.error, done: j.done, restart: j.restart, release: j.release, tail: j.lines[max(0, len(j.lines) - 80)..]}
+	if j.started > 0 { x.elapsed = (time_ms() - j.started) / 1000 }
+	return base.json(x)
 }
 
 fn _apply(app App) !str {
@@ -148,5 +151,5 @@ fn _restart(app App) !str {
 	atualizar.hand_over(_installed_dir(), app.home, args())?
 	base.note(app.home, "Reiniciando na versão nova.")
 	if _tell(app, janela.ASK_LEAVE) { spawn(_leave, 5000) } else { spawn(_leave, 300) }
-	return "{\"ok\":true}"
+	return DONE
 }

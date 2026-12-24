@@ -29,22 +29,23 @@ fn _way(n rede.Net) str {
 	return "https"
 }
 
+struct _Door { iface str  url str }
+
+struct _Network { enabled bool  pin ?str  port int  urls []_Door  lockedFor ?int  pinChanges int  plain bool  print str }
+
 fn network_json(app App, far bool) str {
 	n := rede.net_of(app.hub)
-	urls := make([]str, 0)
-	pin := "null"
-	closed := "null"
-	port := _lan_port(app)
+	x := _Network{enabled: n.on, port: _lan_port(app), pinChanges: n.rounds, plain: n.plain, print: n.print}
 	if n.on {
-		port = n.port
-		urls = map(_nets(), x => "{\"iface\":\"rede\",\"url\":\"${_way(n)}://${x.ip}:${n.port}\"}")
-		// quem entrou não fica sabendo o PIN: com ele poria outros para dentro
-		if !far {
-			pin = base.quote(n.pin)
-			if n.closed > time_ms() { closed = "${(n.closed - time_ms()) / 1000 + 1}" }
-		}
+		x.port = n.port
+		x.urls = map(_nets(), a => _Door{iface: "rede", url: "${_way(n)}://${a.ip}:${n.port}"})
 	}
-	return base.object(["enabled", "${n.on}", "pin", pin, "port", "${port}", "urls", base.list_of(urls), "lockedFor", closed, "pinChanges", "${n.rounds}", "plain", "${n.plain}", "print", base.quote(n.print)])
+	// quem entrou não fica sabendo o PIN: com ele poria outros para dentro
+	if n.on && !far {
+		x.pin = n.pin
+		if n.closed > time_ms() { x.lockedFor = (n.closed - time_ms()) / 1000 + 1 }
+	}
+	return base.json(x)
 }
 
 fn _enable(app App, plain bool) ! {
@@ -145,13 +146,14 @@ fn _probe(app App, typed str) !str {
 	}
 }
 
+struct _Beacon { bs str  id str  host str  port int  project ?str  v str  tls bool }
+
 // Para onde e o que anunciar: a primeira linha são os endereços. Só o porteiro pergunta.
 fn _announce(app App) Response {
 	n := rede.net_of(app.hub)
 	to := map(_nets(), x => x.everyone)
-	project := "null"
-	if n.project != "" { project = base.quote(n.project) }
-	return Response{status: 200, type: "text/plain; charset=utf-8", body: "${join(to, " ")}\n${base.object(["bs", "\"bluescreen\"", "id", base.quote(_instance(app)), "host", base.quote(env("COMPUTERNAME") or "localhost"), "port", "${n.port}", "project", project, "v", base.quote(app.version), "tls", "${!n.plain}"])}"}
+	about := _Beacon{bs: "bluescreen", id: _instance(app), host: env("COMPUTERNAME") or "localhost", port: n.port, project: base.opt(n.project), v: app.version, tls: !n.plain}
+	return Response{status: 200, type: "text/plain; charset=utf-8", body: "${join(to, " ")}\n${base.json(about)}"}
 }
 
 fn _yard(app App) rede.Yard { return rede.Yard{root: app.root, closed: [app.home, app.dir]} }

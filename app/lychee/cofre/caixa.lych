@@ -1,56 +1,17 @@
 // As duas caixas do cofre: a que pergunta e a em que se digita. São do Windows, não da página: nenhum script lê o que se
 // digita nem aperta "Sim". Não aparecem em gravações de tela.
 
-import "../base"
 import "../nativo"
-
-// `photo`: a caixa pode sair em fotos da tela; `scale` e `room`: outra escala e outra altura de tela. Só os testes usam.
-struct Look { dark bool  quiet bool  near int  photo bool  scale int  room int }
 
 // Um campo da caixa. `keep`: já tem valor, e vazio o mantém.
 struct Ask { label str  secret bool  optional bool  kind str  prefill str  keep bool }
 
+const _CAPTION = "BlueScreen · Cofre"
 const _FIELDS = 100
 const _SHOW = 50
-const _T_WAKE = 1
-const _T_GIVE_UP = 2
 
-// Uma caixa esquecida aberta não pode segurar o cofre para sempre.
-const _PATIENCE = 300000
-
-// "Sim" só acorda depois de um segundo e o botão com o foco é o "Não": quem está digitando no editor quando a caixa
-// aparece não a aceita sem querer (nem um plugin que espere por esse momento).
-fn confirm_box(title str, text str, yes str, look Look) bool {
-	d := nativo.dialog_new(nativo.DialogOptions{title: "BlueScreen · Cofre", width: 460, dark: look.dark, secret: !look.photo, scale: look.scale, room: look.room}) or return false
-	nativo.add_title(d, title)
-	for p in split(text, "\n\n") { nativo.add_text(d, p) }
-	b := nativo.add_buttons(d, ["Não", yes], [nativo.DLG_CANCEL, nativo.DLG_OK])
-	nativo.enable(b[1], false)
-	nativo.dialog_show(d, look.near, look.quiet)
-	nativo.focus(b[0])
-	nativo.timer(d.h, _T_WAKE, 1000)
-	nativo.timer(d.h, _T_GIVE_UP, _PATIENCE)
-	said := false
-	while e := nativo.dialog_next(d, nativo.DLG_CANCEL) {
-		if e.kind == nativo.EV_TIMER {
-			if e.a == _T_GIVE_UP { break }
-			// a lista de destinos pode não caber na tela: enquanto o fim dela não foi visto, não há o que aceitar
-			if !nativo.dialog_at_end(d) {
-				nativo.timer(d.h, _T_WAKE, 200)
-				continue
-			}
-			nativo.timer(d.h, _T_WAKE, 0)
-			nativo.enable(b[1], true)
-		} else if e.kind == nativo.EV_COMMAND && e.b == 0 {
-			if e.a == nativo.DLG_CANCEL { break }
-			if e.a == nativo.DLG_OK && nativo.is_enabled(b[1]) {
-				said = true
-				break
-			}
-		}
-	}
-	nativo.dialog_close(d)
-	return said
+fn confirm_box(title str, text str, yes str, look nativo.Look) bool {
+	return nativo.ask(nativo.Form{caption: _CAPTION, title: title, parts: [nativo.Part{text: text}], yes: yes, no: "Não", careful: true, secret: true, look: look})
 }
 
 // O que está errado no que se digitou, pelo formato do campo; "" quando serve.
@@ -86,59 +47,54 @@ fn _starts(w []byte, m Wide, s str) bool {
 	return true
 }
 
+fn _part(f Ask, id int) nativo.Part {
+	label := f.label
+	if f.keep && f.secret { label += " (em branco: mantém o atual)" } else if f.optional { label += " (opcional)" }
+	kind := nativo.FIELD
+	if f.kind == "multiline" { kind = nativo.TALL }
+	return nativo.Part{kind: kind, id: id, text: label, value: f.prefill, hidden: f.secret}
+}
+
 // Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com nativo.wipe.
-fn type_box(title str, text str, fields []Ask, look Look) ?[][]byte {
-	d := nativo.dialog_new(nativo.DialogOptions{title: "BlueScreen · Cofre", width: 460, dark: look.dark, secret: !look.photo, scale: look.scale, room: look.room}) or return none
-	nativo.add_title(d, title)
-	for p in split(text, "\n\n") { nativo.add_text(d, p) }
-	edits := make([]int, 0)
-	first := -1
+fn type_box(title str, text str, fields []Ask, look nativo.Look) ?[][]byte {
+	parts := [nativo.Part{text: text}]
+	hidden := make([]int, 0)
+	first := _FIELDS
 	for i, f in fields {
-		label := f.label
-		if f.keep && f.secret { label += " (em branco: mantém o atual)" } else if f.optional { label += " (opcional)" }
-		nativo.add_label(d, label)
-		append(edits, nativo.add_field(d, _FIELDS + i, f.prefill, f.secret, f.kind == "multiline"))
-		if first < 0 && f.prefill == "" { first = i }
+		append(parts, _part(f, _FIELDS + i))
+		if f.secret && f.kind != "multiline" { append(hidden, _FIELDS + i) }
+		if f.prefill == "" && fields[first - _FIELDS].prefill != "" { first = _FIELDS + i }
 	}
-	hidden := filter(range_of(len(fields)), i => (fields[i].secret && fields[i].kind != "multiline"))
-	show := 0
-	if len(hidden) > 0 { show = nativo.add_check(d, _SHOW, "Mostrar o que eu digito", false) }
-	bad := nativo.add_error(d)
-	nativo.add_buttons(d, ["Guardar", "Cancelar"], [nativo.DLG_OK, nativo.DLG_CANCEL])
-	nativo.dialog_show(d, look.near, look.quiet)
-	nativo.focus(edits[max(0, first)])
-	nativo.timer(d.h, _T_GIVE_UP, _PATIENCE)
+	if len(hidden) > 0 { append(parts, nativo.Part{kind: nativo.CHECK, id: _SHOW, text: "Mostrar o que eu digito"}) }
+	d := nativo.dialog_open(nativo.Form{caption: _CAPTION, title: title, parts: parts, yes: "Guardar", no: "Cancelar", tells: true, secret: true, look: look}) or return none
+	nativo.SetFocus(d.at[first] or 0)
+	nativo.timer(d.h, nativo.T_GIVE_UP, nativo.PATIENCE)
+	edits := map(range_of(len(fields)), i => (d.at[_FIELDS + i] or 0))
 	out := make([][]byte, 0)
 	done := false
 	while e := nativo.dialog_next(d, nativo.DLG_OK) {
-		if e.kind == nativo.EV_TIMER { break }
-		if e.a == nativo.DLG_CANCEL { break }
-		if e.a == _SHOW && e.b == 0 {
-			nativo.toggle(show)
-			for i in hidden { nativo.hide_letters(edits[i], !nativo.is_checked(show)) }
+		if e.kind == nativo.EV_TIMER || e.a == nativo.DLG_CANCEL { break }
+		if e.a == _SHOW {
+			for i in hidden { nativo.hide_letters(d.at[i] or 0, !nativo.is_checked(d, _SHOW)) }
 		}
-		if e.a >= _FIELDS && e.b == 0x300 { nativo.timer(d.h, _T_GIVE_UP, _PATIENCE) }
-		if e.a == nativo.DLG_OK && e.b == 0 {
-			problem := -1
-			for i, f in fields {
-				w := nativo.field_wide(edits[i])
-				append(out, w)
-				why := wrong(f, w, measure(w))
-				if problem < 0 && why != "" {
-					problem = i
-					nativo.field_put(bad, why)
-				}
-			}
-			if problem < 0 {
-				done = true
-				break
-			}
-			wipe_all(out)
-			out = make([][]byte, 0)
-			nativo.focus(edits[problem])
+		// quem está digitando não esqueceu a caixa aberta
+		if e.a >> 16 == 0x300 { nativo.timer(d.h, nativo.T_GIVE_UP, nativo.PATIENCE) }
+		if e.a != nativo.DLG_OK { continue }
+		out = map(edits, h => nativo.field_wide(h))
+		why := ""
+		for i, f in fields {
+			if why != "" { break }
+			why = wrong(f, out[i], measure(out[i]))
+			if why != "" { nativo.SetFocus(edits[i]) }
 		}
+		if why == "" {
+			done = true
+			break
+		}
+		wipe_all(out)
+		nativo.dialog_say(d, why)
 	}
-	for e in edits { nativo.field_wipe(e) }
+	for h in edits { nativo.field_wipe(h) }
 	nativo.dialog_close(d)
 	if !done { return none }
 	return out

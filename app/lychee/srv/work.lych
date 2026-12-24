@@ -105,14 +105,12 @@ fn _lint_asker(app App, p Place) lint.Asker {
 }
 
 fn _lint_answer(a Json, plugin str) lint.Result {
-	r := lint.Result{tool: base.text_at(a, "tool")}
-	if r.tool == "" { r.tool = plugin }
+	r := lint.Result{tool: base.text_or(a, "tool", plugin)}
 	if base.text_at(a, "client") == "ts" { r.client = "ts" }
 	at := fn(x Json, k str) int { return int(base.number_at(x, k) or 0.0) }
 	r.problems = map(base.items_at(a, "problems"), x => {
-		q := lint.Problem{line: max(1, at(x, "line")), col: max(1, at(x, "col")), sev: base.text_at(x, "sev"), msg: base.text_at(x, "msg"), rule: base.text_at(x, "rule"), end_line: at(x, "end_line"), end_col: at(x, "end_col")}
+		q := lint.Problem{line: max(1, at(x, "line")), col: max(1, at(x, "col")), sev: base.text_at(x, "sev"), msg: base.text_at(x, "msg"), rule: base.text_or(x, "rule", plugin), end_line: at(x, "end_line"), end_col: at(x, "end_col")}
 		if q.sev != "error" && q.sev != "info" { q.sev = "warning" }
-		if q.rule == "" { q.rule = plugin }
 		return q
 	})
 	return r
@@ -123,19 +121,17 @@ fn _query(r Req) work.Query { return work.Query{text: arg(r, "q"), case: flag(r,
 fn _pick(r Req) !str {
 	start := arg(r, "start")
 	if !win.folder(start) { start = r.app.root }
-	p := win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))? or return "{\"path\":null}"
-	return "{\"path\":${base.quote(p)}}"
+	return base.json(_Path{path: win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))?})
 }
+
+struct _About { path str  name str  exists bool  vcs ?str }
 
 fn _about(r Req) !str {
 	if arg(r, "path") == "" { fail base.oops(400, "path obrigatório") }
 	dir := base.absolute(arg(r, "path"), r.app.root)
-	name := base.file_name(dir)
-	if name == "" { name = dir }
-	there := win.folder(dir)
-	kind := "null"
-	if there { kind = work.or_null(work.vcs_of(r.app.hub, dir)) }
-	return "{\"path\":${base.quote(dir)},\"name\":${base.quote(name)},\"exists\":${there},\"vcs\":${kind}}"
+	x := _About{path: dir, name: base.opt(base.file_name(dir)) or dir, exists: win.folder(dir)}
+	if x.exists { x.vcs = base.opt(work.vcs_of(r.app.hub, dir)) }
+	return base.json(x)
 }
 
 fn _tmp(app App) str { return app.home + "\\tmp" }
@@ -147,6 +143,8 @@ fn _index(r Req) !Response {
 	if ix.cut { out.headers["X-Index-Truncated"] = "${work.MAX_INDEX}" }
 	return out
 }
+
+struct _Made { path str  warning ?str }
 
 fn _new_project(r Req) !str {
 	b := body_json(r)?
@@ -160,10 +158,10 @@ fn _new_project(r Req) !str {
 	if win.exists(dir) { fail base.oops(400, "Já existe ${dir}") }
 	win.make_one_dir(dir) catch e { fail "Não deu para criar ${dir}: ${e}" }
 	if base.flag_at(b, "readme") { win.save(dir + "\\README.md", "# ${name}\n")? }
-	warn := "null"
-	if base.flag_at(b, "git") && vcs.git(dir, ["init"]).code != 0 { warn = "\"Projeto criado, mas o git init falhou (o Git está instalado?)\"" }
+	x := _Made{path: dir}
+	if base.flag_at(b, "git") && vcs.git(dir, ["init"]).code != 0 { x.warning = "Projeto criado, mas o git init falhou (o Git está instalado?)" }
 	trust_new(r, dir)
-	return "{\"path\":${base.quote(dir)},\"warning\":${warn}}"
+	return base.json(x)
 }
 
 // O arquivo grande de que o pedido fala.

@@ -3,13 +3,13 @@
 
 import "../base"
 
-fn _word_before(s str, i int, letters str) bool { return i > 0 && _one_of(letters, s[i - 1]) }
+fn _word_before(s str, i int, letters str) bool { return i > 0 && one_of(letters, s[i - 1]) }
 
 fn _in_python(x Code, i int) int {
 	c := x.s[i]
 	if c != '"' && c != '\'' { return 0 }
 	q := repeat(chr(c), 3)
-	if _has_at(x.s, i, q) { return _three(x, i, i + 3, q, true, "") }
+	if has_at(x.s, i, q) { return _three(x, i, i + 3, q, true, "") }
 	return _quotes(x, i, i + 1, c, '\\', false, false, [])
 }
 
@@ -27,7 +27,7 @@ fn _in_script(x Code, i int) int {
 		e := _element(x, i)
 		if e > 0 { return _add(x, 's', i, e) }
 		x.g.plain = true
-		if x.g.id == "tsx" { return _broken(x, i, "<${s[i + 1.._word_end(s, i + 1, ".-:")]}> não fechado") }
+		if x.g.id == "tsx" { return _broken(x, i, "<${s[i + 1..word_end(s, i + 1, ".-:")]}> não fechado") }
 	}
 	return 0
 }
@@ -37,7 +37,7 @@ fn _pattern(s str, i int) int {
 	k := i
 	set := false
 	while k < len(s) && s[k] != '\n' {
-		if s[k] == '\\' { k += 1 } else if s[k] == '[' { set = true } else if s[k] == ']' { set = false } else if s[k] == '/' && !set { return _word_end(s, k + 1, "") }
+		if s[k] == '\\' { k += 1 } else if s[k] == '[' { set = true } else if s[k] == ']' { set = false } else if s[k] == '/' && !set { return word_end(s, k + 1, "") }
 		k += 1
 	}
 	return -1
@@ -45,26 +45,26 @@ fn _pattern(s str, i int) int {
 
 // <T,>(x) => ou <T extends U>(x) =>: tipos, não uma tag.
 fn _type_args(s str, i int) bool {
-	k := _skip_blank(s, _word_end(s, i, ""))
-	return _has_at(s, k, ",") || _has_at(s, k, "extends ") || (_has_at(s, k, ">(") && k > i)
+	k := skip_blank(s, word_end(s, i, ""))
+	return has_at(s, k, ",") || has_at(s, k, "extends ") || (has_at(s, k, ">(") && k > i)
 }
 
 // Um elemento de JSX inteiro, com os filhos; -1 se não fecha.
 fn _element(x Code, i int) int {
 	s := x.s
-	k := _word_end(s, i + 1, ".-:")
+	k := word_end(s, i + 1, ".-:")
 	name := s[i + 1..k]
 	if k < len(s) && s[k] == '<' {
 		k = find_from(s, ">", k) + 1
 		if k == 0 { return -1 }
 	}
 	while true {
-		k = _skip_blank(s, k)
+		k = skip_blank(s, k)
 		if k >= len(s) { return -1 }
 		c := s[k]
 		if c == '>' { break }
-		if _has_at(s, k, "/>") { return k + 2 }
-		if c == '{' { k = _until(x, k + 1, "}") } else if c == '<' { k = _element(x, k) } else if _has_at(s, k, "//") { k = _line_end(s, k) } else if c == '"' || c == '\'' || _has_at(s, k, "/*") {
+		if has_at(s, k, "/>") { return k + 2 }
+		if c == '{' { k = _until(x, k + 1, "}") } else if c == '<' { k = _element(x, k) } else if has_at(s, k, "//") { k = _line_end(s, k) } else if c == '"' || c == '\'' || has_at(s, k, "/*") {
 			close := pick(c == '/', "*/", chr(c))
 			e := find_from(s, close, k + len(close))
 			if e < 0 { return -1 }
@@ -74,7 +74,7 @@ fn _element(x Code, i int) int {
 	}
 	k += 1
 	while k < len(s) {
-		if _has_at(s, k, "</") {
+		if has_at(s, k, "</") {
 			e := find_from(s, ">", k)
 			if e < 0 || trim(s[k + 2..e]) != name { return -1 }
 			return e + 1
@@ -91,7 +91,7 @@ fn _in_rust(x Code, i int) int {
 	if s[i] == '"' { return _quotes(x, i, i + 1, '"', '\\', true, false, []) }
 	if s[i] == '\'' { return _letter(x, i) }
 	for p in ["r", "br", "cr"] {
-		if s[i] != p[0] || !_has_at(s, i, p) || (i > 0 && _word_byte(s[i - 1])) { continue }
+		if s[i] != p[0] || !has_at(s, i, p) || (i > 0 && word_byte(s[i - 1])) { continue }
 		k := i + len(p)
 		while k < len(s) && s[k] == '#' { k += 1 }
 		if k < len(s) && s[k] == '"' { return _raw(x, i, k + 1, "\"" + repeat("#", k - i - len(p))) }
@@ -102,7 +102,7 @@ fn _in_rust(x Code, i int) int {
 // Uma letra entre aspas simples: '\n', 'ç'. Sem a segunda aspa logo depois, é outra coisa.
 fn _letter(x Code, i int) int {
 	s := x.s
-	if _has_at(s, i + 1, "\\") {
+	if has_at(s, i + 1, "\\") {
 		e := find_from(s, "'", min(len(s), i + 3))
 		if e > 0 && e - i < 14 { return _add(x, 's', i, e + 1) }
 		return i + 1
@@ -126,7 +126,7 @@ fn _in_java(x Code, i int) int {
 		return _add(x, byte(pick(kt, 'w', 's')), i, e + 1)
 	}
 	if c != '"' { return 0 }
-	if x.g.id != "go" && _has_at(s, i, "\"\"\"") { return _three(x, i, i + 3, "\"\"\"", !kt, pick(kt, "\${", "")) }
+	if x.g.id != "go" && has_at(s, i, "\"\"\"") { return _three(x, i, i + 3, "\"\"\"", !kt, pick(kt, "\${", "")) }
 	if kt { return _quotes(x, i, i + 1, c, '\\', false, false, ["\${"]) }
 	return _quotes(x, i, i + 1, c, '\\', false, false, [])
 }
@@ -164,12 +164,12 @@ fn _holes(x Code, at int, from int, held bool) int {
 	while k < len(s) {
 		c := s[k]
 		if c == '\\' && !held { k += 2 } else if c == '{' {
-			if _has_at(s, k, "{{") { k += 2 } else {
+			if has_at(s, k, "{{") { k += 2 } else {
 				k = _until(x, k + 1, "}")
 				if k < 0 { break }
 			}
 		} else if c == '"' {
-			if !held || !_has_at(s, k, "\"\"") { return _add(x, 's', at, k + 1) }
+			if !held || !has_at(s, k, "\"\"") { return _add(x, 's', at, k + 1) }
 			k += 2
 		} else if c == '\n' && !held { break } else { k += 1 }
 	}
@@ -180,8 +180,8 @@ fn _holes(x Code, at int, from int, held bool) int {
 // Uma linha de # inteira. De um #if só se lê o primeiro ramo: os outros repetem o código de outro jeito.
 fn _directive(x Code, i int) int {
 	s := x.s
-	from := _skip_blank(s, i + 1)
-	name := s[from.._word_end(s, from, "")]
+	from := skip_blank(s, i + 1)
+	name := s[from..word_end(s, from, "")]
 	e := _directive_end(x, i)
 	rest := trim(s[min(e, from + len(name))..e])
 	_add(x, 'p', i, e)
@@ -204,13 +204,13 @@ fn _directive_end(x Code, i int) int {
 	s := x.s
 	k := i
 	while k < len(s) && s[k] != '\n' {
-		if x.g.id != "cs" && _has_at(s, k, "/*") {
+		if x.g.id != "cs" && has_at(s, k, "/*") {
 			e := find_from(s, "*/", k + 2)
 			if e < 0 { return len(s) }
 			k = e + 2
 			continue
 		}
-		if x.g.id != "cs" && s[k] == '\\' && (_has_at(s, k + 1, "\n") || _has_at(s, k + 1, "\r\n")) { k = find_from(s, "\n", k) }
+		if x.g.id != "cs" && s[k] == '\\' && (has_at(s, k + 1, "\n") || has_at(s, k + 1, "\r\n")) { k = find_from(s, "\n", k) }
 		k += 1
 	}
 	return k
@@ -224,14 +224,14 @@ fn _skip_branch(x Code, i int, other bool) int {
 	while k < len(s) {
 		k = _line_end(s, k) + 1
 		if k >= len(s) { break }
-		h := _skip_blank(s, k)
+		h := skip_blank(s, k)
 		if h >= len(s) || s[h] != '#' { continue }
 		k = h
-		n := _skip_blank(s, h + 1)
-		if _has_at(s, n, "if") { depth += 1 } else if depth > 0 {
-			if _has_at(s, n, "endif") { depth -= 1 }
-		} else if _has_at(s, n, "endif") || (other && _has_at(s, n, "el")) {
-			if _has_at(s, n, "endif") { pop(x.ifs) }
+		n := skip_blank(s, h + 1)
+		if has_at(s, n, "if") { depth += 1 } else if depth > 0 {
+			if has_at(s, n, "endif") { depth -= 1 }
+		} else if has_at(s, n, "endif") || (other && has_at(s, n, "el")) {
+			if has_at(s, n, "endif") { pop(x.ifs) }
 			x.nl = true
 			return _directive_end(x, h)
 		}
@@ -242,23 +242,23 @@ fn _skip_branch(x Code, i int, other bool) int {
 fn _in_php(x Code, i int) int {
 	s := x.s
 	c := s[i]
-	if _has_at(s, i, "?>") {
+	if has_at(s, i, "?>") {
 		_add(x, 'o', i, i + 2)
 		x.toks[len(x.toks) - 1].text = ";"
 		return _outside(x, i + 2)
 	}
 	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
 	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["{$"]) }
-	if !_has_at(s, i, "<<<") { return 0 }
-	from := _skip_blank(s, i + 3)
+	if !has_at(s, i, "<<<") { return 0 }
+	from := skip_blank(s, i + 3)
 	if from < len(s) && (s[from] == '"' || s[from] == '\'') { from += 1 }
-	id := s[from.._word_end(s, from, "")]
+	id := s[from..word_end(s, from, "")]
 	if id == "" { return 0 }
 	k := _line_end(s, i)
 	while k < len(s) {
 		h := k + 1
 		while h < len(s) && (s[h] == ' ' || s[h] == '\t') { h += 1 }
-		if _has_at(s, h, id) && _word_end(s, h, "") == h + len(id) { return _add(x, 's', i, h + len(id)) }
+		if has_at(s, h, id) && word_end(s, h, "") == h + len(id) { return _add(x, 's', i, h + len(id)) }
 		k = _line_end(s, k + 1)
 	}
 	return _broken(x, i, "<<<${id} não fechado")
@@ -267,10 +267,10 @@ fn _in_php(x Code, i int) int {
 // O HTML em volta do PHP.
 fn _outside(x Code, i int) int {
 	e := find_from(x.s, "<?", i)
-	while e >= 0 && !_has_at(x.s, e, "<?php") && !_has_at(x.s, e, "<?=") { e = find_from(x.s, "<?", e + 2) }
+	while e >= 0 && !has_at(x.s, e, "<?php") && !has_at(x.s, e, "<?=") { e = find_from(x.s, "<?", e + 2) }
 	if e < 0 { return len(x.s) }
 	x.nl = true
-	if _has_at(x.s, e, "<?=") { return e + 3 }
+	if has_at(x.s, e, "<?=") { return e + 3 }
 	return e + 5
 }
 
@@ -279,10 +279,10 @@ fn _late(x Code, i int) int {
 	k := i + 2
 	loose := k < len(s) && (s[k] == '-' || s[k] == '~')
 	if loose { k += 1 }
-	if x.g.id == "sh" { k = _skip_blank(s, k) }
-	q := k < len(s) && _one_of("'\"`\\", s[k])
+	if x.g.id == "sh" { k = skip_blank(s, k) }
+	q := k < len(s) && one_of("'\"`\\", s[k])
 	if q { k += 1 }
-	e := _word_end(s, k, "")
+	e := word_end(s, k, "")
 	if e == k || is_digit(s[k]) || (x.g.id == "rb" && !loose && !q && (s[k] < 'A' || s[k] > 'Z')) { return 0 }
 	append(x.late, _Late{id: s[k..e], loose: loose, at: i})
 	if q && s[k - 1] != '\\' { e += 1 }
@@ -306,26 +306,26 @@ fn _in_ruby(x Code, i int) int {
 	s := x.s
 	c := s[i]
 	start := i == 0 || s[i - 1] == '\n'
-	if start && _has_at(s, i, "=begin") {
+	if start && has_at(s, i, "=begin") {
 		e := find_from(s, "\n=end", i)
 		if e < 0 { return _broken(x, i, "Comentário =begin não fechado") }
 		return _line_end(s, e + 1)
 	}
-	if start && _has_at(s, i, "__END__") { return len(s) }
+	if start && has_at(s, i, "__END__") { return len(s) }
 	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
 	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["#{"]) }
-	if c == '$' && i + 1 < len(s) && !_word_byte(s[i + 1]) { return _add(x, 'w', i, i + 2) }
+	if c == '$' && i + 1 < len(s) && !word_byte(s[i + 1]) { return _add(x, 'w', i, i + 2) }
 	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
 	// depois de um nome e um espaço, sem espaço em seguida: puts /a/, puts %w[a]
-	value := _after_value(x) && !(last_tok(x).kind == 'w' && _blank(s[max(0, i - 1)]) && !_blank(next) && next != '=')
-	if _has_at(s, i, "<<") && !value { return _late(x, i) }
+	value := _after_value(x) && !(last_tok(x).kind == 'w' && blank(s[max(0, i - 1)]) && !blank(next) && next != '=')
+	if has_at(s, i, "<<") && !value { return _late(x, i) }
 	if value { return 0 }
 	if c == '/' { return _quotes(x, i, i + 1, c, '\\', true, false, ["#{"]) }
-	if c == '?' && !_blank(next) && _word_end(s, i + 1, "") <= i + 2 { return _add(x, 's', i, i + pick(next == '\\', 3, 2)) }
+	if c == '?' && !blank(next) && word_end(s, i + 1, "") <= i + 2 { return _add(x, 's', i, i + pick(next == '\\', 3, 2)) }
 	if c != '%' { return 0 }
 	k := i + 1
-	if _one_of("wWiIqQrxs", next) { k += 1 }
-	if k >= len(s) || _word_byte(s[k]) || _blank(s[k]) { return 0 }
+	if one_of("wWiIqQrxs", next) { k += 1 }
+	if k >= len(s) || word_byte(s[k]) || blank(s[k]) { return 0 }
 	close := pick(s[k] == '(', ')', pick(s[k] == '[', ']', pick(s[k] == '{', '}', pick(s[k] == '<', '>', s[k]))))
 	depth := 1
 	open := s[k]
@@ -333,7 +333,7 @@ fn _in_ruby(x Code, i int) int {
 	while k < len(s) {
 		if s[k] == '\\' { k += 1 } else if s[k] == close {
 			depth -= 1
-			if depth == 0 { return _add(x, 's', i, _word_end(s, k + 1, "")) }
+			if depth == 0 { return _add(x, 's', i, word_end(s, k + 1, "")) }
 		} else if s[k] == open { depth += 1 }
 		k += 1
 	}
@@ -370,10 +370,10 @@ fn _in_shell(x Code, i int) int {
 			return _add(x, 's', i, e)
 		}
 		if next == '(' || next == '"' { return i + 1 }
-		return _add(x, 'w', i, _word_end(s, i + 2, ""))
+		return _add(x, 'w', i, word_end(s, i + 2, ""))
 	}
-	if _has_at(s, i, "<<<") { return _add(x, 'o', i, i + 3) }
-	if _has_at(s, i, "<<") {
+	if has_at(s, i, "<<<") { return _add(x, 'o', i, i + 3) }
+	if has_at(s, i, "<<") {
 		// em ((1 << n)) é uma conta
 		sum := len(x.open) > 1 && x.toks[x.open[len(x.open) - 1]].at == x.toks[x.open[len(x.open) - 2]].at + 1
 		if !sum {
@@ -382,9 +382,9 @@ fn _in_shell(x Code, i int) int {
 		}
 		return _add(x, 'o', i, i + 2)
 	}
-	if _one_of(";&|<>()", c) { return 0 }
+	if one_of(";&|<>()", c) { return 0 }
 	k := i
-	while k < len(s) && !_blank(s[k]) && !_one_of("'\"`\\$;&|<>()", s[k]) { k += 1 }
+	while k < len(s) && !blank(s[k]) && !one_of("'\"`\\$;&|<>()", s[k]) { k += 1 }
 	return _add(x, 'w', i, k)
 }
 
@@ -392,7 +392,7 @@ fn _in_power(x Code, i int) int {
 	s := x.s
 	c := s[i]
 	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
-	if c == '`' { return i + pick(_has_at(s, i + 1, "\r\n"), 3, 2) }
+	if c == '`' { return i + pick(has_at(s, i + 1, "\r\n"), 3, 2) }
 	if c == '@' && next == '\'' { return _raw(x, i, i + 2, "\n'@") }
 	if c == '@' && next == '"' { return _three(x, i, i + 2, "\n\"@", false, "$(") }
 	if c == '\'' { return _quotes(x, i, i + 1, c, 0, true, true, []) }
@@ -400,9 +400,9 @@ fn _in_power(x Code, i int) int {
 	if c == '$' {
 		if next == '{' { return _raw(x, i, i + 2, "}") }
 		if next == '(' { return i + 1 }
-		if !_word_byte(next) { return _add(x, 'w', i, min(len(s), i + 2)) }
+		if !word_byte(next) { return _add(x, 'w', i, min(len(s), i + 2)) }
 	}
 	// nomes com traço: Get-Item
-	if is_letter(c) { return _add(x, 'w', i, _word_end(s, i, "-")) }
+	if is_letter(c) { return _add(x, 'w', i, word_end(s, i, "-")) }
 	return 0
 }
