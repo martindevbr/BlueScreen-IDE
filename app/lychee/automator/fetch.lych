@@ -110,7 +110,6 @@ fn fetch(method str, url str, headers map[str]str, body str, ms int) !Reply {
 	h := {"User-Agent": AGENT}
 	for k, v in headers {
 		if contains(k + v, "\n") || contains(k + v, "\r") || clean(k) == "" { fail base.oops(400, "cabeçalho com quebra de linha ou sem nome") }
-		if contains(v, "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}") }
 		if lower(k) == "user-agent" { delete(h, "User-Agent") }
 		h[k] = v
 	}
@@ -119,6 +118,8 @@ fn fetch(method str, url str, headers map[str]str, body str, ms int) !Reply {
 	if len(r.body) > _BODY_MAX { fail base.oops(502, "resposta grande demais (mais de 64 MB)") }
 	return Reply{status: r.status, body: r.body, headers: r.headers, url: place_text(p)}
 }
+
+fn http_wait(ms int) { http_timeout(ms) }
 
 fn is_good(r Reply) bool { return r.status >= 200 && r.status < 300 }
 

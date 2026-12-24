@@ -274,7 +274,7 @@ fn _telegram(j Job) !Val {
 	text := _cut(text_of(j.p, "text"), 4096)
 	if clean(text) == "" { fail base.oops(400, "a mensagem está vazia") }
 	site := env("BLUESCREEN_TELEGRAM_API") or "https://api.telegram.org"
-	r := send_json("${site}/bot${token}/sendMessage", make(map[str]str), Obj({"chat_id": Txt(chat), "text": Txt(text)}), 20000) catch e { fail base.oops(502, hide_text("não deu para falar com o Telegram: ${base.oops_of(e).text}", [token])) }
+	r := send_json(j.w, "${site}/bot${token}/sendMessage", make(map[str]str), Obj({"chat_id": Txt(chat), "text": Txt(text)}), 20000) catch e { fail base.oops(502, hide_text("não deu para falar com o Telegram: ${base.oops_of(e).text}", [token])) }
 	v := val_parse(body_text(r)) or Nil
 	if !is_good(r) || !flag(v, "ok") {
 		why := txt(get(v, "description"))

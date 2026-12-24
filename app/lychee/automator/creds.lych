@@ -203,7 +203,10 @@ fn change_cred(d Desk, v Val) ! {
 	name := clean(txt(get(v, "name")))
 	if !cred_name_ok(name) { fail base.oops(400, "dê um nome à credencial: letras, números, - e _ (sem espaços, até 64)") }
 	what := txt(get(v, "action"))
-	if what == "enter" { fail base.oops(501, "digitar uma senha pede a janela própria do BlueScreen, que o núcleo em Lychee ainda não tem (etapa 6). Guarde a credencial na versão atual; o arquivo é o mesmo.") }
+	if what == "enter" {
+		enter_cred(d, name, get(v, "label"))?
+		return
+	}
 	if what == "label" { _edit_creds(d, all => _set_label(all, name, txt(get(v, "label"))))? } else if what == "delete" {
 		_edit_creds(d, all => _drop_cred(all, name))?
 		base.note(d.home, "automator: credencial \"${name}\" apagada")

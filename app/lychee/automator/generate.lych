@@ -58,7 +58,7 @@ fn _generate(d Desk, b Val, plugins []Plugin, script bool) !Val {
 fn _ask_ai(d Desk, b Val, prompt str) !str {
 	id := txt(get(b, "provider"))
 	if id == "" { id = "codex" }
-	if id == "openrouter" { return ask_openrouter(d.file, txt(get(b, "model")), Txt(prompt), "openrouter", 8192)? }
+	if id == "openrouter" { return ask_openrouter(core_door(d), txt(get(b, "model")), Txt(prompt), "openrouter", 8192)? }
 	job := txt(get(b, "job"))
 	r := ask_agent(clis(load(d)?), id, prompt, txt(get(b, "cwd")), Obj({"model": get(b, "model"), "effort": get(b, "effort"), "timeout_min": Int(10)}), () => _cancelled(d, job))?
 	if r.stopped { fail base.oops(409, "cancelado") }

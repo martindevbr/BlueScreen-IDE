@@ -40,7 +40,9 @@ Os 119 nós do núcleo em Rust, os nós de plugins e dois que só existem aqui: 
 
 O que mexe na tela, no som, na área de transferência ou em contas de fora só se confere com a pessoa: [TESTAR-COM-O-MARTIN.md](TESTAR-COM-O-MARTIN.md).
 
-Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 4) e endpoint pela rede local (etapa 7). Uma notificação ou um lembrete da Agenda só vai para o registro até a janela existir.
+Falta: endpoint pela rede local (etapa 7).
+
+**Segredos.** `{{cred:nome}}` e `{{vault:nome}}` só valem escritos no próprio nó (`refs.lych`): num dado que chega são texto. Uma chamada com um segredo do Cofre é feita pelo núcleo, que confere o destino, não segue redirecionamento e tira o valor da resposta; o processo do fluxo não o vê. `tests/cofre_automator.lych` e `tests/credencial_uso.mjs` conferem isso e a janela de digitar.
 
 `automation-memoria.json`, ao lado dos fluxos, guarda os valores do nó Mudou desde a última vez?. O valor novo só entra quando a execução termina bem: se o aviso não saiu, a mudança é avisada de novo na próxima.
 
@@ -58,7 +60,8 @@ Falta: digitar uma credencial (pede a janela, etapa 6), `{{vault:nome}}` (etapa 
 | Servidor desligado, ou que não responde | "não deu para falar com o endereço" | diz qual dos dois foi |
 | Links quebrados | na ordem em que responderam | na ordem da página |
 | Detalhe técnico de expressão regular e de JSON errados | em inglês | em português |
-| Token do Dynatrace e do OpenRouter | do Cofre | da credencial do Automator com o mesmo nome, até o Cofre existir |
+| Token do Dynatrace e do OpenRouter | do Cofre | do Cofre ou, se ele não o tem, da credencial do Automator com o mesmo nome |
+| `{{cred:nome}}` que chega nos dados (o corpo de uma chamada, um arquivo) | **é trocado pela senha**: quem chama o endpoint a faz ser usada, e um nó que grava ou repassa o texto a entrega | é só texto; um script, um nó de plugin e o Testar site recusam |
 | Banco de dados | SQL Server e ODBC | também PostgreSQL, direto, sem instalar driver; com o campo `tls` |
 | Evento de um serviço de plugin sem nada ligado | só aparece no fim | aparece na hora |
 | Parar enquanto o navegador ainda abre | o navegador fica | fecha também |

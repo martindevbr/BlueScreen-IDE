@@ -131,12 +131,12 @@ fn finish_browser(w Worker, run str) {
 // ---------- do lado do núcleo ----------
 
 // Abre o navegador solto do processo do fluxo, para a janela poder ficar quando o nó pede.
-fn open_browser(d Desk, v Val) ! {
+fn open_browser(file str, v Val) ! {
 	exe := find_browser()
 	if exe == "" { fail base.oops(404, "não achei o Microsoft Edge nem o Google Chrome neste PC") }
 	profile := txt(get(v, "profile"))
 	// só os perfis do Automator: nunca o do navegador da pessoa
-	if !base.within(browser_dir(d.file), profile) && !starts_with(base.file_name(profile), _CLEAN_NAME) { fail base.oops(400, "perfil inválido") }
+	if !base.within(browser_dir(file), profile) && !starts_with(base.file_name(profile), _CLEAN_NAME) { fail base.oops(400, "perfil inválido") }
 	args := [exe, "--user-data-dir=${profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--disable-sync", "--disable-features=msImplicitSignin", "--disable-component-update", "--disable-background-networking", "--window-size=${whole(get(v, "w")) or 1280},${whole(get(v, "h")) or 900}"]
 	// sem os dois de cima o Edge entra sozinho na conta do Windows e começa a sincronizar um perfil que é só do Automator.
 	// Nos testes, além disso, sempre em janela privada

@@ -1,0 +1,221 @@
+// O que o Automator pede ao resto da IDE: o Cofre ({{vault:nome}}), os avisos do Windows e a janela em que se digita uma
+// senha. srv/flows.lych traz as funções; sem elas (nos testes de unidade) cada pedido diz que não dá.
+
+import "std/encoding"
+import "../base"
+import "../cofre"
+import "../nativo"
+import "../win"
+
+// `fetch`: um pedido HTTP com os segredos trocados e conferidos no núcleo; o valor não chega ao processo do fluxo.
+// `secret`: o valor, para o plugin (primeiro) usar no programa (terceiro; "": só para comparar aqui dentro).
+// `boxed`: roda com a vez da janela, uma por vez.
+struct Shell {
+	fetch fn(str, str) !str
+	secret fn(str, str, str) !str
+	notify fn(str, str)
+	boxed fn(fn() !) !
+	look cofre.Look
+}
+
+fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, bell: d.bell, secret: d.secret, shell: s} }
+
+fn _shell(d Desk) !Shell { return d.shell or fail base.oops(501, "isto pede a IDE aberta") }
+
+// ---------- do lado do núcleo ----------
+
+// Um fluxo só pede em nome do Automator ou de um plugin que tem um nó nele.
+fn _speaks_for(l Live, plugin str) bool { return plugin == "automator" || (_good_type(plugin) && any(flow_kinds(l), k => starts_with(k, "plugin.${plugin}."))) }
+
+fn flow_kinds(l Live) []str { return map(items(get(get(val_parse(l.job) or Nil, "flow"), "nodes")), n => txt(get(n, "type"))) }
+
+fn vault_help(d Desk, l Live, what str, v Val) !Val {
+	s := _shell(d)?
+	if what == "vault_fetch" {
+		run := s.fetch
+		return val_parse(run("automator", val_text(get(v, "request")))?)?
+	}
+	plugin := txt(get(v, "plugin"))
+	if !_speaks_for(l, plugin) { fail base.oops(403, "este fluxo não tem nó do plugin ${plugin}") }
+	ask := s.secret
+	out := make([]Val, 0)
+	for n in items(get(v, "names")) { append(out, Txt(ask(plugin, txt(n), txt(get(v, "program")))?)) }
+	return Arr(out)
+}
+
+// Digitar uma credencial: usuário e senha numa janela do Windows, que página nenhuma lê. Em branco, a senha fica como era.
+fn enter_cred(d Desk, name str, label Val) ! {
+	s := _shell(d)?
+	old := get(_load_creds(d.file)?, name)
+	title := "Guardar \"${name}\" nas credenciais do Automator"
+	if old != Nil { title = "Trocar \"${name}\" nas credenciais do Automator" }
+	asks := [cofre.Ask{label: "Usuário ou login", optional: true, prefill: txt(get(old, "user"))}, cofre.Ask{label: "Senha ou token", secret: true, keep: old != Nil}]
+	run := s.boxed
+	run(fn() ! {
+		got := cofre.type_box(title, "O que você digita aqui fica cifrado neste PC e não passa pela página do BlueScreen.", asks, s.look) or fail base.oops(409, "cancelado")
+		_keep_typed(d, name, label, got, old != Nil) catch e {
+			cofre.wipe_all(got)
+			fail e
+		}
+		cofre.wipe_all(got)
+	})?
+	base.note(d.home, "automator: credencial \"${name}\" gravada")
+}
+
+fn _utf8(w []byte) cofre.Out {
+	o := cofre.out_new(len(w) * 2 + 4)
+	cofre.put_wide(o, w, cofre.measure(w), false)
+	return o
+}
+
+fn _keep_typed(d Desk, name str, label Val, got [][]byte, exists bool) ! {
+	user := _utf8(got[0])
+	m := cofre.measure(got[1])
+	sealed := ""
+	if m.letters > 0 {
+		o := _utf8(got[1])
+		part := o.b[..o.n]
+		c := nativo.seal_bytes(part, _PURPOSE)
+		nativo.wipe(part)
+		nativo.wipe(o.b)
+		sealed = base64_encode(c or fail base.oops(500, "não deu para cifrar"))
+	} else if !exists { fail base.oops(400, "nada digitado") }
+	if m.letters > 16384 { fail base.oops(400, "valor grande demais") }
+	_edit_creds(d, all => _put_typed(all, name, clean(str(user.b[..user.n])), sealed, m.letters, label))?
+}
+
+fn _put_typed(all Val, name str, user str, sealed str, letters int, label Val) !bool {
+	now := Int(win.now_ms())
+	c := get(all, name)
+	if c == Nil {
+		c = Obj({"value": Txt(""), "user": Txt(""), "label": Txt(""), "length": Int(0), "origin": Txt(""), "created": now, "last_used": Nil, "last_by": Nil})
+		put(all, name, c)
+	}
+	if sealed != "" {
+		put(c, "value", Txt(sealed))
+		put(c, "length", Int(letters))
+	}
+	put(c, "user", Txt(user))
+	put(c, "updated", now)
+	if is_txt(label) { put(c, "label", Txt(_cut(clean(txt(label)), 120))) }
+	return true
+}
+
+// ---------- do lado do fluxo ----------
+
+fn _in_vault(s str) bool { return contains(s, "{{") && (contains(s, "vault:") || contains(s, "secret:")) }
+
+// Os nomes em {{vault:nome}}, com a referência como foi escrita.
+fn vault_marks(s str) []CredMark {
+	out := make([]CredMark, 0)
+	at := find(s, "{{")
+	while at >= 0 {
+		end := find_from(s, "}}", at)
+		if end < 0 { break }
+		inside := trim(s[at + 2..end])
+		if starts_with(inside, "vault:") {
+			m := CredMark{mark: s[at..end + 2], name: trim(inside[6..])}
+			if !contains(out, m) { append(out, m) }
+		}
+		at = find_from(s, "{{", at + 1)
+	}
+	return out
+}
+
+// Os valores das referências ao Cofre em `s`, para o plugin os usar em `program`. Ficam fora do histórico.
+fn vault_secrets(w Worker, plugin str, program str, s str) ![]Secret {
+	marks := vault_marks(s)
+	if len(marks) == 0 { return [] }
+	got := items(ask_core(w, Obj({"what": Txt("vault"), "plugin": Txt(plugin), "names": strs(map(marks, m => m.name)), "program": Txt(program)}))?)
+	out := make([]Secret, 0)
+	for i, m in marks {
+		append(out, Secret{mark: m.mark, value: txt(got[i])})
+		if !contains(w.secrets, txt(got[i])) { append(w.secrets, txt(got[i])) }
+	}
+	return out
+}
+
+// Um valor que pode ser {{vault:nome}}, para comparar aqui dentro.
+fn secret_value(w Worker, v str) !str {
+	t := clean(v)
+	if !starts_with(t, "{{vault:") || !ends_with(t, "}}") { return v }
+	return vault_secrets(w, "automator", "", t)?[0].value
+}
+
+// Uma chamada HTTP de um nó. Com um segredo do Cofre quem a faz é o núcleo: confere se ele pode ir para aquele endereço,
+// não segue redirecionamento e tira o valor da resposta.
+fn fetch_for(w Worker, method str, url str, headers map[str]str, body str, ms int) !Reply {
+	if !_in_vault(url) && !_in_vault(body) && !any(keys(headers), k => _in_vault(headers[k])) { return fetch(method, url, headers, body, ms)? }
+	return _core_fetch(q => ask_core(w, Obj({"what": Txt("vault_fetch"), "request": q}))?, method, url, headers, body, ms)?
+}
+
+fn _core_fetch(ask fn(Val) !Val, method str, url str, headers map[str]str, body str, ms int) !Reply {
+	h := nothing()
+	for k, v in headers { put(h, k, Txt(v)) }
+	q := Obj({"url": Txt(url), "method": Txt(method), "headers": h, "timeout": Int(ms), "as": Txt("base64")})
+	if _in_vault(body) { put(q, "body", Txt(body)) } else if body != "" { put(q, "bodyBase64", Txt(base64_encode(bytes(body)))) }
+	http_wait(ms + 10000)
+	v := ask(q) catch e {
+		http_wait(60000)
+		fail e
+	}
+	http_wait(60000)
+	r := Reply{status: whole(get(v, "status")) or 0, body: str(base64_decode(txt(get(v, "bodyBase64"))) or bytes("")), url: txt(get(v, "url"))}
+	for k, x in fields(get(v, "headers")) { r.headers[lower(k)] = txt(x) }
+	return r
+}
+
+// De onde sai um token guardado pelo nome: o Cofre (como sempre foi) ou, se ele não o tem, as credenciais do Automator.
+struct Door { file str  ask fn(Val) !Val }
+
+fn door_of(w Worker) Door { return Door{file: w.file, ask: q => ask_core(w, Obj({"what": Txt("vault_fetch"), "request": q}))?} }
+
+fn core_door(d Desk) Door { return Door{file: d.file, ask: q => _ask_shell(d, q)?} }
+
+fn _ask_shell(d Desk, q Val) !Val {
+	s := _shell(d)?
+	run := s.fetch
+	return val_parse(run("automator", val_text(q))?)?
+}
+
+// Faz a chamada com o token `name` no cabeçalho Authorization, depois de `scheme`.
+fn fetch_named(o Door, name str, scheme str, method str, url str, headers map[str]str, body str, ms int) !Reply {
+	if name == "" || !all(bytes(name), c => (is_letter(c) || is_digit(c) || contains("._-/", chr(c)))) { fail base.oops(400, "nome do segredo inválido") }
+	h := _with_header(headers, "Authorization", "${scheme} {{vault:${name}}}")
+	return _core_fetch(o.ask, method, url, h, body, ms) catch e {
+		if !contains([404, 501], base.oops_of(e).status) { fail e }
+		return _fetch_with_cred(o.file, name, scheme, method, url, headers, body, ms)?
+	}
+}
+
+fn _with_header(headers map[str]str, name str, value str) map[str]str {
+	h := make(map[str]str)
+	for k, v in headers { h[k] = v }
+	h[name] = value
+	return h
+}
+
+fn _fetch_with_cred(file str, name str, scheme str, method str, url str, headers map[str]str, body str, ms int) !Reply {
+	why := base.oops(404, "\"${name}\" não está no Cofre da IDE nem nas credenciais do Automator. Guarde o token num dos dois com esse nome.")
+	if !cred_name_ok(name) { fail why }
+	found := resolve_creds(file, "{{cred:${name}}}") catch e {
+		if base.oops_of(e).status == 404 { fail why }
+		fail e
+	}
+	token := found[0].value
+	h := _with_header(headers, "Authorization", "${scheme} ${token}")
+	r := fetch(method, url, h, body, ms) catch e { fail hide_text(e, [token]) }
+	r.body = hide_text(r.body, [token])
+	return r
+}
+
+test "referências ao cofre" {
+	m := vault_marks("a {{vault:x}} {{ vault:y/user }} {{cred:z}} {{vault:x}}")
+	assert map(m, x => x.name) == ["x", "y/user"] && m[1].mark == "{{ vault:y/user }}" && _in_vault("{{ secret:a }}") && !_in_vault("vault: x")
+	l := Live{job: "{\"flow\":{\"nodes\":[{\"type\":\"plugin.a.b\"}]}}"}
+	assert _speaks_for(l, "automator") && _speaks_for(l, "a") && !_speaks_for(l, "ab") && !_speaks_for(l, "")
+	all := nothing()
+	_put_typed(all, "n", "ana", "xx", 5, Txt(" Loja "))?
+	_put_typed(all, "n", "bia", "", 0, Nil)?
+	assert get(get(all, "n"), "value") == Txt("xx") && get(get(all, "n"), "user") == Txt("bia") && get(get(all, "n"), "label") == Txt("Loja") && get(get(all, "n"), "length") == Int(5)
+}

@@ -29,16 +29,17 @@ fn _command(j Job) !Val {
 fn _script(j Job) !Val {
 	script := text_of(j.p, "script")
 	if clean(script) == "" { fail base.oops(400, "o script está vazio") }
-	if contains(script, "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}") }
 	vars := {"BS_INPUT": shown(j.input)}
 	secrets := make([]str, 0)
-	for i, s in resolve_creds(j.w.file, script)? {
+	found := vault_secrets(j.w, "automator", "powershell", script)?
+	for s in resolve_creds(j.w.file, script)? { append(found, s) }
+	for i, s in found {
 		vars["BS_SECRET_${i}"] = s.value
 		script = replace(script, s.mark, "\${env:BS_SECRET_${i}}")
 		append(secrets, s.value)
 	}
 	r := powershell(j.w, script, txt(get(j.p, "cwd")), millis(get(j.p, "timeout"), 60000), vars) catch e { fail hide_text(e, secrets) }
-	return out(Txt(r))
+	return out(Txt(hide_text(r, secrets)))
 }
 
 fn _notify(j Job) !Val {

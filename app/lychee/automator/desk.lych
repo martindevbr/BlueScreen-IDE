@@ -6,7 +6,7 @@ import "std/encoding"
 import "../hub"
 import "../win"
 
-struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str }
+struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str  shell ?Shell }
 
 // Um pedido, já separado. `window`: a janela da IDE, para uma janela do Windows abrir na frente dela; 0 sem ela.
 struct Ask { name str  method str  q map[str]str  headers map[str]str  body str  url str  window int }

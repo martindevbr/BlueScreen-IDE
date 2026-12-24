@@ -51,14 +51,14 @@ fn _request(j Job) !Val {
 	_login(j.p, h)?
 	body := ""
 	if method != "GET" && method != "HEAD" { body = text_of(j.p, "body") }
-	r := fetch(method, txt(get(j.p, "url")), h, body, whole(get(j.p, "timeout")) or 30000)?
+	r := fetch_for(j.w, method, txt(get(j.p, "url")), h, body, whole(get(j.p, "timeout")) or 30000)?
 	if !is_good(r) { fail base.oops(422, "o servidor respondeu ${r.status}: ${_cut(body_text(r), 500)}") }
 	return out(body_val(r))
 }
 
 fn _download(j Job) !Val {
 	path := path_of(j.p, "path")?
-	r := fetch("GET", txt(get(j.p, "url")), make(map[str]str), "", 120000)?
+	r := fetch_for(j.w, "GET", txt(get(j.p, "url")), make(map[str]str), "", 120000)?
 	if !is_good(r) { fail base.oops(422, "o servidor respondeu ${r.status}") }
 	win.make_dirs(base.parent(path))?
 	win.save(path, r.body)?
@@ -66,9 +66,9 @@ fn _download(j Job) !Val {
 }
 
 // Manda um valor como JSON.
-fn send_json(url str, h map[str]str, v Val, ms int) !Reply {
+fn send_json(w Worker, url str, h map[str]str, v Val, ms int) !Reply {
 	h["content-type"] = "application/json"
-	return fetch("POST", url, h, val_text(v), ms)?
+	return fetch_for(w, "POST", url, h, val_text(v), ms)?
 }
 
 // ---------- MCP por HTTP ----------
@@ -111,53 +111,41 @@ fn _mcp(j Job) !Val {
 	h := headers_of(get(j.p, "headers"))
 	h["Accept"] = "application/json, text/event-stream"
 	hello := Obj({"protocolVersion": Txt("2025-11-25"), "capabilities": nothing(), "clientInfo": Obj({"name": Txt("BlueScreen Automator"), "version": Txt("3.0.0")})})
-	first := send_json(url, h, _rpc(1, "initialize", hello), 120000)?
+	first := send_json(j.w, url, h, _rpc(1, "initialize", hello), 120000)?
 	version := txt(get(_rpc_result(first, 1)?, "protocolVersion"))
 	if version == "" { fail base.oops(502, "MCP sem versão de protocolo") }
 	if !contains(["2025-03-26", "2025-06-18", "2025-11-25"], version) { fail base.oops(422, "versão MCP não suportada: ${version}") }
 	h["MCP-Protocol-Version"] = version
 	if s := first.headers["mcp-session-id"] { h["Mcp-Session-Id"] = s }
-	ready := send_json(url, h, Obj({"jsonrpc": Txt("2.0"), "method": Txt("notifications/initialized")}), 120000)?
+	ready := send_json(j.w, url, h, Obj({"jsonrpc": Txt("2.0"), "method": Txt("notifications/initialized")}), 120000)?
 	if !is_good(ready) { fail base.oops(502, "MCP recusou inicialização") }
-	answer := send_json(url, h, _rpc(2, "tools/call", Obj({"name": Txt(tool), "arguments": args})), 120000) catch e {
-		_close_session(url, h)
+	answer := send_json(j.w, url, h, _rpc(2, "tools/call", Obj({"name": Txt(tool), "arguments": args})), 120000) catch e {
+		_close_session(j.w, url, h)
 		fail e
 	}
-	_close_session(url, h)
+	_close_session(j.w, url, h)
 	v := _rpc_result(answer, 2)?
 	if flag(v, "isError") { fail base.oops(422, "ferramenta MCP falhou: ${val_text(v)}") }
 	return out(v)
 }
 
-fn _close_session(url str, h map[str]str) {
+fn _close_session(w Worker, url str, h map[str]str) {
 	if !has(h, "Mcp-Session-Id") { return }
 	delete(h, "content-type")
-	fetch("DELETE", url, h, "", 5000) catch e { return }
+	fetch_for(w, "DELETE", url, h, "", 5000) catch e { return }
 }
 
 // ---------- integrações ----------
 
 fn _chat(j Job) !Val {
 	url := clean(text_of(j.p, "url"))
-	if !starts_with(url, "https://") { fail base.oops(400, "informe o endereço do webhook (https://…)") }
+	if !starts_with(url, "https://") && !starts_with(url, "{{vault:") { fail base.oops(400, "informe o endereço do webhook (https://…)") }
 	text := text_of(j.p, "text")
 	body := Obj({"text": Txt(text)})
 	if txt(get(j.p, "service")) == "discord" { body = Obj({"content": Txt(_cut(text, 2000))}) }
-	r := send_json(url, make(map[str]str), body, 30000)?
+	r := send_json(j.w, url, make(map[str]str), body, 30000)?
 	if !is_good(r) { fail base.oops(422, "o serviço respondeu ${r.status}: ${_cut(body_text(r), 200)}") }
 	return out(j.input)
-}
-
-// O token vinha do Cofre da IDE, que aqui ainda não existe: vale a credencial do Automator com o mesmo nome.
-fn named_secret(file str, name str) !str {
-	if name == "" || !all(bytes(name), c => (is_letter(c) || is_digit(c) || contains("._-/", chr(c)))) { fail base.oops(400, "nome do segredo inválido") }
-	why := base.oops(404, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4). Guarde o token em Credenciais, no Automator, com o nome \"${name}\".")
-	if !cred_name_ok(name) { fail why }
-	s := resolve_creds(file, "{{cred:${name}}}") catch e {
-		if base.oops_of(e).status == 404 { fail why }
-		fail e
-	}
-	return s[0].value
 }
 
 fn _dynatrace(j Job, method str, path str, body Val) !Val {
@@ -166,18 +154,13 @@ fn _dynatrace(j Job, method str, path str, body Val) !Val {
 	if !starts_with(site, "https://") { fail base.oops(400, "informe o ambiente do Dynatrace, começando com https://") }
 	name := clean(txt(get(j.p, "secret")))
 	if name == "" { name = "dynatrace" }
-	token := named_secret(j.w.file, name)?
-	return hide(_dynatrace_call(site, method, path, body, token) catch e { fail hide_text(e, [token]) }, [token])
-}
-
-fn _dynatrace_call(site str, method str, path str, body Val, token str) !Val {
-	h := {"Authorization": "Api-Token ${token}", "Accept": "application/json"}
+	h := {"Accept": "application/json"}
 	text := ""
 	if body != Nil {
 		h["content-type"] = "application/json"
 		text = val_text(body)
 	}
-	r := fetch(method, site + path, h, text, 60000)?
+	r := fetch_named(door_of(j.w), name, "Api-Token", method, site + path, h, text, 60000)?
 	v := val_parse(body_text(r)) or Nil
 	if !is_good(r) {
 		why := txt(get(get(v, "error"), "message"))

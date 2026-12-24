@@ -60,7 +60,7 @@ fn _api_test(j Job) !Val {
 	body := ""
 	if method != "GET" && method != "HEAD" { body = text_of(j.p, "body") }
 	began := time_ms()
-	r := fetch(method, url, headers_of(get(j.p, "headers")), body, min(300, max(1, whole(get(j.p, "timeout_s")) or 30)) * 1000)?
+	r := fetch_for(j.w, method, url, headers_of(get(j.p, "headers")), body, min(300, max(1, whole(get(j.p, "timeout_s")) or 30)) * 1000)?
 	ms := time_ms() - began
 	text := body_text(r)
 	parsed := val_parse(text) or Nil

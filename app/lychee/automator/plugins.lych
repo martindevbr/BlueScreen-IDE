@@ -25,10 +25,11 @@ fn _word_list(v Val) []str { return map(filter(items(v), x => is_txt(x)), x => t
 fn run_plugin(r Run, n Node, p Val, input Val) !Val {
 	s := _plugin_spec(r, n.kind)?
 	text := val_text(p)
-	if contains(text, "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}") }
+	found := vault_secrets(r.w, txt(get(s, "plugin")), _plugin_program(s), text)?
+	for c in resolve_creds(r.w.file, text)? { append(found, c) }
 	vars := make(map[str]str)
 	names_ := nothing()
-	for i, c in resolve_creds(r.w.file, text)? {
+	for i, c in found {
 		vars["BS_SECRET_${i}"] = c.value
 		put(names_, c.mark, Txt("BS_SECRET_${i}"))
 	}
@@ -36,7 +37,8 @@ fn run_plugin(r Run, n Node, p Val, input Val) !Val {
 	ms := millis(get(run, "timeout"), 120000)
 	// um serviço que segura o fluxo até ele ser parado não tem prazo
 	if flag(run, "hold") { ms = 1 << 52 }
-	got := said(execute(_plugin_program(s), _word_list(get(run, "args")), Exec{dir: txt(get(s, "dir")), vars: vars, input: val_text(_plugin_job(s, n.kind, p, input, names_)), ms: ms})?)?
+	got := said(execute(_plugin_program(s), _word_list(get(run, "args")), Exec{dir: txt(get(s, "dir")), vars: vars, input: val_text(_plugin_job(s, n.kind, p, input, names_)), ms: ms})?) catch e { fail hide_text(e, map(found, c => c.value)) }
+	got = hide_text(got, map(found, c => c.value))
 	v := val_parse(trim(got)) or Txt(trim(got))
 	ports := _word_list(get(s, "outputs"))
 	if ports == ["out"] { return out(v) }

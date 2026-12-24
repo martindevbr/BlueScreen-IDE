@@ -106,14 +106,8 @@ fn _respond(j Job) !Val {
 
 // ---------- segurança ----------
 
-// Um valor que pode ser {{vault:nome}}, do Cofre da IDE.
-fn secret_value(v str) !str {
-	if starts_with(clean(v), "{{vault:") { fail base.oops(501, "o Cofre da IDE ainda não existe no núcleo em Lychee (etapa 4): use {{cred:nome}}, das Credenciais do Automator") }
-	return v
-}
-
 fn _need_token(j Job) !Val {
-	want := clean(secret_value(text_of(j.p, "expected"))?)
+	want := clean(secret_value(j.w, text_of(j.p, "expected"))?)
 	if want == "" { fail base.oops(500, "Exigir token: informe o token esperado") }
 	if !same_text(sha256_hex(clean(text_of(j.p, "got"))), sha256_hex(want)) { fail base.oops(401, "token ausente ou inválido") }
 	return out(j.input)
@@ -128,7 +122,7 @@ fn _rate(j Job) !Val {
 }
 
 fn _signature(j Job) !Val {
-	secret := secret_value(text_of(j.p, "secret"))?
+	secret := secret_value(j.w, text_of(j.p, "secret"))?
 	if secret == "" { fail base.oops(500, "Conferir assinatura: informe o segredo") }
 	got := lower(clean(text_of(j.p, "signature")))
 	if starts_with(got, "sha256=") { got = got[7..] }

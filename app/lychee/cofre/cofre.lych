@@ -55,6 +55,9 @@ fn _open_box(v Vault) ! {
 	if busy { fail base.oops(409, "já há uma janela do cofre aberta") }
 }
 
+// Para quem mais abre uma janela de digitar: a vez é uma só.
+fn boxed(v Vault, f fn() !) ! { _boxed(v, f)? }
+
 fn _boxed(v Vault, f fn() !) ! {
 	_open_box(v)?
 	f() catch e {

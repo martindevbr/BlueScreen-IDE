@@ -63,7 +63,7 @@ fn _record_start(d Desk, v Val, x Specs) !str {
 	_record_stop(d.hub)
 	r := Recording{h: d.hub, id: new_id()}
 	hub.put(d.hub, "automator:gravando", r.id, _REC_LIFE)
-	if own { spawn(_record_site, d, r, clean(text_of(get(v, "params"), "url"))) } else {
+	if own { spawn(_record_site, d.file, r, clean(text_of(get(v, "params"), "url"))) } else {
 		c := win.child_start(_plugin_program(s), args, win.ChildOptions{dir: txt(get(s, "dir"))}) catch e { fail base.oops(500, "não deu para abrir o gravador (${_plugin_program(s)}): ${e}") }
 		spawn(_record_program, c, r, val_text(Obj({"params": get(v, "params"), "data": get(s, "data")})) + "\n")
 	}
@@ -108,14 +108,14 @@ fn _record_program(c win.Child, r Recording, first str) {
 
 // ---------- o do nó Navegador ----------
 
-fn _record_site(d Desk, r Recording, url str) {
-	why := error_of(_follow(d, r, url)) or ""
+fn _record_site(file str, r Recording, url str) {
+	why := error_of(_follow(file, r, url)) or ""
 	if why != "" { why = base.oops_of(why).text }
 	_record_over(r, why)
 }
 
-fn _follow(d Desk, r Recording, url str) ! {
-	port := open_profile(browser_dir(d.file) + "\\perfil", false, Device{w: 1280, h: 900}, v => _open_here(d, v)?)?
+fn _follow(file str, r Recording, url str) ! {
+	port := open_profile(browser_dir(file) + "\\perfil", false, Device{w: 1280, h: 900}, v => open_browser(file, v)?)?
 	n := new_tab(port)?
 	t := n.tab
 	source := "(${embed("scripts/gravador.js")})()"
@@ -164,8 +164,6 @@ fn _follow(d Desk, r Recording, url str) ! {
 	}
 	if t.open { close_browser(port, n.id, "") }
 }
-
-fn _open_here(d Desk, v Val) ! { open_browser(d, v)? }
 
 test "gravação" {
 	d := test_desk(".", ".\\automation.json")
