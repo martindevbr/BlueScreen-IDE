@@ -1,5 +1,5 @@
 // O que se procura: um texto (o caminho mais rápido), uma expressão que a biblioteca da linguagem entende, ou uma que
-// pede a nossa (rx/): \b, olhar em volta, (?i), letras com acento.
+// pede a nossa (rx/): olhar em volta, \1, e \b ou \w junto de letras com acento.
 
 import "std/regex"
 import "../base"
@@ -7,112 +7,60 @@ import "../rx"
 
 struct Query { text str  case bool  regex bool }
 
-// `needle` é o texto procurado ou, numa expressão, um trecho que toda ocorrência tem ("" quando não há).
-struct Matcher { q Query  needle str  folds bool  fast ?Regex  full ?rx.Prog  bytewise bool  by_line bool }
-
-struct Hit { start int  end int }
+// `needle`: o texto procurado ou, numa expressão, um trecho que toda ocorrência tem ("" quando não há). `anywhere`: a
+// da biblioteca dá o mesmo que a nossa também em texto com acentos. `by_line`: ^ e $ pedem uma linha por vez.
+struct Matcher { needle str  case bool  folds bool  fast ?Regex  full ?rx.Prog  anywhere bool  by_line bool }
 
 fn matcher(q Query) !Matcher {
-	m := Matcher{q: q, needle: q.text}
-	if !q.regex {
-		if !q.case { m.needle = base.fold_case(q.text) }
-		m.folds = !q.case && !base.is_ascii(q.text)
-		return m
-	}
-	p := rx.compile(q.text, !q.case) catch e { fail base.oops(400, "Regex inválida: ${e}") }
-	m.full = p
-	m.needle = rx.required(p)
-	m.folds = p.fold && !base.is_ascii(m.needle)
+	m := Matcher{needle: q.text, case: q.case}
+	if q.regex {
+		p := rx.compile(q.text, !q.case) catch e { fail base.oops(400, "Regex inválida: ${e}") }
+		m.full = p
+		m.needle = rx.required(p)
+		m.case = !p.fold
+	} else if !q.case { m.needle = base.fold_case(q.text) }
+	m.folds = !m.case && !base.is_ascii(m.needle)
+	if !q.regex { return m }
 	m.by_line = contains(q.text, "^") || contains(q.text, "\$")
-	if t := _for_library(q.text, q.case) {
-		m.fast = regex_compile(t) catch e { return m }
-		m.bytewise = base.is_ascii(q.text) && !contains(q.text, "\\w") && !contains(q.text, "\\W") && !contains(q.text, "\\S") && !contains(q.text, "\\D") && !contains(q.text, "[^") && !contains(q.text, "\\s")
-	}
+	m.anywhere = !any(["\\w", "\\b", "\\s"], x => contains(lower(q.text), x))
+	flags := "(?i)"
+	if m.case { flags = "" }
+	m.fast = regex_compile(flags + q.text) catch e { return m }
 	return m
 }
 
-// A mesma expressão para a biblioteca, que só conhece bytes e não ignora maiúsculas; `none` quando ela não serve.
-fn _for_library(p str, case bool) ?str {
-	if contains(p, "(?") || contains(p, "\\b") || contains(p, "\\B") || contains(p, "\\u") { return none }
-	b := make([]byte, 0)
-	i := 0
-	class := false
-	while i < len(p) {
-		c := p[i]
-		if c == '\\' && i + 1 < len(p) {
-			if is_digit(p[i + 1]) { return none }
-			push(b, p[i..i + 2])
-			i += 2
-			continue
-		}
-		if c >= 128 { return none }
-		if c == '[' { class = true } else if c == ']' { class = false }
-		if case || !is_letter(c) || c == '_' { append(b, c) } else if class {
-			// uma faixa como a-z entra inteira nas duas formas
-			end := i + 1
-			if i + 2 < len(p) && p[i + 1] == '-' && p[i + 2] != ']' {
-				if !is_letter(p[i + 2]) { return none }
-				end = i + 3
-			}
-			push(b, lower(p[i..end]))
-			push(b, upper(p[i..end]))
-			i = end
-			continue
-		} else { push(b, "[${lower(chr(c))}${upper(chr(c))}]") }
-		i += 1
-	}
-	return str(b)
+// O texto em que `needle` pode ser procurado letra por letra.
+fn _hay(m Matcher, s str) str {
+	if m.case || m.needle == "" { return s }
+	if m.folds { return base.fold_case(s) }
+	return lower(s)
 }
 
-// A primeira ocorrência numa linha.
-fn find_in(m Matcher, line str, ascii bool) ?Hit {
-	if !m.q.regex {
-		at := -1
-		if m.q.case { at = find(line, m.needle) } else if m.folds { at = find(base.fold_case(line), m.needle) } else { at = find(lower(line), m.needle) }
-		if at < 0 { return none }
-		return Hit{start: at, end: at + len(m.needle)}
-	}
-	if re := m.fast {
-		if ascii || m.bytewise {
-			x := regex_find(re, line) or return none
-			return _whole(line, x.start, x.end)
-		}
-	}
-	if p := m.full {
-		x := rx.search(p, line, 0) or return none
-		return Hit{start: x.start, end: x.end}
-	}
+fn _library(m Matcher, ascii bool) ?Regex {
+	if ascii || m.anywhere { return m.fast }
 	return none
 }
 
-// Todas as ocorrências de uma linha, sem as vazias.
-fn find_all(m Matcher, line str, ascii bool) []Hit {
-	out := make([]Hit, 0)
-	if !m.q.regex {
-		hay := line
-		if m.folds { hay = base.fold_case(line) } else if !m.q.case { hay = lower(line) }
-		at := find(hay, m.needle)
-		while at >= 0 {
-			append(out, Hit{start: at, end: at + len(m.needle)})
-			at = find_from(hay, m.needle, at + len(m.needle))
-		}
-		return out
+// As ocorrências de uma linha: todas as que não são vazias, ou só a primeira.
+fn _in_line(m Matcher, line str, ascii bool, first bool) []rx.Span {
+	if re := _library(m, ascii) {
+		if !first { return map(filter(regex_find_all(re, line), x => x.end > x.start), x => rx.Span{start: x.start, end: x.end}) }
+		x := regex_find(re, line) or return []
+		return [rx.Span{start: x.start, end: x.end}]
 	}
-	if re := m.fast {
-		if ascii || m.bytewise {
-			for x in regex_find_all(re, line) {
-				if x.end > x.start { append(out, _whole(line, x.start, x.end)) }
-			}
-			return out
-		}
-	}
-	p := m.full or return out
+	out := make([]rx.Span, 0)
+	hay := _hay(m, line)
 	at := 0
-	while at <= len(line) {
-		x := rx.search(p, line, at) or return out
-		if x.end > x.start { append(out, Hit{start: x.start, end: x.end}) }
-		at = max(x.end, x.start + 1)
-		while at < len(line) && int(line[at]) & 0xC0 == 0x80 { at += 1 }
+	while at <= len(line) && !(first && len(out) > 0) {
+		x := rx.Span{}
+		if p := m.full { x = rx.search(p, line, at) or return out } else {
+			x.start = find_from(hay, m.needle, at)
+			x.end = x.start + len(m.needle)
+			if x.start < 0 { return out }
+		}
+		if first || x.end > x.start { append(out, x) }
+		at = max(x.end, base.walk(line, x.start, 1))
+		if x.start == len(line) { return out }
 	}
 	return out
 }
@@ -125,19 +73,14 @@ struct _Scan { m Matcher  text str  ascii bool  first bool  limit int  out []Spo
 // Os achados de um texto: todos, ou só o primeiro de cada linha (`first`). Para em `limit`.
 fn scan(m Matcher, text str, first bool, limit int) []Spot {
 	x := _Scan{m: m, text: text, ascii: base.is_ascii(text), first: first, limit: limit}
-	if re := m.fast {
-		if (x.ascii || m.bytewise) && !m.by_line {
-			at := 0
-			while at < len(text) && len(x.out) < limit {
-				// em pedaços: uma expressão que casa em toda parte não enche a memória
-				end := _line_end(text, min(len(text), at + 65536))
-				_whole_piece(x, re, at, min(len(text), end + 1))
-				at = end + 1
-			}
-			return x.out
-		}
+	at := 0
+	while at < len(text) && len(x.out) < limit {
+		// em pedaços: uma expressão que casa em toda parte não enche a memória
+		end := min(len(text), _line_end(text, min(len(text), at + 65536)) + 1)
+		if m.by_line || _library(m, x.ascii) == none { end = len(text) }
+		if !_whole_piece(x, at, end) { _line_by_line(x, at, end) }
+		at = end
 	}
-	_line_by_line(x, 0, len(text))
 	return x.out
 }
 
@@ -153,78 +96,54 @@ fn _line_start(s str, at int, least int) int {
 	return i
 }
 
-fn _note(x _Scan, start int, end int, h Hit) {
+// Anota o que vai de `from` a `to` no texto todo, na linha que começa em `start`.
+fn _note(x _Scan, start int, end int, from int, to int) {
+	if len(x.out) >= x.limit { return }
 	x.line += newlines(x.text, x.counted, start)
 	x.counted = start
-	append(x.out, Spot{line: x.line, text: _no_cr(x.text, start, end), start: h.start, end: h.end})
+	append(x.out, Spot{line: x.line, text: _no_cr(x.text, start, end), start: from - start, end: to - start})
 }
 
-// A biblioteca procura no pedaço todo de uma vez. Uma ocorrência que passa de uma linha para a outra não vale aqui:
-// nesse caso o pedaço é olhado linha por linha.
-fn _whole_piece(x _Scan, re Regex, from int, to int) {
+// A biblioteca procura no pedaço todo de uma vez, quando pode. Uma ocorrência que passa de uma linha para a outra não
+// vale aqui: nesse caso o pedaço é olhado linha por linha.
+fn _whole_piece(x _Scan, from int, to int) bool {
+	if x.m.by_line { return false }
+	re := _library(x.m, x.ascii) or return false
 	piece := x.text
-	if from > 0 || to < len(x.text) { piece = x.text[from..to] }
+	if from > 0 || to < len(piece) { piece = piece[from..to] }
 	found := regex_find_all(re, piece)
-	if any(found, f => contains(f.text, "\n") || contains(f.text, "\r")) {
-		_line_by_line(x, from, to)
-		return
-	}
+	if any(found, f => contains(f.text, "\n") || contains(f.text, "\r")) { return false }
 	line_end := -1
 	for f in found {
-		if f.end == f.start || len(x.out) >= x.limit { continue }
-		if x.first && f.start + from < line_end { continue }
-		start := _line_start(x.text, from + f.start, from)
+		if f.end == f.start || (x.first && f.start + from < line_end) { continue }
 		line_end = _line_end(x.text, from + f.end)
-		_note(x, start, line_end, _whole(x.text[start..line_end], from + f.start - start, from + f.end - start))
+		_note(x, _line_start(x.text, from + f.start, from), line_end, from + f.start, from + f.end)
 	}
+	return true
 }
 
 fn _line_by_line(x _Scan, from int, to int) {
-	m := x.m
-	hay := x.text
-	if m.needle != "" {
-		if m.folds { hay = base.fold_case(x.text) } else if !m.q.case || _folded(m) { hay = lower(x.text) }
-	}
+	hay := _hay(x.m, x.text)
 	at := from
 	while at < to && len(x.out) < x.limit {
 		start := at
-		if m.needle != "" {
+		if x.m.needle != "" {
 			// pula direto para a próxima linha que tem o trecho
-			k := find_from(hay, m.needle, at)
+			k := find_from(hay, x.m.needle, at)
 			if k < 0 { return }
 			start = _line_start(x.text, k, at)
 		}
 		end := _line_end(x.text, start)
-		line := _no_cr(x.text, start, end)
-		if x.first {
-			if h := find_in(m, line, x.ascii) { _note(x, start, end, h) }
-		} else {
-			for h in find_all(m, line, x.ascii) {
-				if len(x.out) < x.limit { _note(x, start, end, h) }
-			}
-		}
+		for h in _in_line(x.m, _no_cr(x.text, start, end), x.ascii, x.first) { _note(x, start, end, start + h.start, start + h.end) }
 		at = end + 1
 	}
 }
 
-fn _folded(m Matcher) bool {
-	if p := m.full { return p.fold }
-	return false
-}
-
-// Alarga até a borda das letras quando a expressão casou um byte no meio de uma.
-fn _whole(s str, start int, end int) Hit {
-	a := start
-	b := end
-	while a > 0 && a < len(s) && int(s[a]) & 0xC0 == 0x80 { a -= 1 }
-	while b < len(s) && int(s[b]) & 0xC0 == 0x80 { b += 1 }
-	return Hit{start: a, end: b}
-}
-
 fn _shown(q Query, s str) str {
 	m := matcher(q) catch e { return "erro" }
-	h := find_in(m, s, base.is_ascii(s)) or return "-"
-	return s[h.start..h.end]
+	h := scan(m, s, true, 1)
+	if len(h) == 0 { return "-" }
+	return s[h[0].start..h[0].end]
 }
 
 test "o que casa" {
