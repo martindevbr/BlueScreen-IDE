@@ -50,8 +50,10 @@ fn text_in(j Json) str {
 
 fn flag_at(j Json, key str) bool { return json_get(j, key) == JBool(true) }
 
-fn number_at(j Json, key str) ?float {
-	match json_get(j, key) or JNull {
+fn number_at(j Json, key str) ?float { return number_in(json_get(j, key) or JNull) }
+
+fn number_in(j Json) ?float {
+	match j {
 		JNum(n) { return n }
 		else { return none }
 	}

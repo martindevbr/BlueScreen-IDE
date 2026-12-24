@@ -37,7 +37,7 @@ fn session(ws Ws, o Open) ! {
 	for k, v in o.shell.vars { win.env_put(vars, k, v) }
 	args := map(o.shell.args, a => replace(a, "{cwd}", o.dir))
 	p := win.pty_open(o.shell.program, args, o.dir, vars, o.cols, o.rows) catch e {
-		ws_send(ws, base.object(["error", base.quote("não deu para iniciar ${o.shell.name}: ${e}")]))?
+		refused(ws, "não deu para iniciar ${o.shell.name}: ${e}")?
 		return
 	}
 	// a saída espera a página: um comando que despeja texto sem parar não enche a memória
@@ -87,20 +87,6 @@ fn _input(p win.Pty, text str) {
 	j := json_parse(text) or return
 	keys_ := base.text_at(j, "i")
 	if keys_ != "" { win.pty_write(p, keys_) }
-	size := json_get(j, "r") or return
-	match size {
-		JList(xs) {
-			if len(xs) != 2 { return }
-			win.pty_resize(p, _side(xs[0]), _side(xs[1]))
-		}
-		else { }
-	}
-}
-
-fn _side(j Json) int {
-	match j {
-		JNum(n) { return min(1999, max(2, int(n))) }
-		else { }
-	}
-	return 80
+	size := map(base.items_at(j, "r"), n => min(1999, max(2, int(base.number_in(n) or 80.0))))
+	if len(size) == 2 { win.pty_resize(p, size[0], size[1]) }
 }
