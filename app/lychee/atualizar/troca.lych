@@ -201,7 +201,8 @@ fn recover(dir str) str {
 	p := read_plan(dir) catch e { return e }
 	x := p or return ""
 	if x.state == GOOD { return "" }
-	l := lock(dir) catch e { return "" }
+	// presa: a cópia que fez a troca está olhando esta versão abrir, e é ela quem decide
+	l := lock_file("${work_dir(dir)}\\trava", 0) catch e { return "" }
 	done := ""
 	if x.state == SWAPPING {
 		done = "a atualização para ${x.to} parou no meio; a versão ${x.from} voltou"
