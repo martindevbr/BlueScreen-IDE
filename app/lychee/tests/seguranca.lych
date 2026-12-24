@@ -1,0 +1,77 @@
+// Pedidos que um site estranho, um nome de DNS trocado ou um programa malicioso fariam. Todos têm de ser recusados, e
+// nada pode ser gravado.
+//   lychee run seguranca.lych <porta> <pasta de trabalho>
+
+import "std/net"
+import "../base"
+import "../win"
+
+struct Try { what str  method str  path str  headers []str  body str  want int }
+
+fn _ask(port int, t Try) !int {
+	c := net_connect("127.0.0.1", port)?
+	b := make([]byte, 0)
+	push(b, "${t.method} ${t.path} HTTP/1.1\r\n")
+	if !any(t.headers, h => starts_with(lower(h), "host:")) { push(b, "Host: 127.0.0.1:${port}\r\n") }
+	for h in t.headers { push(b, "${replace(h, "{PORT}", "${port}")}\r\n") }
+	push(b, "Content-Length: ${len(t.body)}\r\nConnection: close\r\n\r\n${t.body}")
+	net_write(c, b)?
+	line := net_read_line(c)?
+	net_close(c)
+	return parse_int(split(line, " ")[1])?
+}
+
+fn main() ! {
+	port := parse_int(args()[0])?
+	d := "${args()[1]}\\seguranca-${unix_time()}"
+	win.make_dirs(d + "\\p")?
+	win.save(d + "\\p\\a.txt", "original")?
+	win.save(d + "\\segredo.txt", "segredo")?
+	p := base.slashes(d) + "/p"
+	file := "/api/file?project=${p}&file="
+	ws := ["Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="]
+	evil := ["Origin: http://evil.com", "Sec-Fetch-Site: cross-site"]
+	list := [
+		Try{what: "endereço trocado por DNS", method: "GET", path: "/api/config", headers: ["Host: evil.com:{PORT}"], want: 403},
+		Try{what: "endereço trocado, página", method: "GET", path: "/", headers: ["Host: evil.com:{PORT}"], want: 403},
+		Try{what: "outra porta no Host", method: "GET", path: "/api/config", headers: ["Host: 127.0.0.1:1"], want: 403},
+		Try{what: "sem Host", method: "GET", path: "/api/config", headers: ["Host:"], want: 403},
+		Try{what: "site estranho lê", method: "GET", path: file + "a.txt", headers: evil, want: 403},
+		Try{what: "site estranho grava", method: "PUT", path: file + "a.txt", headers: evil, body: "x", want: 403},
+		Try{what: "formulário de outro site", method: "POST", path: "/api/file/new?project=${p}", headers: ["Origin: null", "Content-Type: text/plain"], body: "{\"path\":\"mal.txt\"}", want: 403},
+		Try{what: "imagem de outro site", method: "GET", path: "/api/quit", headers: ["Sec-Fetch-Site: cross-site"], want: 403},
+		Try{what: "outra porta desta máquina", method: "POST", path: "/api/settings", headers: ["Origin: http://127.0.0.1:5173", "Sec-Fetch-Site: same-site"], body: "{}", want: 403},
+		Try{what: "origem parecida", method: "GET", path: "/api/config", headers: ["Origin: http://127.0.0.1:{PORT}.evil.com"], want: 403},
+		Try{what: "token inventado", method: "GET", path: "/api/config", headers: ["Origin: http://evil.com", "X-BlueScreen-Token: 0123456789012345678901234567890123456789"], want: 403},
+		Try{what: "terminal sem origem", method: "GET", path: "/api/terminal/ws?shell=cmd", headers: ws, want: 403},
+		Try{what: "sair sem o cabeçalho", method: "POST", path: "/api/quit", want: 403},
+		Try{what: "sair por GET", method: "GET", path: "/api/quit", headers: ["X-BlueScreen: takeover"], want: 403},
+		Try{what: "fora do projeto", method: "GET", path: file + "../segredo.txt", want: 400},
+		Try{what: "fora do projeto, codificado", method: "GET", path: file + "%2e%2e%5csegredo.txt", want: 400},
+		Try{what: "fora do projeto, absoluto", method: "GET", path: file + "C:/Windows/win.ini", want: 400},
+		Try{what: "gravar fora", method: "PUT", path: file + "../segredo.txt", body: "x", want: 400},
+		Try{what: "mover para fora", method: "POST", path: "/api/file/move?project=${p}", body: "{\"from\":\"a.txt\",\"to\":\"../b.txt\"}", want: 400},
+		Try{what: "compartilhamento de rede", method: "GET", path: "/api/tree?project=//servidor/x", want: 403},
+		Try{what: "compartilhamento no arquivo", method: "GET", path: file + "%5c%5cservidor%5cx", want: 403},
+		Try{what: "preview sem chave", method: "GET", path: "/api/preview/abc/a.txt", want: 404},
+		Try{what: "página fora da pasta", method: "GET", path: "/..%5c..%5cCargo.toml", want: 404},
+		Try{what: "opção no lugar da versão", method: "GET", path: "/api/changes?project=${p}&mode=last&rev=--output=x", want: 200}]
+	bad := 0
+	for t in list {
+		got := _ask(port, t) catch e {
+			println("  (${e})")
+			0
+		}
+		// sem Host a biblioteca pode recusar antes, com 400
+		if got == t.want || (t.what == "sem Host" && got == 400) { println("ok     ${t.want} ${t.what}") } else {
+			bad += 1
+			println("FALHOU ${t.what}: veio ${got}, devia ${t.want}")
+		}
+	}
+	if win.read_all_of(d + "\\p\\a.txt")? != "original" || len(win.list(d + "\\p")) != 1 || win.read_all_of(d + "\\segredo.txt")? != "segredo" {
+		bad += 1
+		println("FALHOU: algum arquivo mudou")
+	}
+	println("${len(list)} pedidos, ${bad} problemas")
+	if bad > 0 { exit(1) }
+}

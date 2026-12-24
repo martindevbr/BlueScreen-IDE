@@ -107,9 +107,15 @@ fn _windows_terminal(out []Shell) {
 
 fn _profiles(j Json) []Json {
 	p := json_get(j, "profiles") or return []
-	match p { JList(xs) { return xs } else { } }
+	match p {
+		JList(xs) { return xs }
+		else { }
+	}
 	l := json_get(p, "list") or return []
-	match l { JList(xs) { return xs } else { } }
+	match l {
+		JList(xs) { return xs }
+		else { }
+	}
 	return []
 }
 

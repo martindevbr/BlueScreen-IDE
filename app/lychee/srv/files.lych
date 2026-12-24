@@ -143,7 +143,7 @@ fn _delete(r Req) !Response {
 	root := project(r)?
 	list := make([]str, 0)
 	for rel in base.texts_at(body_json(r)?, "paths") {
-		p := place(root, _clean(rel))?
+		p := place(root, _clean(rel)) catch e { fail base.oops(400, "fora do projeto: ${rel}") }
 		if base.same(p.path, root) { fail base.oops(400, "fora do projeto: ${rel}") }
 		if !win.exists(p.path) { fail base.oops(404, "${rel} não existe") }
 		append(list, p.path)

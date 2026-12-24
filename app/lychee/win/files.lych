@@ -9,6 +9,7 @@ extern "kernel32.dll" "CreateFileW" fn _create_file(path ptr, access int, share 
 extern "kernel32.dll" "GetFileInformationByHandle" fn _file_info(h int, data ptr) i32
 extern "kernel32.dll" "GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n int, flags int) i32
 extern "kernel32.dll" "ReadFile" fn _read_at(h int, buf ptr, n int, got ptr, ov ptr) i32
+extern "kernel32.dll" "ReadFile" fn _read_text(h int, buf ptr, n int, got ptr, ov ptr) i32
 extern "kernel32.dll" "WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
 extern "kernel32.dll" "FlushFileBuffers" fn _flush(h int) i32
 extern "kernel32.dll" "MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
@@ -101,43 +102,43 @@ fn open_read(path str) !int {
 }
 
 // Até `n` bytes a partir de `at`; menos (ou nenhum) no fim do arquivo.
+// O Windows escreve direto no texto recém-criado, que ninguém mais vê ainda: por uma lista de bytes seriam duas cópias.
 fn read_at(h int, at int, n int) str {
-	b := make([]byte, n, 0)
-	return str(b[..read_into(h, at, b)])
+	if n < 4096 {
+		b := make([]byte, n, 0)
+		return str(b[..read_into(h, at, b)])
+	}
+	s := repeat("\x00", n)
+	got := make([]byte, 8, 0)
+	ov := make([]byte, 32, 0)
+	put64(ov, 16, at)
+	if _read_text(h, s, n, got, ov) == 0 { return "" }
+	done := get32(got, 0)
+	if done == n { return s }
+	return s[..done]
 }
 
 fn read_into(h int, at int, b []byte) int {
-	done := 0
 	got := make([]byte, 8, 0)
 	ov := make([]byte, 32, 0)
 	put64(ov, 16, at)
 	if _read_at(h, b, len(b), got, ov) == 0 { return 0 }
-	done = get32(got, 0)
-	return done
+	return get32(got, 0)
 }
 
 fn read_all_of(path str) !str {
 	h := open_read(path)?
-	data := make([]byte, 0)
 	size := 0
 	if e := stat(path) { size = e.size }
 	// um arquivo que cresce enquanto é lido vem até onde estava
-	b := make([]byte, size, 0)
-	at := 0
-	while at < size {
-		part := b
-		if at > 0 { part = make([]byte, size - at, 0) }
-		n := read_into(h, at, part)
-		if n == 0 { break }
-		if at == 0 && n == size {
-			close_handle(h)
-			return str(b)
-		}
-		push(data, str(part[..n]))
-		at += n
+	data := ""
+	while len(data) < size {
+		part := read_at(h, len(data), min(size - len(data), 1073741824))
+		if part == "" { break }
+		if data == "" { data = part } else { data = data + part }
 	}
 	close_handle(h)
-	return str(data)
+	return data
 }
 
 fn write_all(h int, data str) ! {

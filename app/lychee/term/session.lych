@@ -95,6 +95,9 @@ fn _input(p win.Pty, text str) {
 }
 
 fn _side(j Json) int {
-	match j { JNum(n) { return min(1999, max(2, int(n))) } else { } }
+	match j {
+		JNum(n) { return min(1999, max(2, int(n))) }
+		else { }
+	}
 	return 80
 }

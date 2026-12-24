@@ -183,6 +183,21 @@ fn _look(r _Run, pc int, at int) bool {
 	return hit == (kind == 3)
 }
 
+// O maior trecho de letras que toda ocorrência tem de conter, ou "": deixa pular depressa o que não interessa.
+fn required(p Prog) str {
+	best := ""
+	run_ := make([]byte, 0)
+	for i, op in p.op {
+		if op == OP_CHAR { base.put_rune(run_, p.a[i]) } else if op == OP_WORD || op == OP_NOT_WORD || op == OP_START || op == OP_END || op == OP_SAVE { continue } else {
+			if len(run_) > len(best) { best = str(run_) }
+			run_ = make([]byte, 0)
+			// daqui em diante o caminho se divide: nada mais é certo
+			if op == OP_SPLIT || op == OP_JUMP || op == OP_LOOK || op == OP_MATCH { break }
+		}
+	}
+	return best
+}
+
 fn _show(pattern str, s str) str {
 	fold := starts_with(pattern, "i:")
 	src := pattern
@@ -217,6 +232,11 @@ test "expressões" {
 	assert _show("\\u00e9\\x41", "éA") == "éA"
 	assert _show("\\w+", "ação") == "ação"
 	assert _show("((a)|b)+", "abab") == "abab"
+}
+
+test "trecho obrigatório" {
+	for x in [["\\bfoo\\b", "foo"], ["a[bc]defg", "defg"], ["ab+c", "ab"], ["(a|b)cde", ""], ["x?abc", ""], ["(foo)\\d", "foo"], ["foo(?=bar)", "foo"]] { assert required(compile(x[0], false)?) == x[1] }
+	assert required(compile("FOO", true)?) == "foo"
 }
 
 test "expressões erradas" {

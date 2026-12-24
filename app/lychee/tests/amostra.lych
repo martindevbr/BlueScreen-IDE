@@ -1,0 +1,61 @@
+// Um projeto de exemplo com o que costuma dar errado: codificações, quebras de linha, nomes estranhos, Java com Maven,
+// arquivos vazios, binários e grandes, e um repositório Git com alterações.
+
+import "std/fs"
+import "../base"
+import "../win"
+
+fn _put(d str, rel str, data str) ! {
+	f := base.join(d, replace(rel, "/", "\\"))
+	win.make_dirs(base.parent(f))?
+	win.save(f, data)?
+}
+
+fn _git(d str, args []str) ! {
+	cmd := ["git", "-c", "user.name=Teste", "-c", "user.email=teste@exemplo.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
+	for a in args { append(cmd, a) }
+	r := run(cmd, RunOptions{dir: d, env: {"GIT_AUTHOR_DATE": "2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE": "2026-01-02T03:04:05Z"}})?
+	if r.code != 0 { fail r.err }
+}
+
+fn make_sample(d str) ! {
+	_put(d, "README.md", "# Exemplo\n\nUm projeto de *teste* com ação e 日本 😀.\n")?
+	_put(d, "pom.xml", "<project><!-- <sourceDirectory>nao</sourceDirectory> --><build><sourceDirectory>src/main/java</sourceDirectory></build></project>\n")?
+	_put(d, "src/main/java/com/acme/Servico.java", "package com.acme;\n\n/* class Errada */\npublic interface Servico {\n\tvoid executar();\n}\n")?
+	_put(d, "src/main/java/com/acme/modelo/Pessoa.java", "package com.acme.modelo;\npublic abstract class Pessoa { String nome = \"class X\"; }\n")?
+	_put(d, "src/main/java/com/acme/modelo/FalhaException.java", "package com.acme.modelo;\npublic class FalhaException extends RuntimeException {}\n")?
+	_put(d, "src/main/java/com/acme/modelo/Cor.java", "package com.acme.modelo;\npublic enum Cor { AZUL }\n")?
+	_put(d, "src/test/java/com/acme/ServicoTest.java", "package com.acme;\nclass ServicoTest {}\n")?
+	_put(d, "src/main/resources/app.properties", "nome=valor\n")?
+	_put(d, "web/package.json", "{\"name\":\"web\"}\n")?
+	_put(d, "web/index.html", "<!doctype html><title>Oi</title><link rel=stylesheet href=estilo.css>\n")?
+	_put(d, "web/estilo.css", "body { color: #333 }\n")?
+	_put(d, "web/node_modules/lib/x.js", "procurado()\n")?
+	_put(d, "textos/utf8-bom.txt", "\xEF\xBB\xBFcom BOM ação\r\nfim\r\n")?
+	_put(d, "textos/windows.txt", "a\xE7\xE3o em Windows-1252 \x80\r\nprocurado\r\n")?
+	_put(d, "textos/misto.txt", "um\r\ndois\ntres\rquatro")?
+	_put(d, "textos/vazio.txt", "")?
+	_put(d, "textos/sem-fim.txt", "sem quebra no fim")?
+	_put(d, "textos/utf16.txt", "\xFF\xFEo\x00i\x00")?
+	_put(d, "textos/controle.txt", "a\x01b\x1b[31mc\x7f\xE2\x80\xA8")?
+	_put(d, "nomes/com espaço & 100% #1+2.txt", "procurado aqui\n")?
+	_put(d, "nomes/ação 日本 😀.txt", "Procurado ali: AÇÃO\n")?
+	_put(d, "nomes/.oculto", "x\n")?
+	_put(d, "nomes/[colchete]{chave}.txt", "x\n")?
+	_put(d, "a/b/c/d/fundo.txt", "no fundo\n")?
+	_put(d, "dados/imagem.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + repeat("\x00\xFF", 500))?
+	b := make([]byte, 0)
+	for i in 0..40000 { push(b, "${i} linha de registro com valor=${i * 7} e texto para encher\n") }
+	_put(d, "dados/grande.log", str(b))?
+	_put(d, "codigo/longo.js", "var a=1;" + repeat("função(x);", 300) + "procurado;" + repeat("y();", 200) + "\n")?
+	_put(d, "codigo/regex.txt", "foo food foobar\nFOO bar\n  \nab ab\ncafé cafe CAFÉ\n")?
+	_git(d, ["init", "-q", "-b", "main"])?
+	_git(d, ["add", "-A"])?
+	_git(d, ["commit", "-q", "-m", "primeiro: ação"])?
+	_put(d, "textos/sem-fim.txt", "sem quebra no fim\nmais uma")?
+	_git(d, ["add", "-A"])?
+	_git(d, ["commit", "-q", "-m", "segundo"])?
+	_put(d, "textos/windows.txt", "a\xE7\xE3o mudada\r\n")?
+	_put(d, "novo não versionado.txt", "novo\n")?
+	win.erase(base.join(d, "textos\\misto.txt"))
+}

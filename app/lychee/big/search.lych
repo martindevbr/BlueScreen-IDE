@@ -22,25 +22,32 @@ fn search(h hub.Hub, home str, path str, q work.Query) !str {
 	f := win.open_read(path)?
 	at := 0
 	line := 0
-	rest := ""
 	next := 0
 	moved := 0
+	size := CHUNK
 	while true {
 		if hub.count(h, turn) != mine {
 			win.close_handle(f)
 			return "{\"cancelled\":true}"
 		}
-		block := win.read_at(f, at, CHUNK)
-		at += len(block)
-		data := rest + block
-		// só linhas inteiras; o pedaço do fim espera o próximo bloco
-		stop := len(data)
-		if block != "" { stop = find_last(data, "\n") + 1 }
-		rest = data[stop..]
-		text := data[..stop]
+		block := win.read_at(f, at, size)
+		if block == "" { break }
+		// só linhas inteiras; o pedaço do fim é lido de novo com o próximo bloco. No fim do arquivo vai tudo
+		stop := len(block)
+		if len(block) == size {
+			stop = find_last(block, "\n") + 1
+			if stop == 0 {
+				// uma linha maior que o bloco
+				size *= 2
+				continue
+			}
+		}
+		at += stop
+		size = CHUNK
+		text := block
+		if stop < len(block) { text = block[..stop] }
 		if v.m.legacy { text = base.decode_text(text).text }
-		n := 0
-		for x in work.scan(m, text) {
+		for x in work.scan(m, text, false, 1000000) {
 			number := line + x.line
 			while next < len(patches) && patches[next].o1 <= number {
 				moved += _grow(patches[next])
@@ -49,17 +56,15 @@ fn search(h hub.Hub, home str, path str, q work.Query) !str {
 			// a linha foi trocada por um remendo: este achado não existe mais
 			if next < len(patches) && number >= patches[next].o0 { continue }
 			_note(found, number + moved, x)
-			n += 1
 		}
 		line += work.newlines(text, 0, len(text))
-		if block == "" { break }
 	}
 	win.close_handle(f)
 	capped := len(found.hits) >= MAX_HITS
 	start := 0
 	for p in patches {
 		for k, l in p.lines {
-			for x in work.scan(m, l) { _note(found, p.o0 + start + k, x) }
+			for x in work.scan(m, l, false, 1000000) { _note(found, p.o0 + start + k, x) }
 		}
 		start += _grow(p)
 	}

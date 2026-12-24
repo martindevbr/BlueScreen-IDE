@@ -1,0 +1,48 @@
+// A conferência que vale para qualquer texto: bytes nulos, quebras de linha misturadas, marcador de merge esquecido e
+// JSON malformado. As regras de cada linguagem entram na etapa 3.
+
+import "std/json"
+import "../base"
+
+struct Problem { line int  col int  sev str  msg str  rule str }
+
+fn lint_text(rel str, text str) []Problem {
+	out := make([]Problem, 0)
+	if contains(text, "\x00") { append(out, Problem{line: 1, col: 1, sev: "error", msg: "Arquivo contém bytes nulos (binário?)", rule: "texto"}) }
+	crlf := 0
+	lf := 0
+	mark := 0
+	for i, l in split(text, "\n") {
+		if ends_with(l, "\r") { crlf += 1 } else { lf += 1 }
+		if mark == 0 && (starts_with(l, "<<<<<<< ") || starts_with(l, ">>>>>>> ") || trim_end(l) == "=======") && !contains(["md", "rst", "adoc", "txt"], lower(base.extension(rel))) { mark = i + 1 }
+	}
+	// o que vem depois da última quebra não é uma linha com quebra
+	lf -= 1
+	if crlf > 0 && lf > 0 { append(out, Problem{line: 1, col: 1, sev: "warning", msg: "Quebras de linha misturadas (${crlf} CRLF e ${lf} LF)", rule: "eol"}) }
+	if mark > 0 { append(out, Problem{line: mark, col: 1, sev: "error", msg: "Marcador de conflito de merge", rule: "merge"}) }
+	if lower(base.extension(rel)) == "json" && trim(text) != "" {
+		if e := error_of(json_parse(text)) { append(out, _json_problem(text, e)) }
+	}
+	return out
+}
+
+fn _json_problem(text str, e str) Problem {
+	at := 0
+	w := split(e, "position ")
+	if len(w) > 1 { at = min(len(text), parse_int(w[len(w) - 1]) or 0) }
+	before := text[..at]
+	line := newlines(before, 0, len(before)) + 1
+	return Problem{line: line, col: base.rune_count(before[find_last(before, "\n") + 1..]) + 1, sev: "error", msg: "JSON inválido: ${replace(e, "json: ", "")}", rule: "json"}
+}
+
+fn lint_json(rel str, text str) str {
+	return base.object(["tool", "\"texto\"", "problems", json_encode(lint_text(rel, text)), "note", "\"Só a conferência geral: as regras de cada linguagem ainda não existem no núcleo em Lychee (etapa 3)\""])
+}
+
+test "conferência geral" {
+	assert len(lint_text("a.js", "a\nb\n")) == 0
+	assert lint_text("a.js", "a\r\nb\n")[0].rule == "eol"
+	assert lint_text("a.js", "x\n<<<<<<< HEAD\n")[0].line == 2
+	p := lint_text("a.json", "{\n \"a\": }\n")[0]
+	assert p.rule == "json" && p.line == 2
+}

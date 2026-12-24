@@ -25,9 +25,11 @@ fn _classify(jobs chan []_Class, done chan []_Named) {
 	for part in jobs { send(done, map(part, c => _Named{key: c.key, kind: java_kind(c.path, c.name)})) }
 }
 
+fn _index_key(project str) str { return "indice:${base.fold_case(project)}" }
+
 // O índice vale por um minuto. Pedidos ao mesmo tempo esperam a mesma varredura.
 fn index_of(h hub.Hub, project str, fresh bool) Index {
-	key := "indice:${base.fold_case(project)}"
+	key := _index_key(project)
 	if !fresh {
 		if t := hub.get(h, key) { return _unpack_index(t) }
 	}
@@ -42,6 +44,8 @@ fn index_of(h hub.Hub, project str, fresh bool) Index {
 	}
 	ix := _build(h, project, fresh)
 	hub.put(h, key, _pack_index(ix), 60000)
+	// o que foi tirado do índice anterior
+	for k in ["caminhos:", "lista:"] { hub.drop(h, k + base.fold_case(project)) }
 	hub.bump(h, key)
 	hub.free(h, key, ticket)
 	return ix
@@ -167,6 +171,22 @@ fn _java_kinds(h hub.Hub, project str, ix Index) {
 		append(keep, "${k}\t${f.java}")
 	}
 	hub.put(h, key, join(keep, "\n"), 3600000)
+}
+
+struct IndexText { json str  cut bool }
+
+// O índice pronto para a página. Fica guardado já escrito: a página o pede a cada busca em tudo.
+fn index_text(h hub.Hub, project str, fresh bool) IndexText {
+	key := "lista:${base.fold_case(project)}"
+	if !fresh && hub.get(h, _index_key(project)) != none {
+		if t := hub.get(h, key) { return IndexText{json: t[1..], cut: t[0] == '1'} }
+	}
+	ix := index_of(h, project, fresh)
+	json := index_json(ix)
+	first := "0"
+	if ix.cut { first = "1" }
+	hub.put(h, key, first + json, 60000)
+	return IndexText{json: json, cut: ix.cut}
 }
 
 fn index_json(ix Index) str {

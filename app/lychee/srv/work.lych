@@ -32,6 +32,13 @@ fn workspace(r Req) !?Response {
 		return ok(watch.poll(r.app.watcher, p, number(r, "since", -1)))
 	}
 	if starts_with(n, "big/") { return _big(r)? }
+	if n == "lint" {
+		p := in_project(r, "file")?
+		text := ""
+		if is_post(r) { text = body_of(r)? } else { text = base.decode_text(win.read_all_of(p.path) catch e { fail base.oops(404, e) }).text }
+		return ok(work.lint_json(p.rel, text))
+	}
+	if n == "blame" { return ok(vcs.blame(h, project(r)?, arg(r, "file"), number(r, "line", 1), is_post(r), base.lossy(body_of(r)?))) }
 	if n == "summary" { return ok(vcs.summary(h, project(r)?)) }
 	if n == "changes" { return ok(vcs.changes(h, project(r)?, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base"))) }
 	if n == "log" { return ok(vcs.log(h, project(r)?, number(r, "n", 30), arg(r, "file"))) }
@@ -61,10 +68,9 @@ fn _project(r Req) !Response {
 }
 
 fn _index(r Req) !Response {
-	ix := work.index_of(r.app.hub, project(r)?, flag(r, "fresh"))
-	list := work.index_json(ix)
-	if flag(r, "meta") { return ok("{\"files\":${list},\"truncated\":${ix.cut},\"limit\":${work.MAX_INDEX}}") }
-	out := reply(200, list)
+	ix := work.index_text(r.app.hub, project(r)?, flag(r, "fresh"))
+	if flag(r, "meta") { return ok("{\"files\":${ix.json},\"truncated\":${ix.cut},\"limit\":${work.MAX_INDEX}}") }
+	out := reply(200, ix.json)
 	if ix.cut { out.headers["X-Index-Truncated"] = "${work.MAX_INDEX}" }
 	return out
 }

@@ -126,7 +126,10 @@ fn plugin_switch(app App, id str, on bool) ! {
 	c := make(map[str]Json)
 	if win.regular(file) {
 		j := json_parse(win.read_all_of(file)?) catch e { fail base.oops(409, "${file} não é um JSON válido (${e}); conserte ou apague o arquivo") }
-		match j { JObj(m) { c = m } else { fail base.oops(409, "${file} não é um objeto JSON") } }
+		match j {
+			JObj(m) { c = m }
+			else { fail base.oops(409, "${file} não é um objeto JSON") }
+		}
 	}
 	off := filter(base.texts_at(JObj(c), "disabled"), x => x != id)
 	if !on { append(off, id) }

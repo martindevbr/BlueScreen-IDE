@@ -38,14 +38,114 @@ O que fica em JavaScript, com o motivo:
 
 O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não muda: um plugin de hoje roda nos dois núcleos. Depois o servidor do `unilint` passa a Lychee, como prova de que o contrato basta. `agenda`, `automator`, `runtimes` e `sheets` são telas em JavaScript e continuam assim; só os cálculos deles podem mudar.
 
+## Inventário
+
+O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets, a página, os scripts dos plugins e o preview. Não há uma lista de "métodos RPC": o `rpc.rs` é uma ponte que passa mensagens de LSP e DAP sem abrir o conteúdo.
+
+| | Rotas | WebSockets |
+|---|---|---|
+| Prontas | 33 | 1 |
+| Prontas em parte (o que falta está na tabela) | 11 | 0 |
+| Faltam (respondem 501 com aviso) | 72 | 3 |
+
+Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
+
+| Parte | Rotas | Linhas em Rust | Precisa | Existe? | Estado |
+|---|---|---|---|---|---|
+| Porteiro, página, preview | `/`, `/plugins/*.js`, `/api/preview/*` | 578 | servidor HTTP, arquivo em pedaços | ok | pronto |
+| Projetos e arquivos | `projects`, `project/*` (3), `tree`, `file`, `file/*` (5), `raw`, `preview` | 285 | arquivos com data exata, troca atômica, Lixeira, diálogo de pasta | ok, com `extern` | pronto |
+| Índice, busca, visão geral | `index`, `search`, `overview` | 460 | threads, regex com `\b`, `(?i)` e Unicode | a regex da biblioteca não basta: `rx/` completa | pronto; `overview` ainda sem os sistemas de build |
+| Arquivos grandes | `big/*` (6) | 658 | ler trechos, estado comum | ok | pronto |
+| Vigia | `watch` | 248 | `ReadDirectoryChangesW` numa thread | ok | pronto |
+| Terminal | `terminal/shells`, `terminal/running`, WS `terminal/ws` | 261 | ConPTY, WebSocket binário | ok | pronto |
+| Sistema | `session`, `config`, `settings`, `plugins`, `reveal`, `logs/*` (2), `ide/open`, `studio`, `activate`, `quit`, `shutdown` | 215 | pouco | ok | pronto; `studio` e `activate` pedem a janela, `plugins` só os de página |
+| Git e SVN | `summary`, `changes`, `log`, `diff`, `blame`, `repos`, `timeline`, `vcs/*` (5) | 984 + 55 | rodar programas, várias saídas juntas | ok | 5 prontas para Git; faltam SVN e 7 rotas |
+| Lint | `lint` | 1.636 | regex com olhar em volta, Unicode | `rx/` | só a conferência geral |
+| Build e execução | `build/*` (7) | 1.254 + 137 | ler a saída de um programa enquanto ele roda, escrever na entrada, encerrar a árvore | falta na biblioteca; dá para fazer com `extern` como no terminal | falta |
+| LSP e DAP | `rpc/tools`, `rpc/install`, WS `rpc/ws` | 426 + 281 | o mesmo, com entrada e saída por canos | idem | falta |
+| Dependências e SDKs | `deps/*` (2), `sdk/*` (10) | 273 + 549 + 61 | baixar com andamento, zip, SHA-256, registro do Windows | `http_stream`, `std/zip`, `std/hash`; registro por `extern` | falta |
+| Serviços dos plugins | `plugin/*` (8), `plugins/*` (5), servidores | 1.621 + 204 + 115 | canos, HTTP de um lado para o outro | repassar resposta em pedaços: falta | falta |
+| Cofre | `vault`, `vault/*` (2) | 992 | DPAPI, janela nativa para digitar | `extern`; a janela na etapa 6 | falta |
+| Automator e Agenda | `automator/*` (17), `agents/clis`, `agenda/events` | 7.298 + 229 | agenda, planilhas, zip, CDP, imagem, som | quase tudo; imagem e som por `extern` | falta |
+| Captura | `capture/sources`, WS `capture/ws` | 443 | GDI, WASAPI e WIC (COM) | COM provado | falta |
+| Rede local | `network`, `network/*` (3), `login`, WS `mirror/ws` | 143 + 43 | segunda porta com outras regras, multicast UDP | **falta**: um servidor por programa e sem multicast | `network` só responde "desligada" |
+| Janela, bandeja, "Abrir com" | nenhuma | 384 + 166 + 74 | janela, WebView2, bandeja, registro | **provado**: `provas/janela.lych` | falta |
+| Atualização | `update/*` (4) | 787 | baixar, conferir assinatura, trocar o programa em uso | ok | falta |
+| Servidor de plugins da equipe | programa à parte | 219 | HTTP, zip | ok | falta |
+| Unilint | programa à parte | 2.100 | nada de especial | ok | falta (etapa 10) |
+
+### O que não vale portar
+
+- **Compilar a si mesmo a partir do Git** (metade do `update.rs`): existe porque compilar era o jeito de distribuir. Com o pacote pronto de 1 MB, só baixar e trocar.
+- **Tomar a porta de versões antigas em Node** e encerrar pelo PID (`main.rs`): ninguém mais tem essa versão. Fica só "já está aberto: traz para a frente".
+- **Plugins aposentados** (`RETIRED_PLUGINS`) e a conversão deles: útil só para quem vem de versões velhas; o núcleo novo começa com a pasta limpa.
+- **Os ramos para outros sistemas** (`cfg(not(windows))`): o programa só é distribuído para Windows.
+
+A decisão é do Martin; até lá, essas partes ficam só marcadas.
+
+## Como o núcleo novo é feito
+
+`app/lychee/`, um pacote por responsabilidade. Compilar e testar: `app/lychee/montar.ps1 -Testes`.
+
+| Pacote | O que é |
+|---|---|
+| `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer. Nenhuma outra pasta usa `extern` |
+| `base/` | caminhos, codificação, JSON, erros com código HTTP, datas, registro |
+| `hub/` | a única memória comum: textos com validade, contadores e filas de espera, numa thread só |
+| `rx/` | expressões regulares para o que a biblioteca não faz |
+| `work/` | modelo do projeto, árvore, índice, busca, visão geral, lint geral |
+| `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git |
+| `srv/` | porteiro e rotas |
+| `tests/` | `comparar.lych` (os dois núcleos, pedido a pedido) e `seguranca.lych` |
+| `provas/` | provas de coisas difíceis para as próximas etapas |
+
+Duas regras que a linguagem impõe:
+
+- **Conta se faz no pedido, não nas threads de apoio.** Um erro dentro de um pedido vira um 500; numa thread solta, encerra o programa inteiro. Por isso `hub/` e `watch/` são pequenos e só guardam.
+- **Threads não dividem memória.** O que passa de uma para outra é copiado. Valor grande vai como um texto só, já pronto.
+
+## Medidas
+
+24/12/2026, na máquina do Martin em uso por outros programas. Cada valor é a mediana de 7 pedidos numa conexão aberta; projeto de 10.000 arquivos (98 MB) e um registro de 200 MB (2,85 milhões de linhas). Repetidas três vezes; a máquina teve paradas de segundos que atingiram os dois núcleos, e essas rodadas ficaram de fora.
+
+| | Rust | Lychee |
+|---|---|---|
+| Programa | 23,2 MB | 0,8 MB |
+| Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
+| Do início até atender | 31 a 47 ms | 28 a 46 ms |
+| Memória parado (residente / privada) | 13 / 3 MB | 10 / 20 MB |
+| Memória com o projeto de 10.000 arquivos | 35 / 25 MB | **52 / 72 MB** |
+| Índice, lendo o disco | 101 a 124 ms | **129 a 146 ms** |
+| Índice guardado | 8 a 11 ms | 2 ms |
+| Visão geral | 93 ms | 5 ms (sem os sistemas de build) |
+| Busca de texto raro | 149 a 370 ms | 149 a 151 ms |
+| Busca de texto comum | 24 a 67 ms | 5 ms |
+| Busca com regex | 151 a 175 ms | 151 a 203 ms |
+| 200 MB: primeiras linhas / índice pronto | 1 / 67 ms | 1 / 48 ms |
+| 200 MB: buscar texto / regex | 155 a 205 / 164 ms | **213 a 217** / 201 ms |
+| 200 MB: salvar uma linha mudada | 1 ms (mesmo tamanho) a 212 ms | **221 ms**, sempre com arquivo novo e troca |
+| 16 gravações ao mesmo tempo, todas com a mesma versão lida | aceita 14 a 16: a última vence | aceita 1, as outras recebem o conflito |
+
+O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e igual nos dois.
+
+Comparação de respostas (`tests/comparar.lych`): 233 pedidos, 215 iguais, 18 diferentes de propósito, nenhum diferente sem motivo. `tests/seguranca.lych`: 24 pedidos hostis, todos recusados.
+
+## Riscos
+
+1. **Erro numa thread solta derruba a IDE.** São assim o hub, a vigia, a leitura do terminal, as threads do índice e da busca, as consultas ao Git e o índice de arquivo grande. São trechos curtos e testados, mas a proteção certa é da linguagem.
+2. **O contador de memória.** Cada thread do servidor guarda a memória que usou. Em uso no navegador ficou em 64 MB contra 35 MB do Rust; com cem conexões novas passou de 110 MB e não volta.
+3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
+4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
+5. **Tamanho do Automator.** É um terço do núcleo e tem estado próprio; é a etapa mais longa.
+
 ## Melhorias
 
 As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 
-1. **Nada se perde numa queda.** O texto não salvo é guardado na pasta da IDE enquanto se digita; hoje só existe na página. Vê-se: depois de uma queda de energia, a aba volta com o que estava escrito.
+1. **Nada se perde numa queda.** O texto não salvo é guardado na pasta da IDE enquanto se digita; hoje só existe na página. Já feito para os arquivos grandes: os remendos ficam em disco. Vê-se: depois de uma queda de energia, a aba volta com o que estava escrito.
 2. **Terminal que sobrevive ao recarregar.** O shell pertence ao núcleo, não à conexão. Vê-se: recarregar a página traz o terminal de volta com a saída.
-3. **Salvar sem corrida.** A conferência "o arquivo mudou no disco?" e a troca do arquivo ficam seguidas no núcleo, uma gravação por vez no mesmo arquivo. Vê-se: o aviso de conflito aparece sempre, nunca uma gravação por cima.
-4. **Atalho não escapa do projeto.** O caminho é conferido depois de resolver junções e links, não só pelo texto. Vê-se: um repositório baixado com um atalho para fora não faz a IDE gravar fora dele.
+3. **Salvar sem corrida.** A conferência "o arquivo mudou no disco?" e a troca do arquivo ficam seguidas no núcleo, uma gravação por vez no mesmo arquivo. Já feito. Vê-se: o aviso de conflito aparece sempre, nunca uma gravação por cima.
+4. **Projeto desconhecido não roda nada sozinho.** Abrir um repositório baixado hoje já pode iniciar servidores de linguagem e tarefas dele. Vê-se: na primeira vez a IDE pergunta se a pasta é de confiança; até lá, só edita.
 5. **Busca que mostra enquanto acha.** Hoje a resposta vem inteira, ou cortada aos 8 segundos. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
 6. **Índice que acompanha o disco.** O vigia atualiza o índice em vez de refazê-lo a cada 60 segundos. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
 7. **Abrir mais rápido.** A página pede dezenas de arquivos soltos ao abrir; juntos e já comprimidos são um pedido. Vê-se: tempo até poder digitar.

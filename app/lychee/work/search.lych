@@ -20,8 +20,9 @@ fn _worker(project str, q Query, jobs chan _Batch, done chan _Part, until int) {
 	for b in jobs {
 		p := _Part{number: b.number}
 		for rel in b.paths {
-			if time_ms() > until { break }
-			hits := search_file(m, base.join(project, replace(rel, "/", "\\")), rel)
+			// um lote com mais do que cabe na resposta já pode parar
+			if time_ms() > until || len(p.hits) > MAX_HITS { break }
+			hits := search_file(m, base.join(project, replace(rel, "/", "\\")), rel, MAX_HITS)
 			if len(hits) == 0 { continue }
 			p.files += 1
 			for h in hits { append(p.hits, h) }
@@ -30,22 +31,41 @@ fn _worker(project str, q Query, jobs chan _Batch, done chan _Part, until int) {
 	}
 }
 
-fn search(h hub.Hub, project str, q Query) !str {
-	if q.text == "" { return "{\"hits\":[],\"files\":0,\"truncated\":false}" }
-	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
-	matcher(q)?
+struct Searchable { paths []str  cut bool }
+
+// Só os caminhos que a busca abre, sem montar o índice inteiro a cada pedido.
+fn searchable(h hub.Hub, project str) Searchable {
+	key := "caminhos:${base.fold_case(project)}"
+	if hub.get(h, _index_key(project)) != none {
+		if t := hub.get(h, key) {
+			all_ := split(t, "\n")
+			return Searchable{paths: filter(all_[1..], p => p != ""), cut: all_[0] == "1"}
+		}
+	}
 	ix := index_of(h, project, false)
 	paths := make([]str, 0)
 	for f in ix.files {
 		if f.size <= MAX_BYTES && !contains(BINARY, lower(base.extension(f.path))) { append(paths, f.path) }
 	}
+	first := "0"
+	if ix.cut { first = "1" }
+	hub.put(h, key, "${first}\n${join(paths, "\n")}", 60000)
+	return Searchable{paths: paths, cut: ix.cut}
+}
+
+fn search(h hub.Hub, project str, q Query) !str {
+	if q.text == "" { return "{\"hits\":[],\"files\":0,\"truncated\":false}" }
+	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
+	matcher(q)?
+	list := searchable(h, project)
+	paths := list.paths
 	total := (len(paths) + BATCH - 1) / BATCH
 	jobs := make(chan _Batch)
 	done := make(chan _Part)
 	workers := min(cpus(), total)
 	until := time_ms() + DEADLINE
 	for i in 0..workers { spawn(_worker, project, q, jobs, done, until) }
-	truncated := ix.cut
+	truncated := list.cut
 	hits := make([]str, 0)
 	files := 0
 	ready := make(map[int]_Part)
@@ -73,49 +93,14 @@ fn search(h hub.Hub, project str, q Query) !str {
 	return "{\"hits\":${base.list_of(hits)},\"files\":${files},\"truncated\":${truncated}}"
 }
 
-// Os achados de um arquivo, um por linha, já em JSON.
-fn search_file(m Matcher, path str, rel str) []str {
+// Até `most` achados de um arquivo, um por linha, já em JSON.
+fn search_file(m Matcher, path str, rel str, most int) []str {
 	out := make([]str, 0)
 	data := read_file(win.native(path)) or return out
 	if base.looks_binary(data) { return out }
-	ascii := base.is_ascii(data)
 	// arquivo em Windows-1252: os acentos também são achados e aparecem certos
-	if !ascii { data = base.decode_text(data).text }
-	if !_any(m, data, ascii) { return out }
-	if m.q.regex {
-		n := 0
-		at := 0
-		while at <= len(data) {
-			end := find_from(data, "\n", at)
-			if end < 0 { end = len(data) }
-			n += 1
-			line := _no_cr(data, at, end)
-			if h := find_in(m, line, ascii) { append(out, _hit(rel, line, n, h)) }
-			if len(out) >= MAX_HITS { return out }
-			at = end + 1
-		}
-		return out
-	}
-	hay := data
-	if m.folds { hay = base.fold_case(data) } else if !m.q.case { hay = lower(data) }
-	at := 0
-	n := 1
-	counted := 0
-	while len(out) < MAX_HITS {
-		x := find_from(hay, m.needle, at)
-		if x < 0 { return out }
-		start := x
-		while start > 0 && data[start - 1] != '\n' { start -= 1 }
-		n += newlines(data, counted, start)
-		counted = start
-		end := find_from(data, "\n", x)
-		if end < 0 { end = len(data) }
-		line := _no_cr(data, start, end)
-		stop := min(x - start + len(m.needle), len(line))
-		append(out, _hit(rel, line, n, Hit{start: min(x - start, stop), end: stop}))
-		if end >= len(data) { return out }
-		at = end + 1
-	}
+	if !base.is_ascii(data) { data = base.decode_text(data).text }
+	for x in scan(m, data, true, most) { append(out, _hit(rel, x.text, x.line + 1, Hit{start: x.start, end: x.end})) }
 	return out
 }
 

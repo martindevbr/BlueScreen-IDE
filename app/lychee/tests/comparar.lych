@@ -1,0 +1,297 @@
+// Compara dois núcleos pedido a pedido. Cada um recebe uma cópia igual do projeto de exemplo.
+//   lychee run comparar.lych http://127.0.0.1:4781 http://127.0.0.1:4791 <pasta de trabalho> [--tudo]
+// Sai com código 1 quando há diferença que não está na lista das esperadas (cada uma com o motivo).
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "../base"
+import "../win"
+import "amostra.lych"
+
+struct Side { url str  dir str }
+
+// `skip`: campos que mudam a cada vez. `why`: a diferença é de propósito, e este é o motivo.
+struct Case { name str  method str  path str  body str  headers map[str]str  skip []str  why str }
+
+struct Tally { same int  wanted int  bad int }
+
+fn get(path str) Case { return Case{name: path, method: "GET", path: path} }
+
+fn post(path str, body str) Case { return Case{name: "${path} ${body[..min(len(body), 60)]}", method: "POST", path: path, body: body} }
+
+fn put(path str, body str) Case { return Case{name: "PUT ${path}", method: "PUT", path: path, body: body, skip: ["mtime"]} }
+
+fn on(c Case, why str) Case {
+	c.why = why
+	return c
+}
+
+fn without(c Case, skip []str) Case {
+	c.skip = skip
+	return c
+}
+
+fn encode(s str) str {
+	out := make([]byte, 0)
+	for c in s {
+		if is_letter(c) || is_digit(c) || c == '-' || c == '_' || c == '.' || c == '/' { append(out, c) } else {
+			h := "0123456789ABCDEF"
+			push(out, "%${chr(h[int(c) >> 4])}${chr(h[int(c) & 15])}")
+		}
+	}
+	return str(out)
+}
+
+fn ask(s Side, c Case) !Response {
+	path := replace(c.path, "{P}", encode(base.slashes(s.dir)))
+	body := replace(c.body, "{P}", base.slashes(s.dir))
+	h := {"content-type": "text/plain;charset=UTF-8"}
+	for k, v in c.headers { h[k] = v }
+	return http_fetch(c.method, s.url + path, h, body)?
+}
+
+// A resposta sem o que é de cada lado: a pasta do projeto e o endereço.
+fn neutral(s Side, t str) str {
+	a := replace(t, replace(s.dir, "\\", "\\\\"), "<P>")
+	return replace(replace(a, s.dir, "<P>"), base.slashes(s.dir), "<P>")
+}
+
+fn differences(a Json, b Json, at str, skip []str, out []str) {
+	if len(out) > 12 { return }
+	match a {
+		JObj(x) {
+			match b {
+				JObj(y) {
+					for k, v in x {
+						if contains(skip, k) { continue }
+						if w := y[k] { differences(v, w, "${at}.${k}", skip, out) } else if v != JNull { append(out, "${at}.${k}: falta (era ${short(v)})") }
+					}
+					for k, w in y {
+						if !has(x, k) && !contains(skip, k) && w != JNull { append(out, "${at}.${k}: a mais (${short(w)})") }
+					}
+					return
+				}
+				else { }
+			}
+		}
+		JList(x) {
+			match b {
+				JList(y) {
+					if len(x) != len(y) { append(out, "${at}: ${len(x)} itens contra ${len(y)}") }
+					for i in 0..min(len(x), len(y)) { differences(x[i], y[i], "${at}[${i}]", skip, out) }
+					return
+				}
+				else { }
+			}
+		}
+		JNum(x) {
+			match b {
+				JNum(y) {
+					if abs(x - y) <= 0.001 * max(1.0, abs(x) / 1000000000.0) { return }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+	if a != b { append(out, "${at}: ${short(a)} contra ${short(b)}") }
+}
+
+fn short(j Json) str {
+	t := json_text(j)
+	return t[..min(len(t), 90)]
+}
+
+fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
+	out := make([]str, 0)
+	ra := ask(a, c) catch e { Response{status: 0, body: e} }
+	rb := ask(b, c) catch e { Response{status: 0, body: e} }
+	if ra.status != rb.status { append(out, "status ${ra.status} contra ${rb.status}: ${neutral(a, ra.body)[..min(100, len(neutral(a, ra.body)))]} | ${neutral(b, rb.body)[..min(100, len(neutral(b, rb.body)))]}") }
+	if len(out) == 0 {
+		if ra.type != rb.type { append(out, "tipo ${ra.type} contra ${rb.type}") }
+		x := neutral(a, ra.body)
+		y := neutral(b, rb.body)
+		if starts_with(ra.type, "application/json") {
+			jx := json_parse(x) catch e { JStr("não é JSON: ${e}") }
+			jy := json_parse(y) catch e { JStr("não é JSON: ${e}") }
+			differences(jx, jy, "", c.skip, out)
+		} else if x != y { append(out, "corpo de ${len(x)} contra ${len(y)} bytes") }
+		for k in ["content-security-policy", "content-range", "x-file-size", "accept-ranges", "x-content-type-options"] {
+			va := ra.headers[k] or ""
+			vb := rb.headers[k] or ""
+			if va != vb && (va != "" || c.why == "") && va != "" { append(out, "cabeçalho ${k}: ${va} contra ${vb}") }
+		}
+	}
+	if len(out) == 0 {
+		t.same += 1
+		if all_ { println("igual     ${c.name}") }
+		return
+	}
+	if c.why != "" {
+		t.wanted += 1
+		println("de propósito  ${c.name}\n    motivo: ${c.why}")
+	} else {
+		t.bad += 1
+		println("DIFERENTE ${c.name}")
+	}
+	for d in out { println("    ${d}") }
+}
+
+fn cases() []Case {
+	p := "?project={P}"
+	utf := "lê os bytes que não são UTF-8 como Windows-1252 em vez de mostrar �"
+	c := [get("/api/session"), without(get("/api/projects?root={P}"), ["mtime"]), get("/api/project/info?path={P}"), get("/api/project/info?path={P}/nada"), get("/api/project/info"), get("/api/tree"), get("/api/rota-que-nao-existe")]
+	for d in ["", "src", "src/main/java", "src/main/java/com/acme", "src/test/java/com/acme", "nomes", "textos", "web", "a", "dados", "nada", "../", "src/../web", "C:/Windows"] { append(c, get("/api/tree${p}&dir=${encode(d)}")) }
+	append(c, get("/api/tree${p}&compact=0"))
+	append(c, get("/api/tree${p}&dir=src/main/java&compact=0&fresh=1"))
+	for f in ["README.md", "pom.xml", "textos/utf8-bom.txt", "textos/windows.txt", "textos/vazio.txt", "textos/sem-fim.txt", "textos/utf16.txt", "textos/controle.txt", "nomes/com espaço & 100% #1+2.txt", "nomes/ação 日本 😀.txt", "dados/imagem.png", "dados/grande.log", "nada.txt", "../fora.txt", "a\\b\\c\\d\\fundo.txt"] {
+		append(c, get("/api/file${p}&file=${encode(f)}"))
+		append(c, get("/api/raw${p}&file=${encode(f)}"))
+	}
+	append(c, on(get("/api/file${p}&file=src"), "abrir uma pasta como arquivo diz isso, em vez de \"Acesso negado\""))
+	append(c, get("/api/raw${p}&file=dados/grande.log&offset=100&len=50"))
+	append(c, get("/api/raw${p}&file=dados/grande.log&offset=99999999&len=50"))
+	for h in ["bytes=0-99", "bytes=1000-1999", "bytes=-100", "bytes=99999999-"] {
+		x := get("/api/raw${p}&file=dados/grande.log")
+		x.headers["range"] = h
+		x.name = "${x.name} ${h}"
+		if h == "bytes=99999999-" { x = on(x, "a resposta 416, sem corpo, também leva o tipo do arquivo") }
+		append(c, x)
+	}
+	append(c, get("/api/index${p}&fresh=1"))
+	append(c, get("/api/index${p}&meta=1"))
+	append(c, on(get("/api/overview${p}"), "os sistemas de build entram na etapa 3"))
+	for q in ["procurado", "PROCURADO", "ação", "AÇÃO", "nada disso", "valor=77 ", "a", "", "foo", "."] {
+		x := get("/api/search${p}&q=${encode(q)}")
+		if contains(["procurado", "PROCURADO", "ação", "AÇÃO", "a", "."], q) { x = on(x, utf) }
+		append(c, x)
+		append(c, on(get("/api/search${p}&q=${encode(q)}&case=1"), utf))
+	}
+	for q in ["foo\\b", "^foo", "foo$", "fo+", "\\bfoo\\w+", "(ab) \\1", "foo(?=bar)", "[a-c]+f", "caf.", "café", "\\d{5} linha", "^\\s+$", "(", "[z-a]", "public (abstract )?class", "\\w+Exception"] {
+		x := get("/api/search${p}&regex=1&q=${encode(q)}")
+		if contains(["(", "[z-a]"], q) { x = on(x, "o texto do erro é nosso, em português") }
+		append(c, x)
+		append(c, on(get("/api/search${p}&regex=1&case=1&q=${encode(q)}"), "o texto do erro, quando a expressão é inválida"))
+	}
+	append(c, post("/api/file/stat${p}", "{\"files\":[\"README.md\",\"nada\",\"src\",\"../x\",\"nomes/ação 日本 😀.txt\"]}"))
+	for d in ["src/main/java/com/acme", "src/main/java", "src/test/java/com/acme", "web", ""] { append(c, get("/api/file/pkg${p}&dir=${d}")) }
+	for x in ["summary", "changes", "changes?mode=last", "changes?mode=range&base=HEAD~1", "changes?mode=range&base=HEAD~1&rev=HEAD", "changes?mode=last&rev=--output=x", "log", "log?n=1", "log?file=textos/sem-fim.txt"] {
+		q := split(x, "?")
+		extra := ""
+		if len(q) > 1 { extra = "&" + q[1] }
+		append(c, get("/api/${q[0]}${p}${extra}"))
+	}
+	for f in ["textos/windows.txt", "novo não versionado.txt", "textos/misto.txt", "textos/sem-fim.txt"] {
+		append(c, get("/api/diff${p}&file=${encode(f)}"))
+		append(c, get("/api/diff${p}&mode=last&file=${encode(f)}"))
+		append(c, get("/api/diff${p}&mode=range&base=HEAD~1&rev=HEAD&file=${encode(f)}"))
+	}
+	for l in [1, 2, 9] { append(c, get("/api/blame${p}&file=textos/sem-fim.txt&line=${l}")) }
+	append(c, post("/api/blame${p}&file=textos/sem-fim.txt&line=2", "nova\nsem quebra no fim\nmais uma"))
+	append(c, get("/api/changes?project={P}/src/main"))
+	append(c, get("/api/watch${p}/nada"))
+	append(c, get("/api/logs/heavy?min=1000000&project={P}"))
+	append(c, get("/api/terminal/shells"))
+	append(c, get("/api/terminal/running?pids=0,abc"))
+	append(c, get("/api/ide/open"))
+	append(c, get("/api/studio"))
+	append(c, get("/api/settings"))
+	append(c, post("/api/settings", "{\"tema\":\"escuro\",\"n\":1.5,\"l\":[1,null]}"))
+	append(c, get("/api/settings"))
+	append(c, on(post("/api/settings", "{quebrado"), "o texto do erro de JSON é da biblioteca de cada um"))
+	append(c, without(get("/api/settings"), []))
+	append(c, get("/"))
+	append(c, get("/app.js"))
+	append(c, get("/instalar"))
+	append(c, get("/vendor/monaco/vs/loader.js"))
+	append(c, get("/../Cargo.toml"))
+	append(c, get("/%2e%2e/Cargo.toml"))
+	append(c, get("/..%5cCargo.toml"))
+	append(c, get("/nada.js"))
+	append(c, get("/plugins/sheets.js"))
+	append(c, get("/plugins/nada.js"))
+	return c
+}
+
+fn writes() []Case {
+	p := "?project={P}"
+	devices := "nomes que o Windows reserva para aparelhos são recusados"
+	c := [put("/api/file${p}&file=textos/sem-fim.txt", "mudado ação\r\nfim"), get("/api/raw${p}&file=textos/sem-fim.txt"), put("/api/file${p}&file=textos/windows.txt&encoding=windows-1252", "ação €\r\n"), get("/api/raw${p}&file=textos/windows.txt"), put("/api/file${p}&file=textos/windows.txt&encoding=windows-1252", "日本"), put("/api/file${p}&file=textos/utf8-bom.txt&bom=1", "com BOM"), get("/api/raw${p}&file=textos/utf8-bom.txt"), put("/api/file${p}&file=textos/vazio.txt&encoding=latin9", "x"), put("/api/file${p}&file=textos/vazio.txt&expectMtime=5&expectSize=0", "x"), put("/api/file${p}&file=textos/vazio.txt&expectMtime=5&expectSize=9", "x"), put("/api/file${p}&file=../fora.txt", "x"), put("/api/file${p}&file=textos/criado.txt", "novo"), get("/api/raw${p}&file=textos/criado.txt")]
+	bytes_ := put("/api/file${p}&file=dados/bytes.bin", "\x00\x01\xFF\xFE\x00")
+	bytes_.headers["content-type"] = "application/octet-stream"
+	append(c, bytes_)
+	append(c, get("/api/raw${p}&file=dados/bytes.bin"))
+	append(c, on(put("/api/file${p}&file=textos/vazio.txt:oculto", "x"), "não grava em fluxo escondido (NTFS) de outro arquivo"))
+	n := "/api/file/new${p}"
+	for b in ["{\"path\":\"novo/a/b.txt\",\"content\":\"oi\"}", "{\"path\":\"novo/a/b.txt\"}", "{\"path\":\"novo/pasta\",\"dir\":true}", "{\"path\":\"\"}", "{\"path\":\"a:b\"}", "{\"path\":\"../x\"}", "{\"path\":\"x.\"}", "{\"path\":\"/novo/c.txt\"}", "{\"path\":\"novo\\\\d.txt\"}", "{ruim"] {
+		x := post(n, b)
+		if b == "{ruim" { x = on(x, "o texto do erro de JSON é da biblioteca de cada um") }
+		append(c, x)
+	}
+	append(c, on(post(n, "{\"path\":\"aux.txt\"}"), devices))
+	append(c, get("/api/raw${p}&file=novo/a/b.txt"))
+	m := "/api/file/move${p}"
+	for b in ["{\"from\":\"novo/a/b.txt\",\"to\":\"novo/z/c.txt\"}", "{\"from\":\"novo/z/c.txt\",\"to\":\"novo/z/C.txt\"}", "{\"from\":\"nada\",\"to\":\"x\"}", "{\"from\":\"README.md\",\"to\":\"pom.xml\"}", "{\"from\":\"\",\"to\":\"x\"}", "{\"from\":\"novo/pasta\",\"to\":\"novo/pasta2\"}", "{\"from\":\"README.md\",\"to\":\"../x\"}"] { append(c, post(m, b)) }
+	append(c, get("/api/tree${p}&dir=novo"))
+	append(c, on(get("/api/file/new${p}"), "o método errado responde igual; a lista fica aqui de guarda"))
+	append(c, post("/api/file/delete${p}", "{\"paths\":[]}"))
+	append(c, post("/api/file/delete${p}", "{\"paths\":[\"../x\"]}"))
+	append(c, post("/api/file/delete${p}", "{\"paths\":[\"\"]}"))
+	append(c, post("/api/file/delete${p}", "{\"paths\":[\"nada\"]}"))
+	append(c, post("/api/project/new", "{\"parent\":\"{P}\",\"name\":\"filho\",\"git\":true,\"readme\":true}"))
+	append(c, post("/api/project/new", "{\"parent\":\"{P}\",\"name\":\"filho\"}"))
+	append(c, post("/api/project/new", "{\"parent\":\"{P}\",\"name\":\"a/b\"}"))
+	append(c, post("/api/project/new", "{\"parent\":\"{P}/x/y\",\"name\":\"z\"}"))
+	append(c, get("/api/raw${p}&file=filho/README.md"))
+	return c
+}
+
+fn big_cases() []Case {
+	q := "?project={P}&file=dados/grande.log"
+	c := [get("/api/big/info${q}"), get("/api/big/lines${q}&from=0&count=3"), get("/api/big/lines${q}&from=39998&count=10"), get("/api/big/lines${q}&from=99999&count=10"), get("/api/big/search${q}&q=valor%3D77%20"), get("/api/big/search${q}&q=LINHA&case=1"), get("/api/big/search${q}&q=9%5Cd%2B7%20linha&regex=1"), get("/api/big/search${q}&q=(&regex=1")]
+	c[7] = on(c[7], "o texto do erro é nosso, em português")
+	append(c, post("/api/big/edit${q}&from=5&to=7", "trocada ação\noutra\nmais uma"))
+	append(c, post("/api/big/edit${q}&from=100&to=200&del=1", ""))
+	append(c, get("/api/big/lines${q}&from=3&count=8"))
+	append(c, get("/api/big/lines${q}&from=95&count=10"))
+	append(c, get("/api/big/search${q}&q=trocada"))
+	append(c, post("/api/big/history${q}&a=undo", ""))
+	append(c, post("/api/big/history${q}&a=redo", ""))
+	append(c, post("/api/big/history${q}&a=nada", ""))
+	append(c, post("/api/big/edit${q}&from=5&to=999999", "x"))
+	append(c, on(without(post("/api/big/save${q}", ""), ["ms", "mtime"]), "monta o arquivo ao lado e troca, em vez de gravar por cima do fim"))
+	append(c, get("/api/raw${q}"))
+	return c
+}
+
+fn wait_index(s Side) {
+	for i in 0..100 {
+		r := http_get("${s.url}/api/big/info?project=${encode(base.slashes(s.dir))}&file=dados/grande.log") or return
+		if contains(r.body, "\"done\":true") { return }
+		sleep(20)
+	}
+}
+
+fn main() ! {
+	a := args()
+	if len(a) < 3 {
+		eprintln("uso: comparar <endereço do Rust> <endereço do Lychee> <pasta de trabalho> [--tudo]")
+		exit(2)
+	}
+	all_ := contains(a, "--tudo")
+	work := "${a[2]}\\comparar-${unix_time()}"
+	sides := [Side{url: a[0], dir: work + "\\um\\exemplo"}, Side{url: a[1], dir: work + "\\dois\\exemplo"}]
+	make_sample(sides[0].dir)?
+	// a segunda pasta é cópia da primeira, com as mesmas datas
+	r := run(["robocopy", sides[0].dir, sides[1].dir, "/E", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NJH", "/NJS"])?
+	if r.code > 7 { fail "robocopy: ${r.out}" }
+	t := Tally{}
+	for c in cases() { compare(sides[0], sides[1], c, t, all_) }
+	for s in sides { wait_index(s) }
+	for c in big_cases() { compare(sides[0], sides[1], c, t, all_) }
+	for c in writes() { compare(sides[0], sides[1], c, t, all_) }
+	println("\n${t.same} iguais, ${t.wanted} diferentes de propósito, ${t.bad} diferentes")
+	delete_tree(work) catch e { println("sobrou ${work}: ${e}") }
+	if t.bad > 0 { exit(1) }
+}

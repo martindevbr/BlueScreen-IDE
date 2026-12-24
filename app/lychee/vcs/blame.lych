@@ -1,0 +1,35 @@
+// Quem deixou uma linha como está.
+
+import "../base"
+import "../hub"
+import "../win"
+import "../work"
+
+// `text` é o que está no editor, com o que ainda não foi salvo, quando `edited`.
+fn blame(h hub.Hub, dir str, file str, line int, edited bool, text str) str {
+	at := max(1, line)
+	nobody := "{\"commit\":null,\"line\":${at}}"
+	if work.vcs_of(h, dir) != "git" || !base.within(dir, base.absolute(file, dir)) { return nobody }
+	args := ["blame", "--porcelain", "-L", "${at},${at}"]
+	tmp := ""
+	if edited {
+		tmp = "${env("TEMP") or dir}\\bs-blame-${random(1000000000)}"
+		win.save(tmp, text) catch e { return nobody }
+		append(args, "--contents")
+		append(args, tmp)
+	}
+	append(args, "--")
+	append(args, file)
+	out := lines(git(dir, args).out)
+	if tmp != "" { win.erase(tmp) }
+	if len(out) == 0 { return nobody }
+	head := split(out[0], " ")
+	if len(head) < 3 || replace(head[0], "0", "") == "" { return nobody }
+	c := Commit{id: head[0], hash: head[0][..min(7, len(head[0]))]}
+	for l in out {
+		if starts_with(l, "author ") { c.author = l[7..] }
+		if starts_with(l, "author-time ") { c.ts = parse_int(trim(l[12..])) or 0 }
+		if starts_with(l, "summary ") { c.subject = l[8..] }
+	}
+	return "{\"commit\":${_commit_json(c)},\"line\":${parse_int(head[1]) or at}}"
+}

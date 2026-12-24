@@ -1,0 +1,122 @@
+// Prova: uma janela do Windows com o WebView2 dentro, só com Lychee. Ponto de partida da etapa 6; não faz parte do núcleo.
+//   lychee build janela.lych, com o WebView2Loader.dll ao lado, e o núcleo atendendo na porta 4791:
+//   janela.exe <pasta de dados do WebView2> <print.png>
+// A janela abre fora da tela, espera a página, grava um print e fecha.
+// Cuidado aprendido aqui: uma função só pode ir para o Windows pelo nome, escrita na própria chamada. Guardada numa
+// variável ela é outra coisa, e o Windows cai ao chamá-la.
+
+import "../win"
+extern "user32.dll" "RegisterClassExW" fn _class(c ptr) i32
+extern "user32.dll" "CreateWindowExW" fn _window(ex int, class ptr, title ptr, style int, x int, y int, w int, h int, parent int, menu int, inst int, p int) int
+extern "user32.dll" "DefWindowProcW" fn _def(h int, m int, a int, b int) int
+extern "user32.dll" "GetMessageW" fn _get(m ptr, h int, a int, b int) i32
+extern "user32.dll" "DispatchMessageW" fn _dispatch(m ptr) int
+extern "user32.dll" "TranslateMessage" fn _translate(m ptr) int
+extern "user32.dll" "PostQuitMessage" fn _quit(c int)
+extern "user32.dll" "SetTimer" fn _timer(h int, id int, ms int, f int) int
+extern "user32.dll" "SetWindowLongPtrW" fn _set(h int, i int, v int) int
+extern "user32.dll" "GetWindowLongPtrW" fn _getp(h int, i int) int
+extern "kernel32.dll" "EncodePointer" fn _enc4(f fn(int, int, int, int) int) int
+extern "kernel32.dll" "EncodePointer" fn _enc3(f fn(int, int, int) int) int
+extern "kernel32.dll" "EncodePointer" fn _enc1(f fn(int) int) int
+extern "kernel32.dll" "DecodePointer" fn _dec(p int) int
+extern "WebView2Loader.dll" "CreateCoreWebView2EnvironmentWithOptions" fn _env(browser int, data ptr, opts int, handler int) i32
+extern "shlwapi.dll" "SHCreateStreamOnFileEx" fn _stream(path ptr, mode int, attrs int, create int, t int, out ptr) i32
+
+fn qi(this int, iid int, out int) int {
+	win.poke64(out, this)
+	return 0
+}
+fn one(this int) int { return 1 }
+fn p64(at int) int { return win.get64(win.peek(at, 8), 0) }
+
+// um objeto COM com um método só, e a memória comum em +8
+fn handler(f int, shared int) int {
+	o := win.reserve(16)
+	t := win.reserve(32)
+	win.poke64(o, t)
+	win.poke64(o + 8, shared)
+	win.poke64(t, _dec(_enc3(qi)))
+	win.poke64(t + 8, _dec(_enc1(one)))
+	win.poke64(t + 16, _dec(_enc1(one)))
+	win.poke64(t + 24, f)
+	return o
+}
+fn on_env(this int, hr int, env int) int {
+	s := p64(this + 8)
+	println("ambiente", hr, env != 0)
+	win.com_call(env, 3, [p64(s), handler(_dec(_enc3(on_controller)), s)])
+	return 0
+}
+fn on_controller(this int, hr int, c int) int {
+	s := p64(this + 8)
+	println("controlador", hr, c != 0)
+	flush()
+	win.com_call(c, 1, [])
+	win.poke64(s + 8, c)
+	r := win.reserve(16)
+	b := make([]byte, 16, 0)
+	win.put32(b, 8, 1200)
+	win.put32(b, 12, 760)
+	win.poke(r, b)
+	win.com_call(c, 6, [r])
+	v := win.com_out(c, 25, [])
+	win.poke64(s + 16, v)
+	url := win.wide("http://127.0.0.1:4791/")
+	u := win.reserve(len(url))
+	win.poke(u, url)
+	println("navegar", win.com_call(v, 5, [u]))
+	flush()
+	_timer(p64(s), 1, 4000, 0)
+	return 0
+}
+fn on_shot(this int, hr int, x int) int {
+	println("print", hr)
+	st := p64(p64(this + 8) + 24)
+	win.com_call(st, 8, [0])
+	win.com_free(st)
+	win.com_call(p64(p64(this + 8) + 8), 24, [])
+	_quit(0)
+	return 0
+}
+fn proc(h int, m int, a int, b int) int {
+	if m == 0x113 {
+		s := _getp(h, -21)
+		out := make([]byte, 8, 0)
+		println("arquivo", _stream(win.wide(args()[1]), 0x1001, 0x80, 1, 0, out))
+		win.poke64(s + 24, win.get64(out, 0))
+		println("captura", win.com_call(p64(s + 16), 30, [0, win.get64(out, 0), handler(_dec(_enc3(on_shot)), s)]))
+		flush()
+		_timer(h, 1, 600000, 0)
+		return 0
+	}
+	return _def(h, m, a, b)
+}
+fn main() {
+	win.com_start()
+	name := win.wide("BSLychee")
+	n := win.reserve(len(name))
+	win.poke(n, name)
+	c := make([]byte, 80, 0)
+	win.put32(c, 0, 80)
+	win.put64(c, 8, _dec(_enc4(proc)))
+	win.put64(c, 64, n)
+	flush()
+	println("classe", _class(c) != 0)
+	flush()
+	// fora da tela: a prova não atrapalha ninguém
+	h := _window(0x08000080, win.wide("BSLychee"), win.wide("BlueScreen"), 0x90000000, -8000, -8000, 1200, 760, 0, 0, 0, 0)
+	println("janela", h != 0)
+	flush()
+	s := win.reserve(32)
+	win.poke64(s, h)
+	_set(h, -21, s)
+	println("pedido", _env(0, win.wide(args()[0]), 0, handler(_dec(_enc3(on_env)), s)))
+	flush()
+	m := make([]byte, 48, 0)
+	while _get(m, 0, 0, 0) > 0 {
+		_translate(m)
+		_dispatch(m)
+	}
+	println("fim")
+}
