@@ -61,7 +61,7 @@ fn _serve(s Site, c NetConn) ! {
 	}
 	o := route_owner(s, what[1]) or return
 	http_timeout(0)
-	r := http_stream("GET", _url(o, what[1], what[2]), _headers(s, false, ""), "")?
+	r := http_stream("GET", _url(o, what[1], what[2]), _headers(s, false, false, ""), "")?
 	net_write(c, "HTTP/1.1 ${r.status} OK\r\nContent-Type: ${replace(r.type, "\n", "")}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: ${what[0]}\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n") catch e {
 		http_stop(r)
 		return

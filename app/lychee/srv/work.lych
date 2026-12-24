@@ -39,6 +39,12 @@ fn workspace(r Req) !?Response {
 	if n == "lint" {
 		p := in_project(r, "file")?
 		x := _lint_asker(r.app, p)
+		// pela rede, só as regras de texto: uma ferramenta pode rodar o que está no projeto (a configuração do ESLint)
+		if r.app.far {
+			text := body_of(r)?
+			if !is_post(r) { text = base.decode_text(win.read_all_of(p.path) or "").text }
+			return ok(lint.result_json(lint.lint_live(p.rel, text, lint.no_plugin())))
+		}
 		if is_post(r) { return ok(lint.result_json(lint.lint_live(p.rel, body_of(r)?, x))) }
 		data := win.read_all_of(p.path) catch e { return ok(lint.result_json(lint.Result{note: e})) }
 		return ok(lint.result_json(lint.lint_file(lint.Place{hub: h, home: r.app.home, project: p.project, file: p.path}, p.rel, data, x)))

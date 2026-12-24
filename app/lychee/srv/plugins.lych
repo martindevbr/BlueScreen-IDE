@@ -29,7 +29,7 @@ fn extensions(r Req) !?Response {
 
 fn _pass(r Req, o plugins.Owner) !Response {
 	h := r.http.headers
-	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: same_secret(h[H_TOKEN] or "", r.app.token)}
+	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: !r.app.far && same_secret(h[H_TOKEN] or "", r.app.token), far: r.app.far}
 	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
 }
 

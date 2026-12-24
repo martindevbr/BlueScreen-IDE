@@ -13,11 +13,7 @@ fn system(r Req) !?Response {
 	n := r.name
 	app := r.app
 	if n == "session" { return ok("{\"remote\":false,\"authed\":true}") }
-	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", _network(), "plugins", plugins.list_json(site(app)), "desktop", "${window_of(app, "janela") != 0}"])) }
-	if n == "network" {
-		if !is_post(r) || json_get(body_json(r)?, "enable") == none { return ok(_network()) }
-		return none
-	}
+	if n == "config" { return ok(base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", network_json(app), "plugins", plugins.list_json(site(app)), "desktop", "${window_of(app, "janela") != 0}"])) }
 	if n == "settings" { return _settings(r)? }
 	if n == "plugins" {
 		if is_post(r) {
@@ -52,8 +48,6 @@ fn _running(pids str) str {
 	}
 	return base.object(pairs)
 }
-
-fn _network() str { return "{\"enabled\":false,\"pin\":null,\"port\":0,\"urls\":[],\"lockedFor\":null,\"pinChanges\":0}" }
 
 fn _settings(r Req) !Response {
 	file := "${r.app.home}\\settings.json"

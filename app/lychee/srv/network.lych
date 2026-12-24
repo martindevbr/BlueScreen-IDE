@@ -1,0 +1,257 @@
+// A rede local: ligar e desligar, quem está dentro, achar outros BlueScreen; e o caminho de um pedido que veio de lá.
+// Quem escuta a rede é outro processo (rede/gate.lych); o que ele traz só entra com o segredo que os dois combinaram.
+
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "../base"
+import "../hub"
+import "../plugins"
+import "../rede"
+import "../win"
+
+fn _lan_port(app App) int { return parse_int(env("BLUESCREEN_LAN_PORT") or "") or app.port + 1 }
+
+// Só nos testes: em vez de a rede toda, um endereço (127.0.0.1), e o anúncio em outra porta.
+fn _lan_host() str { return env("BLUESCREEN_LAN_HOST") or "" }
+
+fn _beacon() int { return parse_int(env("BLUESCREEN_BEACON_PORT") or "") or 4749 }
+
+fn _addresses() []str {
+	if _lan_host() != "" { return [_lan_host()] }
+	return win.local_ips()
+}
+
+fn network_json(app App) str {
+	n := rede.net_of(app.hub)
+	if !n.on { return base.object(["enabled", "false", "pin", "null", "port", "${_lan_port(app)}", "urls", "[]", "lockedFor", "null", "pinChanges", "0"]) }
+	urls := map(_addresses(), ip => "{\"iface\":\"rede\",\"url\":\"http://${ip}:${n.port}\"}")
+	// quem entrou não fica sabendo o PIN: com ele poria outros para dentro
+	if app.far { return base.object(["enabled", "true", "pin", "null", "port", "${n.port}", "urls", base.list_of(urls), "lockedFor", "null", "pinChanges", "0"]) }
+	closed := "null"
+	if n.closed > time_ms() { closed = "${(n.closed - time_ms()) / 1000 + 1}" }
+	return base.object(["enabled", "true", "pin", base.quote(n.pin), "port", "${n.port}", "urls", base.list_of(urls), "lockedFor", closed, "pinChanges", "${n.rounds}"])
+}
+
+fn _enable(app App) ! {
+	port := _lan_port(app)
+	why := rede.change(app.hub, n => {
+		if n.on && rede.gate_alive(n.gate) { return "" }
+		// o porteiro caiu: sobe outro, e quem estava dentro continua
+		again := n.on
+		rede.gate_stop(n.gate)
+		n.secret = hex_encode(random_bytes(24))
+		n.port = port
+		said := ""
+		n.gate = rede.gate_start(exe_path(), rede.Setup{port: port, core: app.port, secret: n.secret, beacon: _beacon(), host: _lan_host()}) catch e {
+			said = e
+			win.Child{}
+		}
+		n.on = said == ""
+		if !again {
+			n.pin = rede.new_pin()
+			n.rounds = 0
+			n.total = 0
+			n.closed = 0
+			n.tries = []
+		}
+		return said
+	})
+	if why != "" { fail base.oops(500, "Não deu para abrir a porta ${port}: ${why}") }
+	base.note(app.home, "rede: ligada na porta ${port}")
+}
+
+fn _disable(app App) {
+	rede.revoke(app.hub, "*")
+	rede.change(app.hub, n => {
+		rede.gate_stop(n.gate)
+		n.gate = win.Child{}
+		n.on = false
+		n.pin = ""
+		n.secret = ""
+		return 0
+	})
+	base.note(app.home, "rede: desligada")
+}
+
+fn _instance(app App) str {
+	if t := hub.get(app.hub, "rede-eu") { return t }
+	t := hex_encode(random_bytes(8))
+	hub.put(app.hub, "rede-eu", t, hub.ALWAYS)
+	return t
+}
+
+fn network(r Req) !?Response {
+	app := r.app
+	n := r.name
+	if n == "mirror/ws" { return _mirror(r)? }
+	if n == "network/beacon" { return _announce(r)? }
+	if n != "network" && !starts_with(n, "network/") { return none }
+	if n == "network" {
+		if !is_post(r) {
+			// o porteiro sozinho não volta: quem o levanta é a página, que pergunta a cada poucos segundos
+			now := rede.net_of(app.hub)
+			if now.on && !rede.gate_alive(now.gate) { _enable(app)? }
+			return ok(network_json(app))
+		}
+		b := body_json(r)?
+		if json_get(b, "project") != none {
+			name := base.text_at(b, "project")
+			rede.change(app.hub, x => {
+				x.project = name
+				return 0
+			})
+			return ok(network_json(app))
+		}
+		if base.flag_at(b, "enable") { _enable(app)? } else { _disable(app) }
+		return ok(network_json(app))
+	}
+	if n == "network/discover" { return ok(rede.found_json(app.hub, _instance(app), _lan_host(), _beacon())) }
+	if n == "network/sessions" {
+		if is_post(r) {
+			id := base.text_at(body_json(r)?, "revoke")
+			if id == "" { fail base.oops(400, "revoke: id da sessão (ou \"*\")") }
+			gone := len(rede.revoke(app.hub, id))
+			if gone == 0 { fail base.oops(404, "sessão não encontrada (já saiu?)") }
+			base.note(app.home, "rede: ${gone} aparelho(s) desconectado(s) pelo PC")
+		}
+		return ok(rede.sessions_json(app.hub))
+	}
+	if n == "network/probe" { return ok(_probe(app, arg(r, "addr"))?) }
+	return none
+}
+
+// O endereço é de um BlueScreen com a rede ligada? A janela só vai para lá se for.
+fn _probe(app App, typed str) !str {
+	url := rede.address_of(typed, _lan_port(app)) or fail base.oops(400, "Endereço inválido. Use o IP do outro PC, ex.: 192.168.0.10")
+	a := plugins.exchange(plugins.Message{method: "GET", url: url + "/api/session", until: time_ms() + 4000}) catch e { fail base.oops(502, "Ninguém respondeu em ${url}. O outro PC está com \"Permitir acesso pela rede\" ligado? O firewall libera a porta?") }
+	j := json_parse(a.body) or JNull
+	match json_get(j, "remote") or JNull {
+		JBool(b) { return "{\"url\":${base.quote(url)},\"authed\":${base.flag_at(j, "authed")}}" }
+		else { fail base.oops(502, "${url} respondeu, mas não é um BlueScreen") }
+	}
+}
+
+// Para onde e o que anunciar: a primeira linha são os endereços. Só o porteiro pergunta.
+fn _announce(r Req) !Response {
+	if !_from_gate(r.app, r.http) { fail base.oops(403, "só para o porteiro da rede") }
+	n := rede.net_of(r.app.hub)
+	to := make([]str, 0)
+	if _lan_host() == "" {
+		append(to, "255.255.255.255")
+		for ip in _addresses() { append(to, ip[..find_last(ip, ".")] + ".255") }
+	} else { append(to, _lan_host()) }
+	project := "null"
+	if n.project != "" { project = base.quote(n.project) }
+	return Response{status: 200, type: "text/plain; charset=utf-8", body: "${join(to, " ")}\n${base.object(["bs", "\"bluescreen\"", "id", base.quote(_instance(r.app)), "host", base.quote(env("COMPUTERNAME") or "localhost"), "port", "${n.port}", "project", project, "v", base.quote(r.app.version)])}"}
+}
+
+fn _mirror(r Req) !Response {
+	app := r.app
+	g := rede.Guest{hub: app.hub, room: app.room, root: app.root, home: app.home}
+	key := arg(r, "ticket")
+	if key != "" {
+		t := hub.get(app.hub, "espelho-senha:${key}") or fail base.oops(403, "senha do espelho vencida")
+		hub.drop(app.hub, "espelho-senha:${key}")
+		g.sid = split(t, " ")[0]
+		g.ip = split(t, " ")[1]
+	} else if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
+	return ws_accept(r.http, rede.mirror, g)
+}
+
+// ---------- o caminho de um pedido que veio da rede ----------
+
+fn _from_gate(app App, req Request) bool { return same_secret(req.headers[rede.H_LAN] or "", rede.net_of(app.hub).secret) }
+
+fn _cookie(req Request, name str) str {
+	for p in split(req.headers["cookie"] or "", ";") {
+		x := split(trim(p), "=")
+		if len(x) == 2 && x[0] == name { return x[1] }
+	}
+	return ""
+}
+
+// O pedido como o aparelho o fez: o endereço e a origem dele, e nenhum cabeçalho que só vale nesta máquina.
+fn _undress(req Request) Request {
+	h := make(map[str]str)
+	for k, v in req.headers {
+		if !starts_with(k, "x-bluescreen") && !starts_with(k, "x-lan-") { h[k] = v }
+	}
+	h["host"] = req.headers["x-lan-host"] or ""
+	if v := req.headers["x-lan-origin"] { h["origin"] = v }
+	if v := req.headers["x-lan-site"] { h["sec-fetch-site"] = v }
+	req.headers = h
+	return req
+}
+
+fn from_lan(req Request, app App) !Response {
+	if !_from_gate(app, req) { return refuse(403, "pedido da rede sem o segredo do porteiro") }
+	app.far = true
+	app.lan_ip = req.headers["x-lan-ip"] or ""
+	app.lan_port = rede.net_of(app.hub).port
+	req = _undress(req)
+	why := gate(app, req)
+	if why != "" { return refuse(403, why) }
+	path := req.path
+	// o iframe do preview não leva cookie: vale a chave, para um endereço que tem alguém dentro
+	if starts_with(path, "/api/preview/") {
+		if !rede.somebody_at(app.hub, app.lan_ip) { return refuse(401, "login necessário") }
+		return preview(app, req)
+	}
+	if path == "/api/login" { return _login(req, app) }
+	sid := _cookie(req, "bs_sid")
+	inside := rede.known(app.hub, sid, app.lan_ip)
+	if path == "/api/session" { return ok("{\"remote\":true,\"authed\":${inside}}") }
+	r := Req{app: app, http: req, name: path[min(len(path), 5)..], q: parse_query(req.query)}
+	// um endpoint do Automator é chamado por programas, que não digitam PIN: é o fluxo que diz se aceita a rede
+	if path == "/api/automator/hook" { return _route(r) catch e { _refusal(r, e) } }
+	page_file := !starts_with(path, "/api/") && !starts_with(path, "/plugins/")
+	if !inside {
+		// a tela de entrada é a própria página, que não tem segredo nenhum
+		if page_file { return page(app, req) }
+		return refuse(401, "login necessário")
+	}
+	if page_file { return page(app, req) }
+	if starts_with(path, "/plugins/") { return bundle_reply(app, path) }
+	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
+	if r.name == "mirror/ticket" { return _ticket(r, sid) }
+	return _lan_route(r) catch e { _refusal(r, e) }
+}
+
+fn _lan_route(r Req) !Response {
+	if o := plugins.route_owner(site(r.app), r.name) {
+		// quem escreveu o plugin diz se ele pode ser usado de longe; os outros só rodam no PC
+		if !plugins.serves_lan(site(r.app), o.plugin) { fail base.oops(403, "o plugin ${o.plugin} não atende pela rede") }
+		return _pass(r, o)?
+	}
+	why := rede.refusal(r.app.root, r.http.method, r.name, r.q, r.http.body)
+	if why != "" { fail base.oops(403, why) }
+	return _route(r)?
+}
+
+fn _ticket(r Req, sid str) Response {
+	if !has(r.http.headers, "origin") { return refuse(403, "origem não permitida") }
+	key := hex_encode(random_bytes(24))
+	hub.put(r.app.hub, "espelho-senha:${key}", "${sid} ${r.app.lan_ip}", 15000)
+	return ok("{\"ticket\":\"${key}\"}")
+}
+
+fn _login(req Request, app App) Response {
+	if req.method != "POST" { return refuse(405, "POST") }
+	if len(req.body) > 200 { return refuse(413, "corpo grande demais") }
+	pin := base.text_at(json_parse(req.body) or JNull, "pin")
+	e := rede.enter(app.hub, pin, app.lan_ip)
+	if e.wait > 0 { return refuse(429, "Muitas tentativas. Tente de novo em ${e.wait} s.") }
+	if e.sid == "" {
+		if e.closed { base.note(app.home, "rede: muitos PINs errados (o último de ${app.lan_ip}); PIN trocado e login fechado por um tempo") }
+		// cada erro custa um segundo a quem erra
+		sleep(1000)
+		return refuse(401, "PIN incorreto")
+	}
+	base.note(app.home, "rede: um aparelho entrou com o PIN (${app.lan_ip})")
+	notify(app, "Um aparelho entrou pela rede", "${app.lan_ip}. Não foi você? Desconecte em Configurações › Rede local.")
+	r := ok("{\"ok\":true}")
+	r.headers["Set-Cookie"] = "bs_sid=${e.sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400"
+	return r
+}

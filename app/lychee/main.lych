@@ -20,6 +20,7 @@ import "janela"
 import "kits"
 import "nativo"
 import "plugins"
+import "rede"
 import "srv"
 import "tasks"
 import "watch"
@@ -111,7 +112,7 @@ fn _post(port int, name str) bool {
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
-	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), desk: automator.open_desk(flows, port)}
+	app := srv.App{version: VERSION, root: root, port: port, token: hex_encode(random_bytes(20)), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	kits.apply_path(app.hub, home, false)
 	return app

@@ -1,0 +1,111 @@
+// O que um aparelho da rede pode pedir depois de entrar. O que não está aqui é só do PC: uma rota nova nasce fechada.
+// A regra: ver e editar os projetos da pasta do BlueScreen, sem rodar nada, sem sair dela e sem ler segredos.
+
+import "std/json"
+import "../base"
+import "../win"
+
+const _OPEN = ["GET session config settings plugins projects project/info tree index search overview watch summary changes log diff blame repos timeline vcs/branches file file/pkg raw preview lint big/info big/lines big/search logs/heavy build/info build/runs build/read deps/check sdk/which sdk/jdks sdk/mavens plugin/data plugin/files plugin/info plugin/settings update/status automator/flows automator/catalog automator/runs automator/folders automator/sound agenda/events", "POST file/stat file/new lint big/edit big/history big/save build/exists sdk/which deps/ignore plugin/data agenda/events", "PUT file"]
+
+fn allowed(method str, name str) bool {
+	for l in _OPEN {
+		cut := find(l, " ")
+		if l[..cut] == method { return contains(l[cut..] + " ", " ${name} ") }
+	}
+	return false
+}
+
+// Pastas de controle de versão: gravar nelas (um gancho, uma configuração) é rodar um programa no próximo commit.
+// O Windows abre a mesma pasta por outros nomes: com pontos e espaços no fim, e pelo nome curto (GIT~1).
+fn private_part(name str) bool {
+	n := base.fold_case(name)
+	while n != "" && (n[len(n) - 1] == '.' || n[len(n) - 1] == ' ') { n = n[..len(n) - 1] }
+	return contains([".git", ".svn", ".hg"], n) || starts_with(n, "git~") || starts_with(n, "svn~") || starts_with(n, "hg~")
+}
+
+// O caminho de verdade, com junções e atalhos resolvidos. O que ainda não existe conta pela pasta que o vai ter.
+fn _real(path str) ?str {
+	p := path
+	while !win.exists(p) {
+		up := base.parent(p)
+		if up == "" || up == p { return none }
+		p = up
+	}
+	return win.real_path(p)
+}
+
+fn inside(root str, path str) bool {
+	r := win.real_path(root) or return false
+	p := _real(path) or return false
+	return base.within(r, p)
+}
+
+// "" quando o aparelho pode mexer neste caminho do projeto; senão, por que não.
+fn path_refusal(root str, project str, rel str) str {
+	p := base.absolute(rel, project)
+	if !base.within(project, p) { return "fora do projeto" }
+	if any(split(base.slashes(p), "/"), private_part) { return "pela rede, as pastas .git, .svn e .hg ficam fechadas" }
+	if contains(p[min(2, len(p))..], ":") || !inside(root, p) { return "pela rede, só arquivos da pasta do BlueScreen" }
+	return ""
+}
+
+// O pedido inteiro: os projetos têm de estar dentro de `root`, e cada caminho dentro do projeto.
+fn refusal(root str, method str, name str, q map[str]str, body str) str {
+	if !allowed(method, name) { return "só pelo PC: esta parte não atende pela rede" }
+	for k in ["project", "root"] {
+		if v := q[k] {
+			p := base.absolute(v, root)
+			if v != "" && (!inside(root, p) || any(split(base.slashes(p), "/"), private_part)) { return "pela rede, só projetos dentro da pasta do BlueScreen" }
+		}
+	}
+	if name == "project/info" {
+		if !inside(root, base.absolute(q["path"] or "", root)) { return "pela rede, só projetos dentro da pasta do BlueScreen" }
+	}
+	paths := make([]str, 0)
+	for k in ["file", "dir"] {
+		if v := q[k] { append(paths, v) }
+	}
+	if name == "file/new" || name == "file/stat" || name == "build/exists" {
+		j := json_parse(body) or JNull
+		if name == "file/new" { append(paths, base.text_at(j, "path")) }
+		for f in base.texts_at(j, "files") { append(paths, f) }
+		if name == "build/exists" {
+			if !inside(root, base.absolute(base.text_at(j, "root"), root)) { return "pela rede, só projetos dentro da pasta do BlueScreen" }
+		}
+	}
+	project := base.absolute(q["project"] or "", root)
+	if (q["project"] or "") == "" && len(paths) > 0 { return "project obrigatório" }
+	for p in paths {
+		why := path_refusal(root, project, p)
+		if why != "" { return why }
+	}
+	return ""
+}
+
+test "o que a rede pode" {
+	assert allowed("GET", "file") && allowed("PUT", "file") && allowed("POST", "file/new") && !allowed("POST", "file")
+	for n in ["terminal/shells", "plugin/exec", "plugin/secrets", "vault", "vault/status", "build/run", "vcs/commit", "file/delete", "file/move", "network", "project/new", "automator/run", "", "fil", "file/new session"] { assert !allowed("GET", n) && !allowed("POST", n) && !allowed("DELETE", n) }
+	assert !allowed("POST", "settings") && !allowed("POST", "automator/flows") && !allowed("POST", "plugins")
+	for n in [".git", ".GIT", ".git. .", "GIT~1", ".svn", ".hg "] { assert private_part(n) }
+	assert !private_part("git") && !private_part(".gitignore") && !private_part("a~1")
+}
+
+test "dentro da pasta" {
+	d := "${env("TEMP") or "."}\\bs-rede-${win.unique()}"
+	win.make_dirs(d + "\\raiz\\p\\.git\\hooks")?
+	win.make_dirs(d + "\\fora")?
+	win.save(d + "\\fora\\segredo.txt", "x")?
+	win.save(d + "\\raiz\\p\\a.txt", "x")?
+	run(["cmd", "/c", "mklink", "/J", d + "\\raiz\\p\\atalho", d + "\\fora"])?
+	root := d + "\\raiz"
+	ask := fn(root str, m str, n str, q map[str]str, b str) str { return refusal(root, m, n, q, b) }
+	p := root + "\\p"
+	assert ask(root, "GET", "file", {"project": p, "file": "a.txt"}, "") == "" && ask(root, "PUT", "file", {"project": p, "file": "nova/b.txt"}, "") == ""
+	for bad in ["../../fora/segredo.txt", "atalho/segredo.txt", "atalho/novo.txt", ".git/hooks/pre-commit", ".GIT./config", "GIT~1/config", "C:/Windows/win.ini", "a.txt:x"] {
+		assert ask(root, "GET", "file", {"project": p, "file": bad}, "") != "" && ask(root, "POST", "file/new", {"project": p}, "{\"path\":${base.quote(bad)}}") != ""
+	}
+	assert ask(root, "GET", "tree", {"project": d + "\\fora"}, "") != "" && ask(root, "GET", "tree", {"project": p + "\\atalho"}, "") != "" && ask(root, "GET", "tree", {"project": p + "\\.git"}, "") != "" && ask(root, "GET", "tree", {"project": p, "dir": ".."}, "") != ""
+	assert ask(root, "GET", "file", {"file": "a.txt"}, "") != "" && ask(root, "GET", "project/info", {"path": d}, "") != "" && ask(root, "GET", "project/info", {"path": p}, "") == ""
+	run(["cmd", "/c", "rmdir", p + "\\atalho"])?
+	win.delete_all(d)
+}

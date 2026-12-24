@@ -1,0 +1,157 @@
+// O porteiro da rede: um programa à parte (o mesmo BlueScreen, aberto com --rede) e o único que escuta fora desta
+// máquina. O núcleo continua só em 127.0.0.1. Quem está na rede fala com este processo, que não sabe segredo nenhum além
+// de um que diz "isto veio da rede", tem memória e conexões contadas, e pode cair sem levar a IDE junto. Quem decide
+// tudo (PIN, sessão, o que se pode pedir) é o núcleo; daqui ele só recebe o que interessa de cada pedido.
+
+import "std/http"
+import "std/json"
+import "std/ws"
+import "../base"
+import "../win"
+
+const FLAG = "--rede"
+const H_LAN = "x-bluescreen-lan"
+const _SETUP = "BLUESCREEN_REDE"
+
+struct Setup { port int  core int  secret str  beacon int  host str }
+
+// Do pedido do aparelho, só isto chega ao núcleo. Um cabeçalho "x-bluescreen-..." de fora morre aqui.
+const _PASS = ["cookie", "content-type", "range", "if-none-match", "accept-language", "user-agent"]
+
+const _BACK = ["etag", "content-disposition", "content-security-policy", "content-range", "accept-ranges", "set-cookie", "x-file-size", "x-index-truncated"]
+
+struct Way { core int  secret str  port int }
+
+fn _forward(w Way, req Request) map[str]str {
+	out := {H_LAN: w.secret, "x-lan-ip": req.ip, "x-lan-host": req.headers["host"] or "", "accept-encoding": "identity"}
+	for k in _PASS {
+		if v := req.headers[k] { out[k] = v }
+	}
+	if v := req.headers["origin"] { out["x-lan-origin"] = v }
+	if v := req.headers["sec-fetch-site"] { out["x-lan-site"] = v }
+	// quem chama um endpoint do Automator é outro programa: o fluxo pode querer qualquer cabeçalho dele
+	if req.path == "/api/automator/hook" {
+		for k, v in req.headers {
+			if !starts_with(k, "x-bluescreen") && !starts_with(k, "x-lan-") && !contains(["host", "origin", "connection", "content-length", "transfer-encoding", "accept-encoding", "upgrade", "expect", "te", "trailer", "keep-alive"], k) { out[k] = v }
+		}
+	}
+	return out
+}
+
+fn _no(status int, text str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: "{\"error\":${base.quote(text)}}", headers: {"Cache-Control": "no-store"}} }
+
+fn _answer(req Request, w Way) !Response {
+	if !contains(["GET", "POST", "PUT"], req.method) { return _no(405, "método não aceito") }
+	if len(req.path) + len(req.query) > 8192 { return _no(414, "endereço comprido demais") }
+	// sem sessão, só o PIN e um pedido curto a um endpoint têm corpo
+	if len(req.body) > 1048576 && !contains(req.headers["cookie"] or "", "bs_sid=") { return _no(413, "corpo grande demais") }
+	target := req.path
+	if req.query != "" { target += "?${req.query}" }
+	if req.path == "/api/mirror/ws" { return _mirror(req, w) }
+	http_timeout(120000)
+	r := http_fetch(req.method, "http://127.0.0.1:${w.core}${target}", _forward(w, req), req.body) catch e { return _no(502, "o BlueScreen deste PC não respondeu") }
+	h := {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer"}
+	// na mesma máquina comprimir só gasta tempo; pelo ar, compensa
+	if v := r.headers["cache-control"] { h["Cache-Control"] = replace(v, ", no-transform", "") }
+	for k in _BACK {
+		if v := r.headers[k] { h[k] = v }
+	}
+	return Response{status: r.status, type: r.type, body: r.body, headers: h}
+}
+
+// O espelho: o núcleo confere a sessão e dá uma senha de uso único; com ela se abre a conversa em nome do aparelho.
+fn _mirror(req Request, w Way) Response {
+	r := http_fetch("POST", "http://127.0.0.1:${w.core}/api/mirror/ticket", _forward(w, req), "") or return _no(502, "o BlueScreen deste PC não respondeu")
+	if r.status != 200 { return Response{status: r.status, type: r.type, body: r.body} }
+	key := base.text_at(json_parse(r.body) or JNull, "ticket")
+	return ws_accept(req, _relay_out, "ws://127.0.0.1:${w.core}/api/mirror/ws?ticket=${key}")
+}
+
+fn _relay_out(ws Ws, url str) ! {
+	ws.max = 8388608
+	core := ws_connect(url)?
+	core.max = 8388608
+	_both(ws, core) catch e { }
+	ws_close(core, 1000, "")
+}
+
+fn _both(ws Ws, core Ws) ! {
+	theirs := ws_messages(ws)
+	ours := ws_messages(core)
+	while true {
+		i := select(theirs, ours)
+		if i == 0 { ws_send(core, recv(theirs)?)? }
+		if i == 1 { ws_send(ws, recv(ours)?)? }
+	}
+}
+
+// Anuncia este PC de dois em dois segundos e sai quando o núcleo some.
+fn _beat(s Setup) {
+	out := win.udp_new("", 0)
+	missed := 0
+	while true {
+		http_timeout(5000)
+		r := http_fetch("GET", "http://127.0.0.1:${s.core}/api/network/beacon", {H_LAN: s.secret}, "") or Response{status: 0}
+		if r.status == 200 {
+			missed = 0
+			t := split(r.body, "\n")
+			for ip in split(t[0], " ") {
+				if len(t) > 1 && s.beacon > 0 { win.udp_say(out, ip, s.beacon, join(t[1..], "\n")) }
+			}
+		} else { missed += 1 }
+		if missed >= 3 || r.status == 403 { exit(0) }
+		sleep(2000)
+	}
+}
+
+// O núcleo espera uma linha: "pronto", ou o motivo de não ter dado.
+fn _tell_ready(port int) {
+	for i in 0..100 {
+		s := win.local_connect(port)
+		if s != 0 {
+			win.socket_free(s)
+			println("pronto")
+			flush()
+			return
+		}
+		sleep(20)
+	}
+}
+
+fn _serve(s Setup, w Way) ! { http_serve(s.port, _answer, w)? }
+
+fn run_gate() {
+	s := json_decode[Setup](env(_SETUP) or "") or Setup{}
+	win.unset_env(_SETUP)
+	if s.port == 0 || s.secret == "" { exit(2) }
+	if s.host != "" { win.set_env("LYCHEE_HOST", s.host) }
+	http_max_conns(96)
+	spawn(_tell_ready, s.port)
+	spawn(_beat, s)
+	_serve(s, Way{core: s.core, secret: s.secret, port: s.port}) catch e { println(e) }
+	exit(1)
+}
+
+// Abre o porteiro, do lado do núcleo. Falha com o motivo quando a porta não abre.
+fn gate_start(program str, s Setup) !win.Child {
+	c := win.child_start(program, [FLAG], win.ChildOptions{vars: {_SETUP: json_encode(s)}, no_input: true, joined: true, memory: 805306368})?
+	out := make(chan str, 4)
+	spawn(win.child_pump, c.output, out)
+	said := trim(recv(out, 15000) or "não respondeu")
+	if said != "pronto" {
+		win.child_stop(c)
+		win.child_wait(c, 3000)
+		win.child_free(c, false)
+		fail said
+	}
+	return c
+}
+
+fn gate_alive(c win.Child) bool { return c.process != 0 && win.child_wait(c, 0) == none }
+
+fn gate_stop(c win.Child) {
+	if c.process == 0 { return }
+	win.child_stop(c)
+	win.child_wait(c, 3000)
+	win.child_free(c, false)
+}

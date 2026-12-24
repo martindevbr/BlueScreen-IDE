@@ -24,5 +24,5 @@ fn flows(r Req) !?Response {
 	app := r.app
 	url := "http://${r.http.headers["host"] or ""}${r.http.path}"
 	if r.http.query != "" { url += "?${r.http.query}" }
-	return automator.route(app.desk, automator.Ask{name: r.name, method: r.http.method, q: r.q, headers: r.http.headers, body: body_of(r)?, url: url}, () => _flow_plugins(app))?
+	return automator.route(app.desk, automator.Ask{name: r.name, method: r.http.method, q: r.q, headers: r.http.headers, body: body_of(r)?, url: url, ip: r.app.lan_ip, far: r.app.far}, () => _flow_plugins(app))?
 }
