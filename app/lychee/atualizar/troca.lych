@@ -39,7 +39,7 @@ fn safe_rel(r str) bool {
 }
 
 fn files_below(dir str) []str {
-	out := make([]str, 0)
+	out := []
 	_walk(dir, "", out, 0)
 	sort_strs(out)
 	return out
@@ -103,7 +103,7 @@ fn swap(dir str, from str, to str) ! {
 	win.save("${stage}\\${LIST}", join(names, "\n") + "\n")?
 	old := installed(dir)
 	p := Plan{state: SWAPPING, from: from, to: to}
-	here := make(map[str]bool)
+	here := {}
 	for n in names { here[lower(n)] = true }
 	for n in names {
 		if n == EXE { continue }

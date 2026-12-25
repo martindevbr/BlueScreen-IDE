@@ -58,7 +58,7 @@ fn _may_change(x Code, from int, to int) bool {
 }
 
 fn _braces_asked(x Code, i int) []_Branch {
-	out := make([]_Branch, 0)
+	out := []
 	k := i
 	while true {
 		h := head_of(x, k)
@@ -79,7 +79,7 @@ fn _braces_asked(x Code, i int) []_Branch {
 }
 
 fn _words_asked(x Code, i int) []_Branch {
-	out := make([]_Branch, 0)
+	out := []
 	end := x.ends[i] or return out
 	k := i
 	while k < end {
@@ -101,7 +101,7 @@ fn _words_asked(x Code, i int) []_Branch {
 fn _over(x Code, k int) int { return max(_next(x, k), (x.ends[k] or k) + 1) }
 
 fn _lines_asked(x Code, list []Line, i int) []_Branch {
-	out := make([]_Branch, 0)
+	out := []
 	k := i
 	while k < len(list) {
 		l := list[k]

@@ -45,7 +45,7 @@ fn searching(p longan.Page) ! { with_ide(p, _searching)? }
 fn _searching(x Ide) ! {
 	p := x.p
 	put(x, "src\\tela.rs", "// abre o pseudoconsole do Windows\nfn conpty() {}\n")?
-	big := make([]byte, 0)
+	big := []
 	for i in 0..60000 { push(big, "${i} linha comprida de registro com texto ${i * 7}\n") }
 	put(x, "grande.log", str(big))?
 	trust_it(x)?

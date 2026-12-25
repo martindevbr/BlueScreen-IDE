@@ -9,7 +9,7 @@ extern "kernel32.dll" "FormatMessageW" fn _format(flags int, src int, id int, la
 // O texto em UTF-16 que começa em `at` e termina num zero (ou em `max` letras). Quase todo nome é ASCII, e aqui não custa uma
 // chamada ao Windows: uma pasta grande tem milhares.
 fn narrow_at(b []byte, at int, max int) str {
-	out := make([]byte, 0)
+	out := []
 	i := at
 	end := min(len(b) - 1, at + 2 * max)
 	while i < end && b[i + 1] == 0 && b[i] != 0 && b[i] < 128 {

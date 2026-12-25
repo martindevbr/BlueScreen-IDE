@@ -138,7 +138,7 @@ fn pty_close(p Pty) {
 
 // Os argumentos numa linha só, pelas regras de aspas dos programas em C.
 fn command_line(program str, args []str) str {
-	out := make([]byte, 0)
+	out := []
 	_quote(out, program)
 	for a in args {
 		append(out, ' ')

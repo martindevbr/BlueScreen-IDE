@@ -60,7 +60,7 @@ fn refusal(y Yard, method str, name str, q map[str]str, body str) str {
 		v := q[k] or ""
 		if v != "" && !_project_ok(y, v) { return "pela rede, só projetos dentro da pasta do BlueScreen" }
 	}
-	paths := make([]str, 0)
+	paths := []
 	for k in ["file", "dir", "start"] {
 		v := q[k] or ""
 		if v != "" { append(paths, v) }

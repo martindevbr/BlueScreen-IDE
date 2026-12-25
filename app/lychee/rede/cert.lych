@@ -16,7 +16,7 @@ const _DAY = 86400
 const _LIFE = 397
 
 fn _der(tag int, parts [][]byte) []byte {
-	body := make([]byte, 0)
+	body := []
 	for p in parts { for b in p { append(body, b) } }
 	n := len(body)
 	out := [byte(tag)]

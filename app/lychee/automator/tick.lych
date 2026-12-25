@@ -54,7 +54,7 @@ fn _snapshot(path str) []_Sight {
 fn bare_path(s str) str { return strip(clean(s), "\"") }
 
 fn _sight_set(list []_Sight) map[str]bool {
-	found := make(map[str]bool)
+	found := {}
 	for s in list { found[json_encode(s)] = true }
 	return found
 }
@@ -72,7 +72,7 @@ fn _settled(w _Watch, now []_Sight) []str {
 }
 
 fn _file_changes(d Desk, f Flow) ?Val {
-	files := make([]str, 0)
+	files := []
 	for n in of_kind(f, "trigger.file") {
 		path := bare_path(word(n.params, "path"))
 		key := "automator:vigia:${f.id}/${n.id}"

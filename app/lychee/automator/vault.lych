@@ -39,7 +39,7 @@ fn vault_help(d Desk, l Live, v Val) !Val {
 	plugin := word(v, "plugin")
 	if !_speaks_for(l, plugin) { fail oops(403, "este fluxo não tem nó do plugin ${plugin}") }
 	ask := _shell(d)?.secret
-	out := make([]Val, 0)
+	out := []
 	for n in list_at(v, "names") { append(out, Txt(ask(plugin, txt(n), word(v, "program"))?)) }
 	return Arr(out)
 }
@@ -106,7 +106,7 @@ fn _in_vault(s str) bool { return len(secret_marks(s, "vault:")) + len(secret_ma
 
 // Os valores das referências ao Cofre em `s`, para o plugin os usar em `program`. Ficam fora do histórico.
 fn vault_secrets(w Worker, plugin str, program str, s str) !map[str]str {
-	found := make(map[str]str)
+	found := {}
 	refs := secret_marks(s, "vault:")
 	if len(refs) == 0 { return found }
 	got := items(ask_core(w, "vault", {"plugin": Txt(plugin), "names": strs(map(refs, m => trim(m.key[6..]))), "program": Txt(program)})?)

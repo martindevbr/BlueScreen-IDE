@@ -129,7 +129,7 @@ fn each_text(v Val, f fn(str) str) Val {
 		Txt(s) { return Txt(f(s)) }
 		Arr(xs) { return Arr(map(xs, x => each_text(x, f))) }
 		Obj(m) {
-			out := make(map[str]Val)
+			out := {}
 			for k, x in m { out[k] = each_text(x, f) }
 			return Obj(out)
 		}
@@ -223,7 +223,7 @@ fn val_text(v Val) str { return _written(v, "") }
 fn val_pretty(v Val) str { return _written(v, "\n") }
 
 fn _written(v Val, line str) str {
-	b := make([]byte, 0)
+	b := []
 	_write(b, v, line)
 	return str(b)
 }
@@ -314,8 +314,8 @@ fn _value(r _Scan, depth int) !Val {
 	if c == '[' || c == '{' {
 		if depth >= DEPTH_MAX { fail _where(r, "o JSON tem níveis demais") }
 		end := pick(c == '[', ']', '}')
-		xs := make([]Val, 0)
-		m := make(map[str]Val)
+		xs := []
+		m := {}
 		r.i += 1
 		while _peek(r) != end {
 			if len(xs) + len(m) > 0 { _take(r, ',')? }

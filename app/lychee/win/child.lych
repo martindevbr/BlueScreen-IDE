@@ -56,7 +56,7 @@ fn child_start(program str, args []str, o ChildOptions) !Child {
 		line = _batch_line(path, args)?
 		path = "${env("SystemRoot") or "C:\\Windows"}\\System32\\cmd.exe"
 	}
-	open := make([]int, 0)
+	open := []
 	c := _start(path, line, o, open) catch e {
 		for h in open { close_handle(h) }
 		fail e
@@ -67,7 +67,7 @@ fn child_start(program str, args []str, o ChildOptions) !Child {
 // `open` recebe tudo que foi aberto: numa falha quem chamou fecha.
 fn _start(path str, line str, o ChildOptions, open []int) !Child {
 	c := Child{}
-	far := make([]int, 0)
+	far := []
 	if o.no_input {
 		nothing := _open_null(sys.wide("NUL"), 0x80000000, 3, 0, 3, 0, 0)
 		_set_inherit(nothing, 1, 1)
@@ -155,7 +155,7 @@ fn _vars(more map[str]str) map[str]str {
 
 // Um .cmd ou .bat passa pelo cmd.exe, que lê a linha de novo: aspas viram duas e % não pode nomear uma variável.
 fn _batch_line(path str, args []str) !str {
-	b := make([]byte, 0)
+	b := []
 	push(b, "cmd.exe /e:ON /v:OFF /d /c \"\"${path}\"")
 	for a in args {
 		back := 0
@@ -245,9 +245,9 @@ fn _all(c Child) []str {
 	err := make(chan str)
 	spawn(child_pump, c.output, out)
 	if c.errors != 0 { spawn(child_pump, c.errors, err) } else { close(err) }
-	a := make([]byte, 0)
+	a := []
 	for s in out { push(a, s) }
-	b := make([]byte, 0)
+	b := []
 	for s in err { push(b, s) }
 	return [str(a), str(b)]
 }

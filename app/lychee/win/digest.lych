@@ -34,7 +34,7 @@ fn digest_end(d Digest) str {
 	_hash_end(d.hash, b, d.size, 0)
 	_hash_free(d.hash)
 	_alg_close(d.alg, 0)
-	out := make([]byte, 0)
+	out := []
 	for x in b {
 		append(out, "0123456789abcdef"[int(x) >> 4])
 		append(out, "0123456789abcdef"[int(x) & 15])

@@ -43,7 +43,7 @@ fn jdks(chosen str) []Jdk {
 		base.add(places, _subfolders("C:\\Program Files\\${b}"))
 	}
 	base.add(places, _subfolders(_home() + "\\.jdks"))
-	out := make([]Jdk, 0)
+	out := []
 	for d in _unique(places) {
 		if !win.regular(d + "\\bin\\javac.exe") { continue }
 		name := base.file_name(d)
@@ -74,7 +74,7 @@ fn mavens(chosen str, own str) []Maven {
 	for b in [own, _home() + "\\Tools", "C:", "C:\\Program Files", "C:\\tools", _home()] {
 		base.add(places, filter(_subfolders(b), d => regex_match(base.re("(?i)^apache-maven-\\d"), base.file_name(d))))
 	}
-	out := make([]Maven, 0)
+	out := []
 	for d in _unique(places) {
 		if m := _maven_at(d) { append(out, m) }
 	}

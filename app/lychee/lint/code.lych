@@ -189,7 +189,7 @@ struct _Opened { word str  at int  i int }
 // Lua, Ruby e shell: o que abre com uma palavra fecha com outra.
 fn _ends(x Code) {
 	id := x.g.id
-	open := make([]_Opened, 0)
+	open := []
 	loop := false
 	for i, t in x.toks {
 		if t.nl { loop = false }
@@ -292,7 +292,7 @@ fn _short_def(x Code, i int) bool {
 
 // Cada caso é "nome¦texto¦o que se espera". Devolve os que deram outra coisa.
 fn _misses(cases []str, said fn(str, str) str) str {
-	wrong := make([]str, 0)
+	wrong := []
 	for c in cases {
 		p := split(c, "¦")
 		if said(p[0], p[1]) != p[2] { append(wrong, "${c} => ${said(p[0], p[1])}") }

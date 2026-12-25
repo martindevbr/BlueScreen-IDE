@@ -95,9 +95,9 @@ fn encode_text(text str, encoding str, bom bool) !str {
 		return BOM + text
 	}
 	if is_ascii(text) { return text }
-	known := make(map[int]int)
+	known := {}
 	for i in 0..256 { known[_from_1252(byte(i))] = i }
-	b := make([]byte, 0)
+	b := []
 	for c in code_points(text) { append(b, byte(known[c] or fail from_code_points([c]))) }
 	return str(b)
 }
@@ -151,7 +151,7 @@ fn _plain_rune(c int) int {
 fn sort_key(s str) str { return from_code_points(map(code_points(fold_case(s)), _plain_rune)) }
 
 test "codificação" {
-	all := make([]byte, 0)
+	all := []
 	for i in 1..256 { append(all, byte(i)) }
 	d := decode_text(str(all))
 	assert d.encoding == "windows-1252" && !d.bom

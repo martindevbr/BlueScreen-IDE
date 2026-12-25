@@ -13,8 +13,8 @@ const _STYLE = "<link rel=\"stylesheet\" href=\""
 struct Joined { html str  files []str }
 
 fn _take(html str, open str, close str, line str) Joined {
-	out := make([]str, 0)
-	files := make([]str, 0)
+	out := []
+	files := []
 	for l in split(html, "\n") {
 		t := trim(l)
 		file := ""
@@ -30,7 +30,7 @@ fn _take(html str, open str, close str, line str) Joined {
 }
 
 fn _put(dir str, name str, files []str, head str, between str) ! {
-	parts := make([]str, 0)
+	parts := []
 	for f in files { append(parts, read_file("${dir}/${f}")?) }
 	write_file("${dir}/${name}", head + join(parts, between))?
 }

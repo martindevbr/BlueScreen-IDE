@@ -112,7 +112,7 @@ fn open_browser(file str, v Val) ! {
 
 // Um nome a partir de um texto qualquer: "Senha do Portal" vira "senha-do-portal".
 fn slug(s str) str {
-	b := make([]byte, 0)
+	b := []
 	for c in base.sort_key(clean(s)) {
 		if is_letter(c) || is_digit(c) || c == '_' { append(b, c) } else if len(b) > 0 && b[len(b) - 1] != '-' { append(b, '-') }
 	}

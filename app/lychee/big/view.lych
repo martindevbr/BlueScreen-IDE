@@ -180,9 +180,9 @@ fn _segments(f int, v View) ![]_Seg {
 	eol := "\n"
 	if nl > 0 && head[nl - 1] == '\r' { eol = "\r\n" }
 	open_end := v.orig > 0 && !v.m.ends_nl
-	out := make([]_Seg, 0)
+	out := []
 	for p in v.e.patches {
-		b := make([]byte, 0)
+		b := []
 		// depois da última linha de um arquivo sem quebra no fim: termina a linha antiga primeiro
 		if p.o0 >= v.orig && open_end && len(p.lines) > 0 { push(b, eol) }
 		for k, l in p.lines {

@@ -49,7 +49,7 @@ fn address(s str) !Address {
 // Um corpo ou um anexo em base64, em linhas de 76 letras.
 fn _mime_part(heads str, data str) str {
 	e := base64_encode(bytes(data))
-	b := make([]byte, 0)
+	b := []
 	push(b, "${heads}\r\nContent-Transfer-Encoding: base64\r\n\r\n")
 	for i in 0..(len(e) + 75) / 76 { push(b, e[i * 76..min(len(e), i * 76 + 76)] + "\r\n") }
 	return str(b)
@@ -63,7 +63,7 @@ fn write_mail(p Val) !Letter {
 	m := Letter{from: from.mail, subject: clean(replace(replace(text_of(p, "subject"), "\r", " "), "\n", " "))}
 	heads := ["From: ${from.head}"]
 	for k in ["To", "Cc", "Bcc"] {
-		list := make([]Address, 0)
+		list := []
 		for x in split_items(get(p, lower(k))) { append(list, address(x)?) }
 		add_all(m.to, map(list, a => a.mail))
 		// a cópia oculta não aparece no cabeçalho
@@ -80,7 +80,7 @@ fn write_mail(p Val) !Letter {
 		return m
 	}
 	bound := "bs-${stamp}"
-	b := make([]byte, 0)
+	b := []
 	push(b, "${join(heads, "\r\n")}\r\nContent-Type: multipart/mixed; boundary=\"${bound}\"\r\n\r\n--${bound}\r\n${body}")
 	total := 0
 	for f in files {
@@ -111,7 +111,7 @@ fn _mail_send(j Job) !Val {
 fn _in_charset(data str, charset str) str {
 	c := lower(bare_path(charset))
 	if !has_any(c, ["8859", "1252"]) && c != "latin1" && (c != "us-ascii" || base.is_ascii(data)) { return base.lossy(data) }
-	b := make([]byte, 0)
+	b := []
 	for x in data { base.put_rune(b, pick(x >= 0x80 && x < 0xA0, base.CP1252[int(x) & 31], int(x))) }
 	return str(b)
 }
@@ -130,7 +130,7 @@ fn _loose_base64(s str) str {
 
 // =?charset?B?...?= e =?charset?Q?...?= dentro de um cabeçalho.
 fn decode_words(s str) str {
-	b := make([]byte, 0)
+	b := []
 	at := 0
 	for h in _all_matches("(?i)=\\?([^?]*)\\?([bq])\\?([^?]*)\\?=", s) {
 		// palavras codificadas vizinhas se juntam sem o espaço que as separa
@@ -209,7 +209,7 @@ fn _html_to_text(html str) !str {
 fn parse_mail(raw str, save_dir str) !Val {
 	root := _part_of(raw)
 	bodies := {"text/plain": "", "text/html": ""}
-	files := make([]Val, 0)
+	files := []
 	stack := [root]
 	for _ in 0..1000 {
 		if len(stack) == 0 { break }
@@ -256,12 +256,12 @@ fn _mail_read(j Job) !Val {
 	box := "${_mail_url(site, "imap")}/${url_encode(either(trimmed(j.p, "folder"), "INBOX"))}"
 	ask := fn(at str, request str, what str) !str { return curl(option("url", at)? + login + pick(request == "", "", option("request", request)?), secs_of(j.p, 60), what)? }
 	found := ask(box, "UID SEARCH ${_search_words(j.p)?}", "não deu para abrir a caixa de e-mail")?
-	ids := make([]int, 0)
+	ids := []
 	for l in filter(lines(base.lossy(found)), l => starts_with(upper(l), "* SEARCH")) { add_all(ids, map(_all_matches("\\d+", l), h => parse_int(h.text) or 0)) }
 	sort_ints(ids)
 	reverse(ids)
 	dir := bare_path(text_of(j.p, "save_dir"))
-	list := make([]Val, 0)
+	list := []
 	for id in ids[..min(int(_num(j.p, "limit", 10.0, 1.0, 50.0)), len(ids))] {
 		m := parse_mail(ask("${box}/;UID=${id}", "", "não deu para ler a mensagem")?, pick(dir == "", "", full(dir)))?
 		put(m, "uid", Int(id))

@@ -35,7 +35,7 @@ fn _test_site(j Job) !Val {
 	screen_size(first_tab, word(p, "device"))
 	x := script_for(j, j.p, s)
 	began := time_ms()
-	rows := make([]Val, 0)
+	rows := []
 	over := [false]
 	if url != "" {
 		row := _row(0, "goto", trimmed(j.p, "url"), "Abrir o site")

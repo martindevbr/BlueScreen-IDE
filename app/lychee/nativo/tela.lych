@@ -48,7 +48,7 @@ fn true_sizes() { SetThreadDpiAwarenessContext(-4) }
 fn monitors() []Monitor {
 	s := frame.block_new()
 	EnumDisplayMonitors(0, 0, _on_monitor, s)
-	out := make([]Monitor, 0)
+	out := []
 	while e := frame.take_event(s) {
 		i := sys.filled(40, [0, 40])
 		frame.GetMonitorInfoW(e.a, i)
@@ -75,7 +75,7 @@ fn visible_rect(h int) frame.Rect {
 
 // Todas as janelas soltas, da frente para trás.
 fn top_windows() []int {
-	out := make([]int, 0)
+	out := []
 	h := frame.FindWindowExW(0, 0, 0, 0)
 	while h != 0 && len(out) < 20000 {
 		append(out, h)
@@ -86,7 +86,7 @@ fn top_windows() []int {
 
 // As janelas que uma pessoa reconheceria, da frente para trás. As desta IDE ficam de fora.
 fn open_windows() []Seen {
-	out := make([]Seen, 0)
+	out := []
 	for h in top_windows() {
 		if frame.IsWindowVisible(h) == 0 || GetWindow(h, 4) != 0 || frame.GetWindowLongPtrW(h, frame.EX_STYLE) & 0x80 != 0 { continue }
 		// painéis do próprio Windows (Iniciar, avisos)

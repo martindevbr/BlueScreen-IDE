@@ -15,7 +15,7 @@ fn opt(s str) ?str {
 
 // Pares nome e valor já em JSON. Valor "" fica de fora.
 fn object(pairs []str) str {
-	out := make([]str, 0)
+	out := []
 	for i, v in pairs {
 		if i % 2 == 1 && v != "" { append(out, "${json_quote(pairs[i - 1])}:${v}") }
 	}
@@ -24,7 +24,7 @@ fn object(pairs []str) str {
 
 // O `join` da linguagem: neste pacote o nome é o de juntar caminhos.
 fn _glue(parts []str, sep str) str {
-	b := make([]byte, 0)
+	b := []
 	for i, p in parts {
 		if i > 0 { push(b, sep) }
 		push(b, p)

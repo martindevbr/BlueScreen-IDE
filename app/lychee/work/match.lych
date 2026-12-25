@@ -48,7 +48,7 @@ fn _in_line(m Matcher, line str, ascii bool, first bool) []rx.Span {
 		x := regex_find(re, line) or return []
 		return [rx.Span{start: x.start, end: x.end}]
 	}
-	out := make([]rx.Span, 0)
+	out := []
 	hay := _hay(m, line)
 	at := 0
 	while at <= len(line) && !(first && len(out) > 0) {

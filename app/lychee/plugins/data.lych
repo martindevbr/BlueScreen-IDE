@@ -37,7 +37,7 @@ fn values_json(s Site, id str, key ?str) str {
 
 // { key, value } | { values: {..} } (junta; null apaga) | { clear: true }
 fn save_values(s Site, id str, b Json) ! {
-	changes := make(map[str]Json)
+	changes := {}
 	if json_get(b, "key") != none { changes[base.text_at(b, "key")] = json_get(b, "value") or JNull }
 	for k, v in base.fields_at(b, "values") { changes[k] = v }
 	_edit(s, _file(s, id, "store.json"), base.flag_at(b, "clear"), changes)?
@@ -85,8 +85,8 @@ fn _hidden(f Json) bool { return contains(["secret", "password"], base.text_at(f
 fn settings_json(s Site, id str) str {
 	saved := _stored(s, id, "settings.json")
 	there := secret_names(s, id)
-	values := make(map[str]Json)
-	set := make(map[str]Json)
+	values := {}
+	set := {}
 	schema := _schema(s, id)
 	for f in schema {
 		k := base.text_at(f, "key")
@@ -98,7 +98,7 @@ fn settings_json(s Site, id str) str {
 // Só o que o plugin.json declara. Num campo secreto, texto vazio deixa como está.
 fn save_settings(s Site, id str, b Json) ! {
 	given := json_get(b, "values") or JNull
-	plain := make(map[str]Json)
+	plain := {}
 	for f in _schema(s, id) {
 		k := base.text_at(f, "key")
 		v := json_get(given, k) or continue

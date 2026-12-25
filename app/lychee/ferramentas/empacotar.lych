@@ -10,7 +10,7 @@ fn main() ! {
 	zip := win.read_all_of(a[1])?
 	size := make([]byte, 8, 0)
 	sys.put64(size, 0, len(zip))
-	b := make([]byte, 0)
+	b := []
 	push(b, win.read_all_of(a[0])?)
 	push(b, zip)
 	push(b, str(size))

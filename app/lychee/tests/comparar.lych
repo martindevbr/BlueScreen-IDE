@@ -16,7 +16,7 @@ import "comparar_janela.lych"
 import "comparar_lang.lych"
 
 fn encode(s str) str {
-	out := make([]byte, 0)
+	out := []
 	for c in s {
 		if is_letter(c) || is_digit(c) || c == '-' || c == '_' || c == '.' || c == '/' { append(out, c) } else {
 			h := "0123456789ABCDEF"
@@ -117,7 +117,7 @@ fn _newer(j Json) Json {
 }
 
 fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
-	out := make([]str, 0)
+	out := []
 	ra := ask(a, c) catch e { Response{status: 0, body: e} }
 	rb := ask(b, c) catch e { Response{status: 0, body: e} }
 	if ra.status != rb.status { append(out, "status ${ra.status} contra ${rb.status}: ${neutral(a, ra.body)[..min(100, len(neutral(a, ra.body)))]} | ${neutral(b, rb.body)[..min(100, len(neutral(b, rb.body)))]}") }
@@ -420,7 +420,7 @@ fn compare_runs(sides []Side, t Tally) {
 	for w in runs() {
 		a := _run_on(sides[0], w) catch e { "\"${e}\"" }
 		b := _run_on(sides[1], w) catch e { "\"${e}\"" }
-		out := make([]str, 0)
+		out := []
 		x := json_parse(neutral(sides[0], a)) or JStr(a)
 		y := json_parse(neutral(sides[1], b)) or JStr(b)
 		differences(_timeless(x), _timeless(y), "", ["started", "ended", "id"], out)

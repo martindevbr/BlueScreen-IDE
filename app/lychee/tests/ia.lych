@@ -61,7 +61,7 @@ const OK_FLOW = "{\"id\":null,\"name\":\"Avisa\",\"description\":null,\"active\"
 
 // O mesmo pedido nos dois lados: compara o que cada um mandou à IA e o que respondeu à página.
 fn both(t Tally, sides []Side, what str, route str, body str, answers []str, rounds int) []Response {
-	got := make([]Response, 0)
+	got := []
 	for s in sides {
 		prepare(s, answers)
 		b := _j(body)
@@ -78,7 +78,7 @@ fn same_answer(t Tally, what str, got []Response) { check(t, "${what}: resposta 
 fn main() ! {
 	a := args()
 	t := Tally{}
-	sides := make([]Side, 0)
+	sides := []
 	fake := base.absolute(a[2], win.current_dir())
 	win.make_dirs(fake)?
 	built := run([env("BLUESCREEN_LYCHEE") or "lychee", "build", "app/lychee/tests/agente_falso.lych", "-o", fake + "\\falso.exe"])?

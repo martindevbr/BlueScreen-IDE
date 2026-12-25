@@ -90,7 +90,7 @@ fn _noise(f Changed) bool { return (f.code == "?" || f.code == "I") && any(split
 
 // Põe em cada arquivo as linhas somadas e removidas que `--numstat` conta.
 fn _count(files []Changed, out str, prefix str) {
-	stat := make(map[str][]str)
+	stat := {}
 	for l in lines(out) {
 		f := split(l, "\t")
 		if len(f) < 3 || starts_with(l, ":") { continue }
@@ -105,7 +105,7 @@ fn _count(files []Changed, out str, prefix str) {
 
 // ":100644 100644 a b M\tcaminho" de `git show --raw`, e depois as linhas somadas e removidas.
 fn _raw(out str, prefix str) []Changed {
-	files := make([]Changed, 0)
+	files := []
 	for l in lines(out) {
 		if !starts_with(l, ":") { continue }
 		f := split(l, "\t")
@@ -119,7 +119,7 @@ fn _raw(out str, prefix str) []Changed {
 // O que mudou na pasta e ainda não foi para um commit.
 fn _working(dir str, prefix str) []Changed {
 	r := _together(dir, ["status --porcelain -uall --ignore-submodules=dirty -- .", "diff --no-ext-diff --no-textconv --ignore-submodules=dirty --numstat HEAD -- ."])
-	files := make([]Changed, 0)
+	files := []
 	for l in lines(r[0].out) {
 		if len(l) < 4 { continue }
 		p := _below(prefix, l[max(3, find(l, " -> ") + 4)..]) or continue
@@ -190,7 +190,7 @@ fn log(h hub.Hub, dir str, n int, file str) str {
 	which := ["--", "."]
 	if file != "" { which = ["--follow", "--name-only", "--", file] }
 	prefix := _prefix(h, dir)
-	out := make([]Commit, 0)
+	out := []
 	for l in _said(git(dir, base.joined(["log", "-n", most, "--format=" + LINE], which)).out) {
 		if c := _commit(l) { append(out, c) } else if len(out) > 0 {
 			if p := _below(prefix, l) { out[len(out) - 1].path = p }

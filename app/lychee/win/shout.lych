@@ -12,7 +12,7 @@ extern "ws2_32.dll" "WSAGetLastError" fn _net_error() i32
 fn _ipv4(s str) ?[]byte {
 	p := split(s, ".")
 	if len(p) != 4 { return none }
-	b := make([]byte, 0)
+	b := []
 	for x in p {
 		if !is_digits(x) || len(x) > 3 { return none }
 		n := parse_int(x) or return none

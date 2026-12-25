@@ -55,7 +55,7 @@ fn _stays(name str) bool { return contains(["start", "serve", "dev", "watch", "p
 
 // Os nomes que o arquivo do sistema declara: os campos de `what` num JSON, ou o que a expressão acha.
 fn _declared(k _Look, what str, most int) []str {
-	names := make([]str, 0)
+	names := []
 	if what[0] == '{' { names = base.names_at(_json(k, k.marker), what[1..len(what) - 1]) } else {
 		text := work.text_in(k.in, k.marker)
 		// num Taskfile só vale o que está debaixo de "tasks:"
@@ -159,7 +159,7 @@ fn _keep_found(f Found, k _Look, rel str, s System) {
 fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, here work.Folder, maven bool) {
 	// os que só declaram tarefas ficam num grupo só
 	joined := _Look{in: here, have: have}
-	said := make([]str, 0)
+	said := []
 	for s in all_ {
 		found := work.matches(here, s.marks)
 		if len(found) == 0 || s.name[0] == '=' { continue }
@@ -200,7 +200,7 @@ fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, here work.Folde
 fn detect(project str, maven_root str) Found {
 	f := Found{}
 	all_ := _kinds()
-	have := make(map[str]bool)
+	have := {}
 	skip := fn(name str) bool { return work.ignored(name) || contains(["src", "test", "tests", "docs", "vendor", "bin", "obj", "out", "venv", "env"], name) }
 	for rel in work.near_folders(project, skip) {
 		dir := work.on_disk(project, rel)

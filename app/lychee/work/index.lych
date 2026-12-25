@@ -60,7 +60,7 @@ fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
 	_java_kinds(h, project, filter(files, f => f.cls != ""))
 	s.files = len(files)
 	at := make(map[str]Extension)
-	paths := make([]byte, 0)
+	paths := []
 	for f in files {
 		s.bytes += f.size
 		ext := lower(base.extension(f.path))
@@ -98,12 +98,12 @@ fn index_list(x Summary) !str {
 
 // As pastas nível por nível, várias ao mesmo tempo; depois tudo em ordem.
 fn _files(project str, m Model) []File {
-	dirs := make(map[str][]win.Entry)
+	dirs := {}
 	level := [""]
 	total := 0
 	for depth in 0..26 {
 		lists := base.together(project, level, min(cpus(), 8), (project, rel) => filter(win.list(on_disk(project, rel)), e => !ignored(e.name)))
-		next := make([]str, 0)
+		next := []
 		for i, rel in level {
 			dirs[rel] = lists[i]
 			for e in lists[i] {
@@ -112,7 +112,7 @@ fn _files(project str, m Model) []File {
 		}
 		level = next
 	}
-	out := make([]File, 0)
+	out := []
 	_gather(out, dirs, m, "")
 	return out
 }
@@ -143,7 +143,7 @@ fn _java_kinds(h hub.Hub, project str, classes []File) {
 	want := filter(classes, f => !has(known, "${f.path}|${f.mtime}"))
 	kinds := base.together(project, want, min(cpus(), len(want) / 64 + 1), (project, f) => java_kind(on_disk(project, f.path), f.cls))
 	for i, f in want { known["${f.path}|${f.mtime}"] = kinds[i] }
-	keep := make(map[str]str)
+	keep := {}
 	for f in classes {
 		k := "${f.path}|${f.mtime}"
 		f.java = known[k] or "class"

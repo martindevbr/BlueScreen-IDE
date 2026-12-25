@@ -29,7 +29,7 @@ fn _marked(app App, req Request) bool {
 }
 
 fn _marks(app App) str {
-	out := make(map[str]str)
+	out := {}
 	for id in plugins.active_ids(site(app)) { out[id] = plugin_mark(app, id) }
 	return json_encode(out)
 }

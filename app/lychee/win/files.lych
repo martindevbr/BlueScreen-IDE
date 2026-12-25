@@ -51,7 +51,7 @@ fn list(dir str) []Entry { return list_like(dir, "*") }
 
 // Só os nomes que casam com `pattern` (* e ?): numa pasta enorme, o resto nem ocupa memória.
 fn list_like(dir str, pattern str) []Entry {
-	out := make([]Entry, 0)
+	out := []
 	data := make([]byte, 592, 0)
 	h := _find_first(wide_path("${dir}\\${pattern}"), 1, data, 0, 0, 2)
 	if h == -1 { return out }

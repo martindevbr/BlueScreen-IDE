@@ -72,7 +72,7 @@ fn _planned(d str) !Plan {
 
 // Os mesmos passos de `_do`, parando depois de `steps`.
 fn _cut(d str, p Plan, steps int) ! {
-	todo := make([][]str, 0)
+	todo := []
 	before := "${work_dir(d)}\\antes"
 	stage := "${work_dir(d)}\\novo"
 	for r in p.gone { append(todo, [_at(d, r), _at(before, r)]) }

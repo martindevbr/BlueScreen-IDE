@@ -12,7 +12,7 @@ struct Lines { rest str  skip bool }
 
 // As linhas inteiras que `part` completou; o resto espera a próxima leva.
 fn lines_of(s Lines, part str) []str {
-	out := make([]str, 0)
+	out := []
 	text := part
 	if s.skip && text != "" {
 		// o \n de um \r\n que caiu na emenda
@@ -119,7 +119,7 @@ fn _letters(s str) int {
 
 fn _split_all(parts []str) []str {
 	s := Lines{}
-	out := make([]str, 0)
+	out := []
 	for p in parts {
 		for l in lines_of(s, p) { append(out, l) }
 	}

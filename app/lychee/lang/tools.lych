@@ -36,7 +36,7 @@ fn _words(s str, sep str) []str { return filter(split(s, sep), w => w != "") }
 fn _rows() []str { return work.rows(embed("tools.txt")) }
 
 fn _find_tools(home str) []Tool {
-	out := make([]Tool, 0)
+	out := []
 	jd := find_jdtls(home)
 	for row in _rows() {
 		p := work.cells(row)
@@ -65,7 +65,7 @@ fn _find_tools(home str) []Tool {
 // Um programa que existe pode não servir: o debugpy é um módulo do Python, e o atalho do rustup existe mesmo sem o
 // componente instalado.
 fn _works(id str, prog str) bool {
-	ask := make([]str, 0)
+	ask := []
 	if id == "debugpy" { ask = [prog, "-c", "import debugpy"] } else if ends_with(lower(base.parent(prog)), "\\.cargo\\bin") { ask = [prog, "--version"] } else { return true }
 	r := run(ask, RunOptions{timeout: 15000}) or return false
 	return r.code == 0
@@ -85,7 +85,7 @@ fn _look_js_debug(home str, t Tool) {
 // As da pessoa: o mesmo id troca a de fábrica.
 fn _own_tools(home str, out []Tool) []Tool {
 	list := json_parse(win.read_all_of(home + "\\tools.json") or "[]") or return out
-	mine := make([]Tool, 0)
+	mine := []
 	match list {
 		JList(xs) {
 			for v in xs {

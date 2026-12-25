@@ -23,7 +23,7 @@ fn authors(s Site, x Shelf) map[str]Json {
 	if len(want) == 0 { return have }
 	until := time_ms() + 12000
 	first := _ask_pages(s, map(want, id => "${id} 1"), until)
-	more := make([]str, 0)
+	more := []
 	for t in first {
 		n := last_page(t.link)
 		if n > 1 { append(more, "${t.id} ${n}") }
@@ -58,7 +58,7 @@ fn authors(s Site, x Shelf) map[str]Json {
 fn _ask_pages(s Site, pages []str, until int) []_Told {
 	out := make(chan _Told, len(pages) + 1)
 	for p in pages { spawn(_ask_page, s.version, p, out) }
-	got := make([]_Told, 0)
+	got := []
 	for p in pages {
 		t := recv(out, max(1, until - time_ms())) or break
 		if t.body != "" { append(got, t) }
@@ -103,7 +103,7 @@ fn _person(c Json) Json {
 }
 
 fn _by_git(x Shelf) map[str]Json {
-	out := make(map[str]Json)
+	out := {}
 	for k in x.packs {
 		t := vcs.git(x.root, ["log", "--format=%an%x09%aI%x09%h", "--", "plugins/${k.id}"])
 		l := filter(lines(t.out), l => l != "")

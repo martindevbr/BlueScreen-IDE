@@ -9,7 +9,7 @@ extern "kernel32.dll" "Process32NextW" fn _next_process(h int, entry ptr) i32
 struct Process { id int  parent int  name str }
 
 fn processes() []Process {
-	out := make([]Process, 0)
+	out := []
 	h := _snapshot(2, 0)
 	if h == -1 || h == 0 { return out }
 	e := make([]byte, 568, 0)
@@ -26,7 +26,7 @@ fn processes() []Process {
 // Os nomes do que roda abaixo do processo `pid`, sem os ajudantes do próprio console. Vazio: parado no prompt.
 fn running_below(all []Process, pid int) []str {
 	helpers := ["conhost.exe", "openconsole.exe", "wslhost.exe", "wslrelay.exe", "winpty-agent.exe"]
-	out := make([]str, 0)
+	out := []
 	seen := make(map[int]bool)
 	stack := [pid]
 	while len(stack) > 0 && len(seen) < 500 {

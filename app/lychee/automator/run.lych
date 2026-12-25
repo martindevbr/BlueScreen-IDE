@@ -88,7 +88,7 @@ const _HIDE_KEYS = ["token", "authorization", "x-api-key", "cookie", "cookies", 
 fn _redact(v Val) Val {
 	match v {
 		Obj(m) {
-			o := make(map[str]Val)
+			o := {}
 			for k, x in m { o[k] = pick(contains(_HIDE_KEYS, lower(k)) && x != Nil && x != Txt(""), Txt(cofre.HIDDEN), _redact(x)) }
 			return Obj(o)
 		}
@@ -108,7 +108,7 @@ fn _webhook_secrets(r Run) {
 }
 
 fn _for_history(r Run, got Val) Val {
-	o := make(map[str]Val)
+	o := {}
 	for k, x in fields(got) { o[k] = _brief(x) }
 	return hide(hide(pick(r.payload != Nil && r.trigger == "trigger.webhook", _redact(Obj(o)), Obj(o)), r.hide), r.w.secrets)
 }
@@ -117,7 +117,7 @@ fn _for_history(r Run, got Val) Val {
 
 // O que chega num nó: o valor, ou a lista dos valores quando chegam vários fios; none quando nada chega.
 fn _arrival(r Run, i int) ?Val {
-	got := make([]Val, 0)
+	got := []
 	for e in r.feeds[i] {
 		o := r.seen.out[e.from] or continue
 		if has_key(o, e.from_port) { append(got, get(o, e.from_port)) }
@@ -128,7 +128,7 @@ fn _arrival(r Run, i int) ?Val {
 
 // Roda estes nós, na ordem. O que o último entregou fica em r.last.
 fn steps(r Run, list []int) ! {
-	inner := make([]int, 0)
+	inner := []
 	for i in list {
 		if contains(inner, i) { continue }
 		n := r.f.nodes[i]
@@ -143,7 +143,7 @@ fn steps(r Run, list []int) ! {
 		began := time_ms()
 		took := () => Int(time_ms() - began)
 		port := body_port(n.kind)
-		body := make([]int, 0)
+		body := []
 		if port != "" || is_stream(r.w.specs, n.kind) {
 			if !has(r.bodies, n.id) {
 				set := after(r.f, n.id, port)

@@ -105,7 +105,7 @@ fn shelf_close(x Shelf) {
 fn _from_zip(file str) !Shelf {
 	z := zip_open(file) catch e { fail "o pacote da loja não abriu: ${e}" }
 	x := Shelf{zip: z}
-	found := make(map[str][]File)
+	found := {}
 	total := 0
 	for e in z.entries {
 		name := replace(e.name, "\\", "/")
@@ -126,7 +126,7 @@ fn _from_zip(file str) !Shelf {
 fn _from_dir(root str) !Shelf {
 	x := Shelf{root: base.absolute(root, win.current_dir())}
 	if !win.folder(x.root + "\\plugins") { fail "a pasta ${x.root}\\plugins não existe" }
-	found := make(map[str][]File)
+	found := {}
 	_walk_repo(x.root, "plugins", found)
 	_packs(x, found)
 	return x

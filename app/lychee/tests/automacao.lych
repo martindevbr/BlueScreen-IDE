@@ -37,7 +37,7 @@ fn engine(a App, t Tally) {
 // Quatro fluxos ocupam as vagas; o da agenda espera na fila. Depois um processo cai no meio.
 fn queue_and_crash(a App, t Tally) {
 	wait_flow := "${node("t", "trigger.manual", "{}")},${node("d", "util.delay", "{\"seconds\":60}")}"
-	busy := make([]str, 0)
+	busy := []
 	for i in 0..4 {
 		id := save(a, "Ocupado ${i}", wait_flow, ["t:out>d"], false)
 		append(busy, id)

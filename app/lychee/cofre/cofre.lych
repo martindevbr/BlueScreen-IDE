@@ -102,7 +102,7 @@ fn state_json(v Vault) !str {
 struct _Request { plugin str  pluginName str  enabled bool  key str  label ?Json  why ?Json  hosts ?Json  programs ?Json  reveal bool  fields []_Shown  kind ?Json  exists bool  entry ?str  granted bool  revealGranted bool  sameHosts []str }
 
 fn _requests(v Vault, s Store) []_Request {
-	out := make([]_Request, 0)
+	out := []
 	for p in v.plugins {
 		for d in _items(p.asks) {
 			key := base.text_at(d, "key")
@@ -141,7 +141,7 @@ struct _Seen { key str  exists bool  granted bool  reveal bool  hosts ?[]str  pr
 // O que um plugin enxerga dos segredos dele, pelo nome que ele usa e sem valores.
 fn status_json(v Vault, plugin str) !str {
 	s := _read(v)?
-	names := make(map[str]bool)
+	names := {}
 	for p in filter(v.plugins, p => p.id == plugin) {
 		for d in _items(p.asks) { names[base.text_at(d, "key")] = true }
 	}
@@ -184,7 +184,7 @@ fn reveal_json(v Vault, plugin str, verified bool, full str) !str {
 	}
 	x := _Value{value: value_of(e, n.field)?}
 	if n.field == "" && len(e.fields) > 0 {
-		all_ := make(map[str]str)
+		all_ := {}
 		for f in e.fields { all_[f.key] = value_of(e, f.key)? }
 		x.fields = all_
 	}
@@ -211,7 +211,7 @@ enum Target { Site(str, str), Program(str) }
 // Os segredos podem ir para lá? Site(esquema, nome do servidor) ou Program(caminho). Registra o uso ou a recusa.
 fn check(v Vault, plugin str, names []str, target Target) ! {
 	s := _read(v)?
-	used := make([]str, 0)
+	used := []
 	for full in names {
 		n := _split_name(full).name
 		e := find_for(s, plugin, n) or continue

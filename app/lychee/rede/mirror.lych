@@ -42,7 +42,7 @@ fn _count(peers []_Peer) {
 
 // Um aparelho lento não prende os outros: quem tem 4 MB esperando é desligado pela biblioteca.
 fn _host(inbox chan _Said) {
-	peers := make([]_Peer, 0)
+	peers := []
 	for m in inbox {
 		match m {
 			In(id, ws, g) {
@@ -130,7 +130,7 @@ fn mirror(ws Ws, g Guest) ! {
 }
 
 fn _relay(ws Ws, g Guest, id int, far bool) ! {
-	seen := make(map[str]bool)
+	seen := {}
 	while true {
 		text := ws_read(ws)?
 		if ws.binary { continue }
@@ -153,7 +153,7 @@ test "o que o espelho deixa passar" {
 	win.make_dirs(d + "\\fora")?
 	root := d + "\\raiz"
 	y := Yard{root: root}
-	k := make(map[str]bool)
+	k := {}
 	open := fn(p str, f str, key str) str { return "{\"t\":\"open\",\"k\":${base.quote("${p}|${f}::${key}")},\"project\":${base.quote(p)},\"path\":\"${f}\",\"mode\":\"editor\"}" }
 	assert may_cross(y, open(root + "\\p", "a.txt", "k1"), k) && may_cross(y, "{\"t\":\"need\",\"k\":${base.quote("${root}\\p|a.txt::k1")}}", k) && !may_cross(y, replace(open(root + "\\p", "a.txt", "k1"), "|a.txt::", "|outro::"), k)
 	assert !may_cross(y, open(d + "\\fora", "s.txt", "k2"), k) && !may_cross(y, "{\"t\":\"full\",\"k\":\"k2\",\"x\":\"\"}", k)

@@ -80,7 +80,7 @@ fn _stem(path str) str {
 }
 
 fn _pack(from str, to str) ! {
-	found := make(map[str]str)
+	found := {}
 	// a pasta entra com o nome dela na frente, como o Windows faz em "Enviar para > Pasta compactada"
 	if win.folder(from) { _gather(from, base.file_name(from), to, found)? } else { found[base.file_name(from)] = from }
 	names := keys(found)

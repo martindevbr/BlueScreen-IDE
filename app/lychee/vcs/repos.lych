@@ -98,7 +98,7 @@ fn repos(h hub.Hub, root str, depth int) str {
 }
 
 fn _names_of(out str) map[str]bool {
-	m := make(map[str]bool)
+	m := {}
 	for l in _said(out) { m[l] = true }
 	return m
 }
@@ -113,8 +113,8 @@ fn timeline(h hub.Hub, dir str, since int, until int, n int) str {
 	from := "--since=@${since}"
 	args := ["log", "-n", most, from, "--format=%x1e%D%x1f%P%x1f" + LINE, "--no-ext-diff", "--no-textconv", "--raw", "--numstat"]
 	if until > 0 { append(args, "--until=@${until}") }
-	mine := make(map[str]bool)
-	theirs := make(map[str]bool)
+	mine := {}
+	theirs := {}
 	if git(dir, ["rev-parse", "--verify", "-q", "@{u}"]).code == 0 {
 		base.add(args, ["HEAD", "@{u}"])
 		r := _together(dir, ["rev-list ${from} HEAD ^@{u}", "rev-list ${from} @{u} ^HEAD"])
@@ -122,7 +122,7 @@ fn timeline(h hub.Hub, dir str, since int, until int, n int) str {
 		theirs = _names_of(r[1].out)
 	}
 	prefix := _prefix(h, dir)
-	out := make([]Commit, 0)
+	out := []
 	for chunk in split(git_long(dir, base.joined(args, ["--", "."]), 45000).out, "\x1e") {
 		head := split(chunk, "\n")[0]
 		f := split(head, "\x1f")
@@ -146,13 +146,13 @@ fn _timeline_svn(dir str, since int, until int, most str) []Commit {
 }
 
 fn _moments_svn(xml str, top str, since int, until int) []Commit {
-	out := make([]Commit, 0)
+	out := []
 	for e in _entries(xml) {
 		c := _commit_svn(e)
 		ts := c.ts or continue
 		// uma data sem commit no dia devolve o anterior a ela
 		if ts < since || (until > 0 && ts > until) { continue }
-		files := make([]Changed, 0)
+		files := []
 		for m in regex_find_all(base.re("(?s)<path(\\s[^>]*)?>(.*?)</path>"), e) {
 			full := _unescape(trim(m.groups[1]))
 			code := base.opt(_attribute(m.groups[0], "action")) or "M"

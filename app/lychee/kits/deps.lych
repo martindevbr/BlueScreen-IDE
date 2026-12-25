@@ -17,7 +17,7 @@ fn check_needs(root str) []Need {
 	dirs := work.near_folders(root, name => contains(_SKIP, name))
 	// a raiz, depois o primeiro nível, depois o segundo
 	sort_by(dirs, rel => len(filter(split(rel, "/"), p => p != "")))
-	out := make([]Need, 0)
+	out := []
 	root_first := false
 	for rel in dirs {
 		f := work.folder_of(work.on_disk(root, rel), true)
@@ -29,7 +29,7 @@ fn check_needs(root str) []Need {
 			}
 		}
 		if n := _conda_need(f, rel) { append(out, n) }
-		done := make([]str, 0)
+		done := []
 		if _has_env(f) { append(done, "python") }
 		for row in work.rows(embed("needs.txt")) {
 			c := work.cells(row)
@@ -138,7 +138,7 @@ fn ignore_need(home str, root str, b Json) ![]str {
 	file := home + "\\deps-ignore.json"
 	m := base.json_file(home, file, 500)?
 	k := _ignore_key(root)
-	list := make([]str, 0)
+	list := []
 	if !base.flag_at(b, "clear") {
 		dir := regex_replace(base.re("^/+|/+$"), base.slashes(base.text_at(b, "dir")), "")
 		if contains(split(dir, "/"), "..") { fail base.oops(400, "pasta inválida") }

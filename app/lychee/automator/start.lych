@@ -134,8 +134,8 @@ fn unqueue(d Desk, flow str) ! { edit_field(d, "pending", v => Arr(filter(items(
 // As execuções como a página as mostra: a fila, o que está rodando e o histórico.
 fn runs_text(d Desk, flow str, limit int) !str {
 	b := load(d)?
-	out := make([]str, 0)
-	queued := make([]str, 0)
+	out := []
+	queued := []
 	for p in list_at(b.v, "pending") {
 		id := word(p, "flow_id")
 		if (flow != "" && id != flow) || contains(queued, id) { continue }

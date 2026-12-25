@@ -43,7 +43,7 @@ fn save_config(s Site, key str, value Json) ! {
 
 // Na ordem em que carregam, sem olhar as dependências.
 fn find_plugins(s Site) []Plugin {
-	found := make(map[str]Plugin)
+	found := {}
 	for rank, dir in plugin_dirs(s) {
 		for e in win.list(dir) {
 			at := "${dir}\\${e.name}"
@@ -82,7 +82,7 @@ fn in_order(list []Plugin) []Plugin {
 	waiting := list[..]
 	ids := map(list, p => p.id)
 	done := make(map[str]bool)
-	out := make([]Plugin, 0)
+	out := []
 	while len(waiting) > 0 {
 		at := 0
 		for i in 0..len(waiting) {
@@ -98,7 +98,7 @@ fn in_order(list []Plugin) []Plugin {
 
 // Gancho do núcleo -> rota do plugin, em ordem alfabética.
 fn hooks_of(p Plugin) map[str]str {
-	out := make(map[str]str)
+	out := {}
 	h := json_get(p.json, "hooks") or JNull
 	for k in base.names_at(p.json, "hooks") {
 		r := base.text_at(h, k)

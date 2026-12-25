@@ -22,7 +22,7 @@ fn client_open(url str, path str) !Client {
 }
 
 fn client_send(w Client, text str) ! {
-	out := make([]byte, 0)
+	out := []
 	_frame(out, 1, bytes(text))
 	net_write(w.c, out)?
 }
@@ -44,7 +44,7 @@ fn _frame(out []byte, op int, data []byte) {
 
 // A próxima mensagem, com os pedaços juntos; falha quando a conversa acabou.
 fn client_read(w Client) !str {
-	all_ := make([]byte, 0)
+	all_ := []
 	while true {
 		h := net_read(w.c, 2)?
 		op := int(h[0]) & 15
@@ -52,7 +52,7 @@ fn client_read(w Client) !str {
 		if n == 126 { n = get_u16(net_read(w.c, 2)?, 0) } else if n == 127 { n = get_u64(net_read(w.c, 8)?, 0) }
 		data := net_read(w.c, n)?
 		if op == 9 {
-			pong := make([]byte, 0)
+			pong := []
 			_frame(pong, 10, bytes(data))
 			net_write(w.c, pong)?
 			continue

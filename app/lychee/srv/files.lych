@@ -135,7 +135,7 @@ fn _move(r Req) !str {
 
 fn _delete(r Req) !str {
 	root := project(r)?
-	list := make([]str, 0)
+	list := []
 	for rel in base.texts_at(body_json(r)?, "paths") {
 		p := place(root, _clean(rel)) catch e { fail base.oops(400, "fora do projeto: ${rel}") }
 		if base.same(p.path, root) { fail base.oops(400, "fora do projeto: ${rel}") }

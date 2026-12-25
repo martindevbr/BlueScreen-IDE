@@ -55,7 +55,7 @@ fn sound_close(s Sound) {
 
 // O que tocou desde a última vez; "" quando nada. Falha quando a saída sumiu (fone desligado).
 fn sound_read(s Sound) !str {
-	out := make([]byte, 0)
+	out := []
 	at := sys.reserve(24)
 	while true {
 		if sys.com_call(s.capture, 5, [at]) != 0 {

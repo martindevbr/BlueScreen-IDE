@@ -80,7 +80,7 @@ fn _param_line(n Val, k str) str {
 
 // O catálogo escrito para a IA: por categoria, o que cada nó faz, o que recebe e devolve, os parâmetros e a saída.
 fn ai_guide(x Specs) str {
-	b := make([]byte, 0)
+	b := []
 	cat := ""
 	for kind in x.order {
 		n := spec(x, kind)
@@ -101,7 +101,7 @@ fn _creds_there(d Desk) !str { return either(join(names(_load_creds(d.file)?), "
 fn _flow_prompt(m Making, request str, current Val, saved []Flow, x Specs) !str {
 	task := "Monte um fluxo de automação Windows do BlueScreen."
 	if current != Nil { task = "Altere o fluxo de automação do BlueScreen abaixo conforme o pedido. Mantenha id, title, params e position dos nós que não mudam e devolva o fluxo INTEIRO, não só a diferença.\n\n# Fluxo atual\n${_cut(val_text(current), 40000)}" }
-	list := make([]str, 0)
+	list := []
 	for f in filter(saved, f => word(current, "id") != f.id) {
 		about := _cut(trimmed(f.v, "description"), 120)
 		append(list, "- ${f.id} : \"${f.name}\"${pick(about == "", "", " (${about})")}")

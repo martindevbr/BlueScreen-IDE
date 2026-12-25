@@ -283,7 +283,7 @@ fn _imports(f _Found) {
 	id := x.g.id
 	plain := filter(x.notes, n => !_documents(x.s[n.at..n.end]))
 	from := map(plain, n => n.at)
-	tried := make(map[int]bool)
+	tried := {}
 	if id == "py" { _in_tries(x, tried) }
 	for i, t in x.toks {
 		if t.kind != 'w' || !t.nl || (t.text != "import" && !(id == "py" && t.text == "from")) { continue }
@@ -320,7 +320,7 @@ const _HIDDEN = " getValue setValue provideDelegate invoke plus minus times div 
 // Os nomes que o import de `from` até `to` põe no arquivo.
 fn _brought(x Code, from int, to int, py_from bool) []Tok {
 	id := x.g.id
-	out := make([]Tok, 0)
+	out := []
 	if from >= to { return out }
 	if _is("java kt", id) {
 		n := x.toks[to - 1]
@@ -371,7 +371,7 @@ fn _used(s str, name str, from int, to int, notes []Note, starts []int) bool {
 }
 
 test "consertos" {
-	wrong := make([]str, 0)
+	wrong := []
 	for x in ["debugger;|debugger;", "a();\ndebugger\n|debugger", "it.only('x', f)|.only", "it.concurrent.only.each(a)('x', f)|.only", "fit('x', f)|f", "test('x', f)|"] {
 		at := split(x, "|")
 		r := code("a.js", at[0]) or Result{}

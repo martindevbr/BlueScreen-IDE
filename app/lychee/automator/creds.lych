@@ -41,7 +41,7 @@ fn cred_marks(s str) []Mark { return filter(secret_marks(s, "cred:"), m => cred_
 
 // O valor de cada referência do texto, pela referência como foi escrita. Credencial que falta é erro, com o nome.
 fn resolve_creds(file str, s str) !map[str]str {
-	found := make(map[str]str)
+	found := {}
 	for m in cred_marks(s) {
 		name := cred_name(m)
 		c := get(_load_creds(file)?, name)
@@ -121,7 +121,7 @@ fn cred_used(d Desk, v Val) {
 fn creds_page(d Desk) !str {
 	all := _load_creds(d.file)?
 	flows := load(d)?.flows
-	list := make([]Val, 0)
+	list := []
 	for k in names(all) {
 		c := get(all, k)
 		o := Obj({"name": Txt(k), "lastUsed": get(c, "last_used"), "lastBy": get(c, "last_by"), "flows": strs(map(filter(flows, f => any(cred_marks(_params_text(f)), m => cred_name(m) == k)), f => f.name))})

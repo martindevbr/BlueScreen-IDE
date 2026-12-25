@@ -32,9 +32,9 @@ fn pass(s Site, o Owner, a Ask, origin str) !Response {
 		if a.far { fail base.oops(501, "o plugin ${o.plugin} manda esta resposta aos poucos, e isso ainda não passa pela rede") }
 		return stream_door(s, a.route, a.query, origin)?
 	}
-	body := make([]byte, 0)
+	body := []
 	while p := http_piece(r) catch e { fail base.oops(502, "O plugin ${o.plugin} parou no meio da resposta (${e}).") } { push(body, p) }
-	h := make(map[str]str)
+	h := {}
 	for k in ["content-disposition", "cache-control"] {
 		if v := r.headers[k] { h[k] = v }
 	}

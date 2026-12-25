@@ -65,7 +65,7 @@ fn set_path(h hub.Hub, home str, name str, path str) ! {
 	if name == "" || error_of(kind_of(name)) == none { fail base.oops(400, "use sdk/default para os SDKs que a IDE baixa") }
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
 	m := base.json_file(home, home + "\\sdks.json", 400)?
-	extra := make(map[str]Json)
+	extra := {}
 	for n in base.names_at(JObj(m), "paths") { extra[n] = json_get(m["paths"], n) or JNull }
 	if path == "" { delete(extra, name) } else { extra[name] = JStr(path) }
 	m["paths"] = JObj(extra)
@@ -90,7 +90,7 @@ fn default_of(home str, kind str) str {
 }
 
 fn sdk_dirs(home str) []str {
-	out := make([]str, 0)
+	out := []
 	for k in kinds() {
 		d := default_of(home, k.id)
 		if d == "" { continue }

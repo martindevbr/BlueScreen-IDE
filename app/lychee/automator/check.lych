@@ -20,7 +20,7 @@ fn _missing(n Node, s Val, out []Issue) {
 fn _browses(n Node) bool { return !n.off && starts_with(n.kind, "browser.") }
 
 fn check_flow(f Flow, x Specs, saved []Flow) []Issue {
-	out := make([]Issue, 0)
+	out := []
 	if why := error_of(validate(f, x)) { return [Issue{text: reason(why)}] }
 	for n in f.nodes {
 		if n.off { continue }
@@ -132,7 +132,7 @@ fn issue_text(f Flow, x Specs, i Issue) str {
 }
 
 fn _unique(xs []str, most int) []str {
-	out := make([]str, 0)
+	out := []
 	for x in xs {
 		if !contains(out, x) { append(out, x) }
 	}
@@ -144,7 +144,7 @@ fn _unique(xs []str, most int) []str {
 // agente alterar o PC, ou aceita ordem de quem chama um endereço. `request` é o pedido feito à IA, se houve.
 fn risk_notes(f Flow, request str) []str {
 	x := specs_of([], [])
-	out := make([]str, 0)
+	out := []
 	for n in filter(f.nodes, n => !n.off) {
 		text := val_text(n.params)
 		what := [_risk(n.kind, n.params)]

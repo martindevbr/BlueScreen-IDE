@@ -12,7 +12,7 @@ fn frame(text str) str { return "Content-Length: ${len(text)}\r\n\r\n${text}" }
 // As mensagens que `part` completou; o resto espera a próxima leva.
 fn frames_of(f Frames, part str) ![]str {
 	push(f.buf, part)
-	out := make([]str, 0)
+	out := []
 	while true {
 		if f.need < 0 && !_header(f)? { break }
 		if len(f.buf) - f.at < f.need { break }
@@ -65,7 +65,7 @@ test "molduras" {
 	f := frames_new()
 	a := frame("{\"a\":1}") + "Content-Type: x\r\ncontent-length: 2\r\n\r\n{}" + frame("ção")
 	assert frames_of(f, a)? == ["{\"a\":1}", "{}", "ção"]
-	got := make([]str, 0)
+	got := []
 	for c in a {
 		for m in frames_of(f, str([c]))? { append(got, m) }
 	}

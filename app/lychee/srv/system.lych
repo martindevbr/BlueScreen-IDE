@@ -47,7 +47,7 @@ fn _plugins(r Req) str {
 
 fn _running(pids str) str {
 	now := win.processes()
-	out := make(map[str][]str)
+	out := {}
 	for p in split(pids, ",") {
 		id := parse_int(trim(p)) or continue
 		out["${id}"] = win.running_below(now, id)

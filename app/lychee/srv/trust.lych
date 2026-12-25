@@ -30,7 +30,7 @@ fn _question(r Req) !str {
 		base.note(r.app.home, "pasta ${trust.folder_of(dir)}: ${trust.answer(r.app.home, dir)}")
 	}
 	a := trust.answer(r.app.home, dir)
-	runs := make([]str, 0)
+	runs := []
 	if a != trust.YES {
 		if a == trust.ASK { trust.mark_open(r.app.hub, dir) }
 		runs = _would_run(dir)
@@ -40,7 +40,7 @@ fn _question(r Req) !str {
 
 // O que passa a rodar com um sim, com o que o próprio projeto pede dito pelo nome.
 fn _would_run(dir str) []str {
-	out := make([]str, 0)
+	out := []
 	root := trust.folder_of(dir)
 	kind := work.vcs_here(root)
 	if kind == "git" {

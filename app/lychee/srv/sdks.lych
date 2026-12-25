@@ -19,7 +19,7 @@ fn _install(r Req) !str {
 
 fn _which(r Req) !str {
 	names := base.texts_at(body_json(r)?, "progs")
-	found := make(map[str]?str)
+	found := {}
 	for p in names[..min(200, len(names))] { found[p] = base.opt(win.which(p)) }
 	return base.json(found)
 }

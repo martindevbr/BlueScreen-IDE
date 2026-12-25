@@ -14,7 +14,7 @@ struct Seen { status int  headers str  body str }
 
 fn _look(port int, key str, t Try) !Seen {
 	c := net_connect("127.0.0.1", port)?
-	b := make([]byte, 0)
+	b := []
 	push(b, "${t.method} ${t.path} HTTP/1.1\r\n")
 	if !any(t.headers, h => starts_with(lower(h), "host:")) { push(b, "Host: 127.0.0.1:${port}\r\n") }
 	for h in t.headers { push(b, "${replace(h, "{PORT}", "${port}")}\r\n") }

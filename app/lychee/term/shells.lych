@@ -20,7 +20,7 @@ fn _find(places str) str {
 }
 
 fn _detect() []Shell {
-	out := make([]Shell, 0)
+	out := []
 	table := replace(embed("shells.txt"), "{git}", base.parent(base.parent(win.which("git"))))
 	for row in work.rows(table) {
 		c := work.cells(row)

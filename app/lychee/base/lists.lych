@@ -50,10 +50,10 @@ fn together[W, A, B](with W, xs []A, most int, f fn(W, A) B) []B {
 	parts := (len(xs) + step - 1) / step
 	for i in 0..parts { send(jobs, _Part[A]{at: i, list: xs[i * step..min(len(xs), (i + 1) * step)]}) }
 	close(jobs)
-	got := make([]_Part[B], 0)
+	got := []
 	while len(got) < parts { append(got, recv(done) or break) }
 	sort_by(got, x => x.at)
-	out := make([]B, 0)
+	out := []
 	for p in got { add(out, p.list) }
 	return out
 }

@@ -101,7 +101,7 @@ struct Span { from int  to int }
 
 // {"campo":"valor"} em bytes: onde está cada valor, ainda escapado. none quando não é isso.
 fn spans(b []byte) ?map[str]Span {
-	out := make(map[str]Span)
+	out := {}
 	i := _skip(b, 0)
 	if i >= len(b) || b[i] != '{' { return none }
 	i = _skip(b, i + 1)
@@ -206,7 +206,7 @@ fn _value(e Entry, b []byte, field str) !str {
 // Como o valor costuma voltar numa resposta: como é, codificado em endereço, em JSON e em base64. As formas mais longas
 // primeiro: uma que contém outra sai inteira.
 fn forms(v str) []str {
-	enc := make([]byte, 0)
+	enc := []
 	for c in v {
 		if is_letter(c) || is_digit(c) || contains("-_.~", chr(c)) { append(enc, c) } else { push(enc, "%${upper(hex_encode([c]))}") }
 	}
@@ -214,7 +214,7 @@ fn forms(v str) []str {
 	bare := b64
 	while ends_with(bare, "=") { bare = bare[..len(bare) - 1] }
 	quoted := json_quote(v)
-	out := make([]str, 0)
+	out := []
 	for f in [v, str(enc), lower(str(enc)), quoted[1..len(quoted) - 1], b64, bare, base64url_encode(bytes(v))] {
 		if len(f) >= 4 && !contains(out, f) { append(out, f) }
 	}
