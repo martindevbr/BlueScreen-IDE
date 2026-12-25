@@ -12,7 +12,7 @@ struct Link { port int  run str  key str  notes chan str  done chan int }
 // O que um nó recebe. `p` são os parâmetros já com as expressões resolvidas.
 struct Job { node Node  p Val  input Val  w Worker  run str }
 
-struct Worker { link Link  flow Flow  specs Specs  clis []Cli  home str  file str  tmp str  nodes map[str]fn(Job) !Val  secrets []str  browsers map[str]Session  fresh Val }
+struct Worker { link Link  flow Flow  specs Specs  clis []Cli  plugins []Plugin  home str  file str  tmp str  nodes map[str]fn(Job) !Val  secrets []str  browsers map[str]Session  fresh Val }
 
 // O que um nó entrega: na saída de sempre, ou numa das duas de quem decide.
 fn out(v Val) Val { return Obj({"out": v}) }
@@ -42,13 +42,6 @@ fn _sender(l Link) {
 		}
 	}
 	send(l.done, 1)
-}
-
-// Os nós que não precisam de nada do motor; os outros estão em run.lych.
-fn all_nodes() map[str]fn(Job) !Val {
-	t := make(map[str]fn(Job) !Val)
-	for add in [time_nodes, logic_nodes, text_nodes, data_nodes, json_nodes, file_nodes, windows_nodes, net_nodes, audit_nodes, qa_nodes, link_nodes, media_nodes, ai_nodes, browser_nodes] { add(t) }
-	return t
 }
 
 // Este programa foi aberto para ajudar, e não como a IDE? Roda um fluxo (--fluxo), ou responde a senha ao ssh, que
@@ -82,7 +75,9 @@ fn _flow_main() {
 	tmp := win.current_dir()
 	win.enter(home_dir())
 	clis := json_decode[[]Cli](word(job, "clis")) or []
-	w := Worker{link: link, flow: flow_of(get(job, "flow")) or no_flow(), specs: specs_of(json_decode[[]Plugin](word(job, "plugins")) or [], clis), clis: clis, home: word(job, "home"), file: word(job, "file"), tmp: tmp, nodes: all_nodes(), fresh: nothing()}
+	plugins := json_decode[[]Plugin](word(job, "plugins")) or []
+	flow := flow_of(get(job, "flow")) or no_flow()
+	w := Worker{link: link, flow: flow, specs: specs_for(flow, plugins, clis), clis: clis, plugins: plugins, home: word(job, "home"), file: word(job, "file"), tmp: tmp, nodes: all_nodes(), fresh: nothing()}
 	spawn(_sender, link)
 	e := run_flow(w, w.flow, link.run, word(job, "via"), get(job, "payload"), [w.flow.id])
 	if e.status == "completed" { keep_memory(w) }

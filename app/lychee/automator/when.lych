@@ -149,14 +149,6 @@ fn _day_off(t int, list Val) !bool {
 
 // ---------- os nós de data e hora ----------
 
-fn time_nodes(t map[str]fn(Job) !Val) {
-	t["time.window"] = _in_window
-	t["time.now"] = j => out(time_fields(now_ms()))
-	t["time.compare"] = _compare
-	t["time.shift"] = _shift
-	t["time.until"] = _until
-}
-
 fn _in_window(j Job) !Val {
 	t := parse_when(get(j.p, "when"))?
 	s := work_window(t, window_of(j.p)?) or return way(false, j.input)
@@ -180,10 +172,10 @@ fn _compare(j Job) !Val {
 fn _shift(j Job) !Val {
 	t := shift_time(parse_when(get(j.p, "value"))?, int_at(j.p, "amount"), word(j.p, "unit"))?
 	f := word(j.p, "format")
-	if f == "iso" { return out(Txt(iso_local(t))) }
-	if f == "timestamp" { return out(Int(t)) }
-	if f == "fields" { return out(time_fields(t)) }
-	return out(Txt(day_text(t, {"datetime": "%d/%m/%Y %H:%M", "time": "%H:%M"}[f] or "%d/%m/%Y")))
+	if f == "iso" { return Txt(iso_local(t)) }
+	if f == "timestamp" { return Int(t) }
+	if f == "fields" { return time_fields(t) }
+	return Txt(day_text(t, {"datetime": "%d/%m/%Y %H:%M", "time": "%H:%M"}[f] or "%d/%m/%Y"))
 }
 
 fn _until(j Job) !Val {
@@ -194,7 +186,7 @@ fn _until(j Job) !Val {
 	most := int_in(j.p, "max_hours", 24, 1, 24)
 	if at - now > most * HOUR { fail wrong("faltam mais de ${most} h para as ${day_text(at, "%H:%M")}; aumente o limite ou use a Agenda") }
 	sleep(at - now)
-	return out(j.input)
+	return j.input
 }
 
 fn _when(s str) int { return parse_when(Txt(s)) or -1 }

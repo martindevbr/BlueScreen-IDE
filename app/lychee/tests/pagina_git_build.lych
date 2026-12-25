@@ -1,0 +1,75 @@
+// Git: commit de um arquivo, branch nova e enviar. Build: uma tarefa, uma que falha, um programa que pergunta e o que roda pela tecla.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "../base"
+import "pagina_apoio.lych"
+
+struct _Ran { status str  exit ?int  prompt ?Json  lines []str }
+
+fn git_page(p longan.Page) ! { with_ide(p, _git_page)? }
+
+fn _git_page(x Ide) ! {
+	p := x.p
+	put(x, "LEIA.md", "# Exemplo\n")?
+	new_repo(x)?
+	far := x.lab + "\\remoto.git"
+	run(["git", "init", "-q", "--bare", "-b", "main", far])?
+	git(x, ["remote", "add", "origin", far])?
+	git(x, ["push", "-q", "-u", "origin", "main"])?
+	put(x, "LEIA.md", "# Exemplo\nmudou\n")?
+	put(x, "novo.txt", "novo\n")?
+	trust_it(x)?
+	open_project(x)?
+	longan.until(p, "as duas mudanças", "S.summary?.dirty === 2")?
+	longan.shot(p, "alteracoes")?
+
+	done := api(x, "vcs/commit", "{\"files\":[{\"path\":\"LEIA.md\",\"code\":\"M\"}],\"message\":\"mudança pela página\"}")?
+	assert base.number_at(done, "files") == 1.0 && trim(git(x, ["log", "-1", "--format=%s"])?) == "mudança pela página"
+	assert base.text_at(api(x, "vcs/checkout", "{\"name\":\"feature/x\",\"create\":true}")?, "branch") == "feature/x"
+	assert base.flag_at(api(x, "vcs/sync", "{\"action\":\"push\"}")?, "ok") && contains(git(x, ["branch", "-r"])?, "origin/feature/x")
+	longan.wait_text(p, "feature/x")?
+}
+
+fn building(p longan.Page) ! { with_ide(p, _building)? }
+
+fn _building(x Ide) ! {
+	p := x.p
+	put(x, "package.json", "{\"name\":\"exemplo\",\"scripts\":{\"ola\":\"node src/ola.js\",\"falha\":\"node -e process.exit(3)\"}}")?
+	put(x, "src\\ola.js", "console.log('olá do build');\n")?
+	put(x, "pergunta.py", "n=input('Nome: ')\nprint('oi '+n)\n")?
+	trust_it(x)?
+	open_project(x)?
+	longan.click(p, "[data-tool=\"build\"]")?
+	longan.wait_text(p, "falha")?
+	longan.shot(p, "build")?
+	good := _finished(x, _task(x, "ola")?, "")?
+	assert good.status == "ok" && contains(good.lines, "olá do build")
+	bad := _finished(x, _task(x, "falha")?, "")?
+	assert bad.status == "failed" && bad.exit == 3
+	asked := _finished(x, json_encode({"project": x.dir, "file": "pergunta.py"}), "Ana")?
+	assert asked.status == "ok" && contains(asked.lines, "oi Ana")
+
+	longan.eval(p, "openFile('src/ola.js', 'editor').then(() => 1)")?
+	longan.press(p, "Ctrl+Shift+F10")?
+	// só na saída do build: o texto também está no editor
+	longan.until(p, "a saída do arquivo que a tecla rodou", "document.querySelector('#bcOut').innerText.includes('olá do build')")?
+	longan.shot(p, "rodou")?
+}
+
+fn _task(x Ide, label str) !str {
+	id := longan.get[str](x.p, "api('build/info', {project: S.project.path}).then(i => i.tasks.find(t => t.label === '${label}').id)")?
+	return json_encode({"project": x.dir, "task": id})
+}
+
+// Roda e espera o fim; `answer` é o que se escreve quando o programa pergunta.
+fn _finished(x Ide, order str, answer str) !_Ran {
+	id := base.text_at(api(x, "build/run", order)?, "id")
+	read := "api('build/read', {id: '${id}', from: 0})"
+	if answer != "" {
+		longan.until(x.p, "a pergunta do programa", "${read}.then(r => !!r.prompt)")?
+		api(x, "build/input", json_encode({"id": id, "text": answer}))?
+	}
+	longan.until(x.p, "o fim da tarefa", "${read}.then(r => r.status !== 'running')")?
+	return longan.get[_Ran](x.p, read)?
+}

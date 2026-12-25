@@ -23,6 +23,9 @@ test "rodar um programa e esperar" {
 	assert trim(base.text_at(r, "out")) == "x ••••••" && trim(base.text_at(r, "err")) == "erro" && base.number_at(r, "code") == 3.0 && !base.flag_at(r, "ok")
 	r = _j(exec_json(who, _j("{\"program\":\"findstr\",\"args\":[\".\"],\"stdin\":\"ação\\nfim\\n\"}")?)?)?
 	assert contains(base.text_at(r, "out"), "fim") && base.flag_at(r, "ok")
+	// null tira a variável
+	r = _j(exec_json(who, _j("{\"program\":\"cmd\",\"args\":[\"/c\",\"if defined USERPROFILE (echo tem) else (echo sem)\"],\"env\":{\"USERPROFILE\":null}}")?)?)?
+	assert trim(base.text_at(r, "out")) == "sem"
 	at := time_ms()
 	r = _j(exec_json(who, _j("{\"program\":\"ping\",\"args\":[\"-n\",30,\"127.0.0.1\"],\"timeout\":500}")?)?)?
 	assert base.flag_at(r, "timedOut") && time_ms() - at < 5000

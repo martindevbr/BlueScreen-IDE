@@ -1,0 +1,47 @@
+// Um navegador sem memória própria: o que a página lembrava volta do núcleo, e quem digita desde o primeiro instante não
+// perde nenhuma letra.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "std/url"
+import "pagina_apoio.lych"
+
+fn remembering(p longan.Page) ! { with_core(p, _remembering)? }
+
+fn _remembering(x Ide) ! {
+	p := x.p
+	put(x, "nota.txt", "fim\n")?
+	q := json_quote(x.dir)
+	from_pc(x, "page/state", json_encode({"bs.project": q, "bs.recents": "[${q}]", "bs.recentInfo": "{${q}:{\"name\":\"memoria\"}}", "bs.fontSize": "17"}))?
+	trust_it(x)?
+	enter_page(x)?
+	longan.until(p, "a cópia do núcleo na página", "!!localStorage.getItem('bs.espelho')")?
+	// devagar de propósito: o instante entre a página pronta e a resposta do núcleo fica largo
+	longan.call(p, "Network.emulateNetworkConditions", "{\"offline\":false,\"latency\":120,\"downloadThroughput\":-1,\"uploadThroughput\":-1}")?
+	fresh := "if (location.host) { if (!localStorage.getItem('zerou')) { for (const k of Object.keys(localStorage)) if (k.startsWith('bs.')) localStorage.removeItem(k); localStorage.setItem('zerou', '1'); } localStorage.setItem('cargas', 1 + +(localStorage.getItem('cargas') || 0)); }"
+	longan.call(p, "Page.addScriptToEvaluateOnNewDocument", json_encode({"source": fresh}))?
+
+	// a pasta vem no endereço: a página teria o que abrir mesmo sem a memória, e deixaria digitar antes de a buscar
+	longan.eval(p, "void (location.href = '/?projeto=' + ${json_quote(url_encode(x.dir))})")?
+	longan.until(p, "o projeto aberto sozinho", "localStorage.getItem('zerou') === '1' && typeof S !== 'undefined' && !!S.started && !!S.project")?
+	open_file(x, "nota.txt")?
+	longan.eval(p, "editor.setPosition({lineNumber: 1, column: 1}); editor.focus()")?
+	said := ""
+	for i in 0..60 {
+		c := "abcdefghij"[i % 10..i % 10 + 1]
+		longan.type(p, c)?
+		said += c
+		// o ritmo de quem digita: a recarga, se viesse, cairia no meio
+		sleep(30)
+	}
+	assert longan.get[str](p, "editor.getModel().getLineContent(1)")? == said + "fim"
+	assert longan.get[int](p, "S.fontSize")? == 17 && longan.get[str](p, "localStorage.getItem('cargas')")? == "2"
+
+	// a próxima cópia que a página manda leva a marca, e continua completa
+	longan.eval(p, "localStorage.setItem('bs.marca', '1')")?
+	longan.until(p, "a próxima cópia no núcleo", "api('page/state').then(s => s['bs.marca'] === '1')")?
+	kept := from_pc(x, "page/state", "")?
+	assert json_get(kept, "bs.fontSize") == JStr("17") && json_get(kept, "bs.project") == JStr(q)
+	assert longan.refused(p)? == []
+	longan.eval(p, "S.tabs.forEach(t => { t.dirty = false; })")?
+}

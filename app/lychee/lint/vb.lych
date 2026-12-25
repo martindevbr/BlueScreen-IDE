@@ -31,7 +31,7 @@ fn vb(s str) []Problem {
 		if t == "" || t[0] == '#' || t == "rem" || starts_with(t, "rem ") { continue }
 		for one in split(t, ":") {
 			w := words(one)
-			while len(w) > 0 && contains(_BEFORE, " ${w[0]} ") { remove(w, 0) }
+			while len(w) > 0 && _is(_BEFORE, w[0]) { remove(w, 0) }
 			if len(w) == 0 { continue }
 			word := w[0][..word_end(w[0], 0, "")]
 			next := ""
@@ -44,12 +44,12 @@ fn vb(s str) []Problem {
 			} else if word == "end" {
 				name := title(next)
 				// a Property do VB.NET pode ser automática
-				if contains(_BLOCKS, " ${next} ") && !contains(["for", "do"], next) && (name != "Property" || has_open(name)) { closes(c, name, start, "End ${name} sem ${name} correspondente", "{} não fechado (veio End ${name} antes)") }
-			} else if contains(_BLOCKS, " ${word} ") {
+				if _is(_BLOCKS, next) && !_is("for do", next) && (name != "Property" || has_open(name)) { closes(c, name, start, "End ${name} sem ${name} correspondente", "{} não fechado (veio End ${name} antes)") }
+			} else if _is(_BLOCKS, word) {
 				// o If de uma linha só, a Property automática e o "select" de uma consulta não abrem bloco
-				if (word == "if" && (len(w) < 2 || w[len(w) - 1] != "then")) || (word == "property" && !contains(["get", "let", "set"], next)) || (word == "select" && next != "case") { continue }
+				if (word == "if" && (len(w) < 2 || w[len(w) - 1] != "then")) || (word == "property" && !_is("get let set", next)) || (word == "select" && next != "case") { continue }
 				// dentro de Interface, Sub e Function são só assinaturas
-				if !(contains(["sub", "function", "property"], word) && has_open("Interface")) { opens(c, title(word), start) }
+				if !(_is("sub function property", word) && has_open("Interface")) { opens(c, title(word), start) }
 			}
 		}
 	}

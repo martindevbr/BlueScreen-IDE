@@ -1,0 +1,93 @@
+// A conferência embutida pela página: o erro aparece enquanto se digita, some quando se conserta, o que só a ferramenta
+// diz fica até o próximo salvar, e o projeto inteiro.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "pagina_apoio.lych"
+
+const _GO = "package a\n\nfunc f() {\n\tg()\n}\n"
+const _JAVA = "class A { int y = \"s\"; }\n"
+const _FOUND = "(S.active.problems || []).map(p => p.line + ':' + p.rule).join(' ')"
+
+fn linting(p longan.Page) ! { with_ide(p, _linting)? }
+
+fn _linting(x Ide) ! {
+	p := x.p
+	put(x, "src\\a.go", _GO)?
+	put(x, "src\\b.kt", "fun f(): Int {\n  return 1\n  g()\n}\n")?
+	put(x, "src\\c.lua", "t = { a = 1, a = 2 }\n")?
+	put(x, "src\\d.ts", "import { x } from './y';\n")?
+	put(x, "src\\A.java", _JAVA)?
+	trust_it(x)?
+	open_project(x)?
+	open_file(x, "src/a.go")?
+	longan.until(p, "a conferência do arquivo aberto", "Array.isArray(S.active.problems)")?
+	assert longan.get[str](p, _FOUND)? == ""
+	_becomes(x, "package a\n\nfunc f() {\n\tg(]\n}\n")?
+	longan.until(p, "o erro enquanto se digita", "${_FOUND}.includes('4:syntax')")?
+	longan.shot(p, "ao-vivo")?
+	_becomes(x, _GO)?
+	longan.until(p, "nenhum aviso depois do conserto", "${_FOUND} === ''")?
+
+	open_file(x, "src/A.java")?
+	longan.eval(p, "runLint(S.active, true).then(() => 1)")?
+	javac := longan.get[str](p, _FOUND)?
+	// sem JDK neste PC, não há o que lembrar
+	if javac != "" {
+		longan.eval(p, "window.before = S.active.problems")?
+		_becomes(x, "// oi\n" + _JAVA)?
+		longan.until(p, "a conferência de quem digita", "S.active.problems !== window.before")?
+		assert longan.get[str](p, _FOUND)? == javac
+		_becomes(x, _JAVA)?
+	}
+
+	longan.eval(p, "lintProject().then(() => 1)")?
+	longan.wait_for(p, "#probList .prob")?
+	list := longan.get[str](p, "[...document.querySelectorAll('#probList .prob')].map(e => e.querySelector('.file').textContent + ' ' + e.querySelector('.rule').textContent).join('|')")?
+	assert list == "b.kt unreachable|c.lua duplicate-key|d.ts unused-import"
+	longan.shot(p, "projeto")?
+	longan.click(p, "#probList .prob")?
+	longan.until(p, "o arquivo do primeiro problema", "S.active.path === 'src/b.kt'")?
+	assert longan.refused(p)? == []
+}
+
+fn _becomes(x Ide, text str) ! { longan.eval(x.p, "S.active.model.setValue(${json_quote(text)})")? }
+
+const _TS = "it.only('a', () => {\n  debugger;\n});\n// eslint-disable-next-line no-debugger\ndebugger;\n"
+
+fn fixing(p longan.Page) ! { with_ide(p, _fixing)? }
+
+// O achado do núcleo não espera pelo TypeScript do editor, um comentário cala só a regra e a linha dele, e a lâmpada conserta.
+fn _fixing(x Ide) ! {
+	p := x.p
+	put(x, "src\\d.ts", "import { x } from './y';\n")?
+	put(x, "src\\e.test.ts", _TS)?
+	trust_it(x)?
+	open_project(x)?
+	open_file(x, "src/d.ts")?
+	longan.eval(p, "window.ts0 = tsDiagnostics; window.tsDiagnostics = () => new Promise(() => {}); 1")?
+	open_file(x, "src/e.test.ts")?
+	longan.eval(p, "void runLint(S.active, true)")?
+	longan.until(p, "os achados sem o TypeScript do editor", "${_FOUND} === '1:focused-test 2:debugger'")?
+	longan.eval(p, "window.tsDiagnostics = ts0; void runLint(S.active, true)")?
+	longan.until(p, "os mesmos com ele", "${_FOUND}.replace(/ \\d+:TS\\d+/g, '') === '1:focused-test 2:debugger'")?
+	_fix(p, 1, "Desfocar o teste")?
+	longan.until(p, "o teste sem foco", "!S.active.model.getValue().includes('.only')")?
+	_fix(p, 2, "Remover")?
+	fixed := replace(replace(_TS, ".only", ""), "  debugger;\n", "  \n")
+	longan.until(p, "o texto consertado", "S.active.model.getValue() === ${json_quote(fixed)}")?
+	longan.eval(p, "S.active.dirty = false; closeTab(S.active); 1")?
+	assert longan.refused(p)? == []
+	// o Monaco diz "Canceled" quando fecha com a lâmpada ainda procurando
+	longan.open(p, "about:blank")?
+	left := filter(longan.errors(p)?, e => find(e, "Canceled") < 0)
+	if len(left) > 0 { fail "erros na página:\n${join(left, "\n")}" }
+}
+
+// Enquanto o servidor de linguagem ainda chega, o Monaco cancela o pedido e diz que não há conserto: pede-se de novo.
+fn _fix(p longan.Page, line int, title str) ! {
+	longan.eval(p, "editor.setPosition({ lineNumber: ${line}, column: 3 }); editor.focus(); window.asked = 0; 1")?
+	longan.until(p, "o conserto ${title}", "(() => { if (Date.now() - asked > 3000) { asked = Date.now(); editor.trigger('t', 'editor.action.quickFix'); } return [...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e => e.textContent.includes(${json_quote(title)})); })()")?
+	longan.shot(p, "conserto-${line}")?
+	longan.press(p, "Enter")?
+}

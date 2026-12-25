@@ -1,0 +1,108 @@
+// O caminho de quem usa: editar e salvar um arquivo Windows-1252, sofrer uma mudança por fora, buscar, ler um arquivo
+// grande e trabalhar no cmd e no PowerShell.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "pagina_apoio.lych"
+
+fn editing(p longan.Page) ! { with_ide(p, _editing)? }
+
+fn _editing(x Ide) ! {
+	p := x.p
+	file := x.dir + "\\latin.txt"
+	put(x, "latin.txt", str([byte(97), 231, 227, 111]) + "\r\nfim\r\n")?
+	trust_it(x)?
+	open_project(x)?
+	open_file(x, "latin.txt")?
+	assert longan.get[str](p, "editor.getValue()")? == "ação\r\nfim\r\n"
+	longan.eval(p, "editor.focus(); editor.setPosition({lineNumber: 2, column: 4})")?
+	longan.type(p, " édito")?
+	longan.until(p, "a marca de não salvo", "S.active.dirty === true")?
+	longan.press(p, "Ctrl+S")?
+	longan.until(p, "o arquivo salvo", "S.active.dirty === false && !S.active.saving")?
+	assert bytes(read_file(file)?) == bytes(str([byte(97), 231, 227, 111]) + "\r\nfim " + str([byte(233)]) + "dito\r\n")
+
+	// por fora, com o arquivo limpo: a página acompanha sozinha
+	write_file(file, "trocado por fora\r\n")?
+	longan.until(p, "a mudança de fora no editor", "editor.getValue() === 'trocado por fora\\r\\n'")?
+	// e com a mesma linha mexida nos dois lados: salvar não passa por cima
+	longan.eval(p, "editor.setPosition({lineNumber: 1, column: 1}); editor.focus()")?
+	longan.type(p, "meu ")?
+	write_file(file, "de novo por fora\r\n")?
+	longan.press(p, "Ctrl+S")?
+	mine := "S.tabs.find(t => t.path === 'latin.txt' && t.model)"
+	longan.until(p, "o conflito", "!!${mine}.conflict")?
+	longan.shot(p, "conflito")?
+	assert read_file(file)? == "de novo por fora\r\n" && longan.get[bool](p, "${mine}.dirty && ${mine}.model.getValue().startsWith('meu ')")?
+
+	put(x, "criado-fora.txt", "x")?
+	longan.wait_text(p, "criado-fora.txt")?
+}
+
+fn searching(p longan.Page) ! { with_ide(p, _searching)? }
+
+fn _searching(x Ide) ! {
+	p := x.p
+	put(x, "src\\tela.rs", "// abre o pseudoconsole do Windows\nfn conpty() {}\n")?
+	big := make([]byte, 0)
+	for i in 0..60000 { push(big, "${i} linha comprida de registro com texto ${i * 7}\n") }
+	put(x, "grande.log", str(big))?
+	trust_it(x)?
+	open_project(x)?
+	assert longan.get[int](p, "api('search', {project: S.project.path, q: 'conpty'}).then(r => r.hits.length)")? == 1
+	longan.press(p, "Ctrl+Shift+F")?
+	longan.wait_for(p, "#seIn")?
+	longan.type(p, "pseudoconsole")?
+	longan.until(p, "o achado na busca", "[...document.querySelectorAll('#seList *, .se-list *')].some(e => e.textContent.includes('abre o pseudoconsole'))")?
+	longan.shot(p, "busca")?
+	longan.press(p, "Escape")?
+	longan.wait_gone(p, "#seIn")?
+
+	longan.eval(p, "openFile('grande.log', 'editor').then(() => 1)")?
+	longan.wait_text(p, "7 linha comprida de registro com texto 49")?
+	longan.until(p, "todas as linhas contadas", "S.active.bv?.done && S.active.bv.total >= 60000")?
+	longan.click(p, "[data-tool=\"build\"]")?
+	longan.wait_text(p, "Nada rodou ainda")?
+	longan.shot(p, "grande")?
+}
+
+fn terminals(p longan.Page) ! { with_ide(p, _terminals)? }
+
+fn _terminals(x Ide) ! {
+	p := x.p
+	put(x, "a.txt", "um\n")?
+	trust_it(x)?
+	open_project(x)?
+	_shell(x, "cmd")?
+	longan.type(p, "echo ação 日本\n")?
+	_shows(x, "a resposta do echo", "\nação 日本")?
+	longan.type(p, "ping -t 127.0.0.1\n")?
+	longan.until(p, "o ping rodando", _PING)?
+	_shows(x, "a primeira resposta do ping", "TTL=")?
+	longan.press(p, "Ctrl+C")?
+	longan.until(p, "o ping interrompido", "${_PING}.then(r => !r)")?
+	longan.shot(p, "cmd")?
+
+	_shell(x, "powershell")?
+	longan.type(p, "Get-ChildItem | Select-Object -First 5\n")?
+	_shows(x, "a lista do PowerShell", "a.txt")?
+	longan.type(p, "Write-Host ('co' + 'r') -ForegroundColor Green\n")?
+	_shows(x, "o texto colorido", "\ncor")?
+	longan.shot(p, "powershell")?
+	// fecha os dois: nenhum shell fica
+	longan.eval(p, "document.querySelectorAll('.tm-tab .x').forEach(e => e.click())")?
+	longan.wait_gone(p, ".tm-tab")?
+}
+
+const _PING = "api('terminal/running', {pids: document.querySelector('.tm-tab').title.match(/PID (\\d+)/)[1]}).then(r => /ping/i.test(JSON.stringify(r)))"
+
+fn _shell(x Ide, id str) ! {
+	longan.eval(x.p, "void BS.terminal.open(S.project.path, '${id}')")?
+	longan.until(x.p, "o ${id} pronto", "!!document.querySelector('.tm-tab.on:not(.dead)') && ${_SCREEN}.includes('>')")?
+}
+
+// O que está à vista no terminal da vez, uma linha por linha.
+const _SCREEN = "[...document.querySelectorAll('.xterm-rows')].filter(e => e.offsetParent).flatMap(e => [...e.children]).map(e => '\\n' + e.textContent.replaceAll('\\u00a0', ' ')).join('')"
+
+fn _shows(x Ide, what str, part str) ! { longan.until(x.p, what, "${_SCREEN}.includes(${json_quote(part)})")? }

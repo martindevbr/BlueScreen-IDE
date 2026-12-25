@@ -18,7 +18,7 @@ struct Run {
 	trigger str
 	order []int
 	stack []str
-	feeds []([]Edge)
+	feeds [][]Edge
 	bodies map[str][]int
 	seen Seen
 	result ?Val
@@ -197,8 +197,7 @@ fn _work(r Run, n Node, input Val, body []int, note Note) !Val {
 fn _with_creds(r Run, n Node, f Filled, input Val, body []int, note Note) !Val {
 	run := fn(p Val) !Val {
 		if starts_with(n.kind, "plugin.") { return run_plugin(r, n, plain(f, p), input, body, note)? }
-		work := r.w.nodes[n.kind] or fail oops(501, "${node_title(r.w.specs, n)}: este nó ainda não existe no núcleo em Lychee")
-		return work(Job{node: n, p: plain(f, p), input: input, w: r.w, run: r.id})?
+		return run_node(Job{node: n, p: plain(f, p), input: input, w: r.w, run: r.id})?
 	}
 	text := val_text(f.v)
 	marks := cred_marks(text)
@@ -254,6 +253,7 @@ fn _call_flow(r Run, p Val) !Val {
 	f := flow_of(v)?
 	if contains(r.stack, f.id) { fail wrong("o fluxo \"${f.name}\" acabaria chamando a si mesmo, sem fim") }
 	if len(r.stack) >= 8 { fail wrong("fluxos chamando fluxos em mais de oito níveis") }
+	put_all(Obj(r.w.specs.of), specs_for(f, r.w.plugins, r.w.clis).of)
 	validate(f, r.w.specs)?
 	need_trigger(f, "o fluxo \"${f.name}\" não tem gatilho")?
 	id := new_id()

@@ -12,9 +12,11 @@ const MAX_FILES = 400
 const IDLE = 90000
 const WAIT = 25000
 const GATHER = 150
+const SETTLE = 15
 enum Msg {
 	Ask(str, int, chan str)
 	News(int, []win.Change)
+	Ready(int)
 	Gone(int)
 }
 
@@ -30,7 +32,8 @@ struct _Answer { seq int  native bool  all bool  vcs bool  files []_File }
 
 struct _Poll { since int  due int  ripe int  reply chan str }
 
-struct _Watch { id int  handle int  dead bool  first int  dropped int  last int  events []_Event  polls []_Poll }
+// `ready`: desde quando a thread dela espera o Windows (0: ainda não começou).
+struct _Watch { id int  handle int  dead bool  ready int  first int  dropped int  last int  events []_Event  polls []_Poll }
 
 struct _State { seq int  ids int  watches map[str]_Watch  inbox chan Msg }
 
@@ -47,6 +50,7 @@ fn poll(w Watcher, root str, since int) str {
 }
 
 fn _listen(id int, h int, inbox chan Msg) {
+	send(inbox, Ready(id))
 	while true {
 		list := win.watch_next(h) catch e { break }
 		send(inbox, News(id, list))
@@ -75,6 +79,11 @@ fn _run(inbox chan Msg) {
 		match m {
 			Ask(root, since, reply) { _ask(s, root, since, reply) }
 			News(id, list) { _news(s, id, list) }
+			Ready(id) {
+				for k, w in s.watches {
+					if w.id == id { w.ready = time_ms() }
+				}
+			}
 			Gone(id) {
 				for k, w in s.watches {
 					if w.id == id { w.dead = true }
@@ -91,6 +100,7 @@ fn _next_wait(s _State) int {
 	for k, w in s.watches {
 		for p in w.polls {
 			at = min(at, p.due)
+			if p.since < 0 && w.ready > 0 { at = min(at, w.ready + SETTLE) }
 			if p.ripe > 0 { at = min(at, p.ripe) }
 		}
 	}
@@ -111,11 +121,9 @@ fn _ask(s _State, root str, since int, reply chan str) {
 		s.watches[key] = w
 	}
 	w.last = time_ms()
-	if since < 0 {
-		send(reply, base.json(_Answer{seq: _seq(w), native: !w.dead}))
-		return
-	}
-	append(w.polls, _Poll{since: since, due: time_ms() + WAIT, reply: reply})
+	most := WAIT
+	if since < 0 { most = 2000 }
+	append(w.polls, _Poll{since: since, due: time_ms() + most, reply: reply})
 }
 
 fn _seq(w _Watch) int {
@@ -153,6 +161,11 @@ fn _tick(s _State) {
 		if len(w.polls) > 0 {
 			rest := make([]_Poll, 0)
 			for p in w.polls {
+				if p.since < 0 {
+					// antes da primeira espera o Windows não guarda nada: o número só vale depois dela
+					if w.dead || now >= p.due || w.ready > 0 && now >= w.ready + SETTLE { send(p.reply, base.json(_Answer{seq: _seq(w), native: !w.dead})) } else { append(rest, p) }
+					continue
+				}
 				if p.ripe == 0 && !w.dead && _has_news(w, p.since) { p.ripe = now + GATHER }
 				if p.ripe > 0 && now >= p.ripe { send(p.reply, _collect(w, p.since)) } else if p.ripe == 0 && (w.dead || now >= p.due) { send(p.reply, base.json(_Answer{seq: p.since, native: !w.dead})) } else { append(rest, p) }
 			}

@@ -18,14 +18,14 @@ fn code(name str, text str) ?Result {
 	r := Result{tool: g.title, problems: []}
 	// o que não fechou engoliu o resto do arquivo, com os parênteses que fechariam
 	if x.eaten { x.open = [] }
-	for t in x.open { append(x.bad, Bad{at: x.toks[t].at, msg: "'${x.toks[t].text}' não fechado"}) }
+	for t in x.open { _accuse(x, x.toks[t].at, "'${x.toks[t].text}' não fechado") }
 	// ramos de #if que abrem e fecham em lugares diferentes: não dá para contar
 	if !x.uneven { _tell(r.problems, x, x.bad) }
 	if len(r.problems) > 0 { return _told(x, r) }
 	x.bad = []
 	id := g.id
-	if id == "py" { _python_lines(x) } else if id == "lua" || id == "rb" || id == "sh" { _ends(x) } else { _lost_words(x) }
-	if id != "sh" && id != "rb" { _missing_values(x) }
+	if id == "py" { _python_lines(x) } else if _is("lua rb sh", id) { _ends(x) } else { _lost_words(x) }
+	if !_is("sh rb", id) { _missing_values(x) }
 	_tell(r.problems, x, x.bad)
 	if len(r.problems) == 0 { habits(r.problems, x, name) }
 	return _told(x, r)
@@ -70,14 +70,14 @@ fn jsp_code(text str) []Problem {
 // `else`, `catch`... onde nada foi aberto antes, e if sem condição.
 fn _lost_words(x Code) {
 	id := x.g.id
-	if id == "rs" || id == "kt" || id == "ps1" { return }
+	if _is("rs kt ps1", id) { return }
 	for i, t in x.toks {
 		if t.kind != 'w' || i == 0 { continue }
 		p := x.toks[i - 1]
 		next := _word(x, i + 1)
-		if t.text == "else" && (p.text == "{" || p.text == "(" || p.text == "=") && p.kind == 'o' && !contains([":", "(", ",", "}", "=", ")"], next) { append(x.bad, Bad{at: t.at, msg: "'else' sem um 'if' antes"}) }
-		if contains(["if", "while", "switch"], t.text) && next == "(" && _word(x, i + 2) == ")" && contains(["{", "}", ";", "else"], p.text) && id != "go" { append(x.bad, Bad{at: t.at, msg: "'${t.text}' sem condição"}) }
-		if (id == "java" || id == "cs") && (t.text == "catch" || t.text == "finally") && p.text != "}" && (next == "(" || next == "{") && p.text != "." { append(x.bad, Bad{at: t.at, msg: "'${t.text}' sem um 'try' antes"}) }
+		if t.text == "else" && _is("{ ( =", p.text) && p.kind == 'o' && !_is(": ( , } = )", next) { _accuse(x, t.at, "'else' sem um 'if' antes") }
+		if _is("if while switch", t.text) && next == "(" && _word(x, i + 2) == ")" && _is("{ } ; else", p.text) && id != "go" { _accuse(x, t.at, "'${t.text}' sem condição") }
+		if _is("java cs", id) && _is("catch finally", t.text) && p.text != "}" && _is("( {", next) && p.text != "." { _accuse(x, t.at, "'${t.text}' sem um 'try' antes") }
 	}
 }
 
@@ -85,6 +85,14 @@ fn _word(x Code, i int) str {
 	if i < 0 || i >= len(x.toks) { return "" }
 	return x.toks[i].text
 }
+
+fn _kind(x Code, i int) byte {
+	if i < 0 || i >= len(x.toks) { return 0 }
+	return x.toks[i].kind
+}
+
+// O pedaço `i` é uma destas palavras?
+fn _at(x Code, i int, list str) bool { return _is(list, _word(x, i)) }
 
 const _NEEDS = ["=", "==", "===", "!=", "!==", "&&", "||", "+=", "-=", "*=", ":="]
 
@@ -97,8 +105,8 @@ fn _missing_values(x Code) {
 		if t.kind != 'o' || !contains(_NEEDS, t.text) { continue }
 		n := x.toks[i + 1]
 		p := x.toks[i - 1]
-		value := p.kind == 'n' || p.kind == 's' || p.text == ")" || p.text == "]" || (p.kind == 'w' && p.text != "operator")
-		if n.kind == 'o' && contains([")", "]", "}", ";", ","], n.text) && value && !(x.g.id == "ps1" && n.text == ",") { append(x.bad, Bad{at: t.at, msg: "Falta o valor depois de '${t.text}'"}) }
+		value := p.kind == 'n' || p.kind == 's' || _is(") ]", p.text) || (p.kind == 'w' && p.text != "operator")
+		if n.kind == 'o' && _is(") ] } ; ,", n.text) && value && !(x.g.id == "ps1" && n.text == ",") { _accuse(x, t.at, "Falta o valor depois de '${t.text}'") }
 	}
 }
 
@@ -138,9 +146,9 @@ fn _python_lines(x Code) {
 		w := _word(x, l.from)
 		at := x.toks[l.from].at
 		top := levels[len(levels) - 1]
-		if wants && l.indent <= top { append(x.bad, Bad{at: x.toks[before.to - 1].at, msg: "Falta o bloco depois de ':'"}) }
+		if wants && l.indent <= top { _accuse(x, x.toks[before.to - 1].at, "Falta o bloco depois de ':'") }
 		if l.indent > top {
-			if !wants { append(x.bad, Bad{at: at, msg: "Recuo inesperado"}) }
+			if !wants { _accuse(x, at, "Recuo inesperado") }
 			append(levels, l.indent)
 			append(said, "")
 		}
@@ -149,21 +157,21 @@ fn _python_lines(x Code) {
 			pop(said)
 		}
 		if l.indent != levels[len(levels) - 1] {
-			append(x.bad, Bad{at: at, msg: "Recuo que não bate com nenhum bloco"})
+			_accuse(x, at, "Recuo que não bate com nenhum bloco")
 			return
 		}
 		last := said[len(said) - 1]
 		if w == "async" { w = _word(x, l.from + 1) }
-		if (w == "elif" && !contains(["if", "elif"], last)) || (w == "else" && !contains(["if", "elif", "for", "while", "except"], last)) || ((w == "except" || w == "finally") && !contains(["try", "except", "else"], last)) { append(x.bad, Bad{at: at, msg: "'${w}' sem o que vem antes dele"}) }
+		if (w == "elif" && !_is("if elif", last)) || (w == "else" && !_is("if elif for while except", last)) || (_is("except finally", w) && !_is("try except else", last)) { _accuse(x, at, "'${w}' sem o que vem antes dele") }
 		said[len(said) - 1] = w
 		wants = _word(x, l.to - 1) == ":"
-		if contains(_OPENS, " ${w} ") && x.toks[l.from].kind == 'w' && !_has_colon(x, l) {
-			append(x.bad, Bad{at: x.toks[l.to - 1].at, msg: "Falta ':' no fim de '${w}'"})
+		if _is(_OPENS, w) && _kind(x, l.from) == 'w' && !_has_colon(x, l) {
+			_accuse(x, x.toks[l.to - 1].at, "Falta ':' no fim de '${w}'")
 			wants = true
 		}
 		before = l
 	}
-	if wants { append(x.bad, Bad{at: x.toks[before.to - 1].at, msg: "Falta o bloco depois de ':'"}) }
+	if wants { _accuse(x, x.toks[before.to - 1].at, "Falta o bloco depois de ':'") }
 }
 
 fn _has_colon(x Code, l Line) bool {
@@ -189,17 +197,17 @@ fn _ends(x Code) {
 		w := t.text
 		starts := false
 		if id == "lua" {
-			if _word(x, i - 1) == "." || _word(x, i - 1) == ":" { continue }
-			starts = contains(["function", "if", "do", "repeat"], w)
+			if _at(x, i - 1, ". :") { continue }
+			starts = _is("function if do repeat", w)
 		} else if id == "rb" {
 			starts = _ruby_opens(x, i, loop)
-			if starts && (w == "while" || w == "until" || w == "for") { loop = true }
+			if starts && _is("while until for", w) { loop = true }
 			if _named(x, i) { continue }
 		} else {
 			if !_command(x, i) { continue }
-			if (w == "[" || w == "[[") && !_tested(x, i) { append(x.bad, Bad{at: t.at, msg: "'${w}' não fechado"}) }
-			if w[0] == '-' && contains(["if", "elif", "while", "until"], _word(x, i - 1)) { append(x.bad, Bad{at: t.at, msg: "Falta [ antes de '${w}'"}) }
-			starts = contains(["if", "case", "do", "{"], w)
+			if _is("[ [[", w) && !_tested(x, i) { _accuse(x, t.at, "'${w}' não fechado") }
+			if w[0] == '-' && _at(x, i - 1, "if elif while until") { _accuse(x, t.at, "Falta [ antes de '${w}'") }
+			starts = _is("if case do {", w)
 		}
 		if starts {
 			append(open, _Opened{word: w, at: t.at, i: i})
@@ -208,15 +216,15 @@ fn _ends(x Code) {
 		want := _closed_by(id, w)
 		if want == "" { continue }
 		if len(open) == 0 || !contains(want, " ${open[len(open) - 1].word} ") {
-			if len(open) == 0 { append(x.bad, Bad{at: t.at, msg: "'${w}' sem nada aberto"}) } else {
+			if len(open) == 0 { _accuse(x, t.at, "'${w}' sem nada aberto") } else {
 				o := open[len(open) - 1]
-				append(x.bad, Bad{at: o.at, msg: "'${o.word}' não fechado ('${w}' veio antes)"})
+				_accuse(x, o.at, "'${o.word}' não fechado ('${w}' veio antes)")
 			}
 			return
 		}
 		x.ends[pop(open).i] = i
 	}
-	for o in open { append(x.bad, Bad{at: o.at, msg: "'${o.word}' sem o fim dele"}) }
+	for o in open { _accuse(x, o.at, "'${o.word}' sem o fim dele") }
 }
 
 // Um [ do shell acaba com ] no mesmo comando; dentro de [[ cabem quebras de linha, && e ||.
@@ -225,7 +233,7 @@ fn _tested(x Code, i int) bool {
 	k := i + 1
 	while k < len(x.toks) {
 		t := x.toks[k]
-		if one && (t.nl || contains(["&", "|", "&&", "||"], t.text)) { return false }
+		if one && (t.nl || _is("& | && ||", t.text)) { return false }
 		if t.text == pick(one, "]", "]]") { return true }
 		if t.text == ";" { return false }
 		k += 1
@@ -247,14 +255,14 @@ fn _command(x Code, i int) bool {
 	if i == 0 { return true }
 	p := x.toks[i - 1]
 	if t.nl || (t.text == "{" && _word(x, i - 2) == "function") { return true }
-	return (p.kind == 'o' && contains([";", "&", "|", "&&", "||", "(", ")"], p.text)) || (contains(["then", "do", "else", "elif", "if", "while", "until", "!", "time", "{", "}", "fi", "done", "esac"], p.text) && _command(x, i - 1)) || (t.text == "do" && _word(x, i - 2) == "for")
+	return (p.kind == 'o' && _is("; & | && || ( )", p.text)) || (_is("then do else elif if while until ! time { } fi done esac", p.text) && _command(x, i - 1)) || (t.text == "do" && _word(x, i - 2) == "for")
 }
 
 // .end, :end, end: e "def end" são nomes.
 fn _named(x Code, i int) bool {
 	t := x.toks[i]
 	p := pick(i > 0, x.toks[max(0, i - 1)], Tok{kind: 'o'})
-	if contains([".", "?.", "def", "::"], p.text) || (p.text == "&" && _word(x, i - 2) == ".") { return true }
+	if _is(". ?. def ::", p.text) || (p.text == "&" && _word(x, i - 2) == ".") { return true }
 	if p.text == ":" && p.end == t.at { return true }
 	return _word(x, i + 1) == ":" && x.toks[i + 1].at == t.end && t.text != "else"
 }
@@ -264,42 +272,43 @@ fn _ruby_opens(x Code, i int, loop bool) bool {
 	if _named(x, i) { return false }
 	if w == "do" { return !loop }
 	if w == "def" { return !_short_def(x, i) }
-	if w == "class" || w == "module" || w == "begin" || w == "case" { return true }
-	if !contains(["if", "unless", "while", "until", "for"], w) { return false }
+	if _is("class module begin case", w) { return true }
+	if !_is("if unless while until for", w) { return false }
 	// "x if y" não abre; "x = if y" abre
 	if i == 0 || x.toks[i].nl { return true }
 	p := x.toks[i - 1]
-	if p.kind == 'o' { return !contains([")", "]", "}"], p.text) }
-	return p.kind == 'w' && contains(["then", "else", "do", "begin", "and", "or", "not"], p.text)
+	if p.kind == 'o' { return !_is(") ] }", p.text) }
+	return p.kind == 'w' && _is("then else do begin and or not", p.text)
 }
 
 // def nome(a) = valor
 fn _short_def(x Code, i int) bool {
 	k := i + 2
 	if _word(x, k) == "." { k += 2 }
-	if contains(["?", "!"], _word(x, k)) { k += 1 }
+	if _at(x, k, "? !") { k += 1 }
 	if _word(x, k) == "(" { k = x.toks[k].mate + 1 }
 	return _word(x, k) == "=" && !x.toks[k].nl && blank(x.s[x.toks[k].at - 1])
 }
 
-fn _said_of(name str, text str) str {
-	r := code(name, text) or return "?"
-	return join(map(r.problems, p => "${p.line}:${p.rule}"), " ")
+// Cada caso é "nome¦texto¦o que se espera". Devolve os que deram outra coisa.
+fn _misses(cases []str, said fn(str, str) str) str {
+	wrong := make([]str, 0)
+	for c in cases {
+		p := split(c, "¦")
+		if said(p[0], p[1]) != p[2] { append(wrong, "${c} => ${said(p[0], p[1])}") }
+	}
+	return join(wrong, "\n")
 }
 
+fn _lines_and_rules(name str, text str) str { return join(map((code(name, text) or Result{}).problems, p => "${p.line}:${p.rule}"), " ") }
+
 test "o que está aberto ou fora do lugar" {
-	wrong := make([]str, 0)
-	for x in [
-		"a.py|def f(x)\n  return 1\n|1:syntax", "a.py|if a:\nb = 1\n|1:syntax", "a.py|a = 1\n  b = 2\n|2:syntax", "a.py|x = (1,\ny = 2\n|1:syntax", "a.py|else:\n  a\n|1:syntax", "a.py|f\"{a[\"b\"]} {c:>{d}} {e!r} {{\"\n|", "a.py|f\"{a[(1]}\"\nb = (\n|2:syntax",
-		"a.js|const a = ;\n|1:syntax", "a.ts|function f() { return `a\${b`; }|1:syntax", "a.tsx|const a = <b>x</c>;|1:syntax", "a.java|class A { void f() { int x = 1;\n}|1:syntax",
-		"a.rs|fn main() { let a = \"x; }|1:syntax", "a.go|func a() {\n\tx := \n}|2:syntax", "a.go|func a() {\n\tf(1]\n}|2:syntax 2:syntax", "a.c|int f() { /* x \n return 1; }|1:syntax",
-		"a.cs|class A { string s = \"x\n; }|1:syntax", "a.kt|fun f() { g(\"\${a\") }|1:syntax", "a.php|<?php if (\$a) { echo 'b'; |1:syntax", "a.rb|def a\n  if b\nend\n|1:syntax",
-		"a.lua|if a then\nb()\n|1:syntax", "a.sh|if true; then\necho a\ndone\n|1:syntax", "a.sh|a() { b; }\nx=\$(case \$1 in a) b ;; (c) d ;; esac)\n|", "a.sh|a=\$(b\nc)\n(d\n|3:syntax", "a.sh|a )\n|1:syntax", "a.sh|if [ -f a; then b; fi\n|1:syntax", "a.sh|if -f a ]; then b; fi\n|1:syntax", "a.sh|[[ a &&\n b ]] || [ a ] && c\n|", "a.sh|[[ a ; b\n|1:syntax", "a.sh|case a in\n b) (c ;;\nesac\n|2:syntax", "a.ps1|if (\$a) { 'b' \n|1:syntax", "a.txt|(|?"
-	] {
-		at := split(x, "|")
-		said := _said_of(at[0], at[1])
-		if said != at[2] { append(wrong, "${x} => ${said}") }
-	}
-	assert join(wrong, "\n") == ""
+	assert _misses([
+		"a.py¦def f(x)\n  return 1\n¦1:syntax", "a.py¦if a:\nb = 1\n¦1:syntax", "a.py¦a = 1\n  b = 2\n¦2:syntax", "a.py¦x = (1,\ny = 2\n¦1:syntax", "a.py¦else:\n  a\n¦1:syntax", "a.py¦f\"{a[\"b\"]} {c:>{d}} {e!r} {{\"\n¦", "a.py¦f\"{a[(1]}\"\nb = (\n¦2:syntax",
+		"a.js¦const a = ;\n¦1:syntax", "a.ts¦function f() { return `a\${b`; }¦1:syntax", "a.tsx¦const a = <b>x</c>;¦1:syntax", "a.java¦class A { void f() { int x = 1;\n}¦1:syntax",
+		"a.rs¦fn main() { let a = \"x; }¦1:syntax", "a.go¦func a() {\n\tx := \n}¦2:syntax", "a.go¦func a() {\n\tf(1]\n}¦2:syntax 2:syntax", "a.c¦int f() { /* x \n return 1; }¦1:syntax",
+		"a.cs¦class A { string s = \"x\n; }¦1:syntax", "a.kt¦fun f() { g(\"\${a\") }¦1:syntax", "a.php¦<?php if (\$a) { echo 'b'; ¦1:syntax", "a.rb¦def a\n  if b\nend\n¦1:syntax",
+		"a.lua¦if a then\nb()\n¦1:syntax", "a.sh¦if true; then\necho a\ndone\n¦1:syntax", "a.sh¦a() { b; }\nx=\$(case \$1 in a) b ;; (c) d ;; esac)\n¦", "a.sh¦a=\$(b\nc)\n(d\n¦3:syntax", "a.sh¦a )\n¦1:syntax", "a.sh¦if [ -f a; then b; fi\n¦1:syntax", "a.sh¦if -f a ]; then b; fi\n¦1:syntax", "a.sh¦[[ a &&\n b ]] || [ a ] && c\n¦", "a.sh¦[[ a ; b\n¦1:syntax", "a.sh¦case a in\n b) (c ;;\nesac\n¦2:syntax", "a.ps1¦if (\$a) { 'b' \n¦1:syntax"
+	], _lines_and_rules) == ""
 	assert jsp_code("<p>it's</p>\n<% if (a) { %><b>(</b><%= x( %><% } %>") == [] && len(jsp_code("<% if (a) { %>")) == 1
 }

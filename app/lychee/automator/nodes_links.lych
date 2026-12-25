@@ -6,19 +6,6 @@ import "std/url"
 import "../base"
 import "../win"
 
-fn link_nodes(t map[str]fn(Job) !Val) {
-	t["ssh.run"] = _ssh_run
-	t["ssh.copy"] = _ssh_copy
-	t["mail.send"] = _mail_send
-	t["mail.read"] = _mail_read
-	t["ftp.files"] = _ftp
-	t["db.query"] = _database
-	t["mqtt.publish"] = _mqtt
-	t["notify.telegram"] = _telegram
-	t["net.ping"] = _ping
-	t["net.wol"] = _wake_pc
-}
-
 // Mensagens, servidores conhecidos e nomes inventados: tabelas.json.
 fn table(name str) Val { return get(_j(embed("tabelas.json")), name) }
 
@@ -106,7 +93,7 @@ fn _ssh_run(j Job) !Val {
 		more := _cut(either(clean(err), clean(r.out)), 1500)
 		fail oops(422, "o comando saiu com código ${r.code}${pick(more == "", "", ": " + more)}")
 	}
-	return out(Obj({"out": Txt(trim_end(r.out)), "err": Txt(err), "code": Int(r.code), "ok": Yes(r.code == 0)}))
+	return Obj({"out": Txt(trim_end(r.out)), "err": Txt(err), "code": Int(r.code), "ok": Yes(r.code == 0)})
 }
 
 fn _ssh_copy(j Job) !Val {
@@ -120,7 +107,7 @@ fn _ssh_copy(j Job) !Val {
 	add_all(x.args, pick(down, [there, local], [local, there]))
 	r := _tool("OpenSSH\\scp.exe", x.args, Exec{vars: x.vars, ms: secs_of(j.p, 300) * 1000})?
 	if r.code != 0 { fail oops(422, ssh_error(r.err, r.code)) }
-	return out(Obj({"local": Txt(local), "remote": Txt(remote), "direction": Txt(pick(down, "download", "upload"))}))
+	return Obj({"local": Txt(local), "remote": Txt(remote), "direction": Txt(pick(down, "download", "upload"))})
 }
 
 // ---------- curl (SMTP, IMAP, FTP, MQTT) ----------
@@ -171,24 +158,24 @@ fn _ftp(j Job) !Val {
 	go := fn(at str, more str, what str) !str { return curl(cfg + option("url", root + at)? + more, secs_of(p, 120), "não deu para ${what}")? }
 	if op == "list" {
 		got := go(_url_path(pick(folder, rel, rel + "/")), "list-only\n", "listar a pasta")?
-		return out(strs(filter(text_lines(Txt(win.console_text(got))), l => (l != "." && l != ".."))))
+		return strs(filter(text_lines(Txt(win.console_text(got))), l => (l != "." && l != "..")))
 	}
 	if op == "upload" {
 		if local == "" || !win.regular(to) { fail wrong("não achei o arquivo ${local}") }
 		if folder { rel += base.file_name(to) }
 		go(_url_path(rel), option("upload-file", to)? + "ftp-create-dirs\n", "enviar")?
-		return out(Obj({"op": Txt(op), "remote": Txt("/" + rel), "local": Txt(to)}))
+		return Obj({"op": Txt(op), "remote": Txt("/" + rel), "local": Txt(to)})
 	}
 	if op != "download" && op != "delete" { fail wrong("ação desconhecida: ${op}") }
 	if folder { fail wrong("diga qual arquivo do servidor ${pick(op == "delete", "apagar", "baixar")}") }
 	if op == "delete" {
 		go("", "list-only\n" + option("quote", "DELE ${rel}")?, "apagar")?
-		return out(Obj({"op": Txt(op), "remote": Txt(remote), "deleted": Yes(true)}))
+		return Obj({"op": Txt(op), "remote": Txt(remote), "deleted": Yes(true)})
 	}
 	if local == "" { fail wrong("diga onde gravar o arquivo aqui no PC") }
 	if win.folder(to) || ends_with(local, "\\") || ends_with(local, "/") { to = base.join(to, base.file_name(rel)) }
 	go(_url_path(rel), option("output", to)? + "create-dirs\n", "baixar")?
-	return out(Obj({"op": Txt(op), "remote": Txt(remote), "local": Txt(to)}))
+	return Obj({"op": Txt(op), "remote": Txt(remote), "local": Txt(to)})
 }
 
 fn _mqtt(j Job) !Val {
@@ -198,7 +185,7 @@ fn _mqtt(j Job) !Val {
 	if has_any(topic, ["#", "+"]) { fail wrong("o tópico para publicar não leva # nem +") }
 	message := text_of(j.p, "message")
 	curl_with(j.w, message, f => option("url", at + _url_path(topic))? + option("data-binary", "@" + f)? + curl_login(j.p)?, secs_of(j.p, 20), "não deu para publicar")?
-	return out(Obj({"topic": Txt(topic), "message": Txt(message)}))
+	return Obj({"topic": Txt(topic), "message": Txt(message)})
 }
 
 // ---------- rede ----------
@@ -211,7 +198,7 @@ fn _telegram(j Job) !Val {
 	site := env("BLUESCREEN_TELEGRAM_API") or "https://api.telegram.org"
 	r := send_json(j.w, "${site}/bot${token}/sendMessage", make(map[str]str), Obj({"chat_id": Txt(chat), "text": Txt(_cut(text_of(j.p, "text"), 4096))}), 20000) catch e { fail oops(502, hide_text("não deu para falar com o Telegram: ${reason(e)}", [token])) }
 	v := body_val(r)
-	if is_good(r) && flag(v, "ok") { return out(j.input) }
+	if is_good(r) && flag(v, "ok") { return j.input }
 	why := word(v, "description")
 	hint := pick(contains(why, "chat not found"), " (conversa não encontrada: mande um oi para o bot antes e confira o número)", "")
 	fail oops(422, "o Telegram recusou (${r.status}): ${why}${pick(r.status == 401 || r.status == 404, " (token do bot inválido)", hint)}")
@@ -238,7 +225,7 @@ fn _wake_pc(j Job) !Val {
 	n := port_of(j.p, 9)?
 	if !win.is_ipv4(to) { fail wrong("endereço inválido em Enviar para: ${to}") }
 	for i in 0..3 { win.udp_shout(to, n, packet) catch e { fail oops(500, "não deu para enviar o sinal: ${e}") } }
-	return out(Obj({"mac": Txt(join(map(mac, b => upper(hex_encode([b]))), ":")), "sent_to": Txt("${to}:${n}")}))
+	return Obj({"mac": Txt(join(map(mac, b => upper(hex_encode([b]))), ":")), "sent_to": Txt("${to}:${n}")})
 }
 
 test "conexões" {

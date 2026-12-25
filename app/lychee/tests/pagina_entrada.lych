@@ -1,0 +1,71 @@
+// O segredo da página: vale ao recarregar e noutra visita, serve imagens e o terminal, e outro servidor desta máquina
+// aberto no mesmo navegador não recebe nada.
+
+import "github.com/martindevbr/longan"
+import "std/http"
+import "std/json"
+import "std/regex"
+import "pagina_apoio.lych"
+
+const _READY = "typeof S === 'object' && S.started === true"
+
+fn entering(p longan.Page) ! { with_ide(p, _entering)? }
+
+// O vizinho: conta o que recebeu.
+fn _neighbour(server int, seen chan str) { http_serve(server, _hears, seen) catch e { eprintln(e) } }
+
+fn _hears(r Request, seen chan str) !Response {
+	send(seen, "${r.path} ${r.headers}")
+	return Response{type: "text/html", body: "<title>vizinho</title><p>vizinho</p>"}
+}
+
+fn _entering(x Ide) ! {
+	p := x.p
+	put_dot(x, "a b.png")?
+	put(x, "LEIA.md", "# Um\n\n![foto](a%20b.png)\n")?
+	server := http_open("127.0.0.1", 0)?
+	seen := make(chan str)
+	spawn(_neighbour, server, seen)
+	next := "http://127.0.0.1:${http_port_of(server)}"
+
+	assert longan.get[str](p, "location.href")? == x.url + "/"
+	assert json_text(longan.call(p, "Network.getCookies", "{\"urls\":[\"${x.url}/\"]}")?) == "{\"cookies\":[]}"
+	trust_it(x)?
+	open_project(x)?
+	longan.eval(p, "openFile('a b.png', 'editor').then(() => 1)")?
+	_drawn(p, "a imagem do projeto", "[data-img]")?
+	longan.eval(p, "(() => { const i = document.createElement('img'); i.id = 'deplug'; i.src = '/api/raw?project=' + encodeURIComponent(S.project.path) + '&file=a%20b.png'; document.body.append(i); })()")?
+	_drawn(p, "a imagem com o endereço feito por um plugin", "#deplug")?
+	assert longan.get[bool](p, "new Promise(ok => { const w = new WebSocket('ws://' + location.host + '/api/terminal/ws?shell=cmd'); w.onmessage = () => { w.close(); ok(true); }; w.onerror = () => ok(false); })")?
+	// sem o cabeçalho, nem daqui
+	assert longan.get[int](p, "(async () => { const f = document.createElement('iframe'); document.body.append(f); const r = await f.contentWindow.fetch('${x.url}/api/config'); f.remove(); return r.status; })()")? == 401
+
+	// o vizinho, dentro da página, como pedido e como página da mesma aba
+	longan.eval(p, "fetch('${next}/pedido', {credentials: 'include', mode: 'no-cors'}).then(() => 1)")?
+	longan.eval(p, "new Promise(ok => { const f = document.createElement('iframe'); f.src = '${next}/moldura'; f.onload = () => { f.remove(); ok(1); }; document.body.append(f); })")?
+	longan.open(p, next + "/api/config")?
+	longan.wait_text(p, "vizinho")?
+	secret := regex_compile("(?i)[0-9a-f]{64}|cookie")?
+	for i in 0..3 {
+		heard := recv(seen, 5000)?
+		if regex_match(secret, heard) { fail "o vizinho recebeu ${heard}" }
+	}
+	assert longan.get[bool](p, "localStorage.length === 0 && document.cookie === ''")?
+
+	longan.open(p, x.url + "/")?
+	longan.until(p, "outra visita, sem entrada", _READY)?
+	longan.reload(p)?
+	longan.until(p, "a página recarregada", _READY)?
+	// a aba de antes, e quem nunca entrou: a página diz o que houve
+	zeros := repeat("0", 64)
+	longan.eval(p, "localStorage.setItem('entrada', '${zeros}.${zeros}')")?
+	longan.reload(p)?
+	longan.wait_for(p, "#oldTab")?
+	longan.shot(p, "aba-antiga")?
+	longan.eval(p, "localStorage.removeItem('entrada')")?
+	longan.reload(p)?
+	longan.wait_for(p, "#oldTab")?
+	http_shutdown(server)
+}
+
+fn _drawn(p longan.Page, what str, img str) ! { longan.until(p, what, "(i => !!i && i.complete && i.naturalWidth === 1)(document.querySelector('${img}'))")? }

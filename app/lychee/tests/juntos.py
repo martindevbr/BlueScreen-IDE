@@ -1,7 +1,6 @@
 """Quem importa isto leva consigo tudo o que abriu: se o teste acabar de qualquer jeito, até morto de fora, o Windows
 encerra os filhos dele. Um programa esquecido aberto deixa o computador da pessoa lento."""
 import ctypes as C
-import os
 
 k = C.WinDLL("kernel32", use_last_error=True)
 k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = C.c_void_p

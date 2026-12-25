@@ -1,0 +1,1608 @@
+// O que a página mostra de cada nó, na ordem da paleta. "# " abre uma categoria; cada nó é um trecho sem linha em branco:
+//   tipo | nome | o que faz
+//   e uma linha para cada coisa que foge do costume (takes any, gives object, inputs ["in"], outputs ["out"])
+//   - campo tipo = valor de sempre: Rótulo | ajuste valor | ajuste       (sem tipo, text; sem valor, vazio)
+//   	opção Rótulo        (num campo rows, "- coluna", que se escreve como um campo)
+//   + campo | ajuste valor        um dos comuns, logo abaixo, com o que muda nele ("usual" é o valor de sempre)
+// Um valor que se lê como JSON é JSON: o texto 0 se escreve "0".
+- wait_s number = 0: Esperar entre as voltas (segundos) | min 0 | max 3600
+- value = {{input}}: Dado | help Objeto ou lista. Texto em JSON também vale.
+- op select = eq: Comparação
+	eq é igual a
+	ne é diferente de
+	contains contém
+	not_contains não contém
+	gt é maior que
+	lt é menor que
+	empty está vazio
+	not_empty não está vazio
+	"true" é verdadeiro
+- equals: Comparar com | show op=eq,ne,contains,not_contains,gt,lt
+- list = {{input}}: Lista
+- key: Arquivo da chave privada | pick file | placeholder vazio: senha, ou as chaves da sua pasta .ssh | help Com chave, o campo Senha é a senha da chave (vazio se ela não tiver).
+- text area = {{input}}: Texto
+- field: Campo do item | item | paths list | placeholder vazio: o item inteiro
+- steps rows: Passos | add Passo | recorder | help Gravar abre o site: use ele normalmente e cada ação vira um passo. Onde: texto=Entrar acha pelo texto da tela; rotulo=Tempo de resposta acha o valor ao lado desse texto. Nos passos de leitura, o valor é o nome do campo na saída. Senhas: {{cred:nome}}. Se não achar, pula: para o que nem sempre aparece (o login, um aviso de cookies). Pedir para você digitar: o fluxo para e mostra a pergunta do valor (o código do celular, por exemplo).
+	- do select
+		click Clicar | tone act
+		type Digitar | tone act
+		select Escolher opção | tone act
+		check Marcar ou desmarcar | tone act
+		key Apertar tecla | tone act
+		hover Passar o mouse | tone act
+		upload Enviar arquivo | tone act
+		scroll Rolar a página | tone act
+		goto Ir para endereço | tone act
+		back Voltar uma página | tone act
+		tab Ir para a aba que abriu | tone act
+		js Rodar JavaScript | tone act
+		read Ler campo (devolver) | tone read
+		list Ler todos (lista) | tone read
+		table Ler tabela | tone read
+		page Ler o texto da página | tone read
+		shot Capturar tela | tone read
+		wait Esperar aparecer | tone wait
+		gone Esperar sumir | tone wait
+		idle Esperar a página carregar | tone wait
+		sleep Esperar (segundos) | tone wait
+		ask Pedir para você digitar | tone wait
+		pause Esperar você continuar | tone wait
+		text Conferir texto | tone check
+		see Conferir que aparece | tone check
+		url Conferir endereço | tone check
+		title Conferir título | tone check
+		count Conferir quantidade | tone check
+		look Comparar com a referência (visual) | tone check
+		a11y Checar acessibilidade (básico) | tone check
+	- on | placeholder Onde: texto=Entrar | hide do=key,goto,sleep,shot,url,title,back,tab,idle,pause,look,a11y
+	- value | placeholder Valor | hide do=click,wait,see,gone,hover,back,tab,idle,a11y
+	- opt select | hide do=goto,sleep,key,back,idle,pause,shot,tab,js,look,a11y
+		"" Tem que achar
+		skip Se não achar, pula
+- device select = desktop: Tela
+	desktop Computador (1280 × 900)
+	wide Monitor grande (1920 × 1080)
+	tablet Tablet (820 × 1180)
+	phone Celular (390 × 844)
+- port number = 22: Porta | min 1 | max 65535
+- user: Usuário | placeholder {{cred:nome.user}} ou o nome
+- password: Senha | placeholder {{cred:nome}} | help Use {{cred:nome}}, uma credencial do Automator. A senha não fica escrita no fluxo nem aparece no histórico.
+- timeout_s number = 60: Tempo limite (segundos) | min 5 | max 3600
+- provider select = gmail: Provedor | help A senha é a "senha de app" criada na sua conta (Gmail, Yahoo e iCloud exigem; a senha normal é recusada). Contas da Microsoft só entram se a empresa ou a conta permitir login por senha de app.
+	gmail Gmail
+	outlook Outlook, Hotmail ou Microsoft 365
+	yahoo Yahoo
+	icloud iCloud
+	custom Outro (informar o servidor)
+- secret = dynatrace: Token no Cofre | help Nome do segredo com o API token. Libere para o Automator e para o endereço do ambiente.
+- file = {{input}}: Imagem | pick file
+- out: Gravar em | pick save | placeholder vazio: ao lado do original | help Um arquivo, ou uma pasta que já existe. O nó entrega o caminho do arquivo gravado.
+
+# Gatilhos
+trigger.manual | Iniciar manualmente | Começa quando você clica em Executar.
+takes none
+expects Nada: é o começo do fluxo.
+gives text
+returns O texto do campo Entrada de exemplo (vazio se não preencher).
+inputs []
+- sample area: Entrada de exemplo | help Texto entregue ao próximo nó.
+
+trigger.schedule | Agenda | Começa sozinho, por intervalo ou num horário.
+takes none
+expects Nada: é o começo do fluxo.
+returns Objeto com a hora do disparo, em milissegundos.
+inputs []
+keywords horario todo dia toda semana cron timer relogio automatico agendar diario
+sample {"at":1794485263000}
+- mode select = interval: Quando
+	interval A cada intervalo
+	daily Num horário do dia
+- every_minutes number = 60: Intervalo em minutos | min 1 | max 525600 | show mode=interval
+- time time = 09:00: Horário | show mode=daily
+- window select = all: Em que parte do dia | show mode=interval
+	all O dia inteiro
+	between Só entre dois horários
+- from time = 08:00: Das | show mode=interval window=between
+- to time = 18:00: Até as | show mode=interval window=between | help Fora desse horário o fluxo não dispara; o próximo disparo fica para a hora em que ele recomeça. Um fim menor que o início atravessa a meia-noite.
+- days checks: Dias da semana | help Nenhum marcado: todos os dias. Vale para os dois modos.
+	1 Seg
+	2 Ter
+	3 Qua
+	4 Qui
+	5 Sex
+	6 Sáb
+	0 Dom
+
+trigger.startup | Ao abrir o BlueScreen | Começa sozinho quando o BlueScreen é aberto.
+takes none
+expects Nada: é o começo do fluxo.
+returns Objeto com a hora do disparo, em milissegundos.
+inputs []
+keywords iniciar ligar abrir comecar
+sample {"at":1794485263000}
+
+trigger.file | Quando um arquivo mudar | Começa quando o arquivo, ou algo na pasta, é criado ou alterado.
+takes none
+expects Nada: é o começo do fluxo.
+returns Objeto com o primeiro arquivo que mudou (path e name) e a lista de todos (files). Para tratar cada um, ligue um Para cada item em {{input.files}}.
+inputs []
+keywords pasta download chegou novo arquivo vigiar monitorar
+sample {"files":["C:\\pasta\\arquivo.txt"],"name":"arquivo.txt","path":"C:\\pasta\\arquivo.txt"}
+- path: Arquivo ou pasta | required | pick any | placeholder C:\pasta\relatorio.csv | help Numa pasta, olha os arquivos do primeiro nível. O próximo nó recebe path, name e files.
+
+trigger.webhook | Endpoint HTTP | Começa quando alguém chama o endereço do fluxo. O fluxo responde.
+takes none
+expects Nada: começa quando chamam o endereço.
+returns Objeto com a chamada inteira: método, endereço, parâmetros da URL, cabeçalhos, cookies, corpo (já como JSON quando for), formulário, token, quem chamou (ip, user_agent) e a hora.
+inputs []
+keywords api webhook url receber chamada integracao
+sample {"auth":{"scheme":"","user":""},"body":{"campo":"valor"},"content_length":17,"content_type":"application/json","cookies":{"sessao":"abc"},"endpoint":"meu-endpoint","form":null,"headers":{"content-type":"application/json","user-agent":"curl/8.0"},"host":"192.168.0.10:4748","ip":"192.168.0.25","is_json":true,"language":"pt-BR","method":"POST","origin":"","path":"/api/automator/hook","query":{"id":"42"},"query_string":"e=meu-endpoint&id=42","raw":"{\"campo\":\"valor\"}","referer":"","remote":true,"time":"2026-11-12T14:30:00-03:00","timestamp":1794504600000,"token":"","url":"/api/automator/hook?e=meu-endpoint&id=42","user_agent":"curl/8.0"}
+- name = meu-endpoint: Nome do endpoint | help Letras, números e hífen. O próximo nó recebe a chamada inteira em campos: method, url, query, headers, cookies, body, form, raw, token, ip, user_agent, time e outros (a lista está em Saída, acima).
+- method select = any: Método
+	any Qualquer um
+	GET GET
+	POST POST
+	PUT PUT
+	DELETE DELETE
+- who select = local: Quem pode chamar | help Para outro aparelho da sua rede chamar (celular, outro PC), o endereço é o da rede, mostrado abaixo: o que começa com 127.0.0.1 só funciona neste PC. Ligar o fluxo com esta opção liga o acesso pela rede local do BlueScreen. Quem chama o endpoint não precisa do PIN: ponha um nó de Segurança (Exigir token) logo depois.
+	local Só este PC
+	lan A rede local também
+- wait_s number = 30: Esperar a resposta por até (segundos) | min 1 | max 300
+
+trigger.failure | Quando um fluxo falhar | Começa quando outro fluxo falha. Um só fluxo de aviso cuida de todos.
+takes none
+expects Nada: é o começo do fluxo.
+returns Objeto com o fluxo que falhou (flow, flow_id), o nó (node), o motivo (error), o detalhe técnico (detail) e quantas vezes seguidas já falhou (times).
+inputs []
+keywords erro falha alerta plantao monitorar aviso quebrou incidente
+sample {"detail":"","error":"O servidor não respondeu a tempo.","finished_at":1794485264000,"flow":"Backup diário","flow_id":"a1b2c3","node":"Requisição HTTP","run_id":"d4e5f6","started_at":1794485263000,"times":1,"via":"trigger.schedule"}
+- flow flow: Fluxo | placeholder Qualquer fluxo | help Este mesmo não conta.
+- which select = auto: Quais execuções
+	auto As que começam sozinhas
+	all Todas, também as que eu mando executar
+- repeat select = first: Se continuar falhando
+	first Avisa só na primeira, até voltar a funcionar
+	every Avisa toda vez
+
+# Lógica
+logic.if | Condição | Segue por um caminho ou pelo outro.
+expects Qualquer dado. O que se compara é o campo Valor.
+gives same
+returns A mesma entrada, pela saída sim ou pela saída não.
+outputs ["true","false"]
+keywords se entao senao if comparar decidir filtro igual maior menor
+- value = {{input}}: Valor
++ op
++ equals
+
+util.delay | Esperar | Pausa antes de continuar.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, sem mudar.
+keywords pausa aguardar sleep tempo segundos
+- seconds number = 1: Segundos | min 0 | max 3600
+
+flow.call | Chamar fluxo | Roda outro fluxo salvo, do começo ao fim, e continua com o resultado dele.
+takes null
+expects Qualquer dado: vira a entrada do fluxo chamado.
+gives null
+returns O resultado do fluxo chamado: o que chegou no nó Resultado dele ou, sem esse nó, a saída do último nó que rodou.
+keywords subfluxo reutilizar outro fluxo
+- flow flow: Fluxo | required | help Um fluxo salvo. Ele roda inteiro dentro desta execução e também aparece no histórico dele.
+- input area = {{input}}: O que entregar a ele | help Chega no primeiro nó do fluxo chamado, no lugar do que o gatilho dele entregaria. Vazio: o gatilho dele decide.
+
+logic.stop | Parar com erro | Encerra o fluxo como falha, com uma mensagem.
+expects Qualquer dado.
+gives none
+returns Nada: o fluxo para com a mensagem de erro.
+outputs []
+- message area = {{input}}: Mensagem
+
+logic.assert | Garantir que | Falha o fluxo, com a sua mensagem, se a comparação não valer (um teste).
+expects O dado a conferir (em geral, a chamada do Endpoint HTTP).
+gives same
+returns A mesma entrada quando passa; se não passar, o fluxo para com erro.
+- value = {{input}}: Valor
++ op
++ equals
+- message: Mensagem se falhar | placeholder vazio: diz o que esperava e o que veio
+
+logic.each | Para cada item | Repete um trecho do fluxo uma vez para cada item de uma lista.
+takes list
+expects Uma lista (ou texto em JSON com uma lista).
+gives any
+returns Pela saída item: um item por vez, que chega como {{input}} no trecho ligado ali ({{nodes.ID.index}} é a posição, {{nodes.ID.total}} o total). Pela saída done, uma vez no fim: a lista com o que o último nó do trecho entregou em cada volta.
+outputs ["item","done"]
+keywords loop laco repetir lista cada todos for
++ list | help O que você ligar em "cada item" roda uma vez por item: lá, {{input}} é o item. O que ligar em "fim" roda uma vez só, depois de todos, e recebe a lista com o resultado de cada volta.
+- on_error select = stop: Se um item der erro
+	stop Parar o fluxo
+	continue Anotar e seguir para o próximo
++ wait_s | label Esperar entre os itens (segundos)
+- max number = 1000: Limite de itens | min 1 | max 100000 | help Uma lista maior que isso para o fluxo, em vez de rodar sem fim.
+
+logic.repeat | Repetir | Repete um trecho do fluxo um número certo de vezes.
+expects Qualquer dado.
+gives any
+returns Pela saída loop: a mesma entrada, uma vez por volta ({{nodes.ID.index}} é o número da volta). Pela saída done, no fim: a lista com o resultado de cada volta.
+outputs ["loop","done"]
+keywords loop laco repetir vezes ate
+- times = 3: Quantas vezes | help Um número, ou uma expressão que vire número. O que você ligar em "repetir" roda esse tanto de vezes; "fim" roda depois.
++ wait_s
+- on_error select = stop: Se uma volta der erro
+	stop Parar o fluxo
+	continue Anotar e seguir
+
+logic.while | Repetir enquanto | Repete um trecho do fluxo enquanto uma condição valer.
+expects Qualquer dado.
+gives any
+returns Pela saída loop: na primeira volta a entrada, depois o que a volta anterior entregou. Pela saída done, quando a condição deixa de valer: o último resultado.
+outputs ["loop","done"]
+keywords loop laco repetir vezes ate
++ value | label Valor | help Conferido antes de cada volta. Na primeira, {{input}} é o que chegou no nó; nas seguintes, o que a volta anterior entregou. Também dá para olhar uma variável: {{vars.nome}}.
++ op | usual not_empty | label Continua enquanto
++ equals
++ wait_s
+- max number = 100: Limite de voltas | min 1 | max 10000 | help Proteção contra laço sem fim: ao passar disso, o fluxo para com erro.
+
+logic.break | Sair do laço | Encerra o laço agora e segue pelo "fim" dele.
+expects Qualquer dado.
+gives none
+returns Nada: o laço termina (Sair do laço) ou passa para o próximo item (Próximo item).
+outputs []
+
+logic.next | Próximo item | Pula o resto desta volta e vai para o próximo item do laço.
+expects Qualquer dado.
+gives none
+returns Nada: o laço termina (Sair do laço) ou passa para o próximo item (Próximo item).
+outputs []
+
+logic.try | Tentar | Roda um trecho e, se ele falhar, tenta de novo ou segue por outro caminho em vez de parar o fluxo.
+expects Qualquer dado.
+gives any
+returns Pela saída try: a mesma entrada, para o trecho protegido. Depois, pela saída ok: o que o último nó do trecho entregou; ou pela saída error: a mensagem do erro.
+outputs ["try","ok","error"]
+keywords erro falha tentar de novo retry proteger
+sample {"attempts":3,"error":"Requisição HTTP: o servidor respondeu 500","input":"o que tinha chegado"}
+- attempts number = 1: Tentativas | min 1 | max 20 | help O que você ligar em "tentar" é o trecho protegido. Se ele falhar em todas as tentativas, o fluxo segue por "deu erro" (com a mensagem em {{input.error}}); sem nada ligado ali, o fluxo falha.
++ wait_s | usual 5 | label Esperar antes de tentar de novo (segundos)
+
+logic.switch | Escolher caminho | Segue por uma saída diferente conforme o valor: até cinco casos e o caminho "outro".
+expects Qualquer dado. O que se compara é o campo Valor.
+gives same
+returns A mesma entrada, pela saída do primeiro caso que casar (1 a 5) ou por other.
+outputs ["1","2","3","4","5","other"]
+keywords varios caminhos opcoes casos escolher
+- value = {{input}}: Valor
+- mode select = eq: Como comparar
+	eq É igual ao caso
+	contains Contém o caso
+	regex Casa com a expressão regular
+- cases lines: Casos | help Um por linha, até cinco. A primeira linha é a saída 1, a segunda a saída 2… Se nenhum casar, segue por "outro".
+
+logic.all | Várias condições | Confere várias condições de uma vez: todas, ou pelo menos uma.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, pela saída sim ou pela saída não.
+outputs ["true","false"]
+- mode select = all: Segue por sim quando
+	all Todas valem (E)
+	any Pelo menos uma vale (OU)
+- rules rows: Condições | add Condição
+	- value | placeholder Valor: {{input.campo}}
+	- op select
+		eq é igual a
+		ne é diferente de
+		contains contém
+		not_contains não contém
+		gt é maior que
+		lt é menor que
+		empty está vazio
+		not_empty não está vazio
+		"true" é verdadeiro
+	- equals | placeholder Comparar com | hide op=empty,not_empty,true
+
+logic.var | Variável | Guarda um valor com nome para usar em qualquer nó depois: um contador, um total, uma lista que cresce a cada volta.
+expects Qualquer dado, para usar no valor.
+gives any
+returns O valor que ficou guardado na variável.
+keywords guardar memoria contador somar acumular
+- name = total: Nome | help Depois, em qualquer campo: {{vars.nome}}. Vale até o fim desta execução.
+- op select = set: Ação
+	set Guardar o valor
+	add Somar ao número guardado
+	append Acrescentar à lista
+	get Só ler
+	clear Esvaziar
++ value | label Valor | show op=set,add,append | help Para somar: vazio soma 1.
+
+logic.changed | Mudou desde a última vez? | Compara com o valor da última execução e só segue pelo sim quando mudou.
+expects Qualquer dado. O que se compara é o campo Valor.
+returns Objeto com o valor de agora (now), o de antes (before), desde quando valia (since) e se é a primeira vez (first). O valor novo só é guardado se a execução terminar bem.
+outputs ["true","false"]
+keywords diferente novo alterou memoria lembrar anterior monitorar repetido
+port_labels {"false":"igual","true":"mudou"}
+sample {"before":"no ar","first":false,"now":"fora do ar","since":1794485263000}
++ value | label Valor | help O que comparar. Escolha só o que interessa, como {{input.status}}: uma data ou um contador no meio muda sempre.
+- key: Um valor para cada | placeholder vazio: um só | help Dentro de um laço, o que identifica o item, como {{input.id}}. Cada um tem a sua memória.
+- first select = no: Na primeira vez
+	no Só guarda o valor (sai pelo não)
+	yes Conta como mudança (sai pelo sim)
+
+# Data e hora
+time.window | Dentro do horário? | Segue por sim se agora é um dos dias e está no horário escolhidos; senão, por não.
+expects Qualquer dado: segue adiante sem mudar.
+gives same
+returns A mesma entrada, pela saída sim (é dia e horário) ou não (fora do horário, ou dia de folga).
+outputs ["true","false"]
+- days checks = [1,2,3,4,5]: Dias da semana | help Nenhum marcado: todos os dias.
+	1 Seg
+	2 Ter
+	3 Qua
+	4 Qui
+	5 Sex
+	6 Sáb
+	0 Dom
+- window select = between: Em que parte do dia
+	between Só entre dois horários
+	all O dia inteiro
+- from time = 08:00: Das | show window=between
+- to time = 18:00: Até as | show window=between | help Um fim menor que o início atravessa a meia-noite (22:00 até 06:00), e o dia que conta é o do começo.
+- except lines: Dias de folga | help Um por linha: 25/12 (todo ano), 02/11/2026 ou 2026-11-02. Nesses dias a resposta é não.
+- when: Conferir outro momento | placeholder vazio: agora | help Uma data e hora no lugar de agora, por exemplo {{input.criado_em}}.
+
+time.now | Agora | Entrega a data e a hora de agora em campos: dia da semana, hora, se é fim de semana.
+takes none
+expects Nada em especial.
+returns A data e a hora de agora em campos.
+keywords hoje agora data hora dia
+sample {"date":"12/11/2026","day":12,"hour":14,"iso":"2026-11-12T14:30:00-03:00","minute":30,"month":11,"time":"14:30","timestamp":1794504600000,"weekday":4,"weekday_name":"quinta","weekend":false,"year":2026}
+
+time.compare | Comparar datas | Segue por sim ou por não conforme uma data vem antes, depois ou está longe de outra.
+expects Qualquer dado: segue adiante sem mudar.
+gives same
+returns A mesma entrada, pela saída sim ou não conforme a comparação das datas.
+outputs ["true","false"]
++ value | label Data | placeholder 25/12/2026 14:30, 2026-12-25 ou {{input.data}} | help Aceita dia/mês/ano, ano-mês-dia, com ou sem hora, e o número de milissegundos.
+- op select = before: Comparação
+	before é antes de
+	after é depois de
+	same_day é no mesmo dia que
+	older é mais antiga que (há mais de…)
+	newer é mais recente que (há menos de…)
+- amount number = 1: Quanto | min 0 | max 100000 | show op=older,newer
+- unit select = days: Unidade | show op=older,newer
+	minutes minutos
+	hours horas
+	days dias
+	weeks semanas
+	months meses
+- other: Comparar com | placeholder vazio: agora
+
+time.shift | Calcular data | Soma ou tira minutos, horas, dias, semanas ou meses de uma data e entrega no formato escolhido.
+expects Qualquer dado, para usar no campo Data.
+gives text
+returns A data calculada, como texto no formato escolhido (ou número, ou campos).
+- value: Data | placeholder vazio: agora
+- amount number = 1: Somar | min -100000 | max 100000 | help Número negativo volta no tempo. Zero só muda o formato.
+- unit select = days: Unidade
+	minutes minutos
+	hours horas
+	days dias
+	weeks semanas
+	months meses
+- format select = date: Entregar como
+	date dia/mês/ano
+	datetime dia/mês/ano hora:minuto
+	time hora:minuto
+	iso ano-mês-dia e hora (ISO)
+	timestamp número de milissegundos
+	fields campos (como o nó Agora)
+
+time.until | Esperar até o horário | Segura o fluxo até a próxima vez que o relógio marcar o horário, e segue com o que chegou.
+expects Qualquer dado: segue adiante sem mudar.
+gives same
+returns A mesma entrada, depois da espera.
+- time time = 09:00: Horário
+- max_hours number = 24: Esperar no máximo (horas) | min 1 | max 24 | help Se a espera passar disso, o nó falha em vez de segurar o fluxo. Enquanto espera, o fluxo conta como em execução.
+
+# Texto
+util.text | Texto | Monta um texto com o que chegou.
+expects Qualquer dado, para usar dentro do texto com {{input}}.
+gives text
+returns O texto montado.
++ text
+
+text.replace | Substituir texto | Troca um trecho por outro.
+takes text
+expects Um texto.
+gives text
+returns O texto alterado.
+keywords trocar substituir remover apagar trecho
++ text
+- find: Procurar | required
+- replace: Trocar por
+- regex select = no: Como procurar
+	no Texto exato
+	yes Expressão regular
+
+text.extract | Extrair do texto | Pega um pedaço do texto: o que está entre dois trechos, um número, um e-mail, uma data, um link.
+takes text
+expects Um texto.
+gives text
+returns O trecho achado (texto), ou a lista de todos os trechos.
+keywords pegar achar numero email data trecho entre
++ text
+- what select = between: O que pegar
+	between O que está entre dois trechos
+	line A linha que contém um trecho
+	number Números
+	money Valores em dinheiro (R$)
+	date Datas
+	email E-mails
+	url Links
+	doc CPF ou CNPJ
+	phone Telefones
+	regex Um padrão avançado (expressão regular)
+- after: Começa depois de | placeholder Pedido nº | show what=between | help O trecho que vem logo antes do que você quer.
+- before: Termina antes de | placeholder vazio: até o fim da linha | show what=between
+- contains: Trecho | placeholder Total: | show what=line
+- pattern: Expressão regular | placeholder pedido (\d+) | show what=regex | help Com parênteses, entrega só o que está dentro deles.
+- all select = first: Entregar
+	first O primeiro que casar
+	all Todos, numa lista
+
+text.split | Dividir em lista | Divide um texto em itens.
+takes text
+expects Um texto.
+gives list
+returns Lista de textos.
+sample ["primeiro","segundo"]
++ text
+- by select = line: Dividir por
+	line Linha
+	comma Vírgula
+	semicolon Ponto e vírgula
+	custom Outro separador
+- separator = "|": Separador | show by=custom
+
+text.case | Ajustar texto | Maiúsculas, minúsculas ou sem espaços sobrando.
+takes text
+expects Um texto.
+gives text
+returns O texto alterado.
++ text
+- mode select = trim: Como
+	trim Tirar espaços das pontas
+	upper TUDO EM MAIÚSCULAS
+	lower tudo em minúsculas
+	title Primeira Letra Maiúscula
+	lines Tirar linhas vazias
+
+text.join | Juntar lista | Junta os itens de uma lista num texto só.
+takes list
+expects Uma lista.
+gives text
+returns Um texto com os itens juntos.
++ list
+- by select = line: Separar com
+	line Quebra de linha
+	comma Vírgula
+	space Espaço
+	custom Outro
+- separator = ", ": Separador | show by=custom
+
+text.count | Contar texto | Conta letras, palavras e linhas.
+takes text
+expects Um texto.
+returns Objeto com as contagens.
+sample {"chars":120,"lines":3,"words":21}
++ text | help Entrega chars, words e lines.
+
+text.number | Formatar número | Escreve um número como dinheiro, com ponto de milhar ou como porcentagem.
+expects Um número.
+gives text
+returns O número escrito do jeito escolhido (texto).
+keywords dinheiro reais moeda milhar porcentagem formatar
+- value = {{input}}: Número
+- style select = money: Como
+	money R$ 1.234,56
+	number 1.234,56
+	percent 12,5%
+- decimals number = 2: Casas depois da vírgula | min 0 | max 10
+
+# Dados
+util.output | Resultado | Mostra o que chegou como resultado da execução.
+expects Qualquer dado.
+gives same
+returns A mesma entrada: serve para mostrar o resultado no fim.
+
+data.set | Montar objeto | Monta um objeto com os campos que você definir.
+expects Qualquer dado, para usar nos valores com {{input}}.
+returns O objeto montado com os campos definidos.
+- value json = {"campo":"{{input}}"}: Campos | help Um por linha: o nome do campo e o valor. Em + dado, o valor pode vir de outro passo.
+
+data.datetime | Data e hora | Entrega a data e a hora de agora, no formato pedido.
+expects Nada em especial.
+gives text
+returns A data e hora como texto, no formato escolhido.
+keywords hoje agora data hora dia
+- format = %d/%m/%Y %H:%M: Formato | choices [{"label":"25/12/2026 14:30","value":"%d/%m/%Y %H:%M"},{"label":"25/12/2026","value":"%d/%m/%Y"},{"label":"14:30","value":"%H:%M"},{"label":"25/12","value":"%d/%m"},{"label":"2026-12-25 (bom para nome de arquivo)","value":"%Y-%m-%d"},{"label":"2026-12-25_14-30 (bom para nome de arquivo)","value":"%Y-%m-%d_%H-%M"},{"label":"20261225","value":"%Y%m%d"}] | help Em Outro: %d dia, %m mês, %Y ano, %H hora, %M minuto, %S segundo.
+- offset_days number = 0: Somar dias | min -36500 | max 36500
+
+data.csv | Ler CSV | Transforma um texto CSV numa lista, usando a primeira linha como nomes dos campos.
+takes text
+expects Texto CSV, com os nomes dos campos na primeira linha.
+gives list
+returns Lista de objetos, um por linha do CSV.
+keywords planilha excel tabela csv
+sample [{"idade":"31","nome":"Ana"}]
++ text
+- sep select = auto: Separador
+	auto Descobrir
+	, Vírgula
+	; Ponto e vírgula
+	"\t" Tabulação
+
+data.filter | Filtrar lista | Fica com os itens que passam na comparação.
+takes list
+expects Uma lista (de objetos ou de valores).
+gives list
+returns Lista só com os itens que passaram.
+keywords filtrar lista so os que
++ list
++ field
++ op
++ equals
+
+data.stats | Resumir números | Conta, soma e tira média, mínimo e máximo de uma lista.
+takes list
+expects Uma lista de números, ou de objetos com um campo numérico.
+returns Objeto com o resumo.
+keywords somar soma media total minimo maximo contar
+sample {"avg":25.0,"count":4,"max":40.0,"min":10.0,"sum":100.0}
++ list
++ field | label Campo com o número | placeholder vazio: o item é o número | help Entrega count, sum, avg, min e max.
+
+data.table | Montar tabela | Transforma uma lista numa tabela para relatório.
+takes list
+expects Uma lista de objetos.
+gives text
+returns A tabela como texto (Markdown, CSV ou HTML).
+keywords relatorio tabela planilha html csv
++ list
+- format select = markdown: Formato
+	markdown Markdown
+	csv CSV
+	html HTML
+
+math.calc | Calcular | Faz uma conta com dois números: somar, tirar, multiplicar, dividir, porcentagem, arredondar.
+expects Um número, ou qualquer dado para usar nos campos.
+gives number
+returns O resultado da conta (número).
+keywords somar subtrair multiplicar dividir conta calculo porcentagem desconto arredondar matematica
+- a = {{input}}: Primeiro número | help Vale escrito como aqui: 1.234,56, R$ 10,50 ou 12%.
+- op select = add: Conta
+	add mais
+	sub menos
+	mul vezes
+	div dividido por
+	pct_of por cento de (10 por cento de 200 = 20)
+	pct é quantos por cento de (20 é 10% de 200)
+	round só arredondar
+	max o maior dos dois
+	min o menor dos dois
+- b: Segundo número | show op=add,sub,mul,div,pct_of,pct,max,min
+- decimals number = 2: Casas depois da vírgula | min 0 | max 10
+
+list.dedupe | Remover repetidos | Fica com um só de cada item repetido da lista.
+takes list
+expects Uma lista.
+gives list
+returns A lista sem os repetidos.
+keywords duplicados repetidos unicos distintos
++ list
++ field | label Comparar pelo campo | help Maiúsculas e espaços nas pontas não contam como diferença. Fica o primeiro que aparecer.
+
+list.lookup | Procurar na lista | Acha na lista o item em que um campo tem o valor procurado (como o PROCV do Excel).
+takes list
+expects Uma lista (de objetos ou de valores).
+gives any
+returns O item achado, pela saída sim; o valor procurado, pela saída não.
+outputs ["true","false"]
+keywords procv buscar achar encontrar cruzar planilha
++ list
++ field | label Campo
+- equals: Valor procurado | help Pela saída sim sai o item achado; pela saída não, o valor procurado.
+
+data.excel | Ler planilha Excel | Lê um arquivo .xlsx e entrega uma linha por item, sem precisar do Excel instalado.
+expects Nada em especial: o arquivo vem do campo.
+gives list
+returns Lista de objetos, um por linha da planilha, com os nomes das colunas como campos.
+keywords xlsx planilha excel tabela abrir ler
+sample [{"Dono":"Ana","Prazo":"25/12/2026","Tarefa":"Enviar proposta"}]
+- path: Planilha (.xlsx) | required | pick file | placeholder C:\pasta\planilha.xlsx
+- sheet: Aba | placeholder vazio: a primeira
+- header select = yes: A primeira linha
+	yes Tem os nomes das colunas
+	no Já é um item (colunas A, B, C…)
+
+data.xlsx | Gravar planilha Excel | Grava uma lista num arquivo .xlsx: cada item vira uma linha e cada campo, uma coluna.
+takes list
+expects Uma lista de objetos.
+gives file
+returns O caminho da planilha gravada (texto).
+keywords xlsx planilha excel tabela salvar gravar exportar relatorio
++ list
+- path: Gravar em | required | pick save | placeholder C:\pasta\relatorio.xlsx | help Se o arquivo já existe, é substituído. Feche ele no Excel antes.
+- sheet = Planilha: Nome da aba
+
+# JSON
+json.get | Pegar campo | Tira um valor de dentro do JSON pelo caminho dele.
+takes object
+expects Um objeto ou uma lista (texto em JSON também vale).
+gives any
+returns O valor do campo: texto, número, objeto ou lista.
+keywords pegar campo valor resposta
++ value
+- path: Caminho do campo | paths value | required | placeholder disks.0.free_gb | help Nomes separados por ponto; número é a posição na lista (começa em 0).
+- missing select = error: Se o campo não existir
+	error Parar com erro
+	"null" Seguir com vazio
+	default Usar um valor padrão
+- default: Valor padrão | show missing=default
+
+json.pick | Escolher campos | Monta um objeto só com os campos que interessam.
+takes object
+expects Um objeto, ou uma lista de objetos.
+returns Objeto só com os campos escolhidos (ou a lista deles).
++ value
+- fields lines: Campos (um por linha) | each | paths value | help O caminho do campo, ou novo_nome = caminho. Numa lista, vale para cada item.
+
+json.omit | Remover campos | Devolve o mesmo JSON sem os campos indicados.
+takes object
+expects Um objeto, ou uma lista de objetos.
+returns O mesmo JSON sem os campos removidos.
++ value
+- fields lines: Campos (um por linha) | each | paths value | help Numa lista, vale para cada item.
+
+json.set | Definir campo | Cria ou troca o valor de um campo do JSON.
+takes object
+expects Um objeto (vazio: começa um novo).
+returns O objeto com o campo criado ou trocado.
++ value
+- path: Caminho do campo | paths value | required | placeholder status ou dono.nome
+- new: Novo valor
+- as select = auto: Guardar como
+	auto Descobrir (número, sim/não, JSON ou texto)
+	text Sempre texto
+
+json.merge | Juntar objetos | Junta dois objetos num só; em campo repetido vale o segundo.
+takes object
+expects Dois objetos.
+returns Um objeto com os campos dos dois.
+- value = {{input}}: Primeiro objeto
+- other area: Segundo objeto | placeholder {{nodes.…}} ou { "campo": "valor" }
+- deep select = no: Objetos dentro de objetos
+	no O segundo substitui
+	yes Juntar também
+
+json.parse | Ler JSON | Transforma um texto em JSON para os próximos nós usarem os campos.
+takes text
+expects Um texto com JSON dentro.
+returns O JSON lido: objeto ou lista, pronto para os outros nós.
++ text
+- mode select = find: Como ler | help Achar no meio serve para respostas de IA e saídas de programas.
+	find Achar o JSON no meio do texto
+	strict O texto inteiro tem que ser JSON
+
+json.text | JSON para texto | Escreve o JSON como texto, para gravar em arquivo ou enviar.
+takes object
+expects Um objeto ou uma lista.
+gives text
+returns O JSON escrito como texto.
++ value
+- format select = pretty: Formato
+	pretty Indentado, fácil de ler
+	compact Numa linha só
+
+json.entries | Listar campos | Transforma um objeto numa lista de campo e valor.
+takes object
+expects Um objeto (ou uma lista).
+gives list
+returns Lista de objetos com key e value.
+sample [{"key":"cpu_percent","value":12}]
++ value
+
+json.pluck | Extrair de cada item | Fica só com um campo de cada item da lista.
+takes list
+expects Uma lista de objetos.
+gives list
+returns Lista só com o valor daquele campo.
+sample ["C:","D:"]
++ list
++ field | required | placeholder drive
+
+json.sort | Ordenar lista | Ordena a lista e, se quiser, fica só com os primeiros.
+takes list
+expects Uma lista.
+gives list
+returns A lista ordenada (e cortada, se pediu um limite).
++ list
++ field | label Ordenar pelo campo
+- order select = asc: Ordem
+	asc Crescente (A a Z, menor primeiro)
+	desc Decrescente (Z a A, maior primeiro)
+- limit number = 0: Ficar com quantos | min 0 | max 100000 | help Zero: todos.
+
+json.group | Agrupar lista | Agrupa os itens pelo valor de um campo e conta cada grupo.
+takes list
+expects Uma lista de objetos.
+gives list
+returns Lista de grupos, do maior para o menor.
+sample [{"count":3,"items":[],"key":"OPEN"}]
++ list
++ field | label Agrupar pelo campo | required | placeholder status
+
+json.count | Contar itens | Conta os itens da lista ou os campos do objeto.
+expects Uma lista, um objeto ou um texto.
+gives number
+returns Um número: itens da lista, campos do objeto ou letras do texto.
++ value
+
+# Arquivos
+file.read | Ler arquivo | Entrega o texto de um arquivo.
+expects Nada em especial: o caminho vem do campo.
+gives text
+returns O conteúdo do arquivo (texto).
+keywords abrir ler txt conteudo
+- path: Arquivo | required | pick file | placeholder C:\pasta\notas.txt
+- max_kb number = 1024: Ler até (KB) | min 1 | max 20480
+
+file.write | Gravar arquivo | Grava um texto num arquivo.
+takes text
+expects O conteúdo a gravar (texto).
+gives file
+returns O caminho do arquivo gravado (texto).
+keywords salvar gravar criar txt log anotar
+- path: Arquivo | required | pick save | placeholder C:\pasta\saida.txt | help A pasta é criada se não existir.
+- content area = {{input}}: Conteúdo
+- mode select = replace: Se o arquivo já existe
+	replace Substituir
+	append Acrescentar no fim
+
+file.list | Listar arquivos | Entrega a lista dos arquivos de uma pasta.
+expects Nada em especial: a pasta vem do campo.
+gives list
+returns Lista com o caminho de cada arquivo.
+keywords pasta arquivos listar procurar
+sample ["C:\\pasta\\a.txt","C:\\pasta\\b.txt"]
+- path: Pasta | required | pick folder
+- pattern = *: Filtro | placeholder *.pdf | help * vale qualquer trecho; ? vale uma letra.
+
+file.exists | Arquivo existe? | Segue por sim ou por não conforme o arquivo ou a pasta existir.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, pela saída sim ou pela saída não.
+outputs ["true","false"]
+- path = {{input}}: Arquivo ou pasta | pick any
+
+file.manage | Copiar, mover ou excluir | Copia ou move um arquivo, ou manda para a Lixeira.
+expects Nada em especial: os caminhos vêm dos campos.
+gives file
+returns O caminho final do arquivo (texto).
+keywords copiar mover apagar deletar excluir lixeira renomear backup
+- op select = copy: Ação
+	copy Copiar
+	move Mover
+	trash Mandar para a Lixeira
+- from = {{input}}: Arquivo | pick file
+- to: Destino | required | pick any | show op=copy,move | help Um arquivo, ou uma pasta que já existe.
+
+file.zip | Compactar ou descompactar | Junta um arquivo ou uma pasta num .zip, ou abre um .zip numa pasta.
+expects Nada em especial: os caminhos vêm dos campos.
+gives file
+returns O caminho do .zip gravado, ou da pasta aberta (texto).
+keywords zip zipar compactar descompactar extrair backup
+- op select = zip: Ação
+	zip Compactar
+	unzip Descompactar
+- from = {{input}}: Arquivo ou pasta | pick any
+- to: Gravar em | pick any | placeholder vazio: ao lado do original | help Ao compactar, o arquivo .zip; ao descompactar, a pasta.
+
+# Windows
+windows.command | Executar programa | Roda um programa e entrega o que ele escreveu.
+expects Qualquer dado, para usar nos argumentos.
+gives text
+returns O que o programa escreveu na tela (texto). Se for JSON, ligue um Ler JSON.
+keywords rodar executar abrir programa exe comando cmd terminal
+- program = powershell: Programa | pick program | placeholder powershell, git, node… | help O nome de um programa instalado, ou escolha o arquivo dele em Procurar.
+- args lines = ["-NoProfile","-Command","Get-Date"]: Argumentos | help Um por linha.
+- cwd: Pasta de trabalho | pick folder | placeholder vazio: sua pasta de usuário
+- timeout number = 60000: Tempo limite (segundos) | unit ms | min 100 | max 3600000
+
+windows.notify | Notificação | Mostra um aviso do Windows.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, sem mudar.
+keywords aviso alerta popup mensagem avisar lembrete
+- title = BlueScreen: Título
+- message area = {{input}}: Mensagem
+
+windows.open | Abrir | Abre um arquivo, uma pasta ou um site no programa padrão.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, sem mudar.
+keywords abrir site pasta arquivo programa navegador
+- target = {{input}}: Arquivo, pasta ou endereço | pick any | placeholder https://… ou C:\pasta
+
+windows.powershell | Script PowerShell | Roda um script e entrega o que ele escreveu.
+expects Qualquer dado: chega no script em $env:BS_INPUT.
+gives text
+returns O que o script escreveu (texto). Se for JSON, ligue um Ler JSON.
+keywords script comando terminal codigo
+- script area = Get-Date: Script | code powershell | help O que chegou neste nó fica em $env:BS_INPUT. Senha ou token: escreva {{cred:nome}} no script, fora de aspas simples.
+- cwd: Pasta de trabalho | pick folder | placeholder vazio: sua pasta de usuário
+- timeout number = 60000: Tempo limite (segundos) | unit ms | min 100 | max 3600000
+
+windows.clipboard | Área de transferência | Lê o texto copiado, ou copia um texto.
+expects O texto a copiar, quando for para gravar.
+gives text
+returns Ao ler: o texto copiado. Ao gravar: a mesma entrada.
+keywords copiar colar ctrl c
+- op select = read: Ação
+	read Ler o que está copiado
+	write Copiar um texto
++ text | show op=write
+
+sys.info | Saúde do PC | Entrega o uso de CPU, de memória e o espaço livre nos discos.
+expects Nada.
+returns Objeto com CPU, memória, discos e horas ligado.
+keywords disco memoria cpu espaco cheio lento saude
+sample {"cpu_percent":12,"disks":[{"drive":"C:","free_gb":15.2,"total_gb":222.5,"used_percent":93}],"memory_free_gb":18.6,"memory_percent":41,"memory_total_gb":31.4,"uptime_hours":24}
+
+sys.process | Programa está rodando? | Segue por sim ou por não conforme o programa estiver aberto.
+expects Nada em especial.
+returns Objeto com o programa, pela saída sim ou pela saída não.
+outputs ["true","false"]
+sample {"count":12,"name":"chrome","running":true}
+- name: Nome do programa | required | placeholder chrome, node, nginx
+
+windows.alarm | Alarme | Abre um alerta no canto da tela, por cima de tudo, com som.
+expects Qualquer dado, para usar no título e na mensagem.
+gives same
+returns A mesma entrada. Com Espera o alarme fechar: objeto com o botão clicado (ou timeout).
+keywords aviso alerta som tocar lembrete despertador popup
+sample {"closed":"OK","title":"Alarme"}
+- title = Alarme: Título
+- message area = {{input}}: Mensagem
+- level select = warn: Tipo
+	info Informação (azul)
+	ok Sucesso (verde)
+	warn Aviso (âmbar)
+	error Erro (vermelho)
+- sound select = Alarm01.wav: Som | preview sound | help Os sons do Windows. O botão toca o escolhido. | options []
+- sound_file: Arquivo de som (.wav) | pick file | show sound=custom
+- repeat select = once: Tocar
+	once Uma vez
+	loop Sem parar, até fechar
+- seconds number = 0: Fechar sozinho depois de (segundos) | min 0 | max 86400 | help Zero: fica até alguém fechar.
+- button = OK: Botão
+- button2: Segundo botão | placeholder vazio: sem segundo botão (ex.: Adiar)
+- wait select = no: O fluxo | help Esperando, o nó entrega closed: o texto do botão clicado, ou timeout.
+	no Segue em frente
+	yes Espera o alarme fechar
+- position select = br: Onde aparece
+	br Canto de baixo, à direita
+	bl Canto de baixo, à esquerda
+	tr Canto de cima, à direita
+	tl Canto de cima, à esquerda
+	center Centro da tela
+- width number = 380: Largura (px) | min 240 | max 900
+- theme select = dark: Fundo
+	dark Escuro
+	light Claro
+- color: Cor de destaque | placeholder vazio: a do tipo (ex.: #E0685E)
+- opacity number = 100: Opacidade (%) | min 30 | max 100
+- blink select = yes: Piscar a borda
+	yes Sim
+	no Não
+
+windows.screenshot | Capturar a tela | Tira uma foto da tela do PC e grava num arquivo de imagem.
+expects Nada.
+gives image
+returns O caminho da imagem gravada (texto).
+keywords print foto tela captura screenshot imagem
+- path: Gravar em | pick save | placeholder vazio: na pasta Imagens, com a data e a hora | help Arquivo .png. Pega todos os monitores.
+
+# Navegador
+browser.run | Navegador | Abre um site e faz por você: clica, digita, lê, confere. Os nós Navegador de um fluxo continuam na mesma página, do começo ao fim.
+expects Qualquer dado, para usar no endereço e nos passos com {{input}}.
+returns Objeto com o endereço final, o título da página e o que os passos de leitura guardaram (em values): Ler campo dá um texto, Ler todos uma lista de textos, Ler tabela uma lista de objetos (um por linha, com os títulos das colunas como campos) e Ler o texto da página o texto inteiro.
+keywords site web pagina clicar login portal dynatrace painel raspar ler tela automatizar chrome edge
+record {"core":true}
+sample {"skipped":[],"title":"Minha conta","url":"https://exemplo.com/conta","values":{"saldo":"R$ 120,00","tabela":[{"Serviço":"checkout","Tempo de resposta":"120 ms"}]}}
+- url: Endereço | placeholder https://… (vazio: continua na página em que o nó anterior parou)
++ steps
+- show select = yes: Janela do navegador
+	yes Mostrar
+	no Não mostrar
+- profile select = keep: Sessão | help Vale o que o primeiro nó Navegador do fluxo pedir.
+	keep Lembrar dos logins entre as execuções
+	clean Começar sempre do zero (sem cookies)
++ device
+- speed select = normal: Velocidade | help A rápida serve para ler dados de painéis pesados. Se o site mostrar imagem para confirmar que você é uma pessoa, use a normal. Vale o que o primeiro nó Navegador do fluxo pedir.
+	normal Normal
+	fast Rápida (não baixa imagens, vídeos nem fontes)
+- after select = close: Quando o fluxo terminar | show show=yes
+	close Fechar o navegador
+	keep Deixar aberto
+- wait_s number = 15: Esperar cada elemento por até (segundos) | min 1 | max 300
+
+# Rede
+http.request | Requisição HTTP | Chama um endereço e entrega a resposta.
+expects Qualquer dado, para usar no endereço, nos cabeçalhos e no corpo.
+returns A resposta do servidor: já como JSON quando for JSON, senão texto.
+keywords api site url chamar consultar web internet get post rest
+- url = https://example.com: Endereço
+- method select = GET: O que fazer
+	GET Buscar dados (GET)
+	POST Enviar dados (POST)
+	PUT Substituir (PUT)
+	PATCH Alterar uma parte (PATCH)
+	DELETE Apagar (DELETE)
+	HEAD Só conferir se responde (HEAD)
+- auth select = none: Login no serviço
+	none Nenhum
+	bearer Token
+	basic Usuário e senha
+	header Chave num cabeçalho
+- auth_token: Token ou chave | placeholder {{cred:nome}} | show auth=bearer,header | help Guarde em Credenciais e use {{cred:nome}}: o valor não fica escrito no fluxo.
+- auth_header = X-API-Key: Nome do cabeçalho | placeholder X-API-Key | show auth=header
+- auth_user: Usuário | placeholder {{cred:nome.user}} | show auth=basic
+- auth_pass: Senha | placeholder {{cred:nome}} | show auth=basic
+- headers json: Cabeçalhos | help Um por linha: o nome e o valor. Tokens: {{cred:nome}} (Credenciais do Automator) ou {{vault:nome}} (Cofre da IDE).
+- body area: Corpo | show method=POST,PUT,PATCH,DELETE
+- timeout number = 30000: Tempo limite (segundos) | unit ms | min 1000 | max 600000
+
+mcp.call | Ferramenta MCP | Chama uma ferramenta de um servidor MCP por HTTP.
+expects Qualquer dado, para usar nos argumentos.
+returns A resposta da ferramenta MCP.
+- url: Endereço do servidor | required | placeholder https://…/mcp
+- tool: Ferramenta | required
+- arguments json: Argumentos | help Um por linha: o nome e o valor.
+- headers json: Cabeçalhos | help Um por linha: o nome e o valor. Tokens: {{vault:nome}}.
+
+http.download | Baixar arquivo | Baixa um endereço e grava num arquivo.
+expects Nada em especial: o endereço vem do campo.
+gives file
+returns O caminho do arquivo baixado (texto).
+keywords baixar download salvar link
+- url: Endereço | required | placeholder https://…
+- path: Gravar em | required | pick save | placeholder C:\pasta\arquivo.zip
+
+http.respond | Responder ao endpoint | Define o que o Endpoint HTTP devolve a quem chamou.
+expects O dado a devolver para quem chamou o endpoint.
+returns Objeto com o que foi respondido.
+sample {"body":{"ok":true},"status":200,"type":"json"}
+- status number = 200: Código HTTP | min 100 | max 599
+- type select = json: Formato
+	json JSON
+	text Texto
+	html HTML
+- body area = {{input}}: Corpo
+
+# Conexões
+ssh.run | SSH: rodar comando | Entra num servidor por SSH, roda um comando e entrega o que ele escreveu.
+expects Qualquer dado, para usar nos campos com {{input}}.
+returns Objeto com o que o comando escreveu e o código de saída.
+keywords servidor linux remoto terminal sftp
+sample {"code":0,"err":"","ok":true,"out":"texto que o comando escreveu"}
+- host: Servidor | required | placeholder servidor.exemplo.com ou 192.168.0.10
++ port
++ user
++ password
++ key
+- command area = uptime: Comando | code shell | help Roda no servidor. Várias linhas valem como um script. Na primeira conexão o servidor é anotado como conhecido; se a identidade dele mudar depois, o nó recusa.
+- on_fail select = stop: Se o comando sair com erro
+	stop Parar o fluxo
+	continue Seguir e entregar o código de saída
++ timeout_s
+
+ssh.copy | SSH: enviar ou baixar arquivo | Copia um arquivo ou uma pasta entre este PC e um servidor, por SFTP.
+expects Qualquer dado, para usar nos campos com {{input}}.
+returns Objeto com os dois caminhos.
+keywords servidor linux remoto terminal sftp
+sample {"direction":"upload","local":"C:\\pasta\\arquivo.zip","remote":"/home/usuario/arquivo.zip"}
+- host: Servidor | required | placeholder servidor.exemplo.com
++ port
++ user
++ password
++ key
+- direction select = upload: Sentido
+	upload Enviar daqui para o servidor
+	download Baixar do servidor para cá
+- local: Aqui no PC | required | pick any | placeholder C:\pasta\arquivo.zip
+- remote: No servidor | required | placeholder /home/usuario/arquivo.zip | help Uma pasta é copiada com tudo o que tem dentro.
++ timeout_s | usual 300
+
+mail.send | Enviar e-mail | Envia um e-mail por SMTP, com anexos se quiser.
+expects Qualquer dado, para usar no assunto e na mensagem.
+returns Objeto com o que foi enviado.
+keywords email gmail outlook enviar mandar mensagem
+sample {"attachments":1,"sent":true,"subject":"Relatório","to":["ana@exemplo.com"]}
++ provider
+- host: Servidor de envio (SMTP) | required | placeholder smtp.suaempresa.com.br | show provider=custom
++ port | usual 587 | show provider=custom | help 587 com STARTTLS ou 465 com SSL, na maioria dos provedores.
+- security select = starttls: Segurança | show provider=custom
+	starttls STARTTLS (porta 587)
+	ssl SSL/TLS direto (porta 465)
+	none Nenhuma (só em rede interna)
++ user
++ password
+- from: De | placeholder Nome <voce@exemplo.com> | help Vazio: o usuário.
+- to lines: Para | required | help Um endereço por linha.
+- cc lines: Cópia
+- bcc lines: Cópia oculta
+- subject: Assunto
+- body area = {{input}}: Mensagem
+- format select = text: Formato
+	text Texto simples
+	html HTML
+- attachments lines: Anexos | pick file | help Um arquivo por linha (até 25 MB somados).
++ timeout_s
+
+mail.read | Ler e-mails | Busca mensagens de uma caixa de e-mail por IMAP: remetente, assunto, texto e anexos.
+expects Nada em especial.
+gives list
+returns Lista de mensagens, da mais nova para a mais antiga.
+keywords email gmail outlook caixa de entrada receber anexo
+sample [{"attachments":[{"name":"nota.pdf","path":"C:\\Notas\\nota.pdf","size":48211}],"date":"2026-11-12T09:30:00-03:00","from":"Ana <ana@exemplo.com>","from_email":"ana@exemplo.com","html":"","subject":"Nota fiscal","text":"Segue a nota.","to":"voce@exemplo.com","uid":4812}]
++ provider
+- host: Servidor de leitura (IMAP) | required | placeholder imap.suaempresa.com.br | show provider=custom
++ port | usual 993 | show provider=custom
+- security select = ssl: Segurança | show provider=custom
+	ssl SSL/TLS direto (porta 993)
+	starttls STARTTLS (porta 143)
+	none Nenhuma (só em rede interna)
++ user
++ password
+- folder = INBOX: Pasta | placeholder INBOX
+- which select = unseen: Quais
+	unseen Só as não lidas
+	all Todas
+- from: Remetente contém | placeholder vazio: qualquer um
+- subject: Assunto contém | placeholder vazio: qualquer um
+- limit number = 10: Até quantas (as mais novas) | min 1 | max 50
+- mark select = read: Depois de ler
+	read Marcar como lida
+	keep Deixar como não lida
+- save_dir: Salvar os anexos em | pick folder | placeholder vazio: não salvar
++ timeout_s
+
+ftp.files | FTP | Lista, baixa, envia ou apaga arquivos num servidor FTP ou FTPS.
+expects Qualquer dado, para usar nos campos com {{input}}.
+returns Listar: lista com os nomes. Baixar e enviar: objeto com os caminhos. Apagar: objeto com o que saiu.
+sample {"local":"C:\\pasta\\arquivo.txt","op":"download","remote":"/pasta/arquivo.txt"}
+- op select = list: Ação
+	list Listar uma pasta
+	download Baixar um arquivo
+	upload Enviar um arquivo
+	delete Apagar um arquivo
+- protocol select = ftp: Protocolo | help Para SFTP, use o nó SSH: enviar ou baixar arquivo.
+	ftp FTP (sem criptografia)
+	ftps FTPS explícito (TLS na porta 21)
+	ftps_implicit FTPS implícito (porta 990)
+- host: Servidor | required | placeholder ftp.exemplo.com
++ port | usual 21
++ user | placeholder vazio: anônimo
++ password
+- remote = /: No servidor | placeholder /pasta/arquivo.txt
+- local: Aqui no PC | required | pick any | placeholder C:\pasta\arquivo.txt | show op=download,upload
+- verify select = yes: Certificado do servidor | show protocol=ftps,ftps_implicit
+	yes Conferir
+	no Aceitar qualquer um (autoassinado)
++ timeout_s | usual 120
+
+db.query | Banco de dados (SQL) | Roda uma consulta ou um comando SQL e entrega as linhas.
+expects Qualquer dado, para usar nos Valores.
+returns Objeto com as linhas (cada uma um objeto, com os nomes das colunas) e quantas linhas o comando alterou.
+keywords banco de dados sql mysql postgres consulta tabela
+sample {"affected":-1,"count":1,"more":false,"rows":[{"id":1,"nome":"Ana"}]}
+- kind select = sqlserver: Banco
+	postgres PostgreSQL
+	sqlserver SQL Server
+	odbc Outro, por ODBC (MySQL, Oracle, Access…)
+- server: Servidor | required | placeholder PostgreSQL: servidor ou servidor:5432. SQL Server: servidor\instancia | show kind=postgres,sqlserver
+- database: Banco | show kind=postgres,sqlserver
++ user | placeholder no SQL Server, vazio: a sua conta do Windows | show kind=postgres,sqlserver
++ password | show kind=postgres,sqlserver
+- tls select = yes: Conexão | show kind=postgres | help Neste PC a conexão é direta.
+	yes Segura, com o certificado conferido
+	no Sem criptografia (só em rede interna)
+- trust select = no: Certificado do servidor | show kind=sqlserver
+	no Conferir
+	yes Confiar sem conferir
+- connection area: Texto de conexão ODBC | placeholder Driver={MySQL ODBC 8.0 Unicode Driver};Server=…;Database=…;Uid=…;Pwd={{cred:nome}}; | show kind=odbc | help O driver ODBC do banco precisa estar instalado no Windows (64 bits). Também vale DSN=nome.
+- sql area = SELECT 1 AS ok: SQL | code sql | help Valores que vêm de fora vão em Valores, não colados no SQL: no PostgreSQL use $1, $2…; no SQL Server, @p1, @p2…; no ODBC, um ? para cada um.
+- values lines: Valores | help Um por linha, na ordem.
+- max_rows number = 1000: Até quantas linhas | min 1 | max 100000
++ timeout_s
+
+mqtt.publish | MQTT: publicar | Publica uma mensagem num tópico de um servidor MQTT (automação residencial, IoT).
+expects Qualquer dado, para usar na mensagem.
+returns Objeto com o tópico e a mensagem publicada.
+sample {"message":"on","topic":"casa/sala/luz"}
+- host: Servidor | required | placeholder 192.168.0.20
++ port | usual 1883
+- security select = none: Segurança
+	none Nenhuma (porta 1883)
+	ssl TLS (porta 8883)
++ user | placeholder vazio: sem login
++ password
+- topic: Tópico | required | placeholder casa/sala/luz
+- message area = {{input}}: Mensagem
++ timeout_s | usual 20
+
+notify.telegram | Mensagem no Telegram | Manda uma mensagem por um bot do Telegram: um aviso no seu celular.
+expects Qualquer dado, para usar na mensagem.
+gives same
+returns A mesma entrada, sem mudar.
+keywords mensagem avisar chat grupo canal slack teams discord telegram
+- token: Token do bot | required | placeholder {{cred:telegram}} | help Crie o bot com o @BotFather e guarde o token em Credenciais.
+- chat: Conversa | required | placeholder o número do chat, ou @canal | help O seu número aparece ao mandar uma mensagem para o bot @userinfobot. Antes, mande um oi para o seu bot.
++ text | label Mensagem
+
+net.ping | Ping | Segue por sim se o computador ou servidor responde na rede.
+expects Nada em especial.
+returns Objeto com o teste, pela saída sim (respondeu) ou não.
+outputs ["true","false"]
+keywords online ligado responde rede
+sample {"alive":true,"host":"192.168.0.1","ms":3,"received":2,"sent":2}
+- host: Servidor | required | placeholder 192.168.0.1 ou servidor.exemplo.com
+- count number = 2: Tentativas | min 1 | max 10
+
+net.wol | Ligar computador pela rede | Manda o sinal de Wake-on-LAN para ligar um computador da sua rede.
+expects Qualquer dado.
+returns Objeto com o endereço para onde o sinal foi.
+sample {"mac":"AA:BB:CC:DD:EE:FF","sent_to":"255.255.255.255:9"}
+- mac: Endereço MAC | required | placeholder AA:BB:CC:DD:EE:FF | help O da placa de rede do computador a ligar, que precisa estar com Wake-on-LAN ativado.
+- broadcast = 255.255.255.255: Enviar para | help O endereço de difusão da rede. 255.255.255.255 serve na maioria das redes de casa.
++ port | usual 9
+
+# QA
+qa.api | Testar API | Chama um endereço e confere a resposta: status, tempo, texto e campos do JSON.
+expects Qualquer dado, para usar no endereço, nos cabeçalhos e no corpo.
+returns O resultado do teste, pela saída sim (passou) ou não (falhou): cada conferência, o status, o tempo e a resposta.
+outputs ["true","false"]
+sample {"body":{"itens":[]},"checks":[{"expected":"200","got":200,"name":"Status","ok":true}],"failed":0,"ms":180,"name":"GET https://exemplo.com/api","ok":true,"passed":2,"status":200,"total":2}
+- name: Nome do teste | placeholder Lista de clientes responde
+- method select = GET: Método
+	GET
+	POST
+	PUT
+	PATCH
+	DELETE
+	HEAD
+- url: Endereço | required | placeholder https://…
+- headers json: Cabeçalhos | help Token: {"Authorization": "Bearer {{vault:nome}}"}.
+- body area: Corpo | show method=POST,PUT,PATCH,DELETE
+- checks rows = [{"op":"eq","path":"","value":"200","what":"status"}]: Conferências | add Conferência | help Campo do JSON: o caminho, como itens.0.nome. Cabeçalho: o nome dele. O teste passa quando todas valem.
+	- what select
+		status Status | tone check
+		time Tempo (ms) | tone check
+		body Texto da resposta | tone check
+		field Campo do JSON | tone read
+		header Cabeçalho | tone read
+	- path | placeholder itens.0.nome ou content-type | hide what=status,time,body
+	- op select
+		eq é igual a
+		ne é diferente de
+		contains contém
+		not_contains não contém
+		gt é maior que
+		lt é menor que
+		not_empty existe
+		empty está vazio
+	- value | placeholder Valor esperado | hide op=not_empty,empty
++ timeout_s | usual 30 | min 1 | max 300
+
+qa.data | Dados de teste | Gera pessoas de mentira para preencher formulários: nome, e-mail, CPF válido, telefone, endereço.
+takes none
+expects Nada.
+returns Um objeto com os dados gerados (ou uma lista, quando pede mais de um).
+sample {"cpf":"529.982.247-25","email":"ana.souza482@exemplo.com","nome":"Ana Souza","telefone":"(11) 98765-4321"}
+- fields checks = ["nome","email","cpf","telefone"]: O que gerar
+	nome Nome
+	email E-mail
+	cpf CPF válido
+	cnpj CNPJ válido
+	telefone Celular
+	nascimento Data de nascimento
+	cep CEP
+	endereco Endereço
+	empresa Empresa
+	senha Senha forte
+	uuid Identificador (UUID)
+	texto Frase
+- count number = 1: Quantos | min 1 | max 500 | help Um: entrega um objeto, para usar como {{input.nome}}. Mais de um: entrega uma lista.
+
+qa.load | Teste de carga leve | Faz várias chamadas ao mesmo tempo e mede tempo e erros. Use só em sistemas seus.
+expects Nada em especial: o endereço vem do campo.
+returns As medidas da carga, pela saída sim (dentro dos limites) ou não.
+outputs ["true","false"]
+sample {"avg_ms":120,"error":"","error_percent":0.0,"failed":0,"max_ms":310,"name":"Carga em https://exemplo.com/","ok":true,"p50_ms":110,"p95_ms":240,"per_second":35.7,"requests":50,"seconds":1.4,"statuses":{"200":50},"succeeded":50}
+- url: Endereço | required | placeholder https://… | help Só GET. Use em sistemas seus, ou com autorização de quem cuida do sistema.
+- total number = 50: Chamadas | min 1 | max 500
+- concurrency number = 5: Ao mesmo tempo | min 1 | max 20
+- max_p95_ms number = 0: Reprova se 95% passarem de (segundos) | unit ms | min 0 | max 600000 | help Zero: não confere o tempo.
+- max_error_percent number = 0: Erros aceitos (%) | min 0 | max 100
+- timeout_s number = 15: Tempo limite de cada chamada (segundos) | min 1 | max 120
+
+qa.report | Relatório de testes | Junta resultados de teste num arquivo: página HTML, JUnit (para CI) ou Markdown.
+takes object
+expects O resultado de Testar site ou Testar API, ou uma lista deles.
+returns Objeto com o caminho do arquivo gravado e os totais.
+sample {"failed":0,"ok":true,"passed":5,"path":"C:\\Temp\\relatorio-testes.html","skipped":0,"total":5}
+- results = {{input}}: Resultados | help O resultado de Testar site ou Testar API, ou uma lista deles.
+- title = Relatório de testes: Título
+- format select = html: Formato
+	html Página HTML
+	junit JUnit XML (Jenkins, GitLab, Azure)
+	markdown Markdown
+- path: Gravar em | pick save | placeholder vazio: pasta temporária
+
+browser.test | Testar site | Roda um roteiro no site e confere o resultado: passou ou falhou, com evidência e relatório.
+expects Qualquer dado, para usar no endereço e nos passos com {{input}}.
+returns O resultado do teste, pela saída sim (passou) ou não (falhou): cada passo, os campos lidos da tela, a evidência da falha e o caminho do relatório.
+outputs ["true","false"]
+keywords site web pagina teste testar conferir roteiro e2e regressao visual acessibilidade evidencia relatorio qa navegador chrome edge
+record {"core":true}
+sample {"bad_requests":[{"status":500,"url":"https://exemplo.com/api/conta"}],"failed":1,"js_errors":[],"ms":6200,"name":"Login","ok":false,"passed":4,"report":"C:\\…\\relatorios\\teste-20261112.html","skipped":0,"steps":[{"do":"click","ms":410,"n":1,"name":"Clicar","ok":true,"on":"texto=Entrar"},{"do":"text","error":"esperava \"Olá\", mas está \"Erro\"","ms":15000,"n":2,"name":"Conferir texto","ok":false,"on":"h1","shot":"C:\\…\\passo-2.png","value":"Olá"}],"title":"Minha conta","total":5,"url":"https://exemplo.com/conta","values":{"saldo":"R$ 120,00"}}
+- name: Nome do teste | placeholder Login com senha certa
+- url: Endereço | placeholder https://… (vazio: continua na página em que o nó anterior parou)
++ steps | label Roteiro | help Gravar abre o site: use ele normalmente e cada ação vira um passo. Na barra do topo, Ler campo devolve um texto da tela e Conferir garante que ele continua lá. Onde: um seletor CSS (#senha), texto=Entrar ou rotulo=Nome do campo. Senhas: {{cred:nome}}, guardadas em Credenciais. Comparar com a referência: o valor é o arquivo da imagem (vazio: o Automator escolhe).
++ device
+- on_fail select = stop: Quando um passo falha
+	stop Parar o teste
+	continue Seguir e anotar todas as falhas
+- js_errors select = report: Erro de JavaScript na página
+	report Só anotar no relatório
+	fail Reprova o teste
+- tolerance number = 0.5: Diferença visual aceita (%) | min 0 | max 100 | help Para o passo Comparar com a referência. A primeira execução grava a imagem de referência.
+- show select = yes: Janela do navegador
+	yes Mostrar
+	no Não mostrar
+- profile select = keep: Sessão | help Vale o que o primeiro nó de navegador do fluxo pedir.
+	keep Lembrar dos logins entre as execuções
+	clean Começar sempre do zero (sem cookies)
+- after select = close: Quando o fluxo terminar | show show=yes
+	close Fechar se passou (aberto se falhou)
+	close_always Fechar sempre
+	keep Deixar aberto
+- wait_s number = 15: Esperar cada elemento por até (segundos) | min 1 | max 300
+
+# Segurança
+sec.token | Exigir token | Só continua se a chamada trouxer o token certo. Senão responde 401.
+takes object
+expects O dado a conferir (em geral, a chamada do Endpoint HTTP).
+gives same
+returns A mesma entrada quando passa; se não passar, o fluxo para com erro.
+- got = {{input.token}}: Token recebido
+- expected: Token esperado | required | placeholder {{vault:meu-endpoint}} | help Use {{cred:nome}} (Credenciais do Automator) ou {{vault:nome}} (Cofre da IDE). Um texto escrito aqui fica gravado no fluxo.
+
+sec.rate | Limitar chamadas | Recusa com 429 quem chama demais.
+takes object
+expects O dado a conferir (em geral, a chamada do Endpoint HTTP).
+gives same
+returns A mesma entrada quando passa; se não passar, o fluxo para com erro.
+- max number = 30: No máximo | min 1 | max 100000
+- per_s number = 60: A cada (segundos) | min 1 | max 86400
+- key = {{input.token}}: Contar por | help Um contador para cada valor (o token de quem chama, por exemplo). Vazio: todas as chamadas juntas.
+
+sec.hmac | Conferir assinatura | Confere a assinatura HMAC-SHA256 do corpo (GitHub, Stripe e parecidos). Senão responde 401.
+takes object
+expects O dado a conferir (em geral, a chamada do Endpoint HTTP).
+gives same
+returns A mesma entrada quando passa; se não passar, o fluxo para com erro.
+- raw = {{input.raw}}: Corpo recebido
+- signature = {{input.headers.x-hub-signature-256}}: Assinatura recebida | help Aceita com ou sem o prefixo sha256=.
+- secret: Segredo | required | placeholder {{vault:github-webhook}} | help Use {{cred:nome}} (Credenciais do Automator) ou {{vault:nome}} (Cofre da IDE).
+
+sec.require | Exigir campos | Só continua se os campos vierem preenchidos. Senão responde 400.
+takes object
+expects O dado a conferir (em geral, a chamada do Endpoint HTTP).
+gives same
+returns A mesma entrada quando passa; se não passar, o fluxo para com erro.
+- value = {{input.body}}: Onde procurar
+- fields lines = ["nome"]: Campos obrigatórios | help Um por linha. Campo dentro de outro: cliente.email.
+
+# Auditoria
+audit.http | Site no ar? | Chama o endereço e segue por sim (no ar) ou por não. Entrega status, tempo e tamanho.
+expects Nada em especial: o endereço vem do campo.
+returns Objeto com a resposta do site, pela saída sim (no ar) ou não.
+outputs ["true","false"]
+keywords site no ar caiu fora online monitorar
+sample {"final_url":"https://exemplo.com/","ms":180,"reason":"","size":51234,"status":200}
+- url = https://example.com: Endereço | placeholder https://…
+- contains: A página precisa conter | placeholder vazio: não confere
+- max_ms number = 0: Tempo máximo (segundos) | unit ms | min 0 | max 120000 | help Zero: não confere o tempo.
+
+audit.headers | Cabeçalhos de segurança | Confere HTTPS, HSTS, CSP e os outros cabeçalhos de proteção da página.
+expects Nada em especial: o endereço vem do campo.
+returns Objeto com a nota e os cabeçalhos que faltam.
+sample {"https":true,"missing":[{"header":"content-security-policy","why":"…"}],"points":5,"present":["strict-transport-security"],"score":"5/7","url":"https://exemplo.com/"}
+- url = https://example.com: Endereço | placeholder https://…
+
+audit.tls | Certificado HTTPS | Entrega quando o certificado vence e quantos dias faltam.
+expects Nada em especial: o endereço vem do campo.
+returns Objeto com o certificado e quantos dias faltam.
+sample {"days":108,"expires":"2027-03-01","host":"exemplo.com","issuer":"CN=…","protocol":"Tls13","subject":"CN=exemplo.com"}
+- host = example.com: Site | placeholder example.com ou https://example.com
++ port | usual 443
+
+audit.port | Porta aberta? | Tenta conectar no servidor e segue por sim ou por não.
+expects Nada em especial.
+returns Objeto com o teste, pela saída sim (aberta) ou não.
+outputs ["true","false"]
+sample {"host":"exemplo.com","ms":22,"open":true,"port":443}
+- host = 127.0.0.1: Servidor
++ port | usual 5432
+- timeout_s number = 5: Esperar até (segundos) | min 1 | max 60
+
+audit.links | Links quebrados | Abre a página e testa os links dela.
+expects Nada em especial: o endereço vem do campo.
+returns Objeto com quantos links foram testados e a lista dos quebrados.
+sample {"broken":[{"reason":"404","url":"https://exemplo.com/x"}],"checked":40,"ok":false,"url":"https://exemplo.com/"}
+- url = https://example.com: Endereço | placeholder https://…
+- max number = 50: Testar até (links) | min 1 | max 300 | help Entrega checked, broken (a lista) e ok.
+
+# Integrações
+notify.chat | Mensagem no Slack, Teams ou Discord | Envia um texto para um canal pelo webhook de entrada dele.
+expects Qualquer dado.
+gives same
+returns A mesma entrada, sem mudar.
+keywords mensagem avisar chat grupo canal slack teams discord telegram
+- service select = slack: Serviço
+	slack Slack
+	teams Microsoft Teams
+	discord Discord
+- url: Endereço do webhook | required | help Quem tem esse endereço publica no canal: trate como senha.
++ text | label Mensagem
+
+dynatrace.problems | Dynatrace: problemas | Lista os problemas do ambiente (abertos, por padrão).
+expects Nada em especial.
+returns Objeto com o total e a lista de problemas.
+sample {"problems":[{"id":"P-2611","impact":"SERVICES","severity":"PERFORMANCE","start":"2026-11-12T09:00:00+00:00","status":"OPEN","title":"Response time degradation"}],"total":1}
+- env: Ambiente | required | placeholder https://abc12345.live.dynatrace.com
++ secret
+- status select = open: Quais
+	open Abertos
+	closed Fechados
+	all Todos
+- limit number = 50: Até (problemas) | min 1 | max 500 | help Entrega total e problems (id, title, severity, impact, status, start, entities).
+
+dynatrace.metric | Dynatrace: métrica | Consulta uma métrica e entrega o último valor, a média e o máximo.
+expects Nada em especial.
+returns Objeto com as séries da métrica.
+sample {"metric":"builtin:service.response.time","series":[{"avg":98.2,"dimensions":["SERVICE-1"],"last":120.5,"max":310.0,"points":60}]}
+- env: Ambiente | required | placeholder https://abc12345.live.dynatrace.com
++ secret
+- selector = builtin:host.cpu.usage: Métrica | help O metricSelector do Dynatrace.
+- from = now-1h: Desde | placeholder now-1h, now-1d
+
+dynatrace.event | Dynatrace: registrar evento | Marca um deploy, uma anotação ou um aviso no Dynatrace.
+expects Qualquer dado, para usar no título e nas propriedades.
+returns A resposta do Dynatrace ao registrar o evento.
+- env: Ambiente | required | placeholder https://abc12345.live.dynatrace.com
++ secret
+- kind select = CUSTOM_DEPLOYMENT: Tipo
+	CUSTOM_DEPLOYMENT Deploy
+	CUSTOM_ANNOTATION Anotação
+	CUSTOM_INFO Informação
+	CUSTOM_ALERT Alerta
+- title = {{input}}: Título
+- entity: Entidades | placeholder type(SERVICE),entityName(checkout) | help O entitySelector. Vazio: o ambiente todo.
+- properties json: Propriedades | help Um por linha: o nome e o valor (versão, autor, link).
+
+# IA
+agent.cli | Agente de IA | Roda o Codex, o Claude Code ou outro agente numa pasta: responde, ou edita arquivos e roda comandos.
+expects Qualquer dado, para usar no pedido com {{input}}.
+gives text
+returns A resposta da IA (texto). Se pediu JSON, ligue um Ler JSON.
+keywords ia inteligencia artificial gpt claude codex resumir analisar perguntar
+- provider select = codex: Agente | clis | options []
+- prompt area = {{input}}: Pedido
+- cwd: Pasta de trabalho | pick folder | placeholder vazio: sua pasta de usuário | help Onde o agente lê e, se puder, altera arquivos.
+- access select = read: O que ele pode fazer | help "Tudo" deixa o agente rodar qualquer comando no seu PC, sem confirmação. Use só com pedidos seus e numa pasta que possa ser refeita.
+	read Só ler e responder
+	edit Ler e alterar arquivos da pasta
+	full Tudo, sem perguntar (arquivos e comandos)
+- model: Modelo | placeholder vazio: o do agente
+- effort select: Esforço
+	"" O do agente
+	minimal Mínimo (Codex)
+	low Baixo
+	medium Médio
+	high Alto
+	xhigh Extra alto
+	max Máximo (Claude)
+- timeout_min number = 10: Tempo limite (minutos) | min 1 | max 60
+
+ai.openrouter | OpenRouter | Envia um pedido a um modelo do OpenRouter.
+expects Qualquer dado, para usar no pedido com {{input}}.
+gives text
+returns A resposta da IA (texto). Se pediu JSON, ligue um Ler JSON.
+keywords ia inteligencia artificial gpt claude codex resumir analisar perguntar
+- model: Modelo | required | placeholder provedor/modelo
+- prompt area = {{input}}: Pedido
++ secret | usual openrouter | help Nome do segredo liberado para o Automator.
+- max_tokens number = 2048: Limite de tokens | min 1 | max 32768
+
+# Imagem
+image.resize | Redimensionar imagem | Muda o tamanho de uma imagem.
+takes image
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives image
+returns O caminho do arquivo gerado (texto).
++ file
+- width number = 1280: Largura (px) | min 0 | max 20000
+- height number = 0: Altura (px) | min 0 | max 20000 | help Zero numa das medidas mantém a proporção.
++ out
+
+image.convert | Converter imagem | Grava a imagem em outro formato.
+takes image
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives image
+returns O caminho do arquivo gerado (texto).
++ file
+- format select = jpg: Formato
+	jpg JPG
+	png PNG
+	bmp BMP
+	gif GIF
+- quality number = 85: Qualidade do JPG | min 1 | max 100 | show format=jpg
++ out
+
+image.crop | Cortar imagem | Recorta um retângulo da imagem.
+takes image
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives image
+returns O caminho do arquivo gerado (texto).
++ file
+- x number = 0: Da esquerda (px) | min 0 | max 100000
+- y number = 0: Do topo (px) | min 0 | max 100000
+- width number = 800: Largura (px) | min 1 | max 100000
+- height number = 600: Altura (px) | min 1 | max 100000
++ out
+
+image.rotate | Girar imagem | Gira ou espelha a imagem.
+takes image
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives image
+returns O caminho do arquivo gerado (texto).
++ file
+- turn select = Rotate90FlipNone: Como
+	Rotate90FlipNone 90° para a direita
+	Rotate270FlipNone 90° para a esquerda
+	Rotate180FlipNone 180°
+	RotateNoneFlipX Espelhar na horizontal
+	RotateNoneFlipY Espelhar na vertical
++ out
+
+image.info | Dados da imagem | Entrega a largura e a altura.
+takes image
+expects Nada em especial: o arquivo vem do campo.
+returns Objeto com o tamanho da imagem.
+sample {"height":1080,"width":1920}
++ file
+
+# Áudio
+audio.convert | Converter áudio | Grava o áudio em outro formato.
+takes audio
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives audio
+returns O caminho do arquivo gerado (texto).
++ file | label Áudio
+- format select = mp3: Formato
+	mp3 MP3
+	wav WAV
+	m4a M4A (AAC)
+	ogg OGG
+	flac FLAC
+- bitrate select = "192": Qualidade | show format=mp3,m4a,ogg
+	"96" 96 kbps (voz)
+	"128" 128 kbps
+	"192" 192 kbps
+	"320" 320 kbps
++ out
+
+audio.trim | Cortar áudio | Fica com um trecho do áudio.
+takes audio
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives audio
+returns O caminho do arquivo gerado (texto).
++ file | label Áudio
+- start = "0": Começa em | placeholder 0, 90 ou 00:01:30
+- duration: Duração | placeholder vazio: até o fim | help Em segundos, ou como 00:01:30.
++ out
+
+audio.volume | Ajustar volume | Aumenta, diminui ou nivela o volume.
+takes audio
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives audio
+returns O caminho do arquivo gerado (texto).
++ file | label Áudio
+- mode select = normalize: Como
+	normalize Nivelar (volume padrão)
+	percent Por porcentagem
+- percent number = 150: Volume (%) | min 1 | max 1000 | show mode=percent | help 100 mantém; 200 dobra.
++ out
+
+# Vídeo
+video.convert | Converter vídeo | Muda o formato, o tamanho e a qualidade do vídeo.
+takes video
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives video
+returns O caminho do arquivo gerado (texto).
++ file | label Vídeo
+- format select = mp4: Formato
+	mp4 MP4 (H.264)
+	webm WebM (VP9)
+	mkv MKV (H.264)
+	gif GIF animado
+- height select = "0": Tamanho
+	"0" O do original
+	"1080" 1080p
+	"720" 720p
+	"480" 480p
+	"360" 360p
+- quality select = medium: Qualidade | show format=mp4,webm,mkv
+	high Alta (arquivo maior)
+	medium Média
+	low Baixa (arquivo menor)
+- sound select = keep: Som | show format=mp4,webm,mkv
+	keep Manter
+	mute Tirar o som
++ out
+
+video.trim | Cortar vídeo | Fica com um trecho do vídeo.
+takes video
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives video
+returns O caminho do arquivo gerado (texto).
++ file | label Vídeo
+- start = "0": Começa em | placeholder 0, 90 ou 00:01:30
+- duration: Duração | placeholder vazio: até o fim | help Em segundos, ou como 00:01:30.
+- mode select = exact: Corte
+	exact Exato (reprocessa o vídeo)
+	fast Rápido (pode começar um pouco antes)
++ out
+
+video.audio | Extrair áudio do vídeo | Grava só o som do vídeo.
+takes video
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives audio
+returns O caminho do arquivo gerado (texto).
++ file | label Vídeo
+- format select = mp3: Formato
+	mp3 MP3
+	wav WAV
+	m4a M4A (AAC)
++ out
+
+video.frame | Capturar quadro | Grava uma imagem de um instante do vídeo.
+takes video
+expects Nada em especial: o arquivo vem do campo (pode ser a saída de outro nó).
+gives image
+returns O caminho do arquivo gerado (texto).
++ file | label Vídeo
+- time = "0": Instante | placeholder 0, 90 ou 00:01:30
++ out
+
+media.info | Dados do áudio ou vídeo | Entrega duração, tamanho, formato e resolução.
+takes file
+expects Nada em especial: o arquivo vem do campo.
+returns Objeto com duração, tamanho e formatos.
+sample {"audio":"aac","duration":"00:01:33","format":"mov,mp4","height":1080,"seconds":93.4,"size":10485760,"video":"h264","width":1920}
++ file | label Áudio ou vídeo

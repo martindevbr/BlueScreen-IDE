@@ -51,10 +51,10 @@ fn classify(name str, ext str, text str) str {
 	if (starts_with(name, "tsconfig") || starts_with(name, "jsconfig")) && ext == "json" { return "jsonc" }
 	// README.cmake, LICENSE.vim: texto, seja qual for a extensão
 	read_me := "^(?:readme|license|licence|copying|changelog|changes|authors|news|install|todo|thanks|credits)\\b"
-	if len(tokens(read_me, name)) > 0 && !contains(["md", "markdown", "html", "htm", "rst", "adoc", "txt", "json", "xml", "yml", "yaml"], ext) { return "plain" }
+	if len(tokens(read_me, name)) > 0 && !_is("md markdown html htm rst adoc txt json xml yml yaml", ext) { return "plain" }
 	if starts_with(name, "requirements") && ext == "txt" { return "plain" }
 	k = _family(ext, head)
-	if k == "other" || k == "binary" { return "" }
+	if _is("other binary", k) { return "" }
 	return k
 }
 

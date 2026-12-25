@@ -1,12 +1,6 @@
 // IA: um agente de linha de comando numa pasta, ou um modelo do OpenRouter.
 import "../base"
 
-fn ai_nodes(t map[str]fn(Job) !Val) {
-	// o pedido pode ser só {{input}} com um objeto chegando: vai como texto
-	t["agent.cli"] = j => out(Txt(agent_said(ask_agent(j.w.clis, either(word(j.p, "provider"), "codex"), text_of(j.p, "prompt"), work_dir(j.w, j.p)?, j.p, () => false)?)?))
-	t["ai.openrouter"] = j => out(Txt(ask_openrouter(door_of(j.w), word(j.p, "model"), get(j.p, "prompt"), either(word(j.p, "secret"), "openrouter"), whole(get(j.p, "max_tokens")) or 2048)?))
-}
-
 // Pergunta a um agente. `over`: o que o nó pediu (model, effort, access, timeout_min) no lugar do que é do agente.
 fn ask_agent(list []Cli, id str, prompt str, dir str, over Val, stop fn() bool) !Ran {
 	c := first(filter(list, x => x.id == id)) or fail wrong("agente de IA não encontrado: ${id}. Confira em Agentes de IA.")

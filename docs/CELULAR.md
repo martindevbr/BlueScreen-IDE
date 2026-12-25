@@ -30,7 +30,7 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 
 - O iOS guarda a sessão do app separada da do Safari: no primeiro uso pelo ícone, o PIN é pedido de novo.
 - O ícone fica preso ao endereço do PC (IP e porta). Se o IP do PC mudar, instale de novo pelo QR code. Uma reserva de IP no roteador (DHCP fixo) evita isso.
-- Notch, ilha e barra de gestos viram margem (CSS `env(safe-area-inset-*)` em `app.css`), e a barra de status fica na cor da IDE.
+- Notch, ilha e barra de gestos viram margem (CSS `env(safe-area-inset-*)` em `devices.css`), e a barra de status fica na cor da IDE.
 
 ## Esteira
 
