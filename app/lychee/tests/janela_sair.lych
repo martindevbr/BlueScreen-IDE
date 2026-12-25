@@ -1,0 +1,108 @@
+// Começar e sair em qualquer instante: nenhum pedido se perde, sobra um programa só, e o navegador dele sai junto.
+
+import "github.com/martindevbr/longan"
+import "fora.lych"
+import "janela_apoio.lych"
+import "nucleos.lych"
+
+// Pedir para sair enquanto a página ainda carrega. Já se perdeu, e a pessoa tinha de pedir de novo.
+fn leaving_early(t Trial) ! {
+	lost := []
+	for i in 0..parse_int(option("--vezes", "20"))? {
+		fresh(t.home)?
+		o := open_ide(t, [])?
+		longan.detach(page_of(t, o, "")?)
+		wait := i % 10 * 40
+		sleep(wait)
+		as_program(t, "quit")
+		if !left(o, 12000) { append(lost, "${wait} ms") }
+		finish(t)?
+	}
+	check(t, "sai em qualquer instante do carregamento", len(lost) == 0, join(lost, ", "))
+}
+
+// Depois de sair, o navegador da janela sai também, faça a página o que fizer antes.
+fn browser_leaves(t Trial) ! {
+	cases := {
+		"nada": "1",
+		"http://[": "window.open('http://[')",
+		"conta e porta tortas": "window.open('http://a:b@c:99999/')",
+		"blob:": "window.open('blob:')",
+		"//": "window.open('//')",
+		"vazio": "window.open('')",
+		"100 mil letras": "window.open('x'.repeat(100000))",
+		"site de 100 mil letras": "window.open('https://' + 'a'.repeat(100000))",
+		"lixo": "for (let i = 0; i < 1500; i++) ipc.postMessage('x' + i); ipc.postMessage('['.repeat(200000)); document.title = 'x'.repeat(2000000); document.title = 'a'",
+		"fechada para a bandeja": "ipc.postMessage('{\"type\":\"hide\"}')",
+	}
+	for name, code in cases {
+		fresh(t.home)?
+		o := open_ide(t, [])?
+		p := started(t, o)?
+		longan.eval(p, "try { ${code} } catch { }; void 0")?
+		sleep(800)
+		longan.detach(p)
+		seen := len(browsers_of(o.proc.id))
+		as_program(t, "quit")
+		out := left(o, 8000)
+		took := within(12000, () => len(browsers_of(o.proc.id)) == 0)
+		check(t, "${name}: o navegador saiu", seen > 0 && out && took >= 0, "${took} ms")
+		finish(t)?
+	}
+}
+
+// Dez inícios no mesmo instante: sobra um programa, com uma janela. Quatro situações: nada aberto; o aberto está
+// saindo; o aberto acabou de ser morto; o aberto continua.
+fn only_one(t Trial) ! {
+	bad := make(map[str][]str)
+	slow := 0
+	last := Program{}
+	for i in 0..parse_int(option("--vezes", "12"))? {
+		how := "nada"
+		if i > 0 { how = ["saindo", "morto", "aberto", "saindo"][i % 4] }
+		if how == "saindo" {
+			as_program(t, "quit")
+			sleep(random(400))
+		}
+		if how == "morto" {
+			stop(last)
+			sleep(random(60))
+		}
+		began := time_ms()
+		ten := []
+		// o WebView2 não abre a mesma pasta com argumentos diferentes: a porta de depuração é uma só
+		for _ in 0..10 { append(ten, open_with(t, [], {"DBG": "9385"})?) }
+		all_ := ten[..]
+		if i > 0 { append(all_, last) }
+		one := within(25000, () => len(filter(all_, alive)) == 1)
+		slow = max(slow, one)
+		why := _only(t, ten, all_, one, how, last)
+		if how == "aberto" && why == "" && !alive(last) { why = "trocou de programa" }
+		if !has(bad, how) { bad[how] = [] }
+		if why != "" {
+			append(bad[how], why)
+			println("  rodada ${i} (${how}): ${why}, ${time_ms() - began} ms")
+		}
+		living := filter(all_, alive)
+		if len(living) != 1 {
+			for o in living { stop(o) }
+			fail "sem um só programa não há como seguir"
+		}
+		last = living[0]
+	}
+	for how, whys in bad { check(t, "dez inícios, ${how}", len(whys) == 0, join(whys, "; ")) }
+	println("       o mais demorado até sobrar um: ${slow} ms")
+}
+
+fn _only(t Trial, ten []Program, all_ []Program, one int, how str, last Program) str {
+	living := filter(all_, alive)
+	if one < 0 || len(living) != 1 { return "${len(living)} programas" }
+	o := living[0]
+	windows := () => len(filter(windows_of(o.proc.id), w => w.class == MAIN))
+	if !soon(8000, () => windows() == 1) { return "${windows()} janelas" }
+	p := started(t, o) catch e { return "página parada: ${e}" }
+	longan.detach(p)
+	failed := filter(ten, x => !alive(x) && (code_of(x) or -1) != 0)
+	if len(failed) > 0 { return "${len(failed)} saíram com erro: ${said(failed[0])}" }
+	return ""
+}
