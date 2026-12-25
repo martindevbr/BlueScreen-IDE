@@ -28,6 +28,7 @@ import "plugins"
 import "rede"
 import "srv"
 import "tasks"
+import "term"
 import "watch"
 import "win"
 
@@ -124,7 +125,7 @@ fn _ask(port int, name str, token str, body str) Response { return http_fetch("P
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
-	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), lasting: entry.lasting_secret(home), desk: automator.open_desk(flows, port)}
+	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), rooms: term.rooms_start(), lasting: entry.lasting_secret(home), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	wait(spawn(_find_sdks, app.hub, home))
 	return app

@@ -86,11 +86,14 @@ fn _side(r Req, key str, other int) int {
 
 fn _terminal(r Req) !Response {
 	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
+	// um que já está aberto: a página recarregou ou a ligação caiu
+	if arg(r, "id") != "" { return ws_accept(r.http, term.session, term.Visit{rooms: r.app.rooms, h: r.app.hub, id: arg(r, "id")}) }
 	list := term.shells(r.app.hub, false)
 	if len(list) == 0 { return refuse(404, "nenhum shell encontrado") }
 	shell := base.joined(filter(list, s => s.id == arg(r, "shell")), list)[0]
 	dir := arg(r, "cwd")
 	if held(r, dir) { return ws_accept(r.http, term.refused, WHY) }
 	if !win.folder(dir) { dir = env("USERPROFILE") or "C:\\" }
-	return ws_accept(r.http, term.session, term.Open{shell: shell, dir: base.absolute(dir, r.app.root), cols: _side(r, "cols", 120), rows: _side(r, "rows", 30)})
+	o := term.Open{shell: shell, dir: base.absolute(dir, r.app.root), cols: _side(r, "cols", 120), rows: _side(r, "rows", 30)}
+	return ws_accept(r.http, term.session, term.Visit{rooms: r.app.rooms, h: r.app.hub, open: o})
 }

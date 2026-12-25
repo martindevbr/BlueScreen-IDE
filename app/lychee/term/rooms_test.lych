@@ -1,0 +1,50 @@
+import "../win"
+import "../hub"
+
+test "o fim da saída, sem cortar um comando" {
+	t := Tail{}
+	keep_part(t, "\x1b[?1049h\x1b[?2004h\x1b[?2004l")
+	line := "\x1b[31m0123456789abcdef\x1b[0m\r\n"
+	for i in 0..KEPT / len(line) * 2 { keep_part(t, line) }
+	got := kept_text(t)
+	assert starts_with(got, "\x1b[?1049h\x1b[31m0123") && !contains(got, "2004") && ends_with(got, line)
+	assert t.size <= KEPT + KEPT / 2 && t.size > KEPT / 2
+}
+
+fn _until(view chan Said, part str) str {
+	got := ""
+	while !contains(got, part) { got += (recv(view, 10000) or return got + " <nada mais>").text }
+	return got
+}
+
+test "o shell continua sem página" {
+	r := rooms_start()
+	cmd := filter(shells(hub.hub_start(), false), s => s.id == "cmd")[0]
+	o := Open{shell: cmd, dir: "C:\\Windows", cols: 80, rows: 25}
+	p := win.pty_open(cmd.program, [], o.dir, _environment(cmd), 80, 25)?
+	id := _start(r, o, p)
+	room := _find_room(r, id) or return
+	one := make(chan Said, 64)
+	assert _tell(room.acts, Join(1, one))
+	// o Windows pergunta onde está o cursor, e só escreve depois da resposta
+	assert contains(_until(one, "\x1b[6n"), "\"back\":false")
+	send(room.keys, "\x1b[1;1R")
+	send(room.keys, "echo primeira\r")
+	_until(one, "\nprimeira")
+	// uma segunda página não toma o lugar da primeira
+	two := make(chan Said, 64)
+	_tell(room.acts, Join(2, two))
+	assert contains(_until(two, "busy"), "busy")
+	_tell(room.acts, Leave(1))
+	for _s in one { }
+	send(room.keys, "echo sozinho\r")
+	sleep(500)
+	assert contains(rooms_json(r), "\"seen\":false")
+	three := make(chan Said, 64)
+	_tell(room.acts, Join(3, three))
+	back := _until(three, "\"caught\"")
+	assert contains(back, "\"back\":true") && contains(back, "primeira") && contains(back, "\nsozinho")
+	assert room_end(r, id)
+	for _s in three { }
+	assert rooms_json(r) == "{\"live\":[]}" && !room_end(r, id)
+}

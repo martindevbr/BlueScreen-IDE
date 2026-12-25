@@ -140,6 +140,8 @@ fn _table() []Route {
 		_full("rpc/ws", "", _speak),
 		_full("terminal/ws", "", _terminal),
 		_json("terminal/shells", "", r => "{\"shells\":${term.shells_json(r.app.hub, flag(r, "fresh"))}}"),
+		_json("terminal/live", "", r => term.rooms_json(r.app.rooms)),
+		_json("POST terminal/end", "", r => "{\"ended\":${term.room_end(r.app.rooms, arg(r, "id"))}}"),
 		_json("terminal/running", "", r => _running(arg(r, "pids"))),
 		_json("vault", "", _vault),
 		_json("vault/status", "", r => cofre.status_json(vault_of(r.app), caller(r)?.plugin)?),

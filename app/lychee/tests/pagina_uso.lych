@@ -83,6 +83,7 @@ fn _terminals(x Ide) ! {
 	longan.press(p, "Ctrl+C")?
 	longan.until(p, "o ping interrompido", "${_PING}.then(r => !r)")?
 	longan.shot(p, "cmd")?
+	_outlives(x)?
 
 	_shell(x, "powershell")?
 	longan.type(p, "Get-ChildItem | Select-Object -First 5\n")?
@@ -93,6 +94,26 @@ fn _terminals(x Ide) ! {
 	// fecha os dois: nenhum shell fica
 	longan.eval(p, "document.querySelectorAll('.tm-tab .x').forEach(e => e.click())")?
 	longan.wait_gone(p, ".tm-tab")?
+	longan.until(p, "nenhum shell no núcleo", "api('terminal/live').then(r => r.live.length === 0)")?
+}
+
+// Recarregar a página não encerra o que roda no terminal, e a saída volta com ele.
+fn _outlives(x Ide) ! {
+	p := x.p
+	longan.type(p, "ping -t 127.0.0.1\n")?
+	longan.until(p, "o ping de novo", _PING)?
+	longan.eval(p, "window.antes = 1")?
+	longan.reload(p)?
+	longan.until(p, "o terminal de volta", "!window.antes && !!document.querySelector('.tm-tab.on:not(.dead)')")?
+	longan.until(p, "o mesmo ping", _PING)?
+	_shows(x, "a saída ao vivo", "TTL=")?
+	longan.until(p, "o começo guardado", "(() => { const b = BS.terminal.text(); return b.includes('ação 日本') && !/\\[\\d+;\\d+R/.test(b); })()")?
+	longan.click(p, ".tm-pane.on .xterm-screen")?
+	longan.press(p, "Ctrl+C")?
+	longan.until(p, "o ping parado depois da volta", "${_PING}.then(r => !r)")?
+	longan.type(p, "echo de volta\n")?
+	_shows(x, "o shell respondendo", "\nde volta")?
+	longan.shot(p, "terminal-de-volta")?
 }
 
 const _PING = "api('terminal/running', {pids: document.querySelector('.tm-tab').title.match(/PID (\\d+)/)[1]}).then(r => /ping/i.test(JSON.stringify(r)))"
