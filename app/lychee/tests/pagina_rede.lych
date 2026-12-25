@@ -1,0 +1,76 @@
+// A página num aparelho da rede: PIN, projeto, salvar, espelho, e ser desconectado pelo PC. A "rede" é 127.0.0.1.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "pagina_apoio.lych"
+
+struct _Net { pin str  print str  urls []_Url }
+struct _Url { url str }
+struct _Sessions { sessions []_Session }
+struct _Session { id str }
+
+fn network(p longan.Page) ! { with_ide(p, _network)? }
+
+fn _network(x Ide) ! {
+	p := x.p
+	put(x, "a.txt", "um\n")?
+	put_dot(x, "f.png")?
+	trust_it(x)?
+	open_project(x)?
+	// no PC: ligar, e o que a tela mostra
+	longan.eval(p, "void BS.settings.open('rede')")?
+	longan.wait_for(p, "#netToggle")?
+	assert longan.get[bool](p, "!document.querySelector('#netToggle').classList.contains('on') && document.querySelector('#netInfo').hidden")?
+	longan.click(p, "#netToggle")?
+	longan.wait_for(p, "#netInfo")?
+	n := json_decode[_Net](json_text(from_pc(x, "network", "")?))?
+	for u in n.urls { if !contains(u.url, "//127.0.0.1:") { fail "a rede de verdade: ${u.url}" } }
+	longan.until(p, "o PIN e a impressão na tela", "document.querySelector('#netPin').textContent === '${n.pin}' && document.querySelector('#netPrint').textContent === ${json_quote(n.print)} && document.querySelector('#netClear').hidden")?
+	longan.fits(p, "#netPop")?
+	longan.shot(p, "pc")?
+
+	// no aparelho
+	longan.call(p, "Security.setIgnoreCertificateErrors", "{\"ignore\":true}")?
+	longan.open(p, "https://127.0.0.1:${x.port + 1}/")?
+	longan.wait_for(p, "#login")?
+	longan.shot(p, "pin")?
+	longan.fill(p, "#loginPin", "000000")?
+	longan.click(p, "#loginBtn")?
+	longan.until(p, "a recusa do PIN errado", "document.querySelector('#loginErr').textContent.includes('incorreto')")?
+	longan.fill(p, "#loginPin", n.pin)?
+	longan.click(p, "#loginBtn")?
+	longan.until(p, "o aparelho dentro", "${_INSIDE} && S.remote === true")?
+	open_project(x)?
+	assert !longan.visible(p, "#trustDlg")?
+	longan.eval(p, "openFile('f.png', 'editor').then(() => 1)")?
+	longan.until(p, "a imagem", "(i => !!i && i.complete && i.naturalWidth === 1)(document.querySelector('[data-img]'))")?
+	open_file(x, "a.txt")?
+	longan.eval(p, "editor.getModel().setValue('do celular\\n')")?
+	longan.eval(p, "Promise.resolve(save()).then(() => 1)")?
+	longan.until(p, "o arquivo salvo", "!S.active.dirty")?
+	assert read_file(x.dir + "\\a.txt")? == "do celular\n"
+	longan.until(p, "nada por cima do editor", "(r => !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.monaco-editor'))(document.querySelector('.monaco-editor').getBoundingClientRect())")?
+	longan.shot(p, "aparelho")?
+	longan.eval(p, "document.querySelector('#mirrorToggle').click()")?
+	longan.until(p, "o espelho", "MR.ws?.readyState === 1 && MR.peers >= 1")?
+	longan.reload(p)?
+	longan.until(p, "a página de novo, sem pedir o PIN", _INSIDE)?
+
+	// 401: antes do PIN. 403: o que é só do PC, e a página pergunta mesmo assim; nenhum pode virar aviso na tela
+	known := ["summary", "network", "deps/check", "plugins/remote", "logs/heavy", "update/check", "rpc/tools", "vault", "settings"]
+	other := filter(longan.refused(p)?, l => !starts_with(l, "401 ") && !(starts_with(l, "403 ") && any(known, k => contains(l, "/api/${k}"))))
+	assert other == []
+	assert longan.get[bool](p, "![...document.querySelectorAll('.toast, #toast')].some(t => t.offsetParent && /negad|permitid|só do PC|não atende/i.test(t.textContent))")?
+
+	// daqui em diante a rede fecha: o que a página ainda fosse buscar falharia com razão
+	assert longan.errors(p)? == []
+	id := json_decode[_Sessions](json_text(from_pc(x, "network/sessions", "")?))?.sessions[0].id
+	from_pc(x, "network/sessions", json_encode({"revoke": id}))?
+	longan.eval(p, "api('projects').catch(() => 0)")?
+	longan.wait_for(p, "#login")?
+	longan.open(p, "about:blank")?
+	from_pc(x, "network", "{\"enable\":false}")?
+}
+
+const _INSIDE = "typeof S === 'object' && S.started === true && document.querySelector('#login').hidden"

@@ -1,5 +1,5 @@
 // Olha a página de verdade: abre o Edge escondido e usa a porta de depuração dele.
-//   LAB=<pasta de trabalho> node uso.mjs <porta do núcleo> <largura> <prefixo dos prints>
+//   LAB=<pasta de trabalho> node <teste>.mjs <porta do núcleo> <largura> <prefixo dos prints>
 // A pasta LAB precisa ter um repositório em amostra/; os prints vão para LAB/prints.
 import './limpo.mjs'; import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs';
 export const LAB=(process.env.LAB||'').replaceAll('\\','/'); if(!LAB){console.error('defina LAB');process.exit(2);}

@@ -1,0 +1,49 @@
+// A pergunta de confiança: uma pasta nova abre só para edição, nada dela roda, e a resposta vale na hora e na próxima vez.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "pagina_apoio.lych"
+
+fn trust_question(p longan.Page) ! { with_ide(p, _trust)? }
+
+fn _trust(x Ide) ! {
+	p := x.p
+	put(x, "a.txt", "um\n")?
+	put(x, "b.ts", "const x: string = 1;\n")?
+	new_repo(x)?
+	put(x, "a.txt", "dois\n")?
+	// uma chave da configuração do Git que dá nome a um programa; ele só deixa uma marca ao lado da pasta
+	mark := x.lab + "\\marca"
+	git(x, ["config", "core.fsmonitor", "echo rodou >> '${replace(mark, "\\", "/")}'; echo"])?
+	open_project(x)?
+	longan.wait_for(p, "#trustDlg")?
+	longan.until(p, "\"Só editar\" ser o botão da vez", "document.activeElement.id === 'trNo'")?
+	said := longan.text(p, "#trustDlg")?
+	assert contains(said, x.dir) && contains(said, "echo rodou")
+	longan.fits(p, "#trustDlg")?
+	longan.shot(p, "pergunta")?
+	longan.click(p, "#trNo")?
+	longan.wait_for(p, "#stTrust")?
+	longan.until(p, "o projeto sem Git", "S.summary && S.summary.vcs === null")?
+	longan.eval(p, "openFile('b.ts', 'editor').then(() => 1)")?
+	longan.until(p, "o arquivo no editor", "editor.getValue().startsWith('const x')")?
+	assert !longan.visible(p, "#stLsp")?
+	assert longan.get[int](p, "fetch('/api/file?project=' + encodeURIComponent(S.project.path) + '&file=a.txt', {method: 'PUT', body: 'três\\n'}).then(r => r.status)")? == 200
+	assert read_file(x.dir + "\\a.txt")? == "três\n"
+	why := error_of(api(x, "build/run", json_encode({"project": x.dir, "custom": "x"}))) or "rodou"
+	assert contains(why, "só para edição")
+	assert !file_exists(mark) && !any(longan.refused(p)?, r => contains(r, "rpc/ws"))
+	longan.shot(p, "so-edicao")?
+
+	longan.reload(p)?
+	longan.until(p, "o projeto de volta", "S.started === true && !!S.project && S.trust === 'nao'")?
+	assert !longan.visible(p, "#trustDlg")?
+	longan.click(p, "#stTrust")?
+	longan.click(p, "#trYes")?
+	longan.until(p, "o Git, com o sim", "S.trust === 'sim' && S.summary?.vcs === 'git'")?
+	longan.eval(p, "openFile('b.ts', 'editor').then(() => 1)")?
+	longan.until(p, "o servidor do TypeScript", "document.querySelector('#stLsp')?.textContent.includes('TypeScript')")?
+	assert !file_exists(mark)
+	longan.shot(p, "confia")?
+}

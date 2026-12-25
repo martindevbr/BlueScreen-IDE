@@ -1,0 +1,22 @@
+import "std/fs"
+import "std/json"
+import "watch.lych"
+
+struct _Said { seq int  native bool }
+
+// O que muda logo depois do número de partida não se perde, nem com o processador ocupado.
+test "a primeira mudança depois de começar" {
+	w := watch_start()
+	for i in 0..24 { spawn(_busy, time_ms() + 3000) }
+	for i in 0..20 {
+		dir := make_temp_dir()?
+		start := json_decode[_Said](poll(w, dir, -1))?
+		assert start.native
+		write_file(path_join(dir, "novo.txt"), "x")?
+		began := time_ms()
+		assert contains(poll(w, dir, start.seq), "novo.txt") && time_ms() - began < 5000
+		delete_tree(dir) catch e { }
+	}
+}
+
+fn _busy(until int) { while time_ms() < until { } }
