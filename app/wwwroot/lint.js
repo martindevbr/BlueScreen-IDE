@@ -70,6 +70,7 @@ function lintStatus(n, text) {
 $('#stLint').onclick = () => { $('#problems').hidden = false; };
 async function runLint(tab = S.active, quiet) {
   if (!tab) { lintAll(); return; }
+  if (!quiet) ofProject = null; // pediu a conferência deste arquivo
   try {
     const r = await api('lint', { project: tab.project, file: tab.path });
     if (!S.tabs.includes(tab)) return; // a aba fechou (ou o arquivo foi movido) enquanto o lint rodava
@@ -127,12 +128,17 @@ function registerLintFixes() {
     return { actions, dispose() {} };
   } }, { providedCodeActionKinds: ['quickfix'] });
 }
+let ofProject = null; // a lista do projeto que está à vista: { project, list }
 function renderProblems(tab) {
   const p = tab.problems || [];
+  if (ofProject && (ofProject.project !== tab.project || $('#problems').hidden)) ofProject = null;
+  // com a lista do projeto aberta, a conferência de um arquivo troca só o que é dele
+  if (ofProject) { renderProblemList(ofProject.list.filter(x => x.file !== tab.path).concat(p.map(x => ({ ...x, file: tab.path }))), true); return; }
   $('#probSub').textContent = tab.lintTool ? `${fileName(tab.path)} · ${tab.lintTool}` : '';
   renderProblemList(p.map(x => ({ ...x, file: tab.path })), false, tab);
 }
 function renderProblemList(p, multi, tab) {
+  ofProject = multi ? { project: S.project.path, list: p } : null;
   const e = p.filter(x => x.sev === 'error').length, w = p.length - e;
   $('#probCnts').innerHTML = p.length ? `<span class="e">${plural(e, 'erro')}</span><span class="w">${plural(w, 'aviso')}</span>` : '';
   const sorted = p.slice().sort((a, b) => (a.file || '').localeCompare(b.file || '') || (a.sev === 'error' ? 0 : 1) - (b.sev === 'error' ? 0 : 1) || a.line - b.line);
@@ -143,4 +149,4 @@ function renderProblemList(p, multi, tab) {
     revealAt(tab.mode === 'diff' ? diffEditor.getModifiedEditor() : editor, x.line, x.col);
   });
 }
-$('#btnProbClose').onclick = () => $('#problems').hidden = true;
+$('#btnProbClose').onclick = () => { $('#problems').hidden = true; if (S.active) renderProblems(S.active); };
