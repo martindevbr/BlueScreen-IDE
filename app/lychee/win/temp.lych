@@ -18,7 +18,7 @@ fn temp_dir(name str) str {
 }
 
 test "pasta de teste" {
-	dead := "${_tests_root()}\\999999999\\x"
+	dead := "${_tests_root()}\\morto-${_process()}\\x" // o mesmo teste pode rodar em outro programa agora
 	make_dirs(dead) catch e { } // outro teste pode estar limpando
 	d := temp_dir("ação")
 	assert folder(d) && len(list(d)) == 0 && !exists(dead) && temp_dir("ação") != d
