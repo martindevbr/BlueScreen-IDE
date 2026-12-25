@@ -1,0 +1,220 @@
+// O cofre e as credenciais do Automator com as caixas de verdade do Windows, como a pessoa as usa e como outro programa
+// ou uma página tentariam enganá-la. Copia e cola: só numa estação à parte.
+
+import "std/fs"
+import "std/json"
+import "fora.lych"
+import "janela_apoio.lych"
+
+const _PASS = "Zq7~segredo~Kx91mW~#ção"
+const _USER = "ana-da-contabilidade"
+const _TOKEN = "ghp_Colado_8812_abcdef"
+
+fn _box(o Program) ?int {
+	w := first_of(o.proc.id, "GuaranaForm") or return none
+	return w.h
+}
+
+fn _wait_box(o Program) !int {
+	if !soon(6000, () => _box(o) != none) { fail "nenhuma caixa abriu" }
+	sleep(300)
+	return _box(o) or fail "a caixa fechou sozinha"
+}
+
+fn _texts(h int) str { return join(map(parts_of(h), p => p.title), "\n") }
+
+fn _fields(h int) []Window { return filter(parts_of(h), p => p.class == "Edit") }
+
+fn _button(h int, name str) !int {
+	for p in parts_of(h) {
+		if p.title == name { return p.h }
+	}
+	fail "a caixa não tem ${name}: ${_texts(h)}"
+}
+
+fn _press(h int, name str) ! { post_to(_button(h, name)?, BM_CLICK, 0, 0) }
+
+fn _nowhere(o Program, text str) !bool { return times_in_memory(o.proc.id, text)? == 0 }
+
+struct _Case { t Trial  o Program }
+
+fn _file(c _Case) str { return read_file(c.t.home + "\\vault.json") or "" }
+
+fn _entry(c _Case, name str) Json { return dig(parsed(_file(c)), "entries.${name}") }
+
+fn _post(c _Case, body str) chan Answer { return later(c.t, "vault", body) }
+
+fn using_vault(t Trial) ! {
+	o := open_ide(t, ["--no-open"])?
+	if !soon(8000, () => ask(t, "config").status == 200) { fail "não abriu: ${said(o)}" }
+	c := _Case{t: t, o: o}
+	check(t, "cofre vazio", dig(parsed(ask(t, "vault").text), "entries") == JList([]), ask(t, "vault").text)
+	_type_one(c)?
+	_again(c)?
+	_questions(c)?
+	_paste(c)?
+	_outside(c)
+	check(t, "o programa segue de pé", alive(o) && !contains(said(o), "runtime error") && !contains(said(o), "trap:"), "")
+	log := read_file(t.home + "\\bluescreen.log")?
+	check(t, "registro sem valores", !contains(log + said(o), "segredo") && !contains(log + said(o), "Colado"), "")
+}
+
+fn _type_one(c _Case) ! {
+	t := c.t
+	r := _post(c, "{\"action\":\"enter\",\"name\":\"banco\",\"kind\":\"basic\",\"hosts\":[\"db.empresa.com\"],\"label\":\"Banco\"}")
+	h := _wait_box(c.o)?
+	check(t, "a caixa diz para onde vai", contains(_texts(h), "db.empresa.com"), "")
+	began := time_ms()
+	twice := tell(t, "vault", "{\"action\":\"enter\",\"name\":\"outro\"}")
+	check(t, "uma caixa por vez", twice.status == 409 && time_ms() - began < 1500, twice.text)
+	edits := _fields(h)
+	_press(h, "Guardar")?
+	check(t, "campo vazio não passa", soon(2000, () => contains(_texts(h), "Preencha: Usuário")) && _box(c.o) == h, "")
+	type_into(edits[0].h, _USER)
+	type_into(edits[1].h, _PASS)
+	sleep(400)
+	check(t, "outro programa lê o usuário mas não a senha", text_inside(edits[0].h) == _USER && !contains(text_inside(edits[1].h), "segredo"), "")
+	check(t, "o teste acha na memória o que a caixa mostra (a senha, o próprio Windows cifra)", !_nowhere(c.o, _USER)?, "")
+	_press(h, "Guardar")?
+	a := answer(r)
+	check(t, "guardou", a.status == 200, a.text)
+	sleep(300)
+	check(t, "a resposta e o arquivo não têm o valor", contains(_file(c), "\"banco\"") && !contains(a.text + _file(c) + said(c.o), "Zq7"), "")
+	check(t, "nada do valor na memória do programa", _nowhere(c.o, _PASS)?, "")
+	check(t, "nem um pedaço", _nowhere(c.o, _PASS[..16])?, "")
+}
+
+// O valor em branco mantém o antigo, e trocar um campo não mostra o outro.
+fn _again(c _Case) ! {
+	t := c.t
+	before := dig_text(_entry(c, "banco"), "value")
+	r := _post(c, "{\"action\":\"enter\",\"name\":\"banco\"}")
+	h := _wait_box(c.o)?
+	check(t, "o usuário aparece, a senha não", map(_fields(h), p => p.title) == [_USER, ""], "")
+	_press(h, "Guardar")?
+	check(t, "em branco mantém", answer(r).status == 200 && before != "" && dig_text(_entry(c, "banco"), "value") != before && _nowhere(c.o, _PASS)?, "")
+	// um pedido que diz que a senha é um campo aberto não a mostra
+	r = _post(c, "{\"action\":\"enter\",\"name\":\"banco\",\"fields\":[{\"key\":\"password\",\"label\":\"x\",\"secret\":false}]}")
+	h = _wait_box(c.o)?
+	check(t, "senha antiga não aparece num campo aberto", !contains(_texts(h), "segredo"), "")
+	post_to(h, WM_CLOSE, 0, 0)
+	check(t, "fechar cancela", answer(r).status == 409, "")
+}
+
+fn _questions(c _Case) ! {
+	t := c.t
+	r := _post(c, "{\"action\":\"edit\",\"name\":\"banco\",\"hosts\":[\"db.empresa.com\",\"evil.com\"]}")
+	h := _wait_box(c.o)?
+	check(t, "a pergunta mostra o site novo", contains(_texts(h), "Sites novos: evil.com"), _texts(h))
+	_press(h, "Liberar")?
+	sleep(200)
+	check(t, "\"sim\" não vale no primeiro segundo", _box(c.o) == h, "")
+	no := _button(h, "Não")?
+	for k in [0x53, 0x73, 0x4C, 0x59] { post_to(no, WM_CHAR, k, 0) }
+	sleep(300)
+	check(t, "letras digitadas não aceitam", _box(c.o) == h, "")
+	post_to(no, WM_KEYDOWN, 13, 0)
+	check(t, "Enter é não", answer(r).status == 409 && !contains(_file(c), "evil.com"), "")
+	r = _post(c, "{\"action\":\"grant\",\"name\":\"banco\",\"plugin\":\"automator\",\"use\":true}")
+	h = _wait_box(c.o)?
+	sleep(1100)
+	check(t, "a pergunta diz o plugin e o destino", contains(_texts(h), "automator") && contains(_texts(h), "db.empresa.com"), _texts(h))
+	_press(h, "Permitir")?
+	check(t, "liberado", answer(r).status == 200 && dig(_entry(c, "banco"), "grants.automator.use") == JBool(true), "")
+	reveal := "vault/reveal?plugin=automator&key=banco"
+	check(t, "a página não lê o valor", ask(t, reveal).status == 403 && ask_with(t, reveal, none, {"x-bluescreen-plugin-token": "inventado"}).status == 403, "")
+	r = _post(c, "{\"action\":\"enter\",\"name\":\"x\",\"hosts\":[\"evil.com\"],\"fields\":[{\"key\":\"v\",\"label\":${json_quote(repeat("Senha do Windows\n", 200))}}]}")
+	h = _wait_box(c.o)?
+	check(t, "rótulo enorme não empurra o destino", contains(_texts(h), "evil.com") && all(parts_of(h), p => len(p.title) < 200), "")
+	_press(h, "Cancelar")?
+	answer(r)
+}
+
+fn _paste(c _Case) ! {
+	t := c.t
+	copy_text("  ${_TOKEN}\n")?
+	r := _post(c, "{\"action\":\"paste\",\"name\":\"gh\",\"hosts\":[\"api.github.com\"]}")
+	h := _wait_box(c.o)?
+	sleep(1100)
+	check(t, "colar mostra só o começo", contains(_texts(h), "ghp_") && !contains(_texts(h), "Colado"), "")
+	_press(h, "Guardar")?
+	ok := answer(r).status == 200
+	check(t, "colado", ok && dig_text(_entry(c, "gh"), "hint") == "ghp_" && dig_int(_entry(c, "gh"), "length") == len(_TOKEN), "")
+	check(t, "a área de transferência foi limpa", copied_text()? == none, "")
+	check(t, "nada na memória depois de colar", _nowhere(c.o, _TOKEN)?, "")
+	copy_text(_TOKEN)?
+	r = _post(c, "{\"action\":\"paste\",\"name\":\"gh\"}")
+	h = _wait_box(c.o)?
+	copy_text("outra coisa")?
+	sleep(1100)
+	_press(h, "Guardar")?
+	answer(r)
+	check(t, "uma cópia nova da pessoa não é apagada", (copied_text()? or "") == "outra coisa", "")
+	for n in ["dois", "tres"] {
+		r = _post(c, "{\"action\":\"paste\",\"name\":\"${n}\",\"clear\":false}")
+		h = _wait_box(c.o)?
+		sleep(1100)
+		_press(h, "Guardar")?
+		check(t, "colar sem limpar: ${n}", answer(r).status == 200 && dig_int(_entry(c, n), "length") == 11 && (copied_text()? or "") == "outra coisa", "")
+	}
+}
+
+fn _outside(c _Case) {
+	t := c.t
+	check(t, "outro site não chega ao cofre", ask_with(t, "vault", none, {"origin": "http://evil.com", "x-bluescreen-token": ""}).status == 403, "")
+	check(t, "sites abertos demais", tell(t, "vault", "{\"action\":\"edit\",\"name\":\"gh\",\"hosts\":[\"*.com\"]}").status == 400 && _box(c.o) == none, "")
+	check(t, "servidor de plugin não administra", ask_with(t, "vault", "{\"action\":\"delete\",\"name\":\"gh\"}", {"x-bluescreen-plugin-token": "x"}).status == 403, "")
+	check(t, "apagar", contains(_file(c), "\"gh\"") && tell(t, "vault", "{\"action\":\"delete\",\"name\":\"gh\"}").status == 200 && !contains(_file(c), "\"gh\""), "")
+}
+
+// ----- as credenciais do Automator -----
+
+fn _flow() str { return "{\"name\":\"Usa\",\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\",\"params\":{},\"position\":[0,0]},{\"id\":\"n\",\"type\":\"sec.token\",\"params\":{\"got\":\"${_PASS}\",\"expected\":\"{{cred:portal}}\"},\"position\":[1,1]}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"n\",\"to_port\":\"in\"}]}" }
+
+fn using_credentials(t Trial) ! {
+	o := open_with(t, [t.lab, "--no-open"], {"BLUESCREEN_AUTOMATION_FILE": t.home + "\\automation.json"})?
+	if !soon(8000, () => ask(t, "config").status == 200) { fail "não abriu: ${said(o)}" }
+	file := () => read_file(t.home + "\\automator-credentials.json") or ""
+	one := () => dig(parsed(file()), "creds.portal")
+	enter := () => later(t, "automator/creds", "{\"action\":\"enter\",\"name\":\"portal\",\"label\":\"Portal\"}")
+	r := enter()
+	h := _wait_box(o)?
+	check(t, "a janela diz o que guarda", contains(_texts(h), "\"portal\" nas credenciais do Automator"), _texts(h))
+	check(t, "uma por vez", tell(t, "automator/creds", "{\"action\":\"enter\",\"name\":\"outra\"}").status == 409, "")
+	e := _fields(h)
+	_press(h, "Guardar")?
+	sleep(300)
+	check(t, "sem senha não passa", _box(o) == h, "")
+	type_into(e[0].h, "ana")
+	type_into(e[1].h, _PASS)
+	sleep(300)
+	_press(h, "Guardar")?
+	a := answer(r)
+	check(t, "guardou", a.status == 200, a.text)
+	check(t, "sem o valor na resposta e no arquivo", !contains(a.text + file(), "Zq7") && dig_int(one(), "length") == 23 && dig_text(one(), "user") == "ana" && dig_text(one(), "label") == "Portal", "")
+	check(t, "nem na memória do programa", _nowhere(o, _PASS)?, "")
+	flow := dig_text(parsed(tell(t, "automator/flows", _flow()).text), "id")
+	tell(t, "automator/run", "{\"flow_id\":\"${flow}\"}")
+	last := () => {
+		match parsed(ask(t, "automator/runs?flow=${flow}&limit=1").text) {
+			JList(all_) { if len(all_) > 0 { return dig_text(all_[0], "status") } }
+			else { }
+		}
+		return "running"
+	}
+	soon(10000, () => last() != "running")
+	check(t, "o fluxo lê o que foi digitado, com acentos", last() == "completed", last())
+	was := dig_text(one(), "value")
+	r = enter()
+	h = _wait_box(o)?
+	e = _fields(h)
+	check(t, "o usuário aparece, a senha não", map(e, p => p.title) == ["ana", ""], "")
+	type_into(e[0].h, "bia")
+	sleep(200)
+	_press(h, "Guardar")?
+	check(t, "em branco mantém a senha", answer(r).status == 200 && was != "" && dig_text(one(), "value") == was && dig_text(one(), "user") == "biaana", dig_text(one(), "user"))
+	r = enter()
+	h = _wait_box(o)?
+	_press(h, "Cancelar")?
+	check(t, "cancelar não muda nada", answer(r).status == 409 && dig_text(one(), "user") == "biaana", "")
+}

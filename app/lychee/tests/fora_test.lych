@@ -1,0 +1,36 @@
+// O que olha por fora tem de ver o que está lá: senão "nada na memória" e "nenhuma janela" não provam nada.
+
+import "std/proc"
+import "github.com/martindevbr/guarana/sys"
+import "fora.lych"
+
+test "a memória de outro programa" {
+	if len(args()) > 0 {
+		// juntado aqui: o texto inteiro não está no executável
+		kept := join(["achado", "em", args()[0]], "~")
+		wide := sys.wide(join(["largo", "ção", args()[0]], "~"))
+		println(len(kept) + len(wide))
+		flush()
+		sleep(20000)
+		println("${kept} ${wide}")
+		exit(0)
+	}
+	p := proc_open([exe_path(), "Kx91"], RunOptions{lines: true})?
+	recv(p.out, 10000)?
+	assert times_in_memory(p.proc.id, join(["achado", "em", "Kx91"], "~"))? > 0
+	assert times_in_memory(p.proc.id, join(["largo", "ção", "Kx91"], "~"))? > 0
+	assert times_in_memory(p.proc.id, join(["ausente", "em", "Kx91"], "~"))? == 0
+	assert contains(command_of(p.proc.id), " Kx91") && contains(command_of(p.proc.id), "lychee-test")
+	proc_stop(p.proc, 0)
+}
+
+test "quem escuta fora desta máquina" {
+	// o próprio Windows, sempre; e este programa, nunca
+	assert len(exposed(4)?) > 0
+	assert exposed(proc_id())? == []
+}
+
+test "a área de transferência" {
+	copy_text("ação 😀")?
+	assert (copied_text()? or "") == "ação 😀"
+}

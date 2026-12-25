@@ -60,8 +60,9 @@ fn settled(a App, flow str, ms int) automator.Val {
 fn clean_env() {
 	for k in keys(win.env_all()) {
 		n := upper(k)
-		if !contains(["PATH", "SYSTEMROOT", "TEMP", "USERPROFILE", "LYCHEE_HOST"], n) && !starts_with(n, "BLUESCREEN_") { win.unset_env(k) }
+		if !contains(["PATH", "SYSTEMROOT", "TEMP", "USERPROFILE"], n) && !starts_with(n, "BLUESCREEN_") { win.unset_env(k) }
 	}
+	win.set_env("LYCHEE_HOST", "127.0.0.1")
 }
 
 fn start_app(a App) !Proc {

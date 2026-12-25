@@ -1,0 +1,209 @@
+// Olha e mexe numa janela por fora, como outro programa faria; a área de transferência da estação de testes; e a memória
+// de um programa, para procurar nela o que não devia ter ficado.
+
+import "github.com/martindevbr/guarana/sys"
+import "../win"
+import "lugar.lych"
+
+extern "user32.dll" "FindWindowExW" fn _next(owner int, after int, class int, title int) int
+extern "user32.dll" "GetWindowTextW" fn _title(h int, buf ptr, n int) i32
+extern "user32.dll" "GetClassNameW" fn _class(h int, buf ptr, n int) i32
+extern "user32.dll" "GetWindowThreadProcessId" fn _owner_pid(h int, pid ptr) i32
+extern "user32.dll" "IsWindowVisible" fn _visible(h int) i32
+extern "user32.dll" "GetWindowRect" fn _rect(h int, r ptr) i32
+extern "user32.dll" "GetWindow" fn _related(h int, what int) int
+extern "user32.dll" "SetWindowPos" fn _place(h int, after int, x int, y int, w int, hh int, flags int) i32
+extern "user32.dll" "SetProcessDpiAwarenessContext" fn _real_pixels(c int) i32
+extern "user32.dll" "SendMessageW" fn _send(h int, msg int, a int, b ptr) int
+extern "user32.dll" "PostMessageW" fn post_to(h int, msg int, a int, b int) i32
+extern "user32.dll" "OpenClipboard" fn _clip_open(h int) i32
+extern "user32.dll" "CloseClipboard" fn _clip_close() i32
+extern "user32.dll" "EmptyClipboard" fn _clip_empty() i32
+extern "user32.dll" "SetClipboardData" fn _clip_set(kind int, h int) int
+extern "user32.dll" "GetClipboardData" fn _clip_get(kind int) int
+extern "kernel32.dll" "GlobalAlloc" fn _galloc(flags int, n int) int
+extern "kernel32.dll" "GlobalLock" fn _glock(h int) int
+extern "kernel32.dll" "GlobalUnlock" fn _gunlock(h int) i32
+extern "kernel32.dll" "OpenProcess" fn _open(access int, inherit int, pid int) int
+extern "kernel32.dll" "VirtualQueryEx" fn _region(process int, at int, info ptr, n int) int
+extern "kernel32.dll" "ReadProcessMemory" fn _peek(process int, at int, buf ptr, n int, got ptr) i32
+extern "ntdll.dll" "NtQueryInformationProcess" fn _ask_process(process int, what int, buf ptr, n int, got int) i32
+
+const WM_CLOSE = 0x10
+const WM_KEYDOWN = 0x100
+const WM_CHAR = 0x102
+const BM_CLICK = 0xF5
+
+struct Window { h int  class str  title str  shown bool  x int  y int  width int  height int }
+
+fn _window(h int) Window {
+	b := make([]byte, 1200, 0)
+	title := sys.narrow(b, int(_title(h, b, 600)))
+	class := sys.narrow(b, int(_class(h, b, 200)))
+	r := make([]byte, 16, 0)
+	_rect(h, r)
+	at := map([0, 4, 8, 12], i => sys.signed32(sys.get32(r, i)))
+	return Window{h: h, class: class, title: title, shown: _visible(h) != 0, x: at[0], y: at[1], width: at[2] - at[0], height: at[3] - at[1]}
+}
+
+fn window_now(h int) Window { return _window(h) }
+
+// As janelas de um programa, as escondidas também.
+fn windows_of(pid int) []Window {
+	_real_pixels(-4)
+	out := make([]Window, 0)
+	h := _next(0, 0, 0, 0)
+	while h != 0 {
+		b := make([]byte, 4, 0)
+		_owner_pid(h, b)
+		if sys.get32(b, 0) == pid { append(out, _window(h)) }
+		h = _next(0, h, 0, 0)
+	}
+	return out
+}
+
+fn first_of(pid int, class str) ?Window {
+	for w in windows_of(pid) {
+		if w.class == class { return w }
+	}
+	return none
+}
+
+// O que há dentro dela, em qualquer profundidade.
+fn parts_of(h int) []Window {
+	out := make([]Window, 0)
+	c := _next(h, 0, 0, 0)
+	while c != 0 {
+		append(out, _window(c))
+		for x in parts_of(c) { append(out, x) }
+		c = _next(h, c, 0, 0)
+	}
+	return out
+}
+
+fn owner_of(h int) int { return _related(h, 4) }
+
+fn move_to(h int, x int, y int, width int, height int) { _place(h, 0, x, y, width, height, 0x14) }
+
+// Letra por letra, como um teclado.
+fn type_into(h int, text str) {
+	w := sys.wide(text)
+	for i in 0..len(w) / 2 - 1 { post_to(h, WM_CHAR, int(w[2 * i]) | int(w[2 * i + 1]) << 8, 0) }
+}
+
+// O que outro programa consegue ler de um campo.
+fn text_inside(h int) str {
+	b := make([]byte, 1200, 0)
+	return sys.narrow(b, _send(h, 0xD, 600, b))
+}
+
+// A da pessoa não se toca: só a de uma estação à parte.
+fn _clipboard() ! {
+	if lower(station_here()) == "winsta0" { fail "esta é a área de transferência de quem usa o computador: rode com estacao, sem --tela" }
+	for i in 0..50 {
+		if _clip_open(0) != 0 { return }
+		sleep(20)
+	}
+	fail "a área de transferência está presa"
+}
+
+fn copy_text(text str) ! {
+	_clipboard()?
+	_clip_empty()
+	data := sys.wide(text)
+	h := _galloc(2, len(data))
+	sys.poke(_glock(h), data)
+	_gunlock(h)
+	_clip_set(13, h)
+	_clip_close()
+}
+
+// none quando não há texto nela.
+fn copied_text() !?str {
+	_clipboard()?
+	h := _clip_get(13)
+	if h == 0 {
+		_clip_close()
+		return none
+	}
+	text := sys.text_at(_glock(h))
+	_gunlock(h)
+	_clip_close()
+	return text
+}
+
+fn _times(all_ str, part str) int {
+	n := 0
+	at := find(all_, part)
+	while at >= 0 {
+		n += 1
+		at = find_from(all_, part, at + 1)
+	}
+	return n
+}
+
+// Quantas vezes o texto está na memória de um programa, em UTF-8 e em UTF-16.
+fn times_in_memory(pid int, text str) !int {
+	process := _open(0x410, 0, pid)
+	if process == 0 { fail "não deu para olhar a memória de ${pid}: ${win.why(win.error_code())}" }
+	wide := str(sys.wide(text))
+	wide = wide[..len(wide) - 2]
+	info := make([]byte, 48, 0)
+	at := 0
+	n := 0
+	read := 0
+	while at < 1 << 47 && _region(process, at, info, 48) != 0 {
+		size := sys.get64(info, 24)
+		guarded := sys.get32(info, 36) & 0x101
+		if sys.get32(info, 32) == 0x1000 && guarded == 0 {
+			b := make([]byte, size, 0)
+			got := make([]byte, 8, 0)
+			if _peek(process, at, b, size, got) != 0 {
+				read += size
+				all_ := str(b)
+				n += _times(all_, text) + _times(all_, wide)
+			}
+		}
+		at += size
+	}
+	win.close_handle(process)
+	// sem ter lido nada, zero não quer dizer nada
+	if read < 1000000 { fail "só ${read} bytes da memória de ${pid} foram lidos" }
+	return n
+}
+
+// As portas em que um programa, ou o que ele abriu, escuta fora desta máquina: a primeira já faz o Windows perguntar à
+// pessoa se o libera na rede.
+fn exposed(pid int) ![]str {
+	ours := [pid]
+	i := 0
+	while i < len(ours) {
+		for p in win.processes() {
+			if p.parent == ours[i] && !contains(ours, p.id) { append(ours, p.id) }
+		}
+		i += 1
+	}
+	r := run([(env("SYSTEMROOT") or "C:\\Windows") + "\\System32\\netstat.exe", "-ano"])?
+	out := []
+	for l in split(r.out, "\n") {
+		w := filter(split(trim(l), " "), x => x != "")
+		if len(w) < 4 || !contains(["TCP", "UDP"], w[0]) || !contains(map(ours, x => str(x)), w[len(w) - 1]) { continue }
+		// as que estão à espera de alguém têm o outro lado vazio
+		if !contains(["0.0.0.0:0", "[::]:0", "*:*"], w[2]) || starts_with(w[1], "127.") || starts_with(w[1], "[::1]") { continue }
+		append(out, "${w[0]} ${w[1]}")
+	}
+	return out
+}
+
+// Os navegadores que um programa abriu, também depois de ele sair.
+fn browsers_of(pid int) []int { return map(filter(win.processes(), p => p.parent == pid && lower(p.name) == "msedgewebview2.exe"), p => p.id) }
+
+fn command_of(pid int) str {
+	process := _open(0x1000, 0, pid)
+	if process == 0 { return "" }
+	b := make([]byte, 70000, 0)
+	ok := _ask_process(process, 60, b, len(b), 0) >= 0
+	win.close_handle(process)
+	if !ok { return "" }
+	return sys.narrow(b[16..], (sys.get32(b, 0) & 0xffff) / 2)
+}

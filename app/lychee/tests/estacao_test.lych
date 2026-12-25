@@ -2,28 +2,17 @@
 
 import "std/fs"
 import "std/proc"
-import "github.com/martindevbr/guarana/sys"
-import "../win"
+import "lugar.lych"
 
-extern "user32.dll" "GetThreadDesktop" fn _desktop_of(thread int) int
-extern "user32.dll" "GetProcessWindowStation" fn _station_now() int
-extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
-extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
 extern "kernel32.dll" "GetPriorityClass" fn _priority(process int) i32
 extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
 
 const _EXE = "target\\estacao-prova.exe"
 
-fn _name_of(h int) str {
-	b := make([]byte, 512, 0)
-	_object_info(h, 2, b, 512, 0)
-	return sys.narrow_at(b, 0)
-}
-
 // O programa que a estação abre: este mesmo. O primeiro teste é quem o faz sair.
 fn _child(a []str) ! {
 	if a[0] == "onde" {
-		println("${_name_of(_station_now())}|${_name_of(_desktop_of(_thread()))}|${_priority(_myself())}|${env("SEGREDO_DE_TESTE") or "limpo"}|${env("BLUESCREEN_X") or ""}|${a[1]}")
+		println("${station_here()}|${desktop_here()}|${_priority(_myself())}|${env("SEGREDO_DE_TESTE") or "limpo"}|${env("BLUESCREEN_X") or ""}|${a[1]}")
 		exit(7)
 	}
 	p := proc_start([exe_path(), "dorme"], RunOptions{})?
@@ -41,8 +30,33 @@ test "o programa fica noutra estação, com o ambiente limpo" {
 	r := run([_EXE, exe_path(), "onde", "dois nomes \"e\" aspas"], RunOptions{env: {"SEGREDO_DE_TESTE": "vazou", "BLUESCREEN_X": "fica"}})?
 	at := split(trim(r.out), "|")
 	assert r.code == 7 && len(at) == 6
-	assert at[0] != _name_of(_station_now()) && starts_with(at[0], "Service-0x0-") && at[1] == "teste"
+	assert at[0] != station_here() && starts_with(at[0], "Service-0x0-") && at[1] == "teste"
 	assert at[2..] == ["16384", "limpo", "fica", "dois nomes \"e\" aspas"]
+}
+
+test "ou noutra tela, onde as janelas aparecem" {
+	r := run([_EXE, "--tela", exe_path(), "onde", "x"])?
+	at := split(trim(r.out), "|")
+	assert r.code == 7 && at[0] == "WinSta0" && starts_with(at[1], "bluescreen-teste-") && at[1] != desktop_here()
+}
+
+// O engano que a estação antiga tinha: o lugar pedido não chegava ao Windows, e tudo abria na tela da pessoa.
+test "sem ter certeza do lugar, nada é aberto" {
+	source := read_file("app\\lychee\\tests\\estacao.lych")?
+	line := "sys.put64(start, 16, sys.held(place))"
+	assert contains(source, line)
+	wrong := "app\\lychee\\tests\\estacao_errada.lych"
+	write_file(wrong, replace(source, line, ""))?
+	exe := "target\\estacao-errada.exe"
+	b := run([env("LYCHEE") or "lychee", "build", wrong, "-o", exe])?
+	delete_file(wrong)?
+	assert b.code == 0
+	for more in [[exe], [exe, "--tela"]] {
+		cmd := more[..]
+		for a in [exe_path(), "onde", "x"] { append(cmd, a) }
+		r := run(cmd)?
+		assert r.code == 1 && r.out == "" && contains(r.err, "nada foi aberto")
+	}
 }
 
 test "tudo o que ele abriu acaba com a estação, mesmo morta" {

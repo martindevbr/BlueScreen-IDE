@@ -1,5 +1,5 @@
 // O que todo programa de teste faz primeiro: o que ele abrir acaba junto com ele, também se ele for morto de fora, e um
-// núcleo de teste nunca herda as chaves de quem roda o teste.
+// núcleo de teste nunca herda as chaves de quem roda o teste nem escuta fora desta máquina.
 
 import "github.com/martindevbr/guarana/sys"
 import "../win"
@@ -11,7 +11,7 @@ extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
 
 const _KEEP = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE"]
 // Dos próprios testes e do compilador.
-const _OURS = ["LAB", "LYCHEE", "LYCHEE_HOST", "LYCHEE_PKG", "PROVA", "AGENTE", "WV", "LISTA"]
+const _OURS = ["LAB", "LYCHEE", "LYCHEE_PKG", "PROVA", "AGENTE", "WV", "LISTA"]
 
 fn _of_core(name str) bool { return contains(_KEEP, upper(name)) || starts_with(upper(name), "BLUESCREEN_") }
 
@@ -28,4 +28,7 @@ fn begin_clean() ! {
 	for name in keys(win.env_all()) {
 		if !_of_core(name) && !contains(_OURS, upper(name)) { win.unset_env(name) }
 	}
+	// quem escuta noutro endereço faz o Windows perguntar à pessoa se libera o programa na rede; o segundo é o da porta
+	// que o próprio BlueScreen abre para os outros aparelhos
+	for name in ["LYCHEE_HOST", "BLUESCREEN_LAN_HOST"] { win.set_env(name, "127.0.0.1") }
 }

@@ -1,0 +1,99 @@
+// Os testes da janela de verdade, um de cada vez, fora da tela e numa estação à parte.
+//   lychee build app/lychee/tests/janela.lych -o target/janela.exe
+//   target\estacao.exe --tela target\janela.exe [--exe programa] [--porta 4830] [partes de nomes]     na raiz do repositório
+// Os prints ficam em target/lab/prints. Portas: 4800 a 4898.
+
+import "std/fs"
+import "../win"
+import "barra.lych"
+import "cofre_uso.lych"
+import "janela_apoio.lych"
+import "janela_sair.lych"
+import "janela_tela.lych"
+import "janela_uso.lych"
+import "limpo.lych"
+import "lugar.lych"
+import "nucleos.lych"
+import "passeio.lych"
+
+// `apart`: mexe na área de transferência, então roda numa estação só dele, sem --tela.
+// `minutes`: depois disso o teste é dado como parado.
+struct _Part { name str  minutes int  apart bool  do fn(Trial) ! }
+
+fn _words() []str {
+	out := make([]str, 0)
+	skip := false
+	for a in args() {
+		if skip { skip = false } else if starts_with(a, "--") { skip = true } else { append(out, a) }
+	}
+	return out
+}
+
+struct _Watch { name str  minutes int  over chan bool }
+
+fn _watch(w _Watch) {
+	recv(w.over, w.minutes * 60000) catch e {
+		eprintln("${w.name}: passou de ${w.minutes} minutos")
+		exit(3)
+	}
+}
+
+fn main() ! {
+	begin_clean()?
+	parts := [
+		_Part{name: "uso", minutes: 4, do: using_window},
+		_Part{name: "tela", minutes: 3, do: window_on_screen},
+		_Part{name: "passeio", minutes: 3, do: stroll},
+		_Part{name: "cedo", minutes: 4, do: leaving_early},
+		_Part{name: "navegador", minutes: 4, do: browser_leaves},
+		_Part{name: "uma_so", minutes: 4, do: only_one},
+		_Part{name: "cofre", minutes: 3, apart: true, do: using_vault},
+		_Part{name: "credencial", minutes: 3, apart: true, do: using_credentials},
+	]
+	port := parse_int(option("--porta", "4830"))?
+	lab := win.current_dir() + "\\target\\lab"
+	why := core_refusal(port, lab)
+	if why != "" { fail why }
+	exe := win.real_path(option("--exe", "app\\target\\lychee\\bluescreen.exe")) or fail "não há o programa: monte antes"
+	// sem nomes: todos os que podem rodar aqui
+	shared := lower(station_here()) == "winsta0"
+	words := _words()
+	chosen := filter(parts, p => len(words) == 0 && p.apart != shared || any(words, w => contains(p.name, w)))
+	if len(chosen) == 0 { fail "nenhum teste tem ${join(words, " ou ")} no nome" }
+	make_dir(lab + "\\prints")?
+	if lower(desktop_here()) == "default" { fail "esta é a tela de quem usa o computador: rode com estacao" }
+	for p in chosen {
+		if p.apart && shared { fail "${p.name} mexe na área de transferência: rode com estacao, sem --tela" }
+		if !p.apart && !shared { fail "${p.name} precisa ver as janelas: rode com estacao --tela" }
+	}
+	bar := Bar{}
+	if shared { bar = open_bar()? }
+	bad := 0
+	for p in chosen {
+		if port_busy(port) { fail "a porta ${port} está em uso" }
+		println("== ${p.name}")
+		t := Trial{name: p.name, exe: exe, port: port, bar: bar, lab: lab, home: "${lab}\\casa-${p.name}-${port}"}
+		over := make(chan bool, 1)
+		spawn(_watch, _Watch{name: p.name, minutes: p.minutes, over: over})
+		fresh(t.home)?
+		if e := error_of(_whole(p, t)) { check(t, "sem erro no teste", false, e) }
+		finish(t) catch e { check(t, "nada fica para trás", false, e) }
+		send(over, true)
+		bad += t.bad
+	}
+	if bad > 0 {
+		println("${bad} falhas")
+		exit(1)
+	}
+	println("tudo certo")
+}
+
+fn _whole(p _Part, t Trial) !bool {
+	attempt(() => _do(p, t)?)?
+	return true
+}
+
+fn _do(p _Part, t Trial) !bool {
+	p.do(t)?
+	return true
+}

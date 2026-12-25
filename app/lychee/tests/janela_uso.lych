@@ -1,0 +1,190 @@
+// O que a janela tem de fazer, e o que não pode deixar uma página hostil fazer.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "barra.lych"
+import "fora.lych"
+import "janela_apoio.lych"
+
+fn using_window(t Trial) ! {
+	dir := t.lab + "\\projeto"
+	make_dir(dir + "\\sub")?
+	write_file(dir + "\\a.txt", "um\n")?
+	write_file(dir + "\\sub\\b.txt", "dois\n")?
+	write_file(dir + "\\t.csv", "a,b\n1,2\n")?
+	o := open_ide(t, [])?
+	p := started(t, o)?
+	check(t, "a página abre inteira", true, "${time_ms() - o.born} ms desde o início")
+	_basics(t, o, p, dir)?
+	_hostile(t, o, p)?
+	_files(t, p, dir)?
+	longan.call(p, "Page.crash", "{}") catch e { }
+	longan.detach(p)
+	sleep(2500)
+	back := started(t, o)?
+	check(t, "a página volta depois de cair", alive(o), "")
+	longan.detach(back)
+	_studio(t, o)?
+	_tray(t)?
+	_others(t, dir)?
+}
+
+fn _basics(t Trial, o Program, p longan.Page, dir str) ! {
+	pid := o.proc.id
+	check(t, "a página sabe que está na janela", holds(p, "BS_DESKTOP === true && BS_DOC === false && document.documentElement.classList.contains('desktop')"), "")
+	exposed_ := exposed(pid)?
+	check(t, "não escuta fora desta máquina", len(exposed_) == 0, "${exposed_}")
+	check(t, "config diz que há janela", dig(parsed(ask(t, "config").text), "desktop") == JBool(true), "")
+	// a página começa antes de a janela aparecer
+	seen := () => len(filter(windows_of(pid), w => w.shown && w.class == MAIN))
+	check(t, "uma janela só", soon(5000, () => seen() == 1), str(map(filter(windows_of(pid), w => w.class == MAIN), w => "${w.shown} ${w.title} ${w.x}")))
+	// o navegador de dentro usa só a pasta da IDE
+	lines_ := filter(map(browsers_of(pid), command_of), c => !contains(c, "--type="))
+	check(t, "só a pasta de dados da IDE", len(lines_) == 1 && contains(lower(replace(lines_[0], "/", "\\")), lower("--user-data-dir=\"${t.home}\\WebView2\\EBWebView\"")), join(lines_, " | "))
+	longan.shot(p, "boas-vindas")?
+	second := open_ide(t, [])?
+	check(t, "o segundo início sai logo", left_well(second, 5000), "${time_ms() - second.born} ms")
+	trust(t, dir)?
+	longan.eval(p, "openProject(${json_quote(dir)})")?
+	longan.until(p, "o projeto aberto", "!!S.project")?
+	sleep(1000)
+	move_to(main_of(o)?.h, -19000, -19000, 1100, 700)
+	at := () => json_file(t.home + "\\window.json")
+	check(t, "lugar guardado", soon(4000, () => dig_int(at(), "w") == 1100 && dig_int(at(), "h") == 700 && dig_int(at(), "x") == -19000), json_text(at()))
+	check(t, "a página acompanha o tamanho", soon(3000, () => holds(p, "innerWidth === 1100 && innerHeight === 700")), "")
+	longan.shot(p, "projeto")?
+	longan.eval(p, "document.title = 'Título de teste'")?
+	check(t, "título", soon(2000, () => (first_of(pid, MAIN) or Window{}).title == "Título de teste"), "")
+	to_window(p, "{\"type\":\"zoom\",\"factor\":1.25}")?
+	check(t, "tamanho da interface", soon(3000, () => holds(p, "devicePixelRatio === 1.25")), "")
+	to_window(p, "{\"type\":\"zoom\",\"factor\":1}")?
+}
+
+const _TABS = "(() => { const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-popups'; f.srcdoc = \"<script>for(let i=0;i<20;i++)window.open('https://exemplo.invalid/sozinho'+i)<\\/script>\"; document.body.appendChild(f); })()"
+const _COMMANDS = "new Promise(r => { const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.srcdoc = \"<script>try{chrome.webview.postMessage('{\\\"type\\\":\\\"quit\\\"}')}catch(e){};parent.postMessage([typeof ipc,typeof BS_DESKTOP].join(),'*')<\\/script>\"; addEventListener('message', e => r(e.data === 'undefined,undefined'), { once: true }); document.body.appendChild(f); })"
+const _NONSENSE = "['', '{', 'null', '[]', '{\"type\":5}', '{\"type\":\"zoom\",\"factor\":\"x\"}', '{\"type\":\"zoom\",\"factor\":1e999}', '{\"type\":\"resize\",\"dir\":\"zz\"}', '{\"type\":\"theme\",\"caption\":\"#zz\"}', '{\"type\":\"connect\",\"url\":\"file:///c:/\"}', 'x'.repeat(3000000)].forEach(m => ipc.postMessage(m))"
+
+fn _hostile(t Trial, o Program, p longan.Page) ! {
+	// um HTML do projeto que tenta encher a tela de abas
+	without_click(p, _TABS)?
+	sleep(600)
+	for go in ["window.open('https://exemplo.invalid/clique')", "(location.href = 'file:///C:/Windows/win.ini')", "(location.href = 'https://exemplo.invalid/ir')", "window.open('esquema-qualquer:/id x')"] { longan.eval(p, "void ${go}")? }
+	check(t, "clique num link vai para o navegador", soon(5000, () => contains(said(o), "abriria no navegador: https://exemplo.invalid/clique") && contains(said(o), "https://exemplo.invalid/ir")), "")
+	sleep(500)
+	check(t, "sem clique, nada abre", !contains(said(o), "/sozinho"), "")
+	check(t, "file: e outros esquemas não abrem", !any(lines(said(o)), l => contains(l, "abriria") && (contains(l, "file:") || contains(l, "esquema"))), "")
+	check(t, "a página continua no lugar", contains(text_of(p, "location.href"), str(t.port)), "")
+	check(t, "iframe não comanda a janela", holds(p, _COMMANDS), "")
+	sleep(600)
+	check(t, "nem fecha a IDE", alive(o), "")
+	longan.eval(p, _NONSENSE)?
+	sleep(500)
+	check(t, "mensagens sem sentido não derrubam", alive(o), said(o))
+	h := main_of(o)?.h
+	for m in [[0x804d, 99, 12345], [0x8029, 1, 7], [0x804d, 3, 0], [0x113, 77, 0]] { post_to(h, m[0], m[1], m[2]) }
+	sleep(300)
+	check(t, "mensagens de outro programa não derrubam", alive(o) && holds(p, "1 + 1 === 2"), said(o))
+}
+
+fn _drop(p longan.Page, path str) ! {
+	for kind in ["dragEnter", "dragOver", "drop"] { longan.call(p, "Input.dispatchDragEvent", "{\"type\":\"${kind}\",\"x\":500,\"y\":350,\"data\":{\"items\":[],\"files\":[${json_quote(path)}],\"dragOperationsMask\":1}}")? }
+}
+
+fn _files(t Trial, p longan.Page, dir str) ! {
+	to := t.lab + "\\baixados"
+	delete_tree(to)?
+	make_dir(to)?
+	longan.call(p, "Browser.setDownloadBehavior", json_encode({"behavior": "allow", "downloadPath": to}))?
+	longan.eval(p, "(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['conteúdo'])); a.download = 'do blob.txt'; a.click(); })()")?
+	check(t, "baixar um arquivo feito pela página", soon(5000, () => (read_file(to + "\\do blob.txt") or "") == "conteúdo"), "")
+	_drop(p, dir + "\\sub\\b.txt")?
+	check(t, "soltar um arquivo do projeto abre ele", soon(5000, () => holds(p, "!!S.active && String(S.active.path || S.active.key).includes('b.txt')")), text_of(p, "S.active?.path"))
+	other := t.lab + "\\outro 'projeto' ção"
+	make_dir(other)?
+	write_file(other + "\\c.txt", "x")?
+	_drop(p, other)?
+	check(t, "soltar uma pasta abre o projeto", soon(5000, () => replace(text_of(p, "S.project.path"), "/", "\\") == other), text_of(p, "S.project.path"))
+}
+
+fn _studio(t Trial, o Program) ! {
+	check(t, "sem o cabeçalho ninguém manda sair", tell(t, "quit", "").status == 403 && tell(t, "activate", "").status == 403, "")
+	check(t, "Estúdio abre noutro processo", dig(parsed(tell(t, "studio", "{\"app\":\"agenda\"}").text), "ok") == JBool(true), "")
+	check(t, "o Estúdio é filho da IDE", soon(8000, () => len(studios(o)) == 1), str(len(studios(o))))
+	sleep(2500)
+	again := parsed(tell(t, "studio", "{\"app\":\"sheets\"}").text)
+	check(t, "o segundo pedido chama o mesmo", dig(again, "already") == JBool(true) && dig_int(parsed(ask(t, "studio").text), "focus") >= 1 && len(studios(o)) == 1, json_text(again))
+	sleep(2500)
+	ask(t, "studio?dirty=1")
+	as_program(t, "quit")
+	sleep(900)
+	check(t, "Estúdio com trabalho não salvo segura a saída", alive(o), "")
+	ask(t, "studio?dirty=0")
+	tell(t, "studio", "{\"close\":true}")
+	check(t, "Estúdio fecha a pedido", soon(9000, () => len(studios(o)) == 0), "")
+	sleep(300)
+	as_program(t, "quit")
+	check(t, "sair", left_well(o, 6000), "código ${code_of(o)}")
+	file := t.home + "\\WebView2\\EBWebView\\Default\\Preferences"
+	check(t, "as preferências do navegador estão lá", soon(5000, () => json_file(file) != JNull), "")
+	pref := json_file(file)
+	nobody := all(["google.services.account_id", "google.services.username", "edge.sync.account", "sync.has_setup_completed"], k => contains([JNull, JStr(""), JBool(false)], dig(pref, k)))
+	check(t, "sem conta nem sincronização", nobody && contains(["null", "[]"], json_text(dig(pref, "account_info"))), json_text(dig(pref, "account_info")))
+	check(t, "nenhum erro na saída", !contains(said(o), "runtime error") && !contains(said(o), "trap:"), "")
+}
+
+fn _tray(t Trial) ! {
+	o := open_with(t, [], {"BLUESCREEN_BANDEJA": "1"})?
+	p := started(t, o)?
+	sleep(400)
+	check(t, "o tamanho volta no próximo início", holds(p, "innerWidth === 1100 || BS_WELCOME === true"), text_of(p, "innerWidth + 'x' + innerHeight + ' ' + BS_WELCOME"))
+	soon(5000, () => shown(o))
+	post_to(main_of(o)?.h, WM_CLOSE, 0, 0)
+	check(t, "fechar esconde na bandeja", soon(3000, () => !shown(o)) && alive(o), "")
+	check(t, "um clique no ícone a traz de volta", click_icon(t.bar, o.proc.id) && soon(3000, () => shown(o)), "")
+	post_to(main_of(o)?.h, WM_CLOSE, 0, 0)
+	soon(3000, () => !shown(o))
+	as_program(t, "activate")
+	check(t, "e volta quando chamada", soon(3000, () => shown(o)), "")
+	check(t, "o \"sai da porta\" da versão em Rust é recusado", as_program(t, "shutdown").status == 409 && alive(o), "")
+	// outra pasta de dados na mesma porta: não é a mesma IDE, e nenhuma manda na outra
+	append(t.homes, t.home + "-outra")
+	x := open_with(t, [], {"BLUESCREEN_HOME": t.home + "-outra"})?
+	check(t, "outra pasta: avisa e sai, sem tocar na primeira", left(x, 8000) && (code_of(x) or -1) == 1 && alive(o) && contains(said(x), "BLUESCREEN_PORT"), said(x))
+	longan.detach(p)
+	as_program(t, "quit")
+	check(t, "sair pela página", left_well(o, 5000), "")
+	bare := open_ide(t, ["--no-open"])?
+	soon(8000, () => ask(t, "config").status == 200)
+	guest := open_ide(t, [])?
+	longan.detach(started(t, guest)?)
+	check(t, "sem janela: o segundo início vira a janela dela", alive(bare), "")
+	post_to(main_of(guest)?.h, WM_CLOSE, 0, 0)
+	check(t, "fechar essa janela não encerra a IDE", left_well(guest, 4000) && alive(bare), "")
+	stop(bare)
+	sleep(300)
+}
+
+fn _others(t Trial, dir str) ! {
+	stuck := open_ide(t, [])?
+	p := started(t, stuck)?
+	longan.eval(p, "void setTimeout(() => { for (;;) { } }, 50)")?
+	sleep(300)
+	as_program(t, "quit")
+	check(t, "página travada não prende a pessoa na IDE", left_well(stuck, 12000), "código ${code_of(stuck)}")
+	d := open_ide(t, [dir + "\\t.csv"])?
+	doc := page_of(t, d, "doc=")?
+	longan.until(doc, "o documento", "BS_DOC === true && typeof S === 'object' && S.tabs.length === 1")?
+	check(t, "documento numa janela própria", true, "")
+	sleep(1200)
+	longan.shot(doc, "documento")?
+	longan.detach(doc)
+	post_to(main_of(d)?.h, WM_CLOSE, 0, 0)
+	check(t, "fechar o documento encerra", left_well(d, 5000), "")
+	make_dir(t.lab + "\\vazia")?
+	n := open_with(t, [], {"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": t.lab + "\\vazia"})?
+	check(t, "sem WebView2 abre no navegador", soon(8000, () => contains(said(n), "abriria no navegador: http://127.0.0.1:${t.port}")), said(n))
+	check(t, "e continua atendendo", dig(parsed(ask(t, "config").text), "desktop") == JBool(false), "")
+	as_program(t, "quit")
+	check(t, "e sai", left_well(n, 4000), "")
+}

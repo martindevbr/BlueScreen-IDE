@@ -8,6 +8,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "chave.lych"
+import "fora.lych"
 
 struct Core { proc Proc  port int  url str  home str }
 
@@ -50,7 +51,12 @@ fn open_core(exe str, port int, home str, lab str, more map[str]str, fill fn(str
 	while time_ms() < limit {
 		if code := proc_wait(p, 10) { fail "${exe} saiu ao abrir (${code}): ${read_file(home + ".log") or ""}" }
 		r := keyed_get(c.url + "/api/session") or continue
-		if r.status == 200 { return c }
+		if r.status == 200 {
+			open_ := exposed(p.id)?
+			if len(open_) == 0 { return c }
+			proc_stop(p, 0)
+			fail "${exe} escuta fora desta máquina: ${open_}"
+		}
 	}
 	proc_stop(p, 0)
 	fail "${exe} não abriu em 15 s: ${read_file(home + ".log") or ""}"

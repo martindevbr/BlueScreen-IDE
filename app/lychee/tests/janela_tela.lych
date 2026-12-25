@@ -1,0 +1,97 @@
+// Maximizar, tela cheia, minimizar, voltar de uma tela que sumiu, e lixo vindo da página.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "fora.lych"
+import "janela_apoio.lych"
+
+const _JUNK = "(() => { let s = 1; const r = n => (s = (s * 48271) % 2147483647) % n;
+const w = () => { let t = ''; for (let i = r(40); i > 0; i--) t += String.fromCharCode([r(128), r(65536), 0xd800 + r(2048)][r(3)]); return t; };
+const v = () => [w(), r(1e9), -r(1e9), 1e300, -1e300, null, true, [], {}, [[[]]]][r(10)];
+for (let i = 0; i < 1500; i++) { if (i % 50 === 0) document.title = w(); ipc.postMessage(r(2) ? w() : JSON.stringify({ type: r(8) ? ['zoom', 'theme', 'resize', 'connect'][r(4)] : 'shown', factor: v(), dark: v(), caption: v(), dir: v(), on: v(), url: v() })); }
+ipc.postMessage('['.repeat(200000)); ipc.postMessage('{\"type\":'.repeat(50000)); ipc.postMessage('{\"type\":\"zoom\",\"factor\":' + '9'.repeat(5000) + '}');
+document.title = 'x'.repeat(2000000); document.title = '\\ud800'; })()"
+
+const _ADDRESSES = "for (const u of ['http://[', 'http://a:b@c:99999/', 'https://\\ud800', 'blob:', 'blob:http://', '//', 'http:///', '\\\\\\\\srv\\\\x', 'x'.repeat(100000), 'https://' + 'a'.repeat(100000)]) try { window.open(u) } catch { }"
+
+fn window_on_screen(t Trial) ! {
+	make_dir(t.home)?
+	write_file(t.home + "\\window.json", "{\"welcome\":false,\"w\":900,\"h\":600,\"x\":30000,\"y\":30000,\"max\":false,\"dark\":false,\"caption\":\"#D9E3F5\"}")?
+	o := open_with(t, [], {"BLUESCREEN_JANELA": "", "BLUESCREEN_BANDEJA": "1"})?
+	p := started(t, o)?
+	soon(5000, () => shown(o))
+	h := main_of(o)?.h
+	// com um projeto aberto a página não volta sozinha às boas-vindas
+	trust(t, t.lab)?
+	longan.eval(p, "openProject(${json_quote(t.lab)})")?
+	longan.until(p, "o projeto", "!!S.project && !document.body.classList.contains('welcome')")?
+	sleep(900)
+	_sizes(t, p, h)?
+	_dialog(t, o, h)
+	longan.eval(p, _JUNK)?
+	sleep(2500)
+	check(t, "1.500 mensagens de lixo", alive(o), "")
+	to_window(p, "{\"type\":\"zoom\",\"factor\":1}")?
+	longan.eval(p, _ADDRESSES)?
+	sleep(800)
+	check(t, "endereços tortos", alive(o), "")
+	for i in 0..4 { move_to(h, 10 + 100 * i, 10, 300 + 100 * i, 200 + 100 * i) }
+	sleep(300)
+	check(t, "de pé, com a página viva", alive(o) && holds(p, "1 + 1 === 2") && !contains(said(o), "runtime error") && !contains(said(o), "trap:"), "")
+	post_to(h, WM_CLOSE, 0, 0)
+	check(t, "na bandeja", soon(3000, () => !shown(o)) && alive(o), "")
+	longan.detach(p)
+	as_program(t, "quit")
+	check(t, "sair", left_well(o, 6000), "código ${code_of(o)}")
+}
+
+fn _sizes(t Trial, p longan.Page, h int) ! {
+	size := () => text_of(p, "innerWidth + 'x' + innerHeight")
+	shape := () => {
+		w := window_now(h)
+		return "${w.x},${w.y},${w.width},${w.height}"
+	}
+	screen := longan.get[[]int](p, "[screen.width, screen.height, screen.availHeight]")?
+	whole := "0,0,${screen[0]},${screen[1]}"
+	free := "${screen[0]}x${screen[2]}"
+	at := window_now(h)
+	check(t, "guardada numa tela que não existe mais, volta para a que existe", at.x >= 0 && at.x < screen[0] && at.y < screen[1], "${shape()} tela ${screen}")
+	normal := shape()
+	to_window(p, "{\"type\":\"theme\",\"dark\":true,\"caption\":\"#0F1A2E\"}")?
+	to_window(p, "{\"type\":\"max\"}")?
+	check(t, "maximizar: a página cobre a área livre, sem sobra", soon(5000, () => size() == free), "${size()} de ${free}")
+	check(t, "a página sabe", soon(2000, () => holds(p, "document.documentElement.classList.contains('maxed')")), "")
+	to_window(p, "{\"type\":\"fullscreen\",\"on\":true}")?
+	check(t, "tela cheia a partir da maximizada", soon(5000, () => size() == "${screen[0]}x${screen[1]}" && shape() == whole), shape())
+	to_window(p, "{\"type\":\"fullscreen\",\"on\":true}")?
+	to_window(p, "{\"type\":\"fullscreen\",\"on\":false}")?
+	check(t, "sair volta à maximizada", soon(5000, () => size() == free), size())
+	to_window(p, "{\"type\":\"max\"}")?
+	check(t, "restaurar volta ao tamanho", soon(5000, () => shape() == normal), "${shape()} era ${normal}")
+	to_window(p, "{\"type\":\"fullscreen\",\"on\":true}")?
+	check(t, "tela cheia", soon(5000, () => shape() == whole), shape())
+	to_window(p, "{\"type\":\"fullscreen\",\"on\":false}")?
+	check(t, "e volta", soon(5000, () => shape() == normal), shape())
+	to_window(p, "{\"type\":\"min\"}")?
+	check(t, "minimizar", soon(5000, () => shape() != normal), shape())
+	as_program(t, "activate")
+	check(t, "minimizada volta quando chamada", soon(5000, () => shape() == normal), shape())
+	to_window(p, "{\"type\":\"welcome\",\"on\":true}")?
+	check(t, "boas-vindas: pequena", soon(5000, () => size() == "920x620"), size())
+	to_window(p, "{\"type\":\"welcome\",\"on\":false}")?
+	check(t, "e volta das boas-vindas", soon(5000, () => shape() == normal), shape())
+	to_window(p, "{\"type\":\"max\"}")?
+	saved := () => json_file(t.home + "\\window.json")
+	check(t, "maximizada, guarda o tamanho de antes", soon(5000, () => dig(saved(), "max") == JBool(true) && dig_int(saved(), "w") == at.width && dig_int(saved(), "h") == at.height), json_text(saved()))
+}
+
+fn _dialog(t Trial, o Program, h int) {
+	asked := later(t, "project/pick", "{}")
+	box := () => first_of(o.proc.id, "#32770") or Window{}
+	check(t, "escolher pasta: a caixa do Windows abre", soon(8000, () => box().shown), "")
+	sleep(500)
+	check(t, "e fica por cima da janela", owner_of(box().h) == h, "${owner_of(box().h)} ${h}")
+	post_to(box().h, 0x111, 2, 0)
+	check(t, "cancelar", answer(asked).text == "{\"path\":null}", "")
+}

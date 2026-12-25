@@ -1,0 +1,17 @@
+// O ambiente que begin_clean deixa para quem o teste abre.
+
+import "limpo.lych"
+
+test "o que o teste abre só escuta nesta máquina e não recebe chaves" {
+	if len(args()) > 0 {
+		begin_clean() catch e { println(e) }
+		r := run([(env("SYSTEMROOT") or "") + "\\System32\\cmd.exe", "/d", "/c", "set"]) catch e { fail e }
+		print(r.out)
+		flush()
+		exit(0)
+	}
+	r := run([exe_path(), "ver"], RunOptions{env: {"LYCHEE_HOST": "0.0.0.0", "BLUESCREEN_LAN_HOST": "", "SEGREDO_DE_TESTE": "vazou"}})?
+	seen := map(split(r.out, "\n"), trim)
+	assert contains(seen, "LYCHEE_HOST=127.0.0.1") && contains(seen, "BLUESCREEN_LAN_HOST=127.0.0.1")
+	assert !contains(r.out, "vazou") && contains(r.out, "LYCHEE_PKG=")
+}

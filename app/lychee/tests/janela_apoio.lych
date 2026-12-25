@@ -1,0 +1,205 @@
+// O que os testes da janela dividem: abrir o BlueScreen fora da tela, falar com ele como um programa, com a página dele
+// pela porta de depuração do WebView2, e conferir. Só encerra o que abriu.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "../win"
+import "barra.lych"
+import "chave.lych"
+import "fora.lych"
+
+// Um teste: a porta e a pasta de dados são só dele. `lab`: onde ficam os projetos de mentira, sem espaço no nome.
+struct Trial { name str  exe str  port int  lab str  home str  bar Bar  opened []Program  homes []str  bad int }
+
+struct Program { proc Proc  dbg int  log str  born int }
+
+struct Answer { status int  text str }
+
+const MAIN = "BlueScreenLychee"
+
+// ----- conferir -----
+
+fn check(t Trial, what str, ok bool, extra str) {
+	word := "ok    "
+	if !ok {
+		word = "FALHOU"
+		t.bad += 1
+	}
+	more := ""
+	said_ := trim(extra)
+	// de quem passou basta a primeira linha
+	if ok { said_ = split(said_, "\n")[0] }
+	if said_ != "" { more = "  (${said_[..min(300, len(said_))]})" }
+	println("${word} ${what}${more}")
+	flush()
+}
+
+// Quantos ms até ser verdade; -1 se não foi.
+fn within(ms int, f fn() bool) int {
+	began := time_ms()
+	while time_ms() - began < ms {
+		if f() { return time_ms() - began }
+		sleep(30)
+	}
+	return -1
+}
+
+fn soon(ms int, f fn() bool) bool { return within(ms, f) >= 0 }
+
+fn dig(j Json, path str) Json {
+	x := j
+	for k in split(path, ".") { x = json_get(x, k) or JNull }
+	return x
+}
+
+fn dig_text(j Json, path str) str {
+	match dig(j, path) {
+		JStr(s) { return s }
+		else { return "" }
+	}
+}
+
+fn dig_int(j Json, path str) int {
+	match dig(j, path) {
+		JNum(n) { return int(n) }
+		else { return -1 }
+	}
+}
+
+fn parsed(text str) Json { return json_parse(text) or JNull }
+
+fn json_file(path str) Json { return parsed(read_file(path) or "") }
+
+// ----- o programa -----
+
+fn _free_port() !int {
+	server := http_open("127.0.0.1", 0)?
+	port := http_port_of(server)
+	http_shutdown(server)
+	return port
+}
+
+fn open_ide(t Trial, more []str) !Program { return open_with(t, more, make(map[str]str))? }
+
+// Solto deste programa no que toca ao Lychee, para se ver o que ele deixa ao sair; o conjunto de begin_clean o encerra.
+fn open_with(t Trial, more []str, vars map[str]str) !Program {
+	dbg := _free_port()?
+	if text := vars["DBG"] { dbg = parse_int(text)? }
+	cmd := [t.exe]
+	for m in more { append(cmd, m) }
+	full := {"BLUESCREEN_HOME": t.home, "BLUESCREEN_PORT": str(t.port), "BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": t.lab, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows"}
+	for k, v in vars {
+		if k != "DBG" { full[k] = v }
+	}
+	log := "${t.lab}\\saida-${t.name}-${len(t.opened)}.log"
+	p := Program{proc: proc_start(cmd, RunOptions{env: full, output: log, detached: true})?, dbg: dbg, log: log, born: time_ms()}
+	append(t.opened, p)
+	return p
+}
+
+fn code_of(p Program) ?int { return proc_wait(p.proc, 0) }
+
+fn alive(p Program) bool { return code_of(p) == none }
+
+fn left(p Program, ms int) bool { return soon(ms, () => !alive(p)) }
+
+fn left_well(p Program, ms int) bool { return left(p, ms) && (code_of(p) or -1) == 0 }
+
+fn said(p Program) str { return read_file(p.log) or "" }
+
+fn stop(p Program) { proc_stop(p.proc, 0) }
+
+fn main_of(p Program) !Window { return first_of(p.proc.id, MAIN) or fail "sem janela: ${said(p)}" }
+
+fn shown(p Program) bool {
+	w := first_of(p.proc.id, MAIN) or return false
+	return w.shown
+}
+
+// Os programas que a IDE abriu dela mesma: o Estúdio é um.
+fn studios(o Program) []int { return map(filter(win.processes(), x => x.parent == o.proc.id && lower(x.name) == "bluescreen.exe"), x => x.id) }
+
+// Apaga a pasta de dados; o navegador da janela anterior pode ainda estar saindo.
+fn fresh(dir str) ! {
+	limit := time_ms() + 25000
+	while win.folder(dir) {
+		delete_tree(dir) catch e {
+			if time_ms() > limit { fail e }
+		}
+		if win.folder(dir) { sleep(100) }
+	}
+}
+
+// Encerra tudo o que o teste abriu, diz que navegador ficou, e não deixa perfil nenhum.
+fn finish(t Trial) ! {
+	for p in t.opened { stop(p) }
+	for p in t.opened {
+		soon(4000, () => len(browsers_of(p.proc.id)) == 0)
+		for b in browsers_of(p.proc.id) {
+			println("o navegador ${b} ficou depois da saída")
+			run(["taskkill", "/F", "/T", "/PID", str(b)])?
+		}
+	}
+	fresh(t.home)?
+	for h in t.homes { fresh(h)? }
+}
+
+// ----- os pedidos -----
+
+fn ask_with(t Trial, route str, body ?str, headers map[str]str) Answer {
+	full := {"x-bluescreen-token": test_key()}
+	for k, v in headers { full[k] = v }
+	method := "GET"
+	if body != none { method = "POST" }
+	r := http_fetch(method, "http://127.0.0.1:${t.port}/api/${route}", full, body or "") catch e { return Answer{text: e} }
+	return Answer{status: r.status, text: str(r.body)}
+}
+
+fn ask(t Trial, route str) Answer { return ask_with(t, route, none, make(map[str]str)) }
+
+fn tell(t Trial, route str, body str) Answer { return ask_with(t, route, body, make(map[str]str)) }
+
+fn as_program(t Trial, route str) Answer { return ask_with(t, route, "", {"x-bluescreen": "takeover"}) }
+
+struct _Asked { port int  route str  body str  out chan Answer }
+
+fn _ask_there(a _Asked) { send(a.out, tell(Trial{port: a.port}, a.route, a.body)) }
+
+// Um pedido que só acaba quando alguém responde à caixa que ele abre.
+fn later(t Trial, route str, body str) chan Answer {
+	out := make(chan Answer, 1)
+	spawn(_ask_there, _Asked{port: t.port, route: route, body: body, out: out})
+	return out
+}
+
+fn answer(c chan Answer) Answer { return recv(c, 15000) or Answer{text: "sem resposta em 15 s"} }
+
+fn trust(t Trial, dir str) ! {
+	r := tell(t, "trust?project=${replace(replace(dir, "\\", "%5C"), ":", "%3A")}", "{\"trust\":true}")
+	if r.status != 200 { fail "a pasta não ficou de confiança: ${r.status} ${r.text}" }
+}
+
+// ----- a página -----
+
+fn page_of(t Trial, p Program, part str) !longan.Page {
+	return longan.attach(t.name, p.dbg, part, longan.Options{wait_ms: 10000, shots: t.lab + "\\prints"}) catch e { fail "${e}\n${said(p)}" }
+}
+
+// A página principal, já de pé.
+fn started(t Trial, p Program) !longan.Page {
+	page := page_of(t, p, ":${t.port}")?
+	longan.until(page, "a página de pé", "typeof S === 'object' && S.started === true")?
+	return page
+}
+
+fn holds(p longan.Page, code str) bool { return longan.get[bool](p, code) or false }
+
+fn text_of(p longan.Page, code str) str { return longan.get[str](p, "String(${code})") catch e { return "ERRO ${e}" } }
+
+// Sem o gesto de uma pessoa, que o longan finge em tudo o que roda.
+fn without_click(p longan.Page, code str) ! { longan.call(p, "Runtime.evaluate", json_encode({"expression": code}))? }
+
+fn to_window(p longan.Page, message str) ! { longan.eval(p, "ipc.postMessage(${json_quote(message)})")? }

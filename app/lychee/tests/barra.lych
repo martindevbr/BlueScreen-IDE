@@ -1,0 +1,55 @@
+// Uma barra de tarefas de mentira, para a área de trabalho dos testes, que não tem nenhuma: aceita os ícones que os
+// programas põem na bandeja, guarda o último e sabe clicar nele.
+
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/sys"
+
+extern "user32.dll" "FindWindowW" fn _find(class ptr, title int) int
+extern "user32.dll" "PostMessageW" fn _post(h int, msg int, a int, b int) i32
+
+const _COPYDATA = 0x4a
+
+// Onde ficam a janela do último ícone (0: ele saiu) e a mensagem que ela quer receber, no bloco da barra.
+const _ICON = 64
+const _MESSAGE = 72
+
+fn _on_message(h int, what int, a int, b int) int {
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s == 0 || what & 0xffffffff != _COPYDATA { return frame.on_basic(s, h, what, a, b) }
+	head := sys.peek(b, 24)
+	if sys.get32(head, 0) != 1 || sys.get32(head, 8) < 40 { return 0 }
+	d := sys.peek(sys.get64(head, 16), 40)
+	kind := sys.get32(d, 4)
+	if kind > 2 { return 0 }
+	if kind == 0 { frame.set_cell(s, _MESSAGE, sys.get32(d, 24)) }
+	if kind != 1 { frame.set_cell(s, _ICON, sys.get32(d, 12) * sys.bit(kind == 0)) }
+	return 1
+}
+
+struct Bar { at int }
+
+fn _serve(ready chan Bar) {
+	s := frame.block_new()
+	h := frame.window_new(s, frame.encoded(_on_message), "Shell_TrayWnd", "", 0, 0x80, frame.Rect{}, 0) catch e {
+		eprintln(e)
+		return
+	}
+	frame.set_cell(s, frame.AT_WINDOW, h)
+	send(ready, Bar{at: s})
+	frame.loop_run(frame.Loop{})
+	eprintln("barra ${h} parou")
+}
+
+// Um clique de botão esquerdo no ícone deste programa. false: ele não tem nenhum.
+fn click_icon(b Bar, pid int) bool {
+	h := frame.cell(b.at, _ICON)
+	return h != 0 && frame.owner_of(h) == pid && _post(h, frame.cell(b.at, _MESSAGE), 1, 0x202) != 0
+}
+
+// Só onde não há a do Windows: a de verdade é de quem usa o computador.
+fn open_bar() !Bar {
+	if _find(sys.wide("Shell_TrayWnd"), 0) != 0 { fail "aqui já há uma barra de tarefas" }
+	ready := make(chan Bar, 1)
+	spawn(_serve, ready)
+	return recv(ready, 5000) or fail "a barra de mentira não abriu"
+}
