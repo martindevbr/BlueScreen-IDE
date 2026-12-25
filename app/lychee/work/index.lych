@@ -1,10 +1,12 @@
 // O índice de arquivos do projeto: caminho, tamanho e data de cada um, com a classe e o pacote nos fontes Java.
 // As pastas são lidas por várias threads; a ordem final é a de uma varredura em profundidade.
 
+import "std/crypto"
 import "std/json"
 import "../base"
 import "../guard"
 import "../hub"
+import "../watch"
 import "../win"
 
 const MAX_INDEX = 30000
@@ -15,39 +17,61 @@ struct Extension { ext str  size int  files int }
 
 // O que se guarda de uma varredura. `list`: um arquivo com {"files":[...],"truncated":..,"limit":..}, a resposta que a
 // página pede a cada busca em tudo. A lista em si não fica na memória: num projeto de 10.000 arquivos é quase 1 MB.
-struct Summary { list str  cut bool  files int  bytes int  extensions []Extension  failed str }
+// `mark`: o número da vigia quando a varredura começou; enquanto ela não vir arquivo novo, apagado ou renomeado, a lista vale.
+struct Summary { list str  cut bool  files int  bytes int  extensions []Extension  failed str  mark int }
 
 const _LISTS = "indice-"
 
 fn _paths_key(project str) str { return "caminhos:${base.fold_case(project)}" }
 
-// Vale por um minuto. Pedidos ao mesmo tempo esperam a mesma varredura. `tmp`: onde fica a lista.
-fn index_of(h hub.Hub, project str, fresh bool, tmp str) !Summary {
+// Quanto a lista vale: com a vigia, até algo mudar, e por no máximo dez minutos; sem ela, um minuto.
+const _WATCHED = 600000
+const _BLIND = 60000
+
+// Pedidos ao mesmo tempo esperam a mesma varredura. `tmp`: onde fica a lista.
+fn index_of(h hub.Hub, eye watch.Watcher, project str, fresh bool, tmp str) !Summary {
 	key := "indice:${base.fold_case(project)}"
 	if !fresh {
-		if x := _kept(h, key) { return x }
+		if x := _kept(h, eye, project, key) { return x }
 	}
 	before := hub.count(h, key)
 	return hub.alone(h, key, 60000, () => {
 		// outro pedido terminou a varredura enquanto este esperava a vez
 		if hub.count(h, key) != before {
-			if x := _kept(h, key) { return x }
+			if x := _kept(h, eye, project, key) { return x }
 		}
 		// numa thread à parte: a memória de uma varredura só volta ao Windows quando a thread que a fez acaba
+		mark := watch.mark(eye, project)
 		out := make(chan Summary, 1)
 		spawn(_sweep, h, project, fresh, tmp, out)
 		x := recv(out) or Summary{failed: "a varredura parou"}
 		if x.failed != "" { fail x.failed }
-		hub.put(h, key, json_encode(x), 60000)
+		x.mark = mark
+		ttl := _WATCHED
+		if mark < 0 { ttl = _BLIND }
+		hub.put(h, key, json_encode(x), ttl)
 		hub.bump(h, key)
 		return x
 	})?
 }
 
-fn _kept(h hub.Hub, key str) ?Summary {
+fn _kept(h hub.Hub, eye watch.Watcher, project str, key str) ?Summary {
 	x := json_decode[Summary](hub.get(h, key) or "") or return none
 	if !win.regular(x.list) { return none }
+	if x.mark < 0 { return x }
+	paths := watch.moved(eye, project, x.mark) or return none
+	if len(paths) == 0 { return x }
+	// salvar troca o arquivo por outro com o mesmo nome: a lista não muda por isso
+	list := "\n" + (hub.get(h, _paths_key(project)) or return none)
+	if len(paths) > 100 || any(paths, p => _news(list, project, p)) { return none }
 	return x
+}
+
+// `list`: os caminhos que a lista já tem, um por linha. Uma pasta que chega cheia avisa só dela mesma.
+fn _news(list str, project str, path str) bool {
+	at := on_disk(project, path)
+	if win.folder(at) { return !contains(list, "\n${path}/") && len(win.list(at)) > 0 }
+	return contains(list, "\n${path}\n") != win.regular(at) || contains(list, "\n${path}/")
 }
 
 fn _sweep(h hub.Hub, project str, fresh bool, tmp str, out chan Summary) {
@@ -81,20 +105,29 @@ fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
 		at[ext].files += 1
 	}
 	win.make_dirs(tmp)?
-	// as listas de antes: um pedido que começou há pouco ainda pode estar lendo a dele
+	// as listas de antes: um pedido que começou há pouco ainda pode estar lendo a dele, e a de outro projeto ainda vale
+	mine := "${_LISTS}${sha256_hex(base.fold_case(project))[..12]}-"
 	for e in win.list(tmp) {
-		if starts_with(e.name, _LISTS) && float(unix_time()) * 1000.0 - e.mtime > 120000.0 { win.erase("${tmp}\\${e.name}") }
+		age := float(unix_time()) * 1000.0 - e.mtime
+		if (starts_with(e.name, mine) && age > 30000.0) || (starts_with(e.name, _LISTS) && age > 2.0 * float(_WATCHED)) { win.erase("${tmp}\\${e.name}") }
 	}
-	s.list = "${tmp}\\${_LISTS}${win.unique()}.json"
+	s.list = "${tmp}\\${mine}${win.unique()}.json"
 	win.save(s.list, "{\"files\":${base.list_of(map(files, _file_json))},\"truncated\":${s.cut},\"limit\":${MAX_INDEX}}")?
-	hub.put(h, _paths_key(project), str(paths), 120000)
+	hub.put(h, _paths_key(project), str(paths), 2 * _WATCHED)
 	return s
 }
 
 // Os textos do projeto que não vêm de fora nem são gerados.
-fn own_paths(h hub.Hub, project str, tmp str) ![]str {
-	index_of(h, project, false, tmp)?
-	return filter(lines(hub.get(h, _paths_key(project)) or ""), f => !_third_party(f))
+fn own_paths(h hub.Hub, eye watch.Watcher, project str, tmp str) ![]str { return filter(_paths(h, eye, project, tmp)?.list, f => !_third_party(f)) }
+
+struct _Paths { list []str  cut bool }
+
+// Os textos do projeto. A lista mora na guarda, que joga fora o mais antigo quando enche: aí se varre de novo.
+fn _paths(h hub.Hub, eye watch.Watcher, project str, tmp str) !_Paths {
+	x := index_of(h, eye, project, false, tmp)?
+	if t := hub.get(h, _paths_key(project)) { return _Paths{list: lines(t), cut: x.cut} }
+	x = index_of(h, eye, project, true, tmp)?
+	return _Paths{list: lines(hub.get(h, _paths_key(project)) or ""), cut: x.cut}
 }
 
 // Só a lista, para quem a pede sem o resto.

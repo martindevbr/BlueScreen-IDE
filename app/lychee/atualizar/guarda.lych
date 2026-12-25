@@ -45,9 +45,9 @@ fn guard(args []str) {
 	home := args[2]
 	exe := "${dir}\\${EXE}"
 	// só mexe numa instalação nossa, e quem a abriu foi o programa dela
-	if len(installed(dir)) == 0 || !base.same(base.parent(base.absolute(exe_path(), dir)), "${work_dir(dir)}\\guarda") { return }
+	if len(installed(dir)) == 0 || !base.same_file(base.parent(base.absolute(exe_path(), dir)), "${work_dir(dir)}\\guarda") { return }
 	for i in 0..300 {
-		if !base.same(nativo.program_of(pid), exe) { break }
+		if !base.same_file(nativo.program_of(pid), exe) { break }
 		sleep(100)
 	}
 	cmd := [exe]
@@ -71,7 +71,7 @@ fn guard(args []str) {
 fn running(dir str) bool {
 	exe := "${dir}\\${EXE}"
 	for p in win.processes() {
-		if lower(p.name) == lower(EXE) && base.same(nativo.program_of(p.id), exe) { return true }
+		if lower(p.name) == lower(EXE) && base.same_file(nativo.program_of(p.id), exe) { return true }
 	}
 	return false
 }

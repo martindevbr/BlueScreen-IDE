@@ -128,12 +128,11 @@ fn process_wait(process int) int {
 	return sys.get32(code, 0)
 }
 
-// Fecha o pseudoconsole: o Windows avisa e encerra tudo que está ligado a ele. O shell que não sair é encerrado.
-// A saída (`output`) quem fecha é a thread que a lê.
-fn pty_close(p Pty) {
+// Encerra o shell e fecha o pseudoconsole: o Windows avisa e encerra tudo que está ligado a ele. A entrada e a saída quem
+// fecha é quem as usa.
+fn pty_end(p Pty) {
 	_terminate(p.process, 1)
 	_close_pty(p.console)
-	close_handle(p.input)
 }
 
 // Os argumentos numa linha só, pelas regras de aspas dos programas em C.

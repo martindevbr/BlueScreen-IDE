@@ -1,20 +1,22 @@
-// Uma aba do terminal: o shell num pseudoconsole, ligado à página por WebSocket. Da página vêm {"i": "teclas"} e
-// {"r": [colunas, linhas]}; para ela vão a saída em binário e {"ready"}, {"exit"} ou {"error"}.
+// A conversa de uma página com um terminal, por WebSocket. Da página vêm {"i": "teclas"}, {"r": [colunas, linhas]},
+// {"t": "nome da aba"} e {"x": 1} (fechar de vez). Para ela vão a saída em binário e {"ready"}, {"caught"} (acabou de
+// repetir o que já tinha saído), {"exit"}, {"gone"}, {"busy"} ou {"error"}. A página que some não leva o shell junto.
 
 import "std/json"
 import "std/ws"
 import "../base"
 import "../guard"
+import "../hub"
 import "../win"
 
 struct Open { shell Shell  dir str  cols int  rows int }
 
+// `id`: um terminal que já existe; vazio, abre outro. `h`: de onde sai o número de cada visita.
+struct Visit { rooms Rooms  h hub.Hub  id str  open Open }
+
 fn _read(output int, out chan str) {
-	if !guard.safe("a saída do terminal", () => _read_now(output, out)) {
-		send(out, "\r\n[BlueScreen] um erro da própria IDE parou este terminal; abra outra aba. O detalhe está em bluescreen.log\r\n")
-		win.close_handle(output)
-		close(out)
-	}
+	if !guard.safe("a saída do terminal", () => _read_now(output, out)) { win.close_handle(output) }
+	close(out)
 }
 
 fn _read_now(output int, out chan str) {
@@ -24,84 +26,80 @@ fn _read_now(output int, out chan str) {
 		send(out, s)
 	}
 	win.close_handle(output)
-	close(out)
 }
 
 fn _wait(process int, done chan int) {
-	if !guard.safe("a espera do terminal", () => _wait_now(process, done)) {
-		close(done)
-	}
-}
-
-fn _wait_now(process int, done chan int) {
-	send(done, win.process_wait(process))
+	guard.safe("a espera do terminal", () => send(done, win.process_wait(process)))
 	close(done)
 }
 
 // O terminal não abre aqui: a página mostra o motivo no lugar do shell.
 fn refused(ws Ws, why str) ! { ws_send(ws, base.object(["error", base.quote(why)]))? }
 
-fn session(ws Ws, o Open) ! {
-	ws.max = 16777216
+fn _environment(s Shell) map[str]str {
 	vars := win.env_all()
 	// o que é só da IDE não passa para os programas do terminal
 	for k in ["LYCHEE_HOST", "BLUESCREEN_TOKEN"] { win.env_drop(vars, k) }
 	win.env_put(vars, "TERM", "xterm-256color")
 	win.env_put(vars, "COLORTERM", "truecolor")
 	win.env_put(vars, "TERM_PROGRAM", "BlueScreen")
-	for k, v in o.shell.vars { win.env_put(vars, k, v) }
-	args := map(o.shell.args, a => replace(a, "{cwd}", o.dir))
-	p := win.pty_open(o.shell.program, args, o.dir, vars, o.cols, o.rows) catch e {
-		refused(ws, "não deu para iniciar ${o.shell.name}: ${e}")?
-		return
-	}
-	// a saída espera a página: um comando que despeja texto sem parar não enche a memória
-	out := make(chan str, 64)
-	done := make(chan int, 1)
-	spawn(_read, p.output, out)
-	spawn(_wait, p.process, done)
-	_talk(ws, o, p, out, done) catch e { }
-	win.pty_close(p)
-	// solta a thread que lê, se ela parou num canal cheio, e só fecha o processo quando ninguém mais espera por ele
-	while true { recv(out, 5000) or break }
-	while true { recv(done, 5000) or break }
-	win.close_handle(p.process)
+	for k, v in s.vars { win.env_put(vars, k, v) }
+	return vars
 }
 
-fn _talk(ws Ws, o Open, p win.Pty, out chan str, done chan int) ! {
-	ws_send(ws, "{\"ready\":{\"pid\":${p.pid},\"shell\":${base.quote(o.shell.name)},\"cwd\":${base.quote(o.dir)}}}")?
-	msgs := ws_messages(ws)
-	screen := out
-	while true {
-		// as teclas primeiro: o Ctrl+C passa na frente de uma saída que não para
-		i := select(msgs, screen, done)
-		if i == 0 { _input(p, recv(msgs)?) }
-		if i == 1 {
-			part := recv(screen) catch e {
-				// o pseudoconsole fechou a saída antes de o código do processo chegar
-				screen = make(chan str)
-				continue
-			}
-			ws_send_binary(ws, part)?
-		}
-		if i == 2 {
-			code := recv(done)?
-			// o que o shell escreveu por último ainda está chegando
-			until := time_ms() + 300
-			while time_ms() < until {
-				last := recv(out, 80) or break
-				ws_send_binary(ws, last)?
-			}
-			ws_send(ws, "{\"exit\":${code}}")?
+fn session(ws Ws, v Visit) ! {
+	ws.max = 16777216
+	id := v.id
+	if id == "" {
+		o := v.open
+		args := map(o.shell.args, a => replace(a, "{cwd}", o.dir))
+		p := win.pty_open(o.shell.program, args, o.dir, _environment(o.shell), o.cols, o.rows) catch e {
+			refused(ws, "não deu para iniciar ${o.shell.name}: ${e}")?
 			return
 		}
+		id = _start(v.rooms, o, p)
+	}
+	if room := _find_room(v.rooms, id) {
+		if _visited(ws, room, hub.bump(v.h, "terminal-visita")) { return }
+	}
+	ws_send(ws, "{\"gone\":true}")?
+}
+
+// `false` quando ele acabou antes de responder.
+fn _visited(ws Ws, room _Room, me int) bool {
+	view := make(chan Said, 64)
+	if !_tell(room.acts, Join(me, view)) { return false }
+	_relay(ws, room, view) catch _e { }
+	// quem mostra pode estar parado, esperando lugar no canal: só depois de ouvir isto ele o fecha
+	spawn(_say_leave, room.acts, me)
+	for _s in view { }
+	return true
+}
+
+fn _say_leave(acts chan Act, me int) { _tell(acts, Leave(me)) }
+
+fn _relay(ws Ws, room _Room, view chan Said) ! {
+	msgs := ws_messages(ws)
+	while true {
+		// as teclas primeiro: o Ctrl+C passa na frente de uma saída que não para
+		i := select(msgs, view)
+		if i == 0 && !_input(room, recv(msgs)?) { return }
+		if i == 1 {
+			s := recv(view)?
+			if s.raw { ws_send_binary(ws, s.text)? } else { ws_send(ws, s.text)? }
+		}
 	}
 }
 
-fn _input(p win.Pty, text str) {
-	j := json_parse(text) or return
-	keys_ := base.text_at(j, "i")
-	if keys_ != "" { win.pty_write(p, keys_) }
+// `false` quando o terminal acabou.
+fn _input(room _Room, text str) bool {
+	j := json_parse(text) or return true
+	typed := base.text_at(j, "i")
+	if typed != "" && error_of(attempt(() => send(room.keys, typed))) != none { return false }
 	size := map(base.items_at(j, "r"), n => min(1999, max(2, int(base.number_in(n) or 80.0))))
-	if len(size) == 2 { win.pty_resize(p, size[0], size[1]) }
+	if len(size) == 2 && !_tell(room.acts, Size(size[0], size[1])) { return false }
+	name := base.text_at(j, "t")
+	if name != "" && !_tell(room.acts, Title(name[..min(200, len(name))])) { return false }
+	if json_get(j, "x") != none { return _tell(room.acts, End) }
+	return true
 }

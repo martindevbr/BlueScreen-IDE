@@ -1,4 +1,6 @@
-// Caminhos como a página os manda e como o Windows os guarda. Tudo aqui é conta em texto; quem olha o disco é win/.
+// Caminhos como a página os manda e como o Windows os guarda. Tudo aqui é conta em texto; só same_file e within_real olham o disco.
+
+import "../win"
 
 fn slashes(p str) str { return replace(p, "\\", "/") }
 
@@ -55,6 +57,14 @@ fn within(root str, target str) bool {
 }
 
 fn same(a str, b str) bool { return _bare(a) == _bare(b) }
+
+// O mesmo arquivo ou a mesma pasta no disco, também por um nome curto (C:\Users\RUNNER~1) ou uma junção. Se um dos dois
+// não existe mais, vale o texto.
+fn same_file(a str, b str) bool { return same(_real(a), _real(b)) || same(a, b) }
+
+fn _real(path str) str { return win.real_path(path) or path }
+
+fn within_real(root str, target str) bool { return within(_real(root), _real(target)) }
 
 // O caminho a partir de `root`, com barras normais; "." é a própria pasta.
 fn relative(root str, full str) str {

@@ -4,6 +4,7 @@
    Cygwin, Nushell, prompts do Visual Studio e perfis do Windows Terminal). O shell padrão fica lembrado.
    Ctrl+C copia quando há seleção (senão interrompe), Ctrl+V cola, botão direito abre o menu.
    Ctrl + roda do mouse sobre o terminal, Ctrl++ e Ctrl+- mudam o tamanho da letra só dele (Ctrl+0 volta).
+   O shell é do núcleo: ao recarregar a página, ou se a ligação cair, a aba volta com ele e com o que já tinha saído.
    Expõe bs.terminal: open(cwd, shellId), run(texto) e shells(). */
 (function (bs) {
 
@@ -61,7 +62,7 @@ const tmDefault = () => (TM.shells || []).find(s => s.id === TM.def) || (TM.shel
 // ----- abrir / fechar -----
 function tmShow(on) {
   const con = $('#termCon'); const show = on ?? con.hidden;
-  con.hidden = !show; tmStripState();
+  con.hidden = !show; tmStripState(); tmRemember();
   if (show) { if (!TM.list.length) tmOpen(); else tmFocus(TM.active); }
   else (S.active?.mode === 'diff' ? diffEditor?.getModifiedEditor() : editor)?.focus();
 }
@@ -74,7 +75,14 @@ async function tmOpen(cwd, shellId) {
   if (!sh) { toast('Nenhum shell encontrado'); return; }
   const dir = cwd || (S.project?.path) || '';
   const n = TM.list.filter(t => t.shell.id === sh.id).length;
-  const t = { id: ++TM.seq, shell: sh, cwd: dir, title: sh.name + (n ? ` (${n + 1})` : ''), alive: false, started: Date.now() };
+  const t = tmMake(sh, dir, sh.name + (n ? ` (${n + 1})` : ''));
+  tmActivate(t);
+  t.fit.fit();
+  tmConnect(t);
+  return t;
+}
+function tmMake(sh, cwd, title) {
+  const t = { id: ++TM.seq, shell: sh, cwd, title, alive: false, started: Date.now() };
   t.el = document.createElement('div'); t.el.className = 'tm-pane'; t.el.dataset.zoom = 'terminal'; $('#tmBody').appendChild(t.el);
   t.term = new Terminal({ fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", fontSize: tmFont(), lineHeight: 1.2, cursorBlink: true, cursorStyle: 'bar', scrollback: 10000, allowProposedApi: true, theme: tmTheme(), windowsPty: { backend: 'conpty' }, rightClickSelectsWord: false, macOptionIsMeta: true });
   t.fit = new FitAddon.FitAddon(); t.term.loadAddon(t.fit);
@@ -90,24 +98,61 @@ async function tmOpen(cwd, shellId) {
   t.el.addEventListener('contextmenu', (e) => tmMenu(e, t));
   // teclas do terminal não disparam os atalhos da IDE, só os de janela (Alt+número, Alt+F12, F11)
   t.el.addEventListener('keydown', (e) => { const k = keyCombo(e); if (!/^Alt\+(\d|F12|P)$|^F11$|^Ctrl\+Shift\+T$/.test(k)) e.stopPropagation(); });
-  TM.list.push(t); tmActivate(t);
-  t.fit.fit();
-  tmConnect(t);
+  TM.list.push(t);
   return t;
+}
+// ----- voltar aos shells que continuaram abertos no núcleo -----
+// esta aba do navegador lembra quais eram os dela, a ordem e se o painel estava à vista
+const TM_MINE = 'terminais';
+function tmRemember() {
+  if (TM.leaving) return;
+  try { sessionStorage.setItem(TM_MINE, JSON.stringify({ ids: TM.list.map(t => t.sid).filter(Boolean), on: TM.active?.sid, open: !$('#termCon').hidden })); } catch { /* sem isto, voltam na ordem do núcleo */ }
+}
+async function tmRestore() {
+  let mine = {}; try { mine = JSON.parse(sessionStorage.getItem(TM_MINE)) || {}; } catch { /* nada lembrado */ }
+  const ids = mine.ids || [], look = async () => (await api('terminal/live', {}, { quiet: true })).live || [];
+  let live; try { live = await look(); } catch { return; } // pela rede não há terminal
+  // a página de antes pode ainda não ter soltado os dela
+  for (let i = 0; i < 10 && live.some(x => x.seen && ids.includes(x.id)); i++) { await new Promise(r => setTimeout(r, 200)); live = await look().catch(() => []); }
+  live = live.filter(x => !x.seen && !TM.list.some(t => t.sid === x.id)); if (!live.length || !window.Terminal) return;
+  const at = (x) => { const i = ids.indexOf(x.id); return i < 0 ? ids.length : i; };
+  await tmShells();
+  if (mine.open) { $('#termCon').hidden = false; tmStripState(); }
+  for (const x of live.sort((a, b) => at(a) - at(b))) {
+    const sh = TM.shells.find(s => s.id === x.shell) || { id: x.shell, name: x.shell, kind: '' };
+    const t = tmMake(sh, x.cwd, x.title || sh.name); t.sid = x.id;
+    if (!TM.active || x.id === mine.on) { TM.active = t; TM.list.forEach(o => o.el.classList.toggle('on', o === t)); }
+    tmConnect(t);
+  }
+  tmTabs();
 }
 function tmConnect(t) {
   const u = new URL('/api/terminal/ws', location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   u.searchParams.set('shell', t.shell.id); if (t.cwd) u.searchParams.set('cwd', t.cwd);
+  if (t.sid) u.searchParams.set('id', t.sid);
   u.searchParams.set('cols', t.term.cols); u.searchParams.set('rows', t.term.rows);
   const ws = t.ws = new WebSocket(u); ws.binaryType = 'arraybuffer';
   ws.onmessage = (ev) => {
     if (typeof ev.data !== 'string') { t.term.write(new Uint8Array(ev.data)); return; }
     let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m.ready) { t.alive = true; t.pid = m.ready.pid; tmTabs(); if (t.pending) { tmSend(t, { i: t.pending }); t.pending = null; } }
+    if (m.ready) {
+      t.alive = true; t.pid = m.ready.pid; t.sid = m.ready.id; t.tries = 0;
+      if (m.ready.back) { t.mute = true; t.term.reset(); t.term.resize(m.ready.cols, m.ready.rows); } else tmSend(t, { t: t.title });
+      tmTabs(); tmRemember(); if (t.pending) { tmSend(t, { i: t.pending }); t.pending = null; }
+    }
+    // a saída guardada foi repetida: daqui em diante é ao vivo, no tamanho de agora
+    if (m.caught) t.term.write('', () => { t.mute = false; if (t.closed) return; try { t.fit.fit(); } catch {} tmSend(t, { r: [t.term.cols, t.term.rows] }); });
+    // {busy}: a ligação antiga ainda não caiu de todo; o onclose tenta de novo
+    if (m.gone) { t.sid = null; t.alive = true; t.started = 0; tmExited(t, null); }
     if (m.error) { t.term.write(`\r\n\x1b[31m${m.error}\x1b[0m\r\n`); }
-    if ('exit' in m) tmExited(t, m.exit);
+    if ('exit' in m) { t.sid = null; tmExited(t, m.exit); }
   };
-  ws.onclose = () => { if (t.alive) tmExited(t, null); };
+  ws.onclose = () => {
+    if (TM.leaving || t.closed || t.ws !== ws) return;
+    // a ligação caiu e o shell continua: volta a ele
+    if (t.sid && (t.tries = (t.tries || 0) + 1) <= 6) { setTimeout(() => { if (!t.closed) tmConnect(t); }, 250 * t.tries); return; }
+    if (t.alive || t.sid) { t.sid = null; t.alive = true; tmExited(t, null); }
+  };
   ws.onerror = () => { if (!t.alive && !t.closed) t.term.write('\r\n\x1b[31mNão foi possível abrir o terminal (só funciona no PC local).\x1b[0m\r\n'); };
 }
 function tmExited(t, code) {
@@ -116,13 +161,17 @@ function tmExited(t, code) {
   if (Date.now() - t.started > 3000 && (code === 0 || code === null)) { tmClose(t); return; }
   t.term.write(`\r\n\x1b[90m[processo encerrado${code != null ? ', código ' + code : ''}. Enter abre de novo]\x1b[0m\r\n`); tmTabs();
 }
-function tmSend(t, msg) { if (t.ws?.readyState === 1) t.ws.send(JSON.stringify(msg)); }
+function tmSend(t, msg) { if (t.ws?.readyState === 1 && !t.mute) t.ws.send(JSON.stringify(msg)); }
 function tmClose(t) {
-  t.closed = true; try { t.ws?.close(); } catch {}
+  t.closed = true; t.mute = false;
+  // fechar a aba encerra o shell; só sair da página não
+  if (t.ws?.readyState === 1) tmSend(t, { x: 1 }); else if (t.sid) apiPost('terminal/end', {}, { id: t.sid }).catch(() => {});
+  try { t.ws?.close(); } catch {}
   t.term.dispose(); t.el.remove();
   const i = TM.list.indexOf(t); TM.list.splice(i, 1);
   if (TM.active === t) { TM.active = null; const n = TM.list[i] || TM.list[i - 1]; if (n) tmActivate(n); }
   if (!TM.list.length) tmShow(false); else tmTabs();
+  tmRemember();
 }
 // ----- fechar com algo rodando: pergunta antes (regra do Martin) -----
 // "rodando" = o shell tem processos filhos (npm, java, python, um servidor...); parado no prompt fecha direto
@@ -161,7 +210,7 @@ BS.hooks.filter('app:can-quit', async () => {
 });
 function tmActivate(t) {
   TM.active = t; TM.list.forEach(x => x.el.classList.toggle('on', x === t));
-  tmTabs(); requestAnimationFrame(() => { try { t.fit.fit(); } catch {} tmFocus(t); });
+  tmTabs(); tmRemember(); requestAnimationFrame(() => { try { t.fit.fit(); } catch {} tmFocus(t); });
 }
 function tmFocus(t) { if (t) t.term.focus(); }
 function tmTabs() {
@@ -181,7 +230,7 @@ function tmTabs() {
 }
 function tmRename(t, el) {
   const nm = el.querySelector('.nm'); const inp = document.createElement('input'); inp.className = 'tm-ren'; inp.value = t.title; nm.replaceWith(inp); inp.focus(); inp.select();
-  const done = (ok) => { if (ok && inp.value.trim()) t.title = inp.value.trim(); tmTabs(); tmFocus(t); };
+  const done = (ok) => { if (ok && inp.value.trim()) { t.title = inp.value.trim(); tmSend(t, { t: t.title }); } tmTabs(); tmFocus(t); };
   inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
   inp.onblur = () => done(true);
 }
@@ -270,7 +319,11 @@ bs.hooks.filter('menu:file', (items, ctx) => {
   return [...items, '-', { label: 'Abrir no terminal', icon: TERM_ICO, action: () => tmOpen(rel ? absPath(rel) : S.project.path) }];
 });
 bs.hooks.on('codefont', tmRefont);
-window.addEventListener('beforeunload', () => TM.list.forEach(t => { try { t.ws.close(); } catch {} }));
+// ao recarregar, a página solta os terminais sem encerrá-los
+window.addEventListener('pagehide', () => { tmRemember(); TM.leaving = true; TM.list.forEach(t => { try { t.ws.close(); } catch {} }); });
+setTimeout(tmRestore);
 bs.terminal = { prefs: { shell: () => (tmDefault() || {}).id || TM.def, setShell(id) { TM.def = id; store.set('termShell', id); }, font: () => tmFont(), zoom: (step) => tmZoom(step) },
-  open: (cwd, shell) => tmOpen(cwd, shell), run: async (text, cwd) => { const t = (cwd ? null : TM.active) || await tmOpen(cwd); if (!t) return; if (t.alive) tmSend(t, { i: text + '\r' }); else t.pending = text + '\r'; }, shells: () => tmShells() };
+  open: (cwd, shell) => tmOpen(cwd, shell), run: async (text, cwd) => { const t = (cwd ? null : TM.active) || await tmOpen(cwd); if (!t) return; if (t.alive) tmSend(t, { i: text + '\r' }); else t.pending = text + '\r'; }, shells: () => tmShells(),
+  // o que está escrito no terminal da vez
+  text: () => { const b = TM.active?.term.buffer.active; return b ? Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) || '').join('\n') : ''; } };
 })(window.BS);

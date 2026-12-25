@@ -85,7 +85,7 @@ fn _pipe_of(port int, home str) str { return "bluescreen-${port}-${sha256_hex(ba
 fn _ours(pid int) bool {
 	other := nativo.program_of(pid)
 	mine := exe_path()
-	return other != "" && lower(base.file_name(other)) == lower(base.file_name(mine)) && base.within(base.parent(mine), other)
+	return other != "" && lower(base.file_name(other)) == lower(base.file_name(mine)) && base.within_real(base.parent(mine), other)
 }
 
 fn _answer_one(pipe int, text str) {

@@ -88,12 +88,12 @@ fn changes(exe str) []str {
 	return out
 }
 
-fn _ours(path str, exe str) bool { return base.same(nativo.link_target(path), exe) }
+fn _ours(path str, exe str) bool { return base.same_file(nativo.link_target(path), exe) }
 
 // Um atalho com o nome que é do BlueScreen antigo, ou que não abre mais nada. Um que abre outro programa não é nosso.
 fn _of_old(path str) bool {
 	t := nativo.link_target(path)
-	return t != "" && (base.same(t, "${old_dir()}\\${atualizar.EXE}") || !win.exists(t))
+	return t != "" && (base.same_file(t, "${old_dir()}\\${atualizar.EXE}") || !win.exists(t))
 }
 
 fn _plan(exe str, port int) _Place {
@@ -241,7 +241,7 @@ fn run_change(home str, args []str) {
 	exe := base.absolute(exe_path(), "C:\\")
 	pid := parse_int(args[1]) or 0
 	for i in 0..600 {
-		if !base.same(nativo.program_of(pid), exe) { break }
+		if !base.same_file(nativo.program_of(pid), exe) { break }
 		// a pessoa ficou com a janela aberta: desistir é não mexer em nada
 		if i == 599 {
 			base.note(home, "lugar: a IDE não saiu; nada mudou")

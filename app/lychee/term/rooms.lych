@@ -1,0 +1,258 @@
+// Os terminais abertos. Cada shell pertence ao núcleo, não à página: uma thread cuida dele, guarda o fim da saída e
+// continua lendo quando ninguém olha. A página que recarrega entra de novo pelo número dele e recebe o que perdeu.
+//
+//	página <-ws-> session (session.lych) <-Act / view-> _live (uma por terminal) <-> pseudoconsole
+//	                                                     \-> _desk (a lista de todos)
+
+import "std/crypto"
+import "std/encoding"
+import "std/regex"
+import "../base"
+import "../guard"
+import "../hub"
+import "../win"
+
+// O que se guarda da saída: umas 10.000 linhas, o mesmo que a página guarda.
+const KEPT = 1048576
+// Sem página nenhuma e sem nada rodando, o shell fecha depois disto.
+const ALONE = 600000
+
+// Uma mensagem para a página: a saída do shell vai em binário.
+struct Said { text str  raw bool }
+
+enum Act {
+	Join(int, chan Said)
+	Leave(int)
+	Size(int, int)
+	Title(str)
+	End
+}
+
+struct Info { id str  shell str  cwd str  pid int  seen bool  title str }
+
+enum _Note {
+	Add(Info, chan Act, chan str)
+	Find(str, chan ?_Room)
+	List(chan str)
+	Seen(str, bool)
+	Named(str, str)
+	Gone(str)
+}
+
+struct _Room { info Info  acts chan Act  keys chan str }
+
+struct Rooms { inbox chan _Note  seed chan bool }
+
+fn rooms_start() Rooms { return Rooms{inbox: make(chan _Note), seed: hub.seed()} }
+
+fn _note(r Rooms, n _Note) {
+	if hub.sprout(r.seed) { spawn(_desk, r.inbox) }
+	send(r.inbox, n)
+}
+
+fn _find_room(r Rooms, id str) ?_Room {
+	reply := make(chan ?_Room)
+	_note(r, Find(id, reply))
+	return recv(reply) or none
+}
+
+// Os que estão abertos, em JSON. `seen`: alguma página está com ele.
+fn rooms_json(r Rooms) str {
+	reply := make(chan str)
+	_note(r, List(reply))
+	return "{\"live\":${recv(reply) or "[]"}}"
+}
+
+fn room_end(r Rooms, id str) bool {
+	x := _find_room(r, id) or return false
+	return _tell(x.acts, End)
+}
+
+// `false` quando o terminal já acabou: o canal dele está fechado.
+fn _tell(acts chan Act, a Act) bool { return error_of(attempt(() => send(acts, a))) == none }
+
+fn _desk(inbox chan _Note) {
+	all := make(map[str]_Room)
+	for n in inbox {
+		if !guard.safe("a lista de terminais", () => _handle(all, n)) {
+			match n {
+				Find(_id, reply) { close(reply) }
+				List(reply) { close(reply) }
+				else { }
+			}
+		}
+	}
+}
+
+fn _handle(all map[str]_Room, n _Note) {
+	match n {
+		Add(info, acts, keys_) { all[info.id] = _Room{info: info, acts: acts, keys: keys_} }
+		Find(id, reply) { send(reply, all[id]) }
+		List(reply) { send(reply, base.json(map(keys(all), k => all[k].info))) }
+		Seen(id, on) {
+			r := all[id] or return
+			r.info.seen = on
+		}
+		Named(id, title) {
+			r := all[id] or return
+			r.info.title = title
+		}
+		Gone(id) { delete(all, id) }
+	}
+}
+
+// ---------- o que um terminal guarda ----------
+
+// `modes`: os modos que o começo já descartado tinha ligado (mouse, tela alternativa, colar entre marcas).
+struct Tail { parts []str  size int  modes map[str]bool }
+
+fn keep_part(t Tail, part str) {
+	append(t.parts, part)
+	t.size += len(part)
+	if t.size > KEPT + KEPT / 2 { _trim(t) }
+}
+
+fn _trim(t Tail) {
+	text := join(t.parts, "")
+	cut := len(text) - KEPT
+	// começa numa linha ou, numa tela cheia sem linhas, num comando: nunca no meio de um
+	at := find_from(text, "\n", cut)
+	if at >= 0 && at < cut + 65536 { at += 1 } else { at = find_from(text, "\x1b", cut) }
+	if at < 0 { at = len(text) }
+	for m in regex_find_all(base.re("\x1b\\[\\?([0-9;]+)([hl])"), text[..at]) {
+		for n in split(m.groups[0], ";") { t.modes[n] = m.groups[1] == "h" }
+	}
+	rest := text[at..]
+	t.parts = make([]str, 0)
+	append(t.parts, rest)
+	t.size = len(rest)
+}
+
+// Tudo o que há para mostrar a quem chega.
+fn kept_text(t Tail) str {
+	on := filter(keys(t.modes), k => t.modes[k])
+	return join(map(on, k => "\x1b[?${k}h"), "") + join(t.parts, "")
+}
+
+// ---------- a thread de um terminal ----------
+
+struct _Live { info Info  p win.Pty  acts chan Act  view ?chan Said  viewer int  joined bool  tail Tail  cols int  rows int  since int }
+
+// Abre o shell e a thread dele. As teclas têm a sua: um programa que não lê a entrada não segura a saída.
+fn _start(r Rooms, o Open, p win.Pty) str {
+	info := Info{id: hex_encode(random_bytes(12)), shell: o.shell.id, cwd: o.dir, pid: p.pid}
+	acts := make(chan Act, 256)
+	typed := make(chan str, 1024)
+	_note(r, Add(info, acts, typed))
+	spawn(_live, r, info, p, acts, typed, o.cols, o.rows)
+	return info.id
+}
+
+fn _live(r Rooms, info Info, p win.Pty, acts chan Act, typed chan str, cols int, rows int) {
+	// a saída espera quem lê: um comando que despeja texto sem parar não enche a memória
+	out := make(chan str, 64)
+	done := make(chan int, 1)
+	spawn(_read, p.output, out)
+	spawn(_wait, p.process, done)
+	writer := spawn(_type, p, typed)
+	l := _Live{info: info, p: p, acts: acts, cols: cols, rows: rows, since: time_ms()}
+	if !guard.safe("um terminal", () => _host(r, l, out, done)) { _say(l, base.object(["error", base.quote("um erro da própria IDE parou este terminal; abra outro. O detalhe está em bluescreen.log")])) }
+	_note(r, Gone(info.id))
+	if v := l.view { close(v) }
+	close(acts)
+	for a in acts {
+		match a {
+			Join(_viewer, view) { close(view) }
+			else { }
+		}
+	}
+	close(typed)
+	win.pty_end(p)
+	// solta a thread que lê, se ela parou num canal cheio, e só fecha o que ninguém mais usa
+	while true { recv(out, 5000) or break }
+	while true { recv(done, 5000) or break }
+	wait(writer)
+	win.close_handle(p.input)
+	win.close_handle(p.process)
+}
+
+fn _type(p win.Pty, typed chan str) {
+	guard.safe("as teclas do terminal", () => {
+		for t in typed { win.pty_write(p, t) }
+	})
+}
+
+fn _say(l _Live, text str) {
+	if v := l.view { send(v, Said{text: text}) }
+}
+
+fn _host(r Rooms, l _Live, out chan str, done chan int) {
+	screen := out
+	while true {
+		// os recados primeiro: quem chega ou sai passa na frente de uma saída que não para
+		i := select(l.acts, screen, done, 60000)
+		if i == 0 {
+			a := recv(l.acts) or return
+			if !_act(r, l, a) { return }
+		}
+		if i == 1 {
+			part := recv(screen) catch _e {
+				// o pseudoconsole fechou a saída antes de o código do processo chegar
+				screen = make(chan str)
+				continue
+			}
+			_show(l, part)
+		}
+		if i == 2 {
+			code := recv(done) or 1
+			// o que o shell escreveu por último ainda está chegando
+			until := time_ms() + 300
+			while time_ms() < until { _show(l, recv(out, 80) or break) }
+			_say(l, "{\"exit\":${code}}")
+			return
+		}
+		if i < 0 && l.view == none && time_ms() - l.since > ALONE && len(win.running_below(win.processes(), l.info.pid)) == 0 { return }
+	}
+}
+
+fn _show(l _Live, part str) {
+	keep_part(l.tail, part)
+	if v := l.view { send(v, Said{text: part, raw: true}) }
+}
+
+// `false`: é para encerrar.
+fn _act(r Rooms, l _Live, a Act) bool {
+	match a {
+		Join(viewer, view) {
+			if l.view != none {
+				send(view, Said{text: "{\"busy\":true}"})
+				close(view)
+				return true
+			}
+			l.view = view
+			l.viewer = viewer
+			_note(r, Seen(l.info.id, true))
+			// na volta a página repete a saída guardada no tamanho em que ela foi escrita, e sem responder às
+			// perguntas que o terminal já respondeu
+			_say(l, "{\"ready\":{\"id\":${base.quote(l.info.id)},\"pid\":${l.info.pid},\"shell\":${base.quote(l.info.shell)},\"cwd\":${base.quote(l.info.cwd)},\"back\":${l.joined},\"cols\":${l.cols},\"rows\":${l.rows}}}")
+			if t := base.opt(kept_text(l.tail)) { send(view, Said{text: t, raw: true}) }
+			if l.joined { _say(l, "{\"caught\":true}") }
+			l.joined = true
+		}
+		Leave(viewer) {
+			if l.viewer != viewer { return true }
+			if v := l.view { close(v) }
+			l.view = none
+			l.since = time_ms()
+			_note(r, Seen(l.info.id, false))
+		}
+		Size(cols, rows) {
+			l.cols = cols
+			l.rows = rows
+			win.pty_resize(l.p, cols, rows)
+		}
+		Title(text) { _note(r, Named(l.info.id, text)) }
+		End { return false }
+	}
+	return true
+}

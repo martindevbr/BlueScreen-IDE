@@ -1,14 +1,18 @@
 // Busca de texto no projeto, em paralelo e na ordem do índice. Para em MAX_HITS achados ou no prazo.
 
 import "std/fs"
+import "std/ws"
 import "../base"
 import "../guard"
 import "../hub"
+import "../watch"
 import "../win"
 
 const MAX_HITS = 300
 const MAX_BYTES = 1572864
 const DEADLINE = 8000
+// a que mostra enquanto acha pode ir mais longe: quem espera vê o que já veio, e desiste quando quiser
+const LONGEST = 60000
 const BINARY = ["png", "jpg", "jpeg", "gif", "ico", "webp", "bmp", "pdf", "jar", "war", "ear", "zip", "gz", "7z", "rar", "tar", "class", "exe", "dll", "so", "woff", "woff2", "ttf", "eot", "otf", "mp3", "mp4", "avi", "mov", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "dnx"]
 
 // `col`, `len` e `off` em UTF-16, como o editor conta; `text` é a linha perto do achado, que começa em `off`.
@@ -16,47 +20,86 @@ struct Hit { p str  line int  col int  len int  text str  off int  cut bool }
 
 struct _Answer { hits []Hit  files int  truncated bool }
 
-fn search(h hub.Hub, project str, q Query, tmp str) !str {
+// Um pedaço da resposta ao vivo. `seen` de `of` arquivos já foram olhados.
+struct _Piece { hits []Hit  files int  seen int  of int  done bool  truncated bool }
+
+struct Place { h hub.Hub  eye watch.Watcher  project str  tmp str }
+
+fn search(at Place, q Query) !str {
 	if q.text == "" { return base.json(_Answer{}) }
 	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
 	m := matcher(q)?
 	// uma busca por vez: ela já ocupa todos os processadores, e várias juntas só gastariam mais memória
-	return hub.alone(h, "busca", DEADLINE + 2000, () => {
-		cut := index_of(h, project, false, tmp)?.cut
-		w := _Want{m: m, project: project, until: time_ms() + DEADLINE}
+	return hub.alone(at.h, "busca", DEADLINE + 2000, () => {
 		// à parte, como a varredura: a lista de caminhos sai da memória com a thread
-		out := make(chan str, 1)
-		spawn(_search_apart, h, w, cut, out)
-		return recv(out) or fail "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
+		out := make(chan _Told, 1)
+		spawn(_search_apart, at, _Want{m: m, project: at.project, until: time_ms() + DEADLINE}, out)
+		a := recv(out) or fail "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
+		if a.failed != "" { fail a.failed }
+		return a.text
 	})?
 }
 
-fn _search_apart(h hub.Hub, w _Want, cut bool, out chan str) {
-	if !guard.safe("a busca", () => _search_apart_now(h, w, cut, out)) {
-		close(out)
-	}
+struct _Told { text str  failed str }
+
+fn _search_apart(at Place, w _Want, out chan _Told) {
+	guard.safe("a busca", () => {
+		p := _paths(at.h, at.eye, at.project, at.tmp) catch e {
+			send(out, _Told{failed: e})
+			return
+		}
+		send(out, _Told{text: base.json(_search_all(p.list, w, p.cut, _x => true))})
+	})
+	close(out)
 }
 
-fn _search_apart_now(h hub.Hub, w _Want, cut bool, out chan str) { send(out, base.json(_search_all(lines(hub.get(h, _paths_key(w.project)) or ""), w, cut))) }
+struct Live { at Place  q Query }
+
+// A busca que mostra enquanto acha. A página fecha a conexão para desistir, e a próxima não espera por esta.
+fn search_live(ws Ws, x Live) ! {
+	m := matcher(x.q) catch e {
+		ws_send(ws, base.object(["error", base.quote(base.oops_of(e).text)]))?
+		return
+	}
+	msgs := ws_messages(ws)
+	gone := fn() bool { return select(msgs, 0) == 0 }
+	hub.alone(x.at.h, "busca", LONGEST + 2000, () => {
+		if gone() { return true }
+		p := _paths(x.at.h, x.at.eye, x.at.project, x.at.tmp)?
+		w := _Want{m: m, project: x.at.project, until: time_ms() + LONGEST}
+		a := _search_all(p.list, w, p.cut, piece => !gone() && error_of(ws_send(ws, base.json(piece))) == none)
+		return error_of(ws_send(ws, base.json(_Piece{files: a.files, done: true, truncated: a.truncated}))) == none
+	}) catch e { ws_send(ws, base.object(["error", base.quote(base.oops_of(e).text)]))? }
+}
 
 struct _Want { m Matcher  project str  until int }
 
-fn _search_all(paths []str, w _Want, cut bool) _Answer {
+// `tell` recebe cada leva e responde se é para continuar.
+fn _search_all(paths []str, w _Want, cut bool, tell fn(_Piece) bool) _Answer {
 	out := _Answer{truncated: cut}
 	at := 0
 	many := 4 * cpus()
 	while at < len(paths) && len(out.hits) < MAX_HITS && time_ms() < w.until {
-		// cada vez mais arquivos juntos: quando os primeiros já bastam, o resto nem é lido
+		began := time_ms()
 		end := min(len(paths), at + many)
+		p := _Piece{of: len(paths), seen: end}
 		for hits in base.together(w, paths[at..end], cpus(), _search_file) {
 			if len(hits) > 0 { out.files += 1 }
-			base.add(out.hits, hits)
+			base.add(p.hits, hits)
 		}
+		if len(out.hits) + len(p.hits) > MAX_HITS {
+			out.truncated = true
+			p.hits = p.hits[..MAX_HITS - len(out.hits)]
+		}
+		base.add(out.hits, p.hits)
+		p.files = out.files
 		at = end
-		many *= 16
+		if !tell(p) { break }
+		// cada vez mais arquivos juntos, sem passar muito tempo calada: quando os primeiros já bastam, o resto nem é lido
+		took := time_ms() - began
+		if took < 60 { many *= 4 } else if took > 250 { many = max(4 * cpus(), many / 2) }
 	}
-	out.truncated = cut || at < len(paths) || len(out.hits) > MAX_HITS || time_ms() > w.until
-	out.hits = out.hits[..min(MAX_HITS, len(out.hits))]
+	out.truncated = out.truncated || at < len(paths) || time_ms() > w.until
 	return out
 }
 
