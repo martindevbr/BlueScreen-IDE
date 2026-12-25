@@ -18,7 +18,7 @@ fn _automating(x Ide) ! {
 	open_project(x)?
 	watch := base.text_at(api(x, "automator/flows", _WATCH)?, "id")
 	warn := base.text_at(api(x, "automator/flows", _WARN)?, "id")
-	longan.eval(p, "void BS.pages.open('automator')")?
+	_page(p)?
 	_node(p, "Vigiar o site", "m")?
 	longan.shot(p, "mudou")?
 	assert contains(_ran(x, watch)?, "mudou para ")
@@ -30,7 +30,7 @@ fn _automating(x Ide) ! {
 		cli := base.text_at(api(x, "agents/clis", json_encode({"cli": {"name": "Falso da página", "kind": "claude", "program": agent}}))?, "id")
 		longan.reload(p)?
 		longan.until(p, "a página de pé", "typeof S === 'object' && S.started === true")?
-		longan.eval(p, "void BS.pages.open('automator')")?
+		_page(p)?
 		_node(p, "Avisos de falha", "f")?
 		longan.click(p, "[data-a=\"aiedit\"]")?
 		longan.wait_for(p, "#amAdjReq")?
@@ -42,6 +42,11 @@ fn _automating(x Ide) ! {
 		longan.shot(p, "resposta")?
 		api(x, "agents/clis", json_encode({"action": "delete", "id": cli}))?
 	}
+}
+
+// O plugin registra a tela dele depois de a página estar de pé.
+fn _page(p longan.Page) ! {
+	longan.until(p, "a tela do Automator", "!!document.querySelector('.am-side')?.offsetParent || (BS.pages.open('automator'), false)")?
 }
 
 // Abre o fluxo pela lista e o painel do nó; nada passa da borda.
