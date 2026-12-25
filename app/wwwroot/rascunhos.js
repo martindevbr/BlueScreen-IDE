@@ -113,13 +113,20 @@ async function rcNotices() {
 }
 // recentes, projeto e preferências vivem no localStorage, que o navegador grava quando quer
 const rcMemory = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('bs.') && k !== 'bs.espelho') o[k] = localStorage.getItem(k); } return o; };
-async function rcMirror() {
-  if (S.remote || DOC || STUDIO) return;
-  if (!localStorage.getItem('bs.espelho')) {
-    let old; try { old = await api('page/state', {}, { quiet: true }); } catch { return; }
-    localStorage.setItem('bs.espelho', '1');
-    if (Object.keys(old).length) { for (const [k, v] of Object.entries(old)) if (k.startsWith('bs.') && typeof v === 'string') localStorage.setItem(k, v); return location.reload(); }
-  }
+const rcHere = () => !S.remote && !DOC && !STUDIO;
+// num navegador sem memória, a cópia volta antes de a página abrir: quem já digitou não perde nada com a recarga
+async function rcRecall() {
+  try {
+    if (!rcHere() || localStorage.getItem('bs.espelho')) return false;
+    const old = Object.entries(await api('page/state', {}, { quiet: true })).filter(([k, v]) => k.startsWith('bs.') && typeof v === 'string');
+    for (const [k, v] of old) localStorage.setItem(k, v);
+    localStorage.setItem('bs.espelho', '1'); // por último: sem ela, a cópia do núcleo não é trocada pela memória vazia
+    if (!old.length) return false;
+    location.reload(); return true;
+  } catch { return false; }
+}
+function rcMirror() {
+  if (!rcHere() || !localStorage.getItem('bs.espelho')) return;
   let last = '';
   setInterval(() => { const now = JSON.stringify(rcMemory()); if (now === last || now.length > 4e6) return; last = now; api('page/state', {}, { method: 'POST', body: now, quiet: true }).catch(() => { last = ''; }); }, 5000);
 }

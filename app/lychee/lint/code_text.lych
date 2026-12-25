@@ -12,7 +12,11 @@ struct Bad { at int  msg str }
 
 struct _If { depth int  id str }
 
-struct Code { s str  g Tongue  toks []Tok  bad []Bad  open []int  ifs []_If  late []_Late  nl bool  uneven bool  inner bool  eaten bool }
+// `notes`: os comentários. `holes`: o código de dentro de textos e do JSX. `ends`: o `end` de cada palavra que abre (Lua,
+// Ruby e shell), pelos lugares em `toks`.
+struct Code { s str  g Tongue  toks []Tok  bad []Bad  open []int  ifs []_If  late []_Late  nl bool  uneven bool  inner bool  eaten bool  notes []Note  holes []Code  ends map[int]int }
+
+struct Note { at int  end int }
 
 // Um <<TEXTO cujo conteúdo começa na linha de baixo.
 struct _Late { id str  loose bool  at int }
@@ -39,12 +43,13 @@ fn tongue_of(ext str) ?Tongue {
 }
 
 fn read_code(s str, g Tongue) Code {
-	x := Code{s: s, g: g, nl: true}
+	x := Code{s: s, g: g, nl: true, ends: make(map[int]int)}
 	i := 0
 	if g.id == "php" { i = _outside(x, 0) }
 	if starts_with(s, "#!") && !starts_with(s, "#![") { i = _line_end(s, 0) }
 	while i < len(s) { i = _step(x, i) }
 	for l in x.late { append(x.bad, Bad{at: l.at, msg: "<<${l.id} não fechado"}) }
+	sort_by(x.notes, n => n.at)
 	return x
 }
 
@@ -74,10 +79,14 @@ fn _broken(x Code, at int, msg str) int {
 
 // O código até o `close` que fecha o trecho começado antes de `i`: o ${...} de um texto. Devolve depois dele, ou -1.
 fn _until(x Code, i int, close str) int {
-	y := Code{s: x.s, g: x.g, late: x.late, inner: true}
+	y := Code{s: x.s, g: x.g, late: x.late, inner: true, ends: make(map[int]int)}
 	k := i
 	while k < len(x.s) {
-		if len(y.open) == 0 && has_at(x.s, k, close) { return k + 1 }
+		if len(y.open) == 0 && has_at(x.s, k, close) {
+			if len(y.toks) > 0 { append(x.holes, y) }
+			for n in y.notes { append(x.notes, n) }
+			return k + 1
+		}
 		k = _step(y, k)
 	}
 	return -1
@@ -198,7 +207,7 @@ fn _one(x Code, i int) int {
 	if g.open != "" && has_at(s, i, g.open) {
 		e := _after_block(s, i, g.open, g.close, g.nest)
 		if e < 0 { return _broken(x, i, "Comentário ${g.open} não fechado") }
-		return e
+		return _noted(x, i, e)
 	}
 	if id == "lua" && (c == '[' || has_at(s, i, "--[")) {
 		e := _long(x, i)
@@ -208,9 +217,9 @@ fn _one(x Code, i int) int {
 		e := _line_end(s, i)
 		if id == "php" {
 			stop := find_from(s, "?>", i)
-			if stop >= 0 && stop < e { return stop }
+			if stop >= 0 && stop < e { return _noted(x, i, stop) }
 		}
-		return e
+		return _noted(x, i, e)
 	}
 	if c == '\\' && !contains(["php", "ps1", "lua"], id) {
 		if has_at(s, i + 1, "\r\n") { return i + 3 }
@@ -226,6 +235,11 @@ fn _one(x Code, i int) int {
 		return _add(x, 'w', i, k)
 	}
 	return _sign(x, i)
+}
+
+fn _noted(x Code, at int, end int) int {
+	append(x.notes, Note{at: at, end: end})
+	return end
 }
 
 fn _comment_here(s str, i int, id str) bool {
@@ -261,18 +275,18 @@ fn _sign(x Code, i int) int {
 
 fn _shut_pair(x Code, i int) int {
 	c := x.s[i]
+	// o ) de um ramo de "case" não fecha nada
+	if len(x.open) > 0 && x.toks[x.open[len(x.open) - 1]].text == "case" { return _add(x, 'o', i, i + 1) }
 	want := pick(c == ')', '(', pick(c == ']', '[', '{'))
 	at := len(x.open) - 1
 	while at >= 0 && x.toks[x.open[at]].text[0] != want { at -= 1 }
 	me := len(x.toks)
 	_add(x, 'o', i, i + 1)
 	if at < 0 {
-		// no shell, o ) de "case" não abre
 		if len(x.ifs) > 0 { x.uneven = true }
-		if !x.inner && x.g.id != "sh" { append(x.bad, Bad{at: i, msg: "'${chr(c)}' sem '${chr(want)}' correspondente"}) }
+		if !x.inner { append(x.bad, Bad{at: i, msg: "'${chr(c)}' sem '${chr(want)}' correspondente"}) }
 		return i + 1
 	}
-	if x.g.id == "sh" && at < len(x.open) - 1 { return i + 1 }
 	while len(x.open) > at + 1 {
 		o := x.toks[x.open[len(x.open) - 1]]
 		append(x.bad, Bad{at: o.at, msg: "'${o.text}' não fechado (fechou '${chr(c)}' antes)"})
