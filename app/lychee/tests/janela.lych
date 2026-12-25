@@ -8,6 +8,7 @@ import "../win"
 import "barra.lych"
 import "cofre_uso.lych"
 import "janela_apoio.lych"
+import "janela_lugar.lych"
 import "janela_sair.lych"
 import "janela_tela.lych"
 import "janela_uso.lych"
@@ -47,6 +48,7 @@ fn main() ! {
 		_Part{name: "cedo", minutes: 4, do: leaving_early},
 		_Part{name: "navegador", minutes: 4, do: browser_leaves},
 		_Part{name: "uma_so", minutes: 4, do: only_one},
+		_Part{name: "lugar", minutes: 2, do: taking_place},
 		_Part{name: "cofre", minutes: 3, apart: true, do: using_vault},
 		_Part{name: "credencial", minutes: 3, apart: true, do: using_credentials},
 	]

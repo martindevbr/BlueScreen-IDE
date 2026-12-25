@@ -1,0 +1,259 @@
+// Tomar o lugar do BlueScreen antigo: o nome nos atalhos e em Configurações > Aplicativos, o "Abrir com" e a porta 4747.
+// Só quando a pessoa manda, com a IDE fechada, e com volta: antes de mudar qualquer coisa, o que havia é escrito em
+// lugar.json e copiado para lugar\. O programa antigo e os dados dele não são tocados, e ele continua abrindo.
+//
+// A volta só desfaz o que ainda está como nós deixamos: o que outro programa ou a pessoa mudou depois fica.
+
+import "std/http"
+import "std/json"
+import "std/proc"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/sys"
+import "../atualizar"
+import "../base"
+import "../nativo"
+import "../win"
+
+const OLD_NAME = "BlueScreen"
+const _BACK_NAME = "Voltar ao BlueScreen antigo"
+const BACK = "--devolver-lugar"
+const _OLD_PROGID = "BlueScreen.Planilha"
+
+const _GOING = "indo"
+const _HERE = "aqui"
+
+// `copy`: o arquivo em lugar\ com o que havia; "" quando não havia nada. `make`: fica um atalho nosso; senão, nenhum.
+struct _Link { path str  copy str  make bool }
+
+// `new` é o que se escreve; `gone`: o valor sai. `had` e `old`: o que havia.
+struct _Value { key str  name str  new str  gone bool  had bool  old str }
+
+struct _Place { state str  port int  exe str  links []_Link  values []_Value }
+
+fn _file(home str) str { return home + "\\lugar.json" }
+
+fn _place_of(home str) ?_Place {
+	p := json_decode[_Place](base.kept_quietly(_file(home))) or return none
+	return p
+}
+
+fn _write(home str, p _Place) ! { base.keep(_file(home), json_encode(p))? }
+
+fn place_taken(home str) bool {
+	p := _place_of(home) or return false
+	return p.state == _HERE
+}
+
+// A porta que este BlueScreen usa por ter tomado o lugar; none quando não tomou.
+fn place_port(home str) ?int {
+	p := _place_of(home) or return none
+	if p.state != _HERE || p.port < 1 || p.port > 65535 { return none }
+	return p.port
+}
+
+// Os testes nunca usam a porta de verdade.
+fn _old_port() !int {
+	if (env("BLUESCREEN_INSTALAR_TESTE") or "") == "" { return 4747 }
+	return parse_int(env("BLUESCREEN_INSTALAR_PORTA") or "") or fail "o teste não disse a porta"
+}
+
+fn _free(port int) bool {
+	server := http_open("127.0.0.1", port) or return false
+	http_shutdown(server)
+	return true
+}
+
+// O que impede agora; "" quando dá.
+fn take_problem(exe str) str {
+	if len(atualizar.installed(base.parent(exe))) == 0 { return "Este BlueScreen não foi instalado: use o instalador primeiro." }
+	if old_running() { return "O BlueScreen antigo está aberto. Saia dele pelo ícone ao lado do relógio." }
+	return ""
+}
+
+// O que vai mudar, para a pessoa ler antes.
+fn changes(exe str) []str {
+	p := _plan(exe, 0)
+	where := places()
+	out := []
+	for l in p.links {
+		if !l.make || base.file_name(l.path) != OLD_NAME + ".lnk" { continue }
+		place := "no menu Iniciar"
+		if base.same(base.parent(l.path), where.desktop) { place = "na área de trabalho" }
+		if base.same(base.parent(l.path), where.pins) { place = "na barra de tarefas" }
+		append(out, "O atalho BlueScreen ${place} abre este")
+	}
+	append(out, "\"Abrir com\" BlueScreen, para planilhas, abre este")
+	append(out, "Este passa a se chamar BlueScreen em Configurações > Aplicativos")
+	append(out, "O endereço passa a ser o do antigo: http://127.0.0.1:${_old_port() or 4747}")
+	return out
+}
+
+fn _ours(path str, exe str) bool { return base.same(nativo.link_target(path), exe) }
+
+// Um atalho com o nome que é do BlueScreen antigo, ou que não abre mais nada. Um que abre outro programa não é nosso.
+fn _of_old(path str) bool {
+	t := nativo.link_target(path)
+	return t != "" && (base.same(t, "${old_dir()}\\${atualizar.EXE}") || !win.exists(t))
+}
+
+fn _plan(exe str, port int) _Place {
+	w := places()
+	p := _Place{state: _GOING, port: port, exe: exe}
+	for dir in [w.menu, w.desktop, w.pins] {
+		named := "${dir}\\${OLD_NAME}.lnk"
+		own := "${dir}\\${TITLE}.lnk"
+		there := win.exists(named)
+		if there && !_of_old(named) { continue }
+		if there || dir == w.menu || _ours(own, exe) { append(p.links, _Link{path: named, make: true}) }
+		if _ours(own, exe) { append(p.links, _Link{path: own}) }
+	}
+	if old_dir() != "" { append(p.links, _Link{path: "${w.menu}\\${_BACK_NAME}.lnk", make: true}) }
+	command := "\"${exe}\" --doc \"%1\""
+	icon := "\"${exe}\",0"
+	kind := "${w.classes}\\${_OLD_PROGID}"
+	app := "${w.classes}\\Applications\\${atualizar.EXE}"
+	for v in [[kind, "", "Planilha (${OLD_NAME})"], [kind, "FriendlyTypeName", "Planilha"], [kind + "\\DefaultIcon", "", icon], [kind + "\\shell\\open", "FriendlyAppName", OLD_NAME], [kind + "\\shell\\open\\command", "", command], [app, "FriendlyAppName", OLD_NAME], [app + "\\DefaultIcon", "", icon], [app + "\\shell\\open\\command", "", command], [w.uninstall, "DisplayName", OLD_NAME]] { append(p.values, _Value{key: v[0], name: v[1], new: v[2]}) }
+	for e in EXTENSIONS {
+		append(p.values, _Value{key: "${w.classes}\\${e}\\OpenWithProgids", name: _OLD_PROGID})
+		// senão o BlueScreen apareceria duas vezes na lista
+		append(p.values, _Value{key: "${w.classes}\\${e}\\OpenWithProgids", name: _PROGID, gone: true})
+	}
+	return p
+}
+
+fn take_place(home str, exe str) ! {
+	if place_taken(home) { return }
+	why := take_problem(exe)
+	if why != "" { fail why }
+	port := _old_port()?
+	if !_free(port) { fail "A porta ${port} está em uso por outro programa." }
+	give_back(home)?
+	p := _plan(exe, port)
+	keep_ := home + "\\lugar"
+	win.delete_all(keep_)
+	win.make_dirs(keep_)?
+	for i, l in p.links {
+		if win.exists(l.path) {
+			l.copy = "${i}.lnk"
+			win.save_whole("${keep_}\\${l.copy}", win.read_all_of(l.path)?)?
+		}
+	}
+	for v in p.values {
+		v.had = nativo.reg_has(v.key, v.name)
+		v.old = sys.reg_text(sys.USER, v.key, v.name)
+	}
+	_write(home, p)?
+	_do(home, p) catch e {
+		give_back(home) catch worse { fail "${e}; e não deu para desfazer tudo: ${worse}" }
+		fail e
+	}
+}
+
+fn _do(home str, p _Place) ! {
+	for l in p.links {
+		if l.make {
+			words := ""
+			about := "BlueScreen IDE"
+			if base.file_name(l.path) == _BACK_NAME + ".lnk" {
+				words = BACK
+				about = "Devolve o nome, os atalhos e a porta ao BlueScreen antigo"
+			}
+			win.make_dirs(base.parent(l.path))?
+			nativo.link_save(l.path, p.exe, words, about) catch e { fail "não deu para gravar o atalho ${l.path}: ${e}" }
+		} else if !win.erase(l.path) { fail "o atalho ${l.path} está preso por outro programa" }
+	}
+	for v in p.values {
+		if v.gone { sys.reg_drop_value(v.key, v.name) } else if !sys.reg_put(v.key, v.name, v.new) { fail "o Windows não deixou registrar o \"Abrir com\"" }
+	}
+	p.state = _HERE
+	_write(home, p)?
+	shell.SHChangeNotify(0x08000000, 0, 0, 0)
+}
+
+// Devolve tudo ao que era. Serve também para o que parou no meio, e pode ser repetida.
+fn give_back(home str) ! {
+	if !win.exists(_file(home)) { return }
+	p := _place_of(home) or fail "${_file(home)} está estragado; nada foi mexido"
+	was_here := p.state == _HERE
+	p.state = _GOING
+	_write(home, p)?
+	keep_ := home + "\\lugar"
+	for l in p.links {
+		there := win.exists(l.path)
+		if there && l.make && !_ours(l.path, p.exe) { continue }
+		if there && !l.make { continue }
+		if l.copy != "" {
+			win.make_dirs(base.parent(l.path))?
+			win.save_whole(l.path, win.read_all_of("${keep_}\\${l.copy}")?)?
+		} else if there && !win.erase(l.path) { fail "o atalho ${l.path} está preso por outro programa" }
+	}
+	for v in p.values {
+		if v.gone {
+			if v.had { sys.reg_put(v.key, v.name, v.old) }
+			continue
+		}
+		if !nativo.reg_has(v.key, v.name) || sys.reg_text(sys.USER, v.key, v.name) != v.new { continue }
+		if v.had { sys.reg_put(v.key, v.name, v.old) } else { sys.reg_drop_value(v.key, v.name) }
+	}
+	// chaves que só existiam por nossa causa
+	for v in p.values { nativo.reg_drop_empty(v.key, places().classes) }
+	shell.SHChangeNotify(0x08000000, 0, 0, 0)
+	if was_here { win.save(home + "\\lembrar.txt", "1")? }
+	base.drop_kept(_file(home))
+	win.delete_all(keep_)
+}
+
+// Em cada início: uma troca que parou no meio é desfeita; e o "Abrir com" que o antigo retomou ao ser aberto volta.
+// Devolve o que há para contar.
+fn settle_place(home str) str {
+	if !win.exists(_file(home)) { return "" }
+	p := _place_of(home) or return "${_file(home)} está estragado; se os atalhos não abrirem este BlueScreen, instale-o de novo"
+	if p.state != _HERE {
+		give_back(home) catch e { return "a troca de lugar com o BlueScreen antigo parou no meio e ainda não foi desfeita: ${e}" }
+		return "a troca de lugar com o BlueScreen antigo parou no meio; ficou tudo como era"
+	}
+	for v in p.values {
+		if v.had && !v.gone && v.old != v.new && sys.reg_text(sys.USER, v.key, v.name) == v.old { sys.reg_put(v.key, v.name, v.new) }
+	}
+	return ""
+}
+
+// A primeira janela depois de mudar de endereço busca na pasta da IDE o que a página lembrava no outro.
+fn moved_address(home str) bool {
+	at := home + "\\lembrar.txt"
+	if !win.exists(at) { return false }
+	win.erase(at)
+	return true
+}
+
+// ---------- quem faz ----------
+
+// Este mesmo programa, à parte: espera a IDE sair, troca (ou devolve) e a abre de novo.
+const CHANGE = "--lugar"
+
+fn start_change(take bool) ! {
+	what := "devolver"
+	if take { what = "tomar" }
+	proc_start([exe_path(), CHANGE, what, "${proc_id()}"], RunOptions{detached: true, dir: base.parent(base.absolute(exe_path(), "C:\\"))})?
+}
+
+fn run_change(home str, args []str) {
+	exe := base.absolute(exe_path(), "C:\\")
+	pid := parse_int(args[1]) or 0
+	for i in 0..600 {
+		if !base.same(nativo.program_of(pid), exe) { break }
+		// a pessoa ficou com a janela aberta: desistir é não mexer em nada
+		if i == 599 {
+			base.note(home, "lugar: a IDE não saiu; nada mudou")
+			return
+		}
+		sleep(100)
+	}
+	said := "Este é agora o BlueScreen deste PC. A volta está em Configurações › Sobre e no menu Iniciar."
+	if args[0] == "tomar" { take_place(home, exe) catch e { said = "Nada mudou: ${e}" } } else {
+		said = "O nome, os atalhos e o endereço voltaram para o BlueScreen antigo."
+		give_back(home) catch e { said = "Não deu para devolver tudo: ${e}" }
+	}
+	base.note(home, "lugar: ${said}")
+	proc_start([exe], RunOptions{detached: true, dir: base.parent(exe), env: {"BLUESCREEN_AVISO": said}}) catch e { nativo.error_box("O BlueScreen não abriu: ${e}") }
+}

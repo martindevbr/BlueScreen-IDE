@@ -17,12 +17,16 @@ const _PROGID = "BlueScreenLychee.Planilha"
 const EXTENSIONS = [".csv", ".tsv", ".xlsx", ".xlsm"]
 
 // Onde ficam atalhos e registro. Nos testes, BLUESCREEN_INSTALAR_TESTE=<pasta> leva tudo para um canto à parte.
-struct Places { menu str  desktop str  classes str  uninstall str }
+// `apps`: onde o Windows lista os programas instalados; `pins`: os atalhos presos na barra de tarefas; `old`: a pasta de
+// sempre do BlueScreen antigo.
+struct Places { menu str  desktop str  pins str  classes str  apps str  uninstall str  old str }
 
 fn places() Places {
 	t := env("BLUESCREEN_INSTALAR_TESTE") or ""
-	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenCiclo\\Classes", uninstall: "Software\\BlueScreenCiclo\\Uninstall\\${_KEY}"} }
-	return Places{menu: shell.folder(2), desktop: shell.folder(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
+	w := Places{menu: t + "\\menu", desktop: t + "\\mesa", pins: t + "\\barra", classes: "Software\\BlueScreenCiclo\\Classes", apps: "Software\\BlueScreenCiclo\\Uninstall", old: t + "\\antigo"}
+	if t == "" { w = Places{menu: shell.folder(2), desktop: shell.folder(16), pins: "${env("APPDATA") or "C:"}\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar", classes: "Software\\Classes", apps: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", old: "${env("LOCALAPPDATA") or "C:"}\\Programs\\BlueScreen"} }
+	w.uninstall = "${w.apps}\\${_KEY}"
+	return w
 }
 
 fn default_dir() str { return "${env("LOCALAPPDATA") or "C:\\"}\\Programs\\${TITLE}" }

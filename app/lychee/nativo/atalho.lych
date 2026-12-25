@@ -1,0 +1,90 @@
+// Atalhos (.lnk): ler para onde apontam e criar com argumentos. E saber se um valor do registro existe, mesmo vazio.
+
+import "std/fs"
+import "github.com/martindevbr/guarana/sys"
+
+extern "advapi32.dll" "RegGetValueW" fn _value(root int, key ptr, name ptr, flags int, kind int, data int, size int) i32
+
+extern "advapi32.dll" fn RegOpenKeyExW(root int, key ptr, zero int, access int, out ptr) i32
+extern "advapi32.dll" fn RegCloseKey(h int) i32
+extern "advapi32.dll" fn RegQueryInfoKeyW(h int, class int, n int, zero int, keys ptr, longest int, longest_class int, values ptr, longest_name int, longest_value int, sd int, time int) i32
+extern "advapi32.dll" fn RegDeleteKeyW(root int, key ptr) i32
+
+const _LINK = "00021401-0000-0000-c000-000000000046"
+const _LINK_FACE = "000214f9-0000-0000-c000-000000000046"
+const _FILE_FACE = "0000010b-0000-0000-c000-000000000046"
+
+// O programa que o atalho abre; "" quando não é um atalho para um arquivo.
+fn link_target(path str) str {
+	sys.com_start()
+	l := sys.com_create(_LINK, _LINK_FACE) catch _e { return "" }
+	f := sys.com_as(l, _FILE_FACE)
+	p := sys.held(path)
+	b := sys.held_bytes(make([]byte, 2080, 0))
+	out := ""
+	if sys.com_call(f, 5, [p, 0]) == 0 && sys.com_call(l, 3, [b, 1040, 0, 4]) == 0 { out = sys.text_at(b) }
+	sys.release(b)
+	sys.release(p)
+	sys.com_free(f)
+	sys.com_free(l)
+	return out
+}
+
+fn link_save(path str, exe str, words str, about str) ! {
+	sys.com_start()
+	l := sys.com_create(_LINK, _LINK_FACE)?
+	sys.com_text(l, 20, exe)
+	sys.com_text(l, 9, replace(path_parent(replace(exe, "\\", "/")), "/", "\\"))
+	sys.com_text(l, 7, about)
+	if words != "" { sys.com_text(l, 11, words) }
+	f := sys.com_as(l, _FILE_FACE)
+	p := sys.held(path)
+	code := sys.com_call(f, 6, [p, 1])
+	sys.release(p)
+	sys.com_free(f)
+	sys.com_free(l)
+	if code != 0 { fail sys.why(code) }
+}
+
+fn reg_has(key str, name str) bool { return _value(sys.USER, sys.wide(key), sys.wide(name), 0xffff, 0, 0, 0) == 0 }
+
+fn _empty(key str) bool {
+	out := make([]byte, 8, 0)
+	if RegOpenKeyExW(sys.USER, sys.wide(key), 0, 1, out) != 0 { return false }
+	h := sys.get64(out, 0)
+	keys_ := make([]byte, 4, 1)
+	values := make([]byte, 4, 1)
+	code := RegQueryInfoKeyW(h, 0, 0, 0, keys_, 0, 0, values, 0, 0, 0, 0)
+	RegCloseKey(h)
+	return code == 0 && sys.get32(keys_, 0) == 0 && sys.get32(values, 0) == 0
+}
+
+// Tira uma chave sem nada dentro, e as de cima que ficarem vazias, sempre abaixo de `stop`.
+fn reg_drop_empty(key str, stop str) {
+	at := key
+	while starts_with(at, stop + "\\") && _empty(at) {
+		if RegDeleteKeyW(sys.USER, sys.wide(at)) != 0 { return }
+		at = at[..find_last(at, "\\")]
+	}
+}
+
+test "chaves vazias" {
+	root := "Software\\BlueScreenTeste-${random(1000000000)}"
+	sys.reg_put(root + "\\a\\b\\c", "x", "1")
+	sys.reg_put(root + "\\a", "y", "1")
+	reg_drop_empty(root + "\\a\\b\\c", root)
+	assert reg_has(root + "\\a\\b\\c", "x")
+	sys.reg_drop_value(root + "\\a\\b\\c", "x")
+	reg_drop_empty(root + "\\a\\b\\c", root)
+	assert reg_has(root + "\\a", "y") && !_empty(root + "\\a\\b") && sys.reg_text(sys.USER, root + "\\a", "y") == "1"
+	sys.reg_drop(root)
+}
+
+test "atalhos" {
+	dir := replace(make_temp_dir()?, "/", "\\")
+	link_save(dir + "\\ação.lnk", exe_path(), "--x \"a b\"", "teste")?
+	assert lower(link_target(dir + "\\ação.lnk")) == lower(replace(exe_path(), "/", "\\")) && link_target(dir + "\\nada.lnk") == ""
+	write_file(dir + "\\lixo.lnk", "não é um atalho")?
+	assert link_target(dir + "\\lixo.lnk") == "" && reg_has("Environment", "TEMP") && !reg_has("Environment", "Nao-Existe-Mesmo")
+	delete_tree(dir)?
+}

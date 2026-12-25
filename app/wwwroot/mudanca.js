@@ -18,13 +18,18 @@ async function open(first) {
   let st; try { st = await api('mudanca', {}, { quiet: true }); } catch (e) { return toast(e.message, 'err'); }
   const done = st.done || {};
   dialog('mvDlg', dlgHead(ARROW, 'Trazer do BlueScreen antigo', `Copia de <code>${esc(st.from)}</code>. O antigo continua como está.`)
+    + `<div class="mv-open" ${st.open ? '' : 'hidden'}><div><b>O BlueScreen antigo está aberto.</b> O que ele grava agora pode vir pela metade. Saia dele pelo ícone ao lado do relógio.</div><button type="button" class="chip" data-again>Já saí</button></div>`
     + (st.items.length ? `<div class="mv-list">${st.items.map(x => rowHtml(x, done[x.key])).join('')}</div>` : '<p>Não há nada para trazer.</p>')
     + `<p class="mv-wake" ${st.asleep ? '' : 'hidden'}><span></span><button type="button" class="chip" data-wake>Ligar agora</button></p>
-    <div class="actions"><button class="chip" data-no>${first ? 'Agora não' : 'Fechar'}</button><button class="chip primary" data-go ${st.items.length ? '' : 'disabled'}>Trazer</button></div>`, (el) => {
+    <div class="actions"><span class="mv-pace"></span><button class="chip" data-stop hidden>Cancelar</button><button class="chip" data-no>${first ? 'Agora não' : 'Fechar'}</button><button class="chip primary" data-go ${st.items.length ? '' : 'disabled'}>Trazer</button></div>`, (el) => {
     asleep(el, st.asleep);
     el.querySelector('[data-no]').onclick = () => { el.hidden = true; if (first && !Object.keys(done).length) apiPost('mudanca', { refuse: true }).catch(() => {}); };
     const go = el.querySelector('[data-go]'), sync = () => { if (!go.dataset.end) go.disabled = MV.busy || !el.querySelector('.mv-row input:checked'); };
     el.querySelectorAll('.mv-row input').forEach(i => { i.onchange = sync; }); sync();
+    const shut = (on) => { MV.open = on; el.querySelector('.mv-open').hidden = !on; if (!go.dataset.end) go.textContent = on ? 'Trazer mesmo assim' : 'Trazer'; };
+    shut(st.open);
+    el.querySelector('[data-again]').onclick = async () => { try { const now = await api('mudanca', {}, { quiet: true }); shut(now.open); if (now.open) toast('Ele ainda está aberto.', 'err'); } catch (e) { toastError(e); } };
+    el.querySelector('[data-stop]').onclick = (e) => { e.target.disabled = true; MV.stop = true; apiPost('mudanca', { stop: true }).catch(toastError); };
     go.onclick = () => go.dataset.end ? finish() : bring(el, go);
     el.querySelector('[data-wake]').onclick = async (e) => {
       e.target.disabled = true;
@@ -39,17 +44,22 @@ function asleep(el, n) {
 
 async function bring(el, go) {
   const no = el.querySelector('[data-no]'), x = el.querySelector('.dlg-x');
+  const stop = el.querySelector('[data-stop]'), pace = el.querySelector('.mv-pace');
+  el.querySelector('.mv-open').hidden = true; MV.stop = stop.disabled = stop.hidden = false; no.hidden = true;
+  const poll = setInterval(async () => { try { const p = await api('mudanca', { progress: 1 }, { quiet: true }); pace.textContent = p.total ? p.text : ''; } catch {} }, 500);
   MV.busy = go.disabled = no.disabled = x.disabled = true; go.textContent = 'Trazendo…';
   const rows = [...el.querySelectorAll('.mv-row')].filter(r => r.querySelector('input').checked);
   el.querySelectorAll('.mv-row input').forEach(i => { i.disabled = true; });
   for (const r of rows) {
+    if (MV.stop) { say(r, 'none', '<b>Cancelado.</b>'); continue; }
     r.classList.add('on'); r.scrollIntoView({ block: 'nearest' });
-    try { const b = await apiPost('mudanca', { bring: r.dataset.key }, {}, { quiet: true }); if (r.dataset.key === 'page') { MV.page = b.page; b.list = pageList(b.page); } tell(r, b.list); }
+    try { const b = await apiPost('mudanca', { bring: r.dataset.key, anyway: MV.open }, {}, { quiet: true }); if (r.dataset.key === 'page') { MV.page = b.page; b.list = pageList(b.page); } tell(r, b.list); }
     catch (e) { say(r, 'err', `<b>Não veio.</b> ${esc(e.message)}`); }
     r.classList.remove('on');
   }
   try { asleep(el, (await api('mudanca', {}, { quiet: true })).asleep); } catch {}
-  MV.busy = false; go.disabled = no.disabled = x.disabled = false; no.hidden = true;
+  clearInterval(poll); pace.textContent = ''; stop.hidden = true;
+  MV.busy = false; go.disabled = no.disabled = x.disabled = false;
   go.dataset.end = 1; go.textContent = 'Recarregar a janela';
 }
 function say(r, kind, html) { const o = r.querySelector('.mv-r'); o.className = 'mv-r ' + kind; o.innerHTML = html; o.hidden = false; r.querySelector('.mv-n').hidden = true; }

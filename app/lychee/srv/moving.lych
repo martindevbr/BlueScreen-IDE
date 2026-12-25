@@ -1,5 +1,6 @@
 // A mudança do BlueScreen antigo para este (mudanca/). GET: o que há lá; ?offer=1: se vale oferecer. POST: { bring: coisa },
-// { wake: true } liga os fluxos que vieram desligados, { refuse: true } não oferece mais.
+// { wake: true } liga os fluxos que vieram desligados, { refuse: true } não oferece mais. Numa cópia grande, ?progress=1 diz quanto
+// falta e { stop: true } cancela. Com o antigo aberto só traz com `anyway`.
 
 import "std/json"
 import "../automator"
@@ -11,6 +12,7 @@ fn _moving(r Req) !str {
 	if has(r.http.headers, H_PLUGIN) { fail base.oops(403, "só a janela da IDE faz a mudança") }
 	home := r.app.home
 	if flag(r, "offer") { return "{\"offer\":${mudanca.to_offer(home)}}" }
+	if flag(r, "progress") { return mudanca.progress_json(r.app.hub) }
 	old := mudanca.find_old(home) or fail base.oops(404, "não há um BlueScreen antigo nesta conta do Windows")
 	if !is_post(r) { return mudanca.state_json(_the_move(r, old)) }
 	b := body_json(r)?
@@ -19,6 +21,11 @@ fn _moving(r Req) !str {
 		return DONE
 	}
 	if base.flag_at(b, "wake") { return "{\"woke\":${automator.wake(r.app.desk)?}}" }
+	if base.flag_at(b, "stop") {
+		mudanca.stop_copy(r.app.hub)
+		return DONE
+	}
+	if mudanca.is_open(old) && !base.flag_at(b, "anyway") { fail base.oops(409, "o BlueScreen antigo está aberto: saia dele pelo ícone ao lado do relógio e tente de novo") }
 	key := base.text_at(b, "bring")
 	// uma por vez: dois cliques não copiam a mesma pasta duas vezes
 	return hub.alone(r.app.hub, "mudanca", 3600000, () => mudanca.brought_json(mudanca.bring(_the_move(r, old), key)?))?

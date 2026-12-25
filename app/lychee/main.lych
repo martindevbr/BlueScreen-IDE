@@ -233,7 +233,9 @@ fn _ide(x Start, window bool, web bool) {
 	if atualizar.on_trial(here) { hub.put(app.hub, "em-prova", "1", 1000000000000) }
 	atualizar.tidy(here)
 	instalar.note_version(here, VERSION)
-	o := _window(x, app.hub, "ide", "BlueScreen", "", entry.ticket(app.hub))
+	query := ""
+	if instalar.moved_address(x.home) { query = "?lembrar=1" }
+	o := _window(x, app.hub, "ide", "BlueScreen", query, entry.ticket(app.hub))
 	o.notice = env("BLUESCREEN_AVISO") or ""
 	win.unset_env("BLUESCREEN_AVISO")
 	if window {
@@ -257,6 +259,29 @@ fn _guest(x Start, mode str, title str, query str) {
 	exit(0)
 }
 
+// O atalho "Voltar ao BlueScreen antigo": serve mesmo se a janela deste não abrir mais.
+fn _give_back(home str) {
+	look := forms.Look{dark: true}
+	if !instalar.place_taken(home) {
+		forms.ask(forms.Form{caption: "BlueScreen", title: "O lugar já é do BlueScreen antigo", yes: "Fechar", look: look})
+		return
+	}
+	if !forms.ask(forms.Form{caption: "BlueScreen", title: "Voltar ao BlueScreen antigo?", parts: [forms.Part{text: "O nome, os atalhos, o \"Abrir com\" e o endereço voltam para ele. Este continua instalado, com os seus dados, como BlueScreen Lychee."}], yes: "Voltar", no: "Cancelar", look: look}) { return }
+	port := instalar.place_port(home) or 4790
+	if t := entry.twin(port, home) {
+		// quem fecha é a própria IDE, que pergunta pelo que não foi salvo
+		_ask(port, "quit", t.token, "")
+		for i in 0..600 {
+			if !win.in_use(home + "\\aberto.trava") { break }
+			if i == 599 { _fatal(home, "O BlueScreen continua aberto. Feche-o e tente de novo; nada mudou.") }
+			sleep(100)
+		}
+	}
+	instalar.give_back(home) catch e { _fatal(home, "Não deu para devolver tudo: ${e}") }
+	old := instalar.old_dir()
+	if old != "" { proc_start(["${old}\\${atualizar.EXE}"], RunOptions{detached: true, dir: old}) catch e { _fatal(home, "O lugar voltou, mas o BlueScreen antigo não abriu: ${e}") } }
+}
+
 fn _uninstall(silent bool) {
 	dir := base.parent(base.absolute(exe_path(), "C:\\"))
 	if len(atualizar.installed(dir)) == 0 { _fatal(_home(dir), "Este BlueScreen não foi instalado: basta apagar a pasta dele.") }
@@ -264,6 +289,7 @@ fn _uninstall(silent bool) {
 		yes := forms.ask(forms.Form{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", parts: [forms.Part{text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}."}], yes: "Desinstalar", no: "Cancelar", look: forms.Look{dark: true}})
 		if !yes { return }
 	}
+	instalar.give_back(_home(dir)) catch e { _fatal(_home(dir), "Não deu para devolver o lugar ao BlueScreen antigo: ${e}") }
 	instalar.start_removal(dir) catch e { _fatal(_home(dir), "Não deu para desinstalar: ${e}") }
 }
 
@@ -309,11 +335,23 @@ fn main() {
 		win.enter("${_home(here)}\\tmp")
 		rede.run_gate()
 	}
+	if len(a) == 3 && a[0] == instalar.CHANGE {
+		instalar.run_change(_home(here), a[1..])
+		return
+	}
+	if contains(a, instalar.BACK) {
+		_give_back(_home(here))
+		return
+	}
 	if contains(a, "--desinstalar") {
 		_uninstall(contains(a, "--silencioso"))
 		return
 	}
-	x := Start{home: _home(here), dir: _app_dir() or "", port: parse_int(env("BLUESCREEN_PORT") or "4790") or 4790, devtools: contains(a, "--devtools")}
+	home := _home(here)
+	usual := parse_int(env("BLUESCREEN_PORT") or "") or (instalar.place_port(home) or 4790)
+	// num teste, a porta dele é a de antes de tomar o lugar
+	if (env("BLUESCREEN_INSTALAR_TESTE") or "") != "" { usual = instalar.place_port(home) or usual }
+	x := Start{home: home, dir: _app_dir() or "", port: usual, devtools: contains(a, "--devtools")}
 	if x.dir == "" { _fatal(x.home, "Não achei a pasta wwwroot ao lado do programa.") }
 	if contains(a, "--quit") {
 		t := entry.twin(x.port, x.home)
@@ -349,5 +387,10 @@ fn main() {
 	_alone(x, folder, !quiet && !web, web && !quiet)
 	base.keep_sweep(x.home)
 	_settle(x.home, a)
+	odd := instalar.settle_place(x.home)
+	if odd != "" {
+		base.note(x.home, odd)
+		if (env("BLUESCREEN_AVISO") or "") == "" { win.set_env("BLUESCREEN_AVISO", odd) }
+	}
 	_ide(x, !quiet && !web, web && !quiet)
 }

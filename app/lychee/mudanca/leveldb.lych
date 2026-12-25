@@ -133,6 +133,39 @@ fn _batch(b str, t Table) ! {
 	}
 }
 
+// Um de verdade (tests/falsos/antigo), estragado de várias maneiras: sempre um erro, nunca o fim do programa.
+test "uma tabela estragada" {
+	at := ""
+	for d in ["tests", "app\\lychee\\tests", "..\\tests"] {
+		if win.folder(d + "\\falsos\\antigo") { at = d + "\\falsos\\antigo\\EBWebView\\Default\\Local Storage\\leveldb\\000005.ldb" }
+	}
+	good := win.read_all_of(at)?
+	foot := len(good) - 48
+	assert error_of(_sorted(good, Table{})) == none
+	put := (i int, b str) => good[..i] + b + good[i + len(b)..]
+	for bad in [
+		"",
+		good[..foot],
+		good[..len(good) - 1],
+		good[100..],
+		good[..200] + good[300..],
+		put(foot, repeat("\xff", 40)),
+		put(foot, "\xff\xff\xff\xff\x0f\xff\xff\xff\xff\x0f\xff\xff\xff\xff\x0f\xff\xff\xff\xff\x0f"),
+		put(foot, "\x00\x00\x00\x00"),
+		put(foot, "\x00\x00\x00\xff\xff\x03"),
+		put(0, "\xff\xff\xff\xff\xff\xff"),
+		put(0, "\x00"),
+		put(2, repeat("\xff", 40)),
+	] { assert error_of(_sorted(bad, Table{})) != none }
+	// cada byte trocado, um por vez: errar pode, parar não
+	for i in 0..len(good) { _sorted(put(i, str([byte(int(good[i]) ^ 0xff)])), Table{}) catch _e { continue } }
+	log := win.read_all_of(replace(at, "5.ldb", "6.log"))?
+	for i in 0..len(log) {
+		_log(log[..i], Table{})
+		_log(log[..i] + str([byte(int(log[i]) ^ 0xff)]) + log[i + 1..], Table{})
+	}
+}
+
 test "o registro do LevelDB" {
 	t := Table{}
 	put := (order int, body str) => "${chr(order)}\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00" + body

@@ -6,6 +6,8 @@ import "std/json"
 import "../automator"
 import "../base"
 import "../cofre"
+import "../hub"
+import "../instalar"
 import "../kits"
 import "../lang"
 import "../plugins"
@@ -102,7 +104,11 @@ fn _size_text(n int) str {
 
 struct _Row { key str  title str  what str  there str  why str }
 
-struct _State { from str  items []_Row  asleep int  done Json }
+struct _State { from str  open bool  items []_Row  asleep int  done Json }
+
+// O antigo está aberto: a janela dele segura o perfil, e o programa aparece entre os que rodam. Copiar assim pode trazer
+// um arquivo pela metade.
+fn is_open(o Old) bool { return win.in_use(o.profile + "\\EBWebView\\lockfile") || instalar.old_running() }
 
 fn _record(home str) str { return home + "\\mudanca.json" }
 
@@ -117,7 +123,7 @@ fn state_json(m Move) str {
 		}
 		if r.there != "" || r.why != "" { append(rows, r) }
 	}
-	return base.json(_State{from: m.old.from, items: rows, asleep: len(automator.asleep(m.desk)), done: json_parse(base.kept_quietly(_record(m.site.home))) or JNull})
+	return base.json(_State{from: m.old.from, open: is_open(m.old), items: rows, asleep: len(automator.asleep(m.desk)), done: json_parse(base.kept_quietly(_record(m.site.home))) or JNull})
 }
 
 // Se há de onde trazer e ainda não se trouxe nem se recusou: a tela de boas-vindas oferece.
@@ -131,7 +137,11 @@ fn bring(m Move, key str) !Brought {
 	auto := f + "\\automation.json"
 	if key == "settings" { b.list = _settings(m)? } else if key == "page" {
 		b.page = page_memory(m.old.profile, m.old.origin) catch e { fail base.oops(409, "a memória da janela antiga não deu para ler (${e}); feche o BlueScreen antigo e tente de novo") }
-	} else if key == "choices" { b.list = plugins.take_choices(m.site, f)? } else if key == "data" { b.list = plugins.take_data(m.site, f)? } else if key == "plugins" { b.list = plugins.take_plugins(m.site, f)? } else if key == "vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? } else if key == "creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? } else if key == "flows" { b.list = automator.take_flows(m.desk, auto)? } else if key == "agenda" { b.list = automator.take_agenda(m.desk, auto)? } else if key == "history" { b.list = automator.take_history(m.desk, auto)? } else if key == "browser" { b.list = [_folder(f + "\\automator-navegador", automator.browser_dir(m.desk.file), "perfil do navegador")] } else if key == "sdks" { b.list = _kits(m)? } else if key == "deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) } else { fail base.oops(400, "não sei trazer \"${key}\"") }
+	} else if key == "choices" { b.list = plugins.take_choices(m.site, f)? } else if key == "data" { b.list = plugins.take_data(m.site, f, _pace(m, map(filter(win.list(f + "\\plugin-data"), e => (e.dir && !e.link && len(win.list("${m.site.home}\\plugin-data\\${e.name}")) == 0)), e => "${f}\\plugin-data\\${e.name}"))?)? } else if key == "plugins" { b.list = plugins.take_plugins(m.site, f)? } else if key == "vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? } else if key == "creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? } else if key == "flows" { b.list = automator.take_flows(m.desk, auto)? } else if key == "agenda" { b.list = automator.take_agenda(m.desk, auto)? } else if key == "history" { b.list = automator.take_history(m.desk, auto)? } else if key == "browser" {
+		at := f + "\\automator-navegador"
+		b.list = [_folder(at, automator.browser_dir(m.desk.file), "perfil do navegador", _pace(m, filter([at], _d => len(win.list(automator.browser_dir(m.desk.file))) == 0))?)]
+	} else if key == "sdks" { b.list = _kits(m)? } else if key == "deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) } else { fail base.oops(400, "não sei trazer \"${key}\"") }
+	_done_pacing(m)
 	_write_down(m, b)
 	return b
 }
@@ -161,32 +171,67 @@ fn _settings(m Move) ![]base.Moved {
 	})
 }
 
-fn _folder(from str, to str, name str) base.Moved {
+fn _folder(from str, to str, name str, go fn(int) bool) base.Moved {
 	if !win.folder(from) { return base.stayed(name, "não há no antigo") }
 	if len(win.list(to)) > 0 { return base.stayed(name, base.HERE_ALREADY) }
 	win.delete_all(to)
 	win.make_dirs(base.parent(to)) catch e { return base.stayed(name, e) }
-	c := win.copy_folder(from, to) catch e { return base.stayed(name, e) }
+	c := win.copy_folder(from, to, go) catch e { return base.stayed(name, e) }
 	if len(c.missed) > 0 { return base.came(name, "menos ${len(c.missed)}: ${c.missed[0]}") }
 	return base.came(name, _size_text(c.bytes))
 }
 
+// ---------- cópias grandes ----------
+
+const _PACE = "mudanca-andamento"
+const _STOP = "mudanca-parar"
+
+struct _Going { done int  total int  said int }
+
+// Confere o espaço antes do primeiro arquivo, conta o andamento e para quando a pessoa cancela.
+fn _pace(m Move, dirs []str) !fn(int) bool {
+	g := _Going{total: fold(dirs, 0, (n, d) => n + _size(d))}
+	free := win.free_space(m.site.home) or (g.total + _SPARE)
+	if free < g.total + _SPARE { fail base.oops(507, "não cabe: são ${_size_text(g.total)}, e o disco de ${m.site.home} tem ${_size_text(free)} livres") }
+	h := m.site.hub
+	hub.drop(h, _STOP)
+	return fn(size int) bool {
+		if hub.get(h, _STOP) != none { return false }
+		if g.done == 0 || time_ms() - g.said > 200 {
+			g.said = time_ms()
+			hub.put(h, _PACE, "{\"done\":${g.done},\"total\":${g.total},\"text\":${base.quote("${_size_text(g.done)} de ${_size_text(g.total)}")}}", 60000)
+		}
+		g.done += size
+		return true
+	}
+}
+
+// O que sobra livre no disco depois da cópia: sem isso o Windows e a própria IDE param de gravar.
+const _SPARE = 1073741824
+
+fn _done_pacing(m Move) { hub.drop(m.site.hub, _PACE) }
+
+fn progress_json(h hub.Hub) str { return hub.get(h, _PACE) or "{\"total\":0}" }
+
+fn stop_copy(h hub.Hub) { hub.put(h, _STOP, "1", 60000) }
+
 // ---------- SDKs e ferramentas ----------
+
+struct _Dir { from str  to str  name str }
 
 fn _kits(m Move) ![]base.Moved {
 	from := m.old.from
 	home := m.site.home
-	out := []
-	for kind in win.list(from + "\\sdks") {
-		if !kind.dir || kind.link { continue }
-		for v in win.list("${from}\\sdks\\${kind.name}") {
-			at := "sdks\\${kind.name}\\${v.name}"
-			if v.dir && !v.link { append(out, _folder("${from}\\${at}", "${home}\\${at}", "${kind.name} ${v.name}")) }
+	dirs := make([]_Dir, 0)
+	for kind in filter(win.list(from + "\\sdks"), e => (e.dir && !e.link)) {
+		for v in filter(win.list("${from}\\sdks\\${kind.name}"), e => (e.dir && !e.link)) {
+			at := "\\sdks\\${kind.name}\\${v.name}"
+			append(dirs, _Dir{from: from + at, to: home + at, name: "${kind.name} ${v.name}"})
 		}
 	}
-	for t in win.list(from + "\\tools") {
-		if t.dir && !t.link { append(out, _folder("${from}\\tools\\${t.name}", "${home}\\tools\\${t.name}", t.name)) }
-	}
+	for t in filter(win.list(from + "\\tools"), e => (e.dir && !e.link)) { append(dirs, _Dir{from: "${from}\\tools\\${t.name}", to: "${home}\\tools\\${t.name}", name: t.name}) }
+	go := _pace(m, map(filter(dirs, d => len(win.list(d.to)) == 0), d => d.from))?
+	out := map(dirs, d => _folder(d.from, d.to, d.name, go))
 	chosen := base.fields(_here(base.old_json(from + "\\sdks.json")?, from, home))
 	base.add(out, map(base.fill_in(home, home + "\\sdks.json", chosen)?, k => base.came(k, "o escolhido")))
 	base.add(out, _own_tools(m)?)
@@ -220,7 +265,10 @@ fn _here(j Json, from str, home str) Json {
 	match j {
 		JStr(s) {
 			t := replace(s, "/", "\\")
-			if starts_with(lower(t), lower(from) + "\\") { return JStr(home + t[len(from)..]) }
+			if starts_with(lower(t), lower(from) + "\\") {
+				// o que não veio continua apontando para o antigo, que ainda está lá
+				if win.exists(home + t[len(from)..]) { return JStr(home + t[len(from)..]) }
+			}
 			return j
 		}
 		JList(xs) { return JList(map(xs, x => _here(x, from, home))) }
