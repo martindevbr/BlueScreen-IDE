@@ -64,8 +64,9 @@ ok(/id="netQr"/.test(ler('app/wwwroot/index.html')), 'index.html: falta o QR cod
 // ---- servidor ----
 const srv = ler('app/lychee/srv/static.lych');
 ok(/"\/instalar"/.test(srv), 'static.lych: falta a rota /instalar');
-ok(/"webmanifest:application\/manifest\+json"/.test(srv), 'static.lych: tipo do .webmanifest');
-ok(/"apk:application\/vnd\.android\.package-archive"/.test(srv), 'static.lych: tipo do .apk');
+const tipos = ler('app/lychee/srv/mimes.txt');
+ok(/^application\/manifest\+json \| .*\bwebmanifest\b/m.test(tipos), 'mimes.txt: tipo do .webmanifest');
+ok(/^application\/vnd\.android\.package-archive \| .*\bapk\b/m.test(tipos), 'mimes.txt: tipo do .apk');
 
 // ---- QR code: estrutura (os três padrões de canto) e tamanho por versão ----
 const qr = createRequire(import.meta.url)(join(www, 'qr.js'));

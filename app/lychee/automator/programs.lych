@@ -49,8 +49,8 @@ fn execute(program str, args []str, x Exec) !Ran {
 	r.late = r.late && !r.stopped
 	if r.late || r.stopped { win.child_stop(c) }
 	r.raw = _last(c, out, pick(r.late || r.stopped, 3000, max(3000, until - time_ms())))
-	r.out = win.console_text(r.raw)
-	r.err = win.console_text(_last(c, err, 3000))
+	r.out = win.mixed_text(r.raw)
+	r.err = win.mixed_text(_last(c, err, 3000))
 	win.close_handle(c.job)
 	win.close_handle(c.process)
 	return r
@@ -85,10 +85,23 @@ fn said(r Ran) !str {
 
 fn millis(v Val, other int) int { return min(HOUR, max(100, whole(v) or other)) }
 
+// Só o que o próprio script escreve: com [Console]::OutputEncoding, os programas que ele chama perderiam os acentos.
+const UTF8_OUT = "try { foreach (\$bs_i in 1, 2) { \$bs_s = if (\$bs_i -eq 1) { [Console]::OpenStandardOutput() } else { [Console]::OpenStandardError() }; \$bs_w = New-Object IO.StreamWriter \$bs_s, (New-Object Text.UTF8Encoding \$false); \$bs_w.AutoFlush = \$true; if (\$bs_i -eq 1) { [Console]::SetOut(\$bs_w) } else { [Console]::SetError(\$bs_w) } } } catch { }; "
+
+// Num Windows de outra língua a tabela do console não tem todas as letras ("ã" vira "a"): o script fala UTF-8. Fica na
+// primeira linha, para os números das linhas nos erros não mudarem. `param` e parecidos têm de ser os primeiros.
+fn _speaks_utf8(script str) str {
+	for l in lines(script) {
+		t := lower(trim(l))
+		if starts_with(t, "param") || starts_with(t, "using") || starts_with(t, "#requires") || starts_with(t, "[") { return script }
+	}
+	return UTF8_OUT + script
+}
+
 // Um script do PowerShell, num arquivo com BOM: acentos certos e blocos de várias linhas.
 fn powershell(w Worker, script str, dir str, ms int, vars map[str]str) !str {
 	file := "${w.tmp}\\${win.unique()}.ps1"
-	win.save(file, "\xEF\xBB\xBF" + script)?
+	win.save(file, "\xEF\xBB\xBF" + _speaks_utf8(script))?
 	r := finally(() => win.erase(file), () => execute("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], Exec{dir: dir, vars: vars, ms: ms})?)?
 	r.err = script_error(r.err)
 	return said(r)?
@@ -112,4 +125,9 @@ test "programas" {
 	assert script_error("não deu\r\nNo \r\nC:\\t\\1.ps1:12 \r\ncaractere:1\r\n+ throw") == "não deu (linha 12 do script)" && script_error("só isto") == "só isto"
 	powershell_out := powershell(_test_worker(), "\$env:BS_X + ' é'; if (1) {\n 'ção' }", "", 60000, {"BS_X": "ação"})?
 	assert replace(powershell_out, "\r", "") == "ação é\nção"
+	// um programa chamado pelo script escreve na tabela do console, e o script em UTF-8
+	mixed := powershell(_test_worker(), "cmd /c 'echo açé'\n'ção'\n\$x = cmd /c 'echo açé'\n\$x", "", 60000, make(map[str]str))?
+	assert replace(mixed, "\r", "") == "açé\nção\naçé"
+	assert contains(error_of(powershell(_test_worker(), "\nthrow 'não'", "", 60000, make(map[str]str))) or "", "não (linha 2 do script)")
+	assert _speaks_utf8("  Param([int]\$n)\n\$n") == "  Param([int]\$n)\n\$n"
 }
