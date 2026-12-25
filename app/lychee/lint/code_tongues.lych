@@ -9,8 +9,55 @@ fn _in_python(x Code, i int) int {
 	c := x.s[i]
 	if c != '"' && c != '\'' { return 0 }
 	q := repeat(chr(c), 3)
+	from := i
+	while from > 0 && word_byte(x.s[from - 1]) { from -= 1 }
+	mark := lower(x.s[from..i])
+	if contains(["f", "rf", "fr", "t", "rt", "tr"], mark) {
+		// se o que há entre { } não se entende, o texto é lido como outro qualquer
+		holes := len(x.holes)
+		notes := len(x.notes)
+		e := _filled(x, i, pick(has_at(x.s, i, q), q, chr(c)), contains(mark, "r"))
+		if e > 0 { return _add(x, 's', i, e) }
+		x.holes = x.holes[..holes]
+		x.notes = x.notes[..notes]
+	}
 	if has_at(x.s, i, q) { return _three(x, i, i + 3, q, true, "") }
 	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+}
+
+// O fim de f"a {b["c"]:>{d}} e": dentro de { } vai código, com as aspas que quiser. -1 se não fecha.
+fn _filled(x Code, at int, q str, raw bool) int {
+	s := x.s
+	k := at + len(q)
+	while k < len(s) {
+		if has_at(s, k, q) { return k + len(q) }
+		if s[k] == '\n' && len(q) == 1 { return -1 }
+		if has_at(s, k, "\\N{") && !raw { k = find_from(s, "}", k) + 1 } else if s[k] == '\\' { k += pick(has_at(s, k + 1, "{"), 1, 2) } else if has_at(s, k, "{{") { k += 2 } else if s[k] == '{' { k = _hole_end(x, k + 1) } else { k += 1 }
+		if k <= 0 { return -1 }
+	}
+	return -1
+}
+
+// Depois do } de {valor!r:formato}; o formato é texto, com outros { }.
+fn _hole_end(x Code, i int) int {
+	s := x.s
+	y := Code{s: s, g: x.g, inner: true, ends: make(map[int]int)}
+	k := i
+	while k < len(s) {
+		if len(y.open) == 0 && (one_of(":}", s[k]) || (s[k] == '!' && !has_at(s, k + 1, "="))) { break }
+		k = _step(y, k)
+	}
+	if len(y.bad) > 0 { return -1 }
+	if len(y.toks) > 0 { append(x.holes, y) }
+	for n in y.notes { append(x.notes, n) }
+	while k < len(s) {
+		if s[k] == '}' { return k + 1 }
+		if s[k] == '{' {
+			k = _hole_end(x, k + 1)
+			if k < 0 { return -1 }
+		} else { k += 1 }
+	}
+	return -1
 }
 
 // JavaScript e TypeScript: crase, expressão regular e JSX.
@@ -389,7 +436,18 @@ fn _in_shell(x Code, i int) int {
 	if one_of(";&|<>()", c) { return 0 }
 	k := i
 	while k < len(s) && !blank(s[k]) && !one_of("'\"`\\$;&|<>()", s[k]) { k += 1 }
-	return _add(x, 'w', i, k)
+	_add(x, 'w', i, k)
+	// case e esac entram na conta dos parênteses: um ) no meio deles é de um ramo
+	me := len(x.toks) - 1
+	if s[i..k] == "case" && k < len(s) && blank(s[k]) && _command(x, me) { append(x.open, me) }
+	if s[i..k] == "esac" && _command(x, me) {
+		while len(x.open) > 0 {
+			o := x.toks[pop(x.open)]
+			if o.text == "case" { break }
+			append(x.bad, Bad{at: o.at, msg: "'(' não fechado ('esac' veio antes)"})
+		}
+	}
+	return k
 }
 
 fn _in_power(x Code, i int) int {

@@ -275,18 +275,18 @@ fn _sign(x Code, i int) int {
 
 fn _shut_pair(x Code, i int) int {
 	c := x.s[i]
+	// o ) de um ramo de "case" não fecha nada
+	if len(x.open) > 0 && x.toks[x.open[len(x.open) - 1]].text == "case" { return _add(x, 'o', i, i + 1) }
 	want := pick(c == ')', '(', pick(c == ']', '[', '{'))
 	at := len(x.open) - 1
 	while at >= 0 && x.toks[x.open[at]].text[0] != want { at -= 1 }
 	me := len(x.toks)
 	_add(x, 'o', i, i + 1)
 	if at < 0 {
-		// no shell, o ) de "case" não abre
 		if len(x.ifs) > 0 { x.uneven = true }
-		if !x.inner && x.g.id != "sh" { append(x.bad, Bad{at: i, msg: "'${chr(c)}' sem '${chr(want)}' correspondente"}) }
+		if !x.inner { append(x.bad, Bad{at: i, msg: "'${chr(c)}' sem '${chr(want)}' correspondente"}) }
 		return i + 1
 	}
-	if x.g.id == "sh" && at < len(x.open) - 1 { return i + 1 }
 	while len(x.open) > at + 1 {
 		o := x.toks[x.open[len(x.open) - 1]]
 		append(x.bad, Bad{at: o.at, msg: "'${o.text}' não fechado (fechou '${chr(c)}' antes)"})

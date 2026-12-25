@@ -393,7 +393,7 @@ test "medidas e variáveis sem uso" {
 	for x in [
 		"a.js¦function f(a, b, c, d, e, f, g, h) {}¦1:too-many-params", "a.js¦const f = (a, b, c, d, e, f, g, h) => 1;¦1:too-many-params", "a.ts¦const f = (a: Map<x, y>, b, c, d, e, f, g): T => 1;¦", "a.js¦function f() { return ${many}b; }¦1:complexity",
 		"a.jsx¦function F() { return <p>{${many}b}</p>; }¦1:complexity", "a.js¦function f() {${long}}¦1:long-function", "a.js¦function f() { if (a) { for (;;) { while (b) { if (c) { do { if (d) { e(); } } while (g); } } } } }¦1:deep-nesting",
-		"a.js¦function f() { if (a) { b(); } else if (c) { d(); } else if (e) { g(); } else if (h) { i(); } else if (j) { k(); } else if (l) { m(); } }¦", "a.py¦def f(a, b, c, d, e, g, h, i=(1, 2)):\n  pass\n¦1:too-many-params",
+		"a.js¦function f() { if (a) { b(); } else if (c) { d(); } else if (e) { g(); } else if (h) { i(); } else if (j) { k(); } else if (l) { m(); } }¦", "a.py¦x = f\"{(lambda a, b, c, d, e, f, g, h: 1)()}\"\n¦1:too-many-params", "a.py¦def f(a, b, c, d, e, g, h, i=(1, 2)):\n  pass\n¦1:too-many-params",
 		"a.py¦def f():\n  for a in b:\n    if a:\n      while c:\n        if d:\n          for e in g:\n            if h:\n              i()\n¦1:deep-nesting", "a.java¦interface A { void f(int a, int b, int c, int d, int e, int g, int h, int i); }¦1:too-many-params",
 		"a.rs¦fn f(a: &'a [u8; 2], b: B<C, D>, c: i8, d: i8, e: i8, g: i8, h: i8, i: i8) {}¦1:too-many-params", "a.go¦func (r T) f(a int, b func(int) int, c, d, e, g, h, i int) {}¦1:too-many-params",
 		"a.lua¦function f(a, b, c, d, e, g, h, i) end¦1:too-many-params", "a.js¦function f() { let a = 1, b = 2; return b; }¦1:unused-variable", "a.js¦let a = 1;¦", "a.js¦function f() { const _a = 1; const {b} = c; for (const d of e) g(); }¦",

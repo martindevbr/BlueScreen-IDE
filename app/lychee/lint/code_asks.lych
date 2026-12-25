@@ -52,6 +52,8 @@ fn _text(x Code, from int, to int) str {
 // Uma chamada, um ++ ou uma atribuição pode dar outra resposta na segunda vez.
 fn _may_change(x Code, from int, to int) bool {
 	if to - from > 2 && _word(x, from) == "(" && x.toks[from].mate == to - 1 { return _may_change(x, from + 1, to - 1) }
+	// <-canal do Go tira outro valor a cada vez
+	if x.g.id == "go" && contains(x.s[x.toks[from].at..x.toks[to - 1].end], "<-") { return true }
 	return any(x.toks[from..to], t => (t.kind == 'o' && contains(["(", "++", "--", "=", ":=", "{", "!"], t.text) && !(t.text == "!" && x.g.id != "rs")) || (t.kind == 'w' && (t.text == "await" || t.text == "yield")) || (t.kind == 's' && contains(t.text, "{")))
 }
 
@@ -218,7 +220,7 @@ test "a mesma pergunta duas vezes, a que tem uma resposta só" {
 	wrong := make([]str, 0)
 	for x in [
 		"a.js¦if (a === a) b();¦1:self-compare", "a.js¦if (a.b[1] > 0 && a.b[1] > 0) c();¦1:self-compare", "a.js¦if (f() === f()) c();¦", "a.js¦if (a - b === b - a) c();¦", "a.js¦if (a && b && a) c();¦", "a.js¦if (a === b || c === b) d();¦", "a.js¦const a = b >>> 0 === b ? 1 : 2;¦",
-		"a.js¦if (x !== x /* NaN */) y();¦", "a.py¦if a is a or b == 1 or b == 1:\n  c()\n¦1:self-compare", "a.go¦func f() bool { return x != x>>8 }¦", "a.go¦func f() bool { return x != x }¦1:self-compare", "a.ps1¦if (\$a -eq \$a) { b }¦1:self-compare", "a.cpp¦void f(A&& a, B<T> b);¦",
+		"a.js¦if (x !== x /* NaN */) y();¦", "a.py¦if a is a or b == 1 or b == 1:\n  c()\n¦1:self-compare", "a.go¦func f() bool { return x != x>>8 }¦", "a.go¦func f() bool { return x != x }¦1:self-compare", "a.go¦func f() bool { return 0 == <-c || 0 == <-c }¦", "a.ps1¦if (\$a -eq \$a) { b }¦1:self-compare", "a.cpp¦void f(A&& a, B<T> b);¦",
 		"a.js¦if (true) a();¦1:constant-condition", "a.js¦while (true) a();¦", "a.py¦if False:\n  a()\n¦1:constant-condition", "a.go¦func f() { if false { a() } }¦", "a.ps1¦if (\$true) { b }¦1:constant-condition", "a.lua¦if true then a() end¦1:constant-condition",
 		"a.js¦if (a) {}¦1:empty-block", "a.js¦if (a) { /* depois */ }¦", "a.js¦if (a) {} else { b(); }¦", "a.rs¦fn f() { if a {} }¦1:empty-block", "a.go¦func f() {\n\tif a {\n\t}\n}¦2:empty-block",
 		"a.js¦if (a) { b(1); } else { b(1); }¦1:identical-branches", "a.js¦if (a) b(); else b();¦1:identical-branches", "a.js¦x = a ? b : b;¦1:identical-branches", "a.py¦x = b if a else b\n¦1:identical-branches", "a.py¦if a:\n  b()\nelse:\n  b()\n¦1:identical-branches", "a.rb¦if a\n  b\nelse\n  b\nend¦1:identical-branches", "a.rs¦fn f() { if let Some(a) = b { c(a) } else { c(a) } }¦",

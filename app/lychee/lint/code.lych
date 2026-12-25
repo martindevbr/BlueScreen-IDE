@@ -1,6 +1,6 @@
 // A conferência embutida das linguagens de programação, sem servidor de linguagem nem ferramenta instalada: o que ficou
 // aberto, palavra fora do lugar, valor que falta (aqui) e os descuidos de code_habits.lych. Só acusa o que é certo pelo
-// texto: na dúvida, cala. Tipos, nomes que não existem e variáveis sem uso ficam para o servidor da linguagem.
+// texto: na dúvida, cala. Tipos e nomes que não existem ficam para o servidor da linguagem.
 
 import "../base"
 
@@ -110,7 +110,8 @@ fn logical(x Code) []Line {
 	out := make([]Line, 0)
 	depth := 0
 	for i, t in x.toks {
-		if t.nl && depth == 0 {
+		// o que há num { } de texto é uma linha só
+		if (t.nl && depth == 0 && !x.inner) || i == 0 {
 			from := t.at
 			while from > 0 && x.s[from - 1] != '\n' { from -= 1 }
 			col := 0
@@ -196,6 +197,8 @@ fn _ends(x Code) {
 			if _named(x, i) { continue }
 		} else {
 			if !_command(x, i) { continue }
+			if (w == "[" || w == "[[") && !_tested(x, i) { append(x.bad, Bad{at: t.at, msg: "'${w}' não fechado"}) }
+			if w[0] == '-' && contains(["if", "elif", "while", "until"], _word(x, i - 1)) { append(x.bad, Bad{at: t.at, msg: "Falta [ antes de '${w}'"}) }
 			starts = contains(["if", "case", "do", "{"], w)
 		}
 		if starts {
@@ -214,6 +217,20 @@ fn _ends(x Code) {
 		x.ends[pop(open).i] = i
 	}
 	for o in open { append(x.bad, Bad{at: o.at, msg: "'${o.word}' sem o fim dele"}) }
+}
+
+// Um [ do shell acaba com ] no mesmo comando; dentro de [[ cabem quebras de linha, && e ||.
+fn _tested(x Code, i int) bool {
+	one := x.toks[i].text == "["
+	k := i + 1
+	while k < len(x.toks) {
+		t := x.toks[k]
+		if one && (t.nl || contains(["&", "|", "&&", "||"], t.text)) { return false }
+		if t.text == pick(one, "]", "]]") { return true }
+		if t.text == ";" { return false }
+		k += 1
+	}
+	return false
 }
 
 // O que esta palavra fecha.
@@ -273,11 +290,11 @@ fn _said_of(name str, text str) str {
 test "o que está aberto ou fora do lugar" {
 	wrong := make([]str, 0)
 	for x in [
-		"a.py|def f(x)\n  return 1\n|1:syntax", "a.py|if a:\nb = 1\n|1:syntax", "a.py|a = 1\n  b = 2\n|2:syntax", "a.py|x = (1,\ny = 2\n|1:syntax", "a.py|else:\n  a\n|1:syntax",
+		"a.py|def f(x)\n  return 1\n|1:syntax", "a.py|if a:\nb = 1\n|1:syntax", "a.py|a = 1\n  b = 2\n|2:syntax", "a.py|x = (1,\ny = 2\n|1:syntax", "a.py|else:\n  a\n|1:syntax", "a.py|f\"{a[\"b\"]} {c:>{d}} {e!r} {{\"\n|", "a.py|f\"{a[(1]}\"\nb = (\n|2:syntax",
 		"a.js|const a = ;\n|1:syntax", "a.ts|function f() { return `a\${b`; }|1:syntax", "a.tsx|const a = <b>x</c>;|1:syntax", "a.java|class A { void f() { int x = 1;\n}|1:syntax",
 		"a.rs|fn main() { let a = \"x; }|1:syntax", "a.go|func a() {\n\tx := \n}|2:syntax", "a.go|func a() {\n\tf(1]\n}|2:syntax 2:syntax", "a.c|int f() { /* x \n return 1; }|1:syntax",
 		"a.cs|class A { string s = \"x\n; }|1:syntax", "a.kt|fun f() { g(\"\${a\") }|1:syntax", "a.php|<?php if (\$a) { echo 'b'; |1:syntax", "a.rb|def a\n  if b\nend\n|1:syntax",
-		"a.lua|if a then\nb()\n|1:syntax", "a.sh|if true; then\necho a\ndone\n|1:syntax", "a.ps1|if (\$a) { 'b' \n|1:syntax", "a.txt|(|?"
+		"a.lua|if a then\nb()\n|1:syntax", "a.sh|if true; then\necho a\ndone\n|1:syntax", "a.sh|a() { b; }\nx=\$(case \$1 in a) b ;; (c) d ;; esac)\n|", "a.sh|a=\$(b\nc)\n(d\n|3:syntax", "a.sh|a )\n|1:syntax", "a.sh|if [ -f a; then b; fi\n|1:syntax", "a.sh|if -f a ]; then b; fi\n|1:syntax", "a.sh|[[ a &&\n b ]] || [ a ] && c\n|", "a.sh|[[ a ; b\n|1:syntax", "a.sh|case a in\n b) (c ;;\nesac\n|2:syntax", "a.ps1|if (\$a) { 'b' \n|1:syntax", "a.txt|(|?"
 	] {
 		at := split(x, "|")
 		said := _said_of(at[0], at[1])

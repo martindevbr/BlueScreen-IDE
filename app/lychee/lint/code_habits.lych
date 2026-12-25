@@ -37,6 +37,14 @@ fn _warn(f _Found, at int, msg str, rule str) { _tell_rule(f, at, msg, rule, WAR
 
 fn _tell_rule(f _Found, at int, msg str, rule str, sev str) { _put_at(f.out, f.x.s, at, sev, msg, rule) }
 
+// O conserto do último problema: apagar de `from` até `to`.
+fn _fixed(f _Found, title str, from int, to int) {
+	if len(f.out) == 0 || len(f.out) >= MOST { return }
+	a := spot(f.x.s, from)
+	b := spot(f.x.s, to)
+	f.out[len(f.out) - 1].fixes = [Fix{title: title, line: a.line, col: a.col, end_line: b.line, end_col: b.col, was: f.x.s[from..to]}]
+}
+
 fn _jumps(id str) []str {
 	if id == "ps1" { return ["return", "throw", "break", "continue", "exit"] }
 	if id == "py" { return ["return", "raise", "break", "continue"] }
@@ -203,15 +211,24 @@ fn _left_behind(f _Found) {
 		n := _word(x, i + 1)
 		if contains([".", "->", "::", "function", "def", "fn", "?."], p) { continue }
 		debug := (js && t.text == "debugger" && (n == ";" || n == "" || x.toks[i + 1].nl) && contains(["", "{", "}", ";", ")"], p)) || (id == "py" && ((t.text == "breakpoint" && n == "(") || (contains(["pdb", "ipdb"], t.text) && _word(x, i + 2) == "set_trace"))) || (id == "rs" && t.text == "dbg" && n == "!" && _word(x, i + 2) == "(") || (id == "php" && contains(["var_dump", "dd", "dump"], t.text) && n == "(")
-		if debug { _warn(f, t.at, "Comando de depuração esquecido: ${t.text}", "debugger") }
+		if debug {
+			_warn(f, t.at, "Comando de depuração esquecido: ${t.text}", "debugger")
+			if js { _fixed(f, "Remover", t.at, pick(n == ";", x.toks[min(i + 1, len(x.toks) - 1)].end, t.end)) }
+		}
 		focus := false
+		only := i
 		if js && t.nl {
 			k := i + 1
 			while _word(x, k) == "." && contains(["concurrent", "describe", "parallel", "serial"], _word(x, k + 1)) { k += 2 }
+			if _word(x, k + 1) == "only" { only = k }
 			focus = (contains(_FOCUS, t.text) && _word(x, k) == "." && _word(x, k + 1) == "only" && contains(["(", "."], _word(x, k + 2))) || (contains(["fit", "fdescribe"], t.text) && n == "(" && x.toks[min(len(x.toks) - 1, i + 2)].kind == 's')
 		}
 		if id == "rb" && t.nl { focus = contains(["fit", "fdescribe", "fcontext", "fspecify", "fexample", "fscenario", "ffeature"], t.text) && i + 1 < len(x.toks) && x.toks[i + 1].kind == 's' }
-		if focus { _warn(f, t.at, "Teste focado: só ele roda, os outros são pulados", "focused-test") }
+		if focus {
+			_warn(f, t.at, "Teste focado: só ele roda, os outros são pulados", "focused-test")
+			// it.only vira it; fit vira it
+			_fixed(f, "Desfocar o teste", x.toks[only].at, pick(only == i, t.at + 1, x.toks[min(only + 1, len(x.toks) - 1)].end))
+		}
 	}
 }
 
@@ -353,6 +370,18 @@ fn _used(s str, name str, from int, to int, notes []Note, starts []int) bool {
 		at = find_from(s, name, end)
 	}
 	return false
+}
+
+test "consertos" {
+	wrong := make([]str, 0)
+	for x in ["debugger;|debugger;", "a();\ndebugger\n|debugger", "it.only('x', f)|.only", "it.concurrent.only.each(a)('x', f)|.only", "fit('x', f)|f", "test('x', f)|"] {
+		at := split(x, "|")
+		r := code("a.js", at[0]) or Result{}
+		said := join(map(r.problems, p => p.fixes[0].was), " ")
+		if said != at[1] { append(wrong, "${x} => ${said}") }
+	}
+	assert join(wrong, "\n") == ""
+	assert contains(result_json(code("a.js", "debugger;") or Result{}), "\"fixes\":[{\"title\":\"Remover\"") && !contains(result_json(code("a.js", "a && a;") or Result{}), "fixes")
 }
 
 test "descuidos" {
