@@ -1,0 +1,133 @@
+// Os plugins do BlueScreen antigo e o que cada um guardou. Os arquivos vêm como estão; o que muda é se já vêm ligados: um
+// plugin com programa próprio só vem ligado se estava ligado lá e é, arquivo por arquivo, o que está na loja.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../win"
+
+// Os arquivos de uma pasta de plugin, menos a ficha de onde ele veio.
+fn _items_in(dir str, rel str, out []Item) ! {
+	for e in win.list(dir) {
+		if rel == "" && e.name == ".origin.json" { continue }
+		at := "${dir}\\${e.name}"
+		if e.link { fail "tem um atalho" }
+		if e.dir { _items_in(at, "${rel}${e.name}/", out)? } else { append(out, Item{path: rel + e.name, data: win.read_all_of(at)?}) }
+	}
+}
+
+// "" quando é o mesmo da loja; senão, por que não.
+fn _unlike_store(s Site, id str, dir str) str {
+	mine := []
+	_items_in(dir, "", mine) catch e { return e }
+	theirs := _from_store(s, id) catch e { return base.oops_of(e).text }
+	a := bundle_hash(mine) catch e { return e }
+	b := bundle_hash(theirs) catch e { return e }
+	if a == b { return "" }
+	return "os arquivos não são os que estão na loja agora"
+}
+
+fn old_plugins(from str) []str { return map(filter(win.list(from + "\\plugins"), e => (e.dir && win.regular("${from}\\plugins\\${e.name}\\plugin.json"))), e => e.name) }
+
+fn take_plugins(s Site, from str) ![]base.Moved {
+	old_off := base.texts_at(base.old_json(from + "\\plugins.json")?, "disabled")
+	out := []
+	for name in old_plugins(from) {
+		// quem diz o id é o plugin.json; é por ele que se liga e desliga
+		id := base.text_or(read_json("${from}\\plugins\\${name}\\plugin.json"), "id", name)
+		if !valid_id(id) {
+			append(out, base.stayed(name, "o id não serve"))
+			continue
+		}
+		if has_plugin(s, id) || any(out, m => lower(m.name) == lower(id)) {
+			append(out, base.stayed(id, base.HERE_ALREADY))
+			continue
+		}
+		append(out, _take_one(s, id, "${from}\\plugins\\${name}", contains(old_off, id)) catch e { base.stayed(id, base.oops_of(e).text) })
+	}
+	hub.drop(s.hub, _LAST)
+	return out
+}
+
+fn has_plugin(s Site, id str) bool { return any(find_plugins(s), p => lower(p.id) == lower(id)) }
+
+fn _take_one(s Site, id str, from str, was_off bool) !base.Moved {
+	fresh := "${s.home}\\plugin-staging\\${id}-${win.unique()}"
+	x := _bring_in(s, id, from, was_off, fresh) catch e {
+		win.delete_all(fresh)
+		fail e
+	}
+	return x
+}
+
+fn _bring_in(s Site, id str, from str, was_off bool, fresh str) !base.Moved {
+	c := win.copy_tree(from, fresh)?
+	if len(c.missed) > 0 { fail base.oops(500, "não veio inteiro: ${c.missed[0]}") }
+	p := Plugin{id: id, dir: fresh, user: true, json: JNull}
+	_read_manifest(p) catch e { fail base.oops(500, e) }
+	if p.id != id { fail base.oops(500, "mudou enquanto vinha") }
+	why := ""
+	if was_off { why = "estava desligado" } else if has_server(s, p) {
+		unlike := _unlike_store(s, id, fresh)
+		if unlike != "" { why = "veio desligado porque roda um programa próprio e ${unlike}; ligue em Plugins se confia nele" }
+	}
+	// a escolha entra antes da pasta: em nenhum momento ele está aqui e ligado
+	if why != "" { save_config(s, "disabled", JList(map(base.joined(filter(switched_off(s), x => x != id), [id]), x => JStr(x))))? }
+	_without(s, id, () => {
+		win.make_dirs("${s.home}\\plugins")?
+		win.move(fresh, "${s.home}\\plugins\\${id}")?
+		return true
+	})?
+	return base.came(id, why)
+}
+
+// O que os plugins guardaram (também os da IDE): ajustes, dados e segredos, que continuam cifrados.
+fn take_data(s Site, from str) ![]base.Moved {
+	out := []
+	for e in win.list(from + "\\plugin-data") {
+		if !e.dir || e.link || !valid_id(e.name) { continue }
+		to := data_dir(s, e.name)
+		if len(win.list(to)) > 0 {
+			append(out, base.stayed(e.name, "já tem dados aqui; ficaram os daqui"))
+			continue
+		}
+		win.delete_all(to)
+		win.make_dirs(base.parent(to))?
+		c := win.copy_folder("${from}\\plugin-data\\${e.name}", to) catch why {
+			append(out, base.stayed(e.name, why))
+			continue
+		}
+		why := ""
+		if len(c.missed) > 0 { why = "menos ${len(c.missed)}: ${c.missed[0]}" }
+		append(out, base.came(e.name, why))
+	}
+	return out
+}
+
+// Os servidores de equipe, e os plugins da própria IDE que estavam desligados.
+fn take_choices(s Site, from str) ![]base.Moved {
+	old := base.old_json(from + "\\plugins.json")?
+	out := []
+	mine := base.items_at(config(s), "servers")
+	urls := map(mine, x => base.text_at(x, "url"))
+	for x in base.items_at(old, "servers") {
+		u := server_url(base.text_at(x, "url")) catch _e { continue }
+		if contains(urls, u) {
+			append(out, base.stayed(u, base.HERE_ALREADY))
+			continue
+		}
+		append(mine, JObj({"url": JStr(u)}))
+		append(urls, u)
+		append(out, base.came(u, "servidor de equipe"))
+	}
+	if any(out, m => m.done) { save_config(s, "servers", JList(mine))? }
+	if json_get(config(s), "disabled") == none {
+		off := filter(base.texts_at(old, "disabled"), id => win.regular("${s.dir}\\plugins\\${id}\\plugin.json"))
+		if len(off) > 0 {
+			save_config(s, "disabled", JList(map(off, x => JStr(x))))?
+			load(s, false, "")
+			base.add(out, map(off, x => base.came(x, "continua desligado")))
+		}
+	}
+	return out
+}

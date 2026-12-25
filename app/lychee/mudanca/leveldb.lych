@@ -1,0 +1,147 @@
+// Ler um LevelDB sem abri-lo: a memória da página (localStorage) do BlueScreen antigo. O banco pode estar em uso; aqui
+// só se lê. De cada chave vale o que tem o número de ordem mais alto, em qualquer arquivo; um apagado também conta.
+// Formatos: doc/table_format.md e doc/log_format.md do LevelDB.
+
+import "../win"
+
+const _MAGIC = "\x57\xfb\x80\x8b\x24\x75\x47\xdb"
+const _MOST_FILE = 134217728
+
+struct _Last { order int  gone bool  text str }
+
+struct Table { found map[str]_Last  bad []str }
+
+fn read_db(dir str) !map[str]str {
+	if !win.folder(dir) { fail "não há memória da página em ${dir}" }
+	t := Table{}
+	for e in win.list(dir) {
+		name := lower(e.name)
+		log := ends_with(name, ".log")
+		if e.dir || (!log && !ends_with(name, ".ldb") && !ends_with(name, ".sst")) { continue }
+		if e.size > _MOST_FILE { fail "${e.name} é grande demais" }
+		data := win.read_all_of("${dir}\\${e.name}") catch why { fail "${e.name}: ${why}" }
+		if log { _log(data, t) } else { _sorted(data, t) catch why { fail "${e.name}: ${why}" } }
+	}
+	out := {}
+	for k, v in t.found {
+		if !v.gone { out[k] = v.text }
+	}
+	return out
+}
+
+fn _put(t Table, key str, order int, gone bool, text str) {
+	if old := t.found[key] {
+		if old.order > order { return }
+	}
+	t.found[key] = _Last{order: order, gone: gone, text: text}
+}
+
+// ---------- .ldb ----------
+
+// Onde está um bloco: o começo e o tamanho.
+struct _Span { at int  size int }
+
+fn _span(r Reader) !_Span {
+	at := varint(r)?
+	return _Span{at: at, size: varint(r)?}
+}
+
+fn _sorted(data str, t Table) ! {
+	if len(data) < 48 || !ends_with(data, _MAGIC) { fail "não é uma tabela do LevelDB" }
+	foot := Reader{b: data[len(data) - 48..]}
+	// o primeiro é o índice dos índices, que aqui não serve
+	_span(foot)?
+	for x in _entries(_block(data, _span(foot)?)?)? {
+		for e in _entries(_block(data, _span(Reader{b: x.text})?)?)? {
+			if len(e.key) < 8 { fail "chave curta demais" }
+			cut := len(e.key) - 8
+			_put(t, e.key[..cut], little(Reader{b: e.key, at: cut + 1}, 7)?, e.key[cut] == 0, e.text)
+		}
+	}
+}
+
+fn _block(data str, x _Span) !str {
+	if x.at > len(data) { fail "bloco fora do arquivo" }
+	r := Reader{b: data, at: x.at}
+	b := take(r, x.size)?
+	kind := little(r, 1)?
+	if kind == 0 { return b }
+	if kind == 1 { return unsnap(b)? }
+	fail "compressão desconhecida (${kind})"
+}
+
+struct _Entry { key str  text str }
+
+// As entradas de um bloco: cada chave só traz o que muda em relação à anterior.
+fn _entries(b str) ![]_Entry {
+	if len(b) < 4 { fail "bloco curto demais" }
+	end := len(b) - 4 - 4 * little(Reader{b: b, at: len(b) - 4}, 4)?
+	if end < 0 { fail "bloco estragado" }
+	out := []
+	key := ""
+	r := Reader{b: b[..end]}
+	while r.at < end {
+		shared := varint(r)?
+		more := varint(r)?
+		size := varint(r)?
+		if shared > len(key) { fail "bloco estragado" }
+		key = key[..shared] + take(r, more)?
+		append(out, _Entry{key: key, text: take(r, size)?})
+	}
+	return out
+}
+
+// ---------- .log ----------
+
+// Blocos de 32 KB com registros inteiros ou em pedaços. O fim pode estar pela metade: vale o que veio antes.
+fn _log(data str, t Table) {
+	at := 0
+	whole := []
+	while at + 7 <= len(data) {
+		left := 32768 - at % 32768
+		if left < 7 {
+			at += left
+			continue
+		}
+		size := int(data[at + 4]) | int(data[at + 5]) << 8
+		kind := int(data[at + 6])
+		if size > left - 7 || at + 7 + size > len(data) { return }
+		if kind == 0 && size == 0 {
+			at += left
+			continue
+		}
+		part := data[at + 7..at + 7 + size]
+		at += 7 + size
+		if kind == 1 || kind == 2 { whole = [part] } else { append(whole, part) }
+		if kind == 1 || kind == 4 {
+			_batch(join(whole, ""), t) catch _e { return }
+			whole = []
+		}
+	}
+}
+
+fn _batch(b str, t Table) ! {
+	r := Reader{b: b}
+	order := little(r, 7)?
+	little(r, 1)?
+	for n in 0..little(r, 4)? {
+		gone := little(r, 1)? == 0
+		key := take(r, varint(r)?)?
+		text := ""
+		if !gone { text = take(r, varint(r)?)? }
+		_put(t, key, order + n, gone, text)
+	}
+}
+
+test "o registro do LevelDB" {
+	t := Table{}
+	put := (order int, body str) => "${chr(order)}\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00" + body
+	rec := (kind int, b str) => "crc4${chr(len(b))}\x00${chr(kind)}${b}"
+	a := put(5, "\x01\x01k\x03new")
+	_log(rec(1, a) + rec(2, put(4, "\x01\x01k\x03")) + rec(4, "old") + rec(1, put(6, "\x00\x01z")) + rec(1, put(7, "\x01\x01q\x09x")) + "resto", t)
+	assert (t.found["k"] or _Last{}).text == "new" && (t.found["z"] or _Last{}).gone && len(t.found) == 2
+	for bad in ["", "\x00\x00\x00\x00", "\xff\xff\xff\xff", "\x05\x01\x01k\x00\x00\x00\x00", "\x00\x7f\x01k\x00\x00\x00\x00"] {
+		if bad == "\x00\x00\x00\x00" { assert len(_entries(bad)?) == 0 } else { assert error_of(_entries(bad)) != none }
+	}
+	assert error_of(_sorted(repeat("x", 40) + _MAGIC, t)) != none && error_of(_sorted(repeat("\xff", 60) + _MAGIC, t)) != none
+}

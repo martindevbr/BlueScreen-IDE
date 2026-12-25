@@ -9,6 +9,7 @@ import "std/proc"
 import "std/url"
 import "../win"
 import "chave.lych"
+import "pagina_mudanca.lych"
 
 // `dir`: a pasta do projeto do teste; `lab`: a que tem tudo dele.
 struct Ide { p longan.Page  url str  lab str  dir str  port int  slot int  core ?Proc }
@@ -79,6 +80,13 @@ fn _do(x Ide, do fn(Ide) !) !bool {
 fn _core(x Ide) !Proc {
 	home := x.lab + "\\casa"
 	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": home, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json", "BLUESCREEN_PORT": str(x.port), "BLUESCREEN_LAN_PORT": str(x.port + 1), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_SEM_LIXEIRA": x.lab, "TEMP": x.lab + "\\temp", "TMP": x.lab + "\\temp"}
+	if x.p.name == "mudança" {
+		old_house(x.lab + "\\antiga")?
+		vars["BLUESCREEN_IMPORT"] = x.lab + "\\antiga"
+		vars["BLUESCREEN_IMPORT_PAGE"] = win.current_dir() + "\\app\\lychee\\tests\\falsos\\antigo"
+		vars["BLUESCREEN_IMPORT_ORIGIN"] = OLD_ORIGIN
+		vars["BLUESCREEN_PLUGIN_REPO"] = x.lab + "\\antiga-loja"
+	}
 	p := proc_start([env("BLUESCREEN_EXE") or "app\\target\\lychee\\bluescreen.exe", x.lab, "--no-open", "--web"], RunOptions{env: vars, output: x.lab + "\\saida.log"})?
 	limit := time_ms() + 10000
 	while time_ms() < limit {

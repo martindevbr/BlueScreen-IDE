@@ -175,6 +175,11 @@ fn load(home str, file str) !Store {
 		if win.exists(file) { fail "o cofre está vazio (${file}); apague o arquivo para começar outro" }
 		return s
 	}
+	return store_of(text, file)?
+}
+
+fn store_of(text str, file str) !Store {
+	s := Store{}
 	odd := "o cofre (${file}) está num formato inesperado; nada foi gravado"
 	j := json_parse(text) or fail odd
 	entries := json_get(j, "entries") or fail odd

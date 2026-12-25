@@ -36,6 +36,7 @@ fn _table() []Route {
 		_json("plugins", "GET", _switch),
 		_json("POST notices", "", _notices),
 		_json("page/state", "", _page_state),
+		_json("mudanca", "", _moving),
 		_json("POST draft/config", "", _draft_rules),
 		_json("POST draft/take", "", _of_window(_take_drafts)),
 		_json("POST draft/put", "", _of_window(_put_draft)),
@@ -58,7 +59,6 @@ fn _table() []Route {
 		_json("POST update/apply", "", r => _apply(r.app)?),
 		_json("POST update/restart", "", r => _restart(r.app)?),
 		_json("POST update/run", "", _run),
-
 		_json("projects", "GET", _projects),
 		_json("POST project/new", "", _new_project),
 		_json("project/pick", "", _pick),
@@ -84,7 +84,6 @@ fn _table() []Route {
 		_json("big/edit", "POST", _big((r, p) => big.edit(r.app.hub, r.app.home, p, number(r, "from", 0), number(r, "to", 0), base.lossy(body_of(r)?), flag(r, "del"), arg(r, "group"))?)),
 		_json("big/history", "POST", _big((r, p) => big.history(r.app.hub, r.app.home, p, arg(r, "a"))?)),
 		_json("big/save", "POST", _big((r, p) => big.save(r.app.hub, r.app.home, p)?)),
-
 		_json("summary", "GET", _git("{\"vcs\":null,\"dirty\":0,\"branch\":\"\",\"last\":null,\"untrusted\":true}", (r, d) => vcs.summary(r.app.hub, d))),
 		_json("changes", "GET", _git("{\"vcs\":null,\"files\":[]}", (r, d) => vcs.changes(r.app.hub, d, arg_or(r, "mode", "working"), arg(r, "rev"), arg(r, "base")))),
 		_json("log", "GET", _git("[]", (r, d) => vcs.log(r.app.hub, d, number(r, "n", 30), arg(r, "file")))),
@@ -97,7 +96,6 @@ fn _table() []Route {
 		_json("POST vcs/checkout", "", _change((h, d, b) => vcs.checkout(h, d, base.text_at(b, "name"), base.flag_at(b, "create"))?)),
 		_json("POST vcs/remote", "", _change((h, d, b) => vcs.remote(h, d)?)),
 		_json("POST vcs/sync", "", _change((h, d, b) => vcs.sync(h, d, base.text_at(b, "action"))?)),
-
 		_json("build/info", "GET", r => _build_info(r, project(r)?, flag(r, "fresh"))),
 		_json("POST build/run", "", _build_run),
 		_json("build/read", "", r => tasks.run_read(r.app.runs, number(r, "id", 0), max(0, number(r, "from", 0))) or fail base.oops(404, "execução não encontrada")),
@@ -142,7 +140,6 @@ fn _table() []Route {
 		_full("terminal/ws", "", _terminal),
 		_json("terminal/shells", "", r => "{\"shells\":${term.shells_json(r.app.hub, flag(r, "fresh"))}}"),
 		_json("terminal/running", "", r => _running(arg(r, "pids"))),
-
 		_json("vault", "", _vault),
 		_json("vault/status", "", r => cofre.status_json(vault_of(r.app), caller(r)?.plugin)?),
 		_json("vault/reveal", "", _reveal_secret),
@@ -161,7 +158,6 @@ fn _table() []Route {
 		_json("POST plugin/fetch", "", r => plugins.fetch_json(_who(r)?, _order(r)?, r.app.version)?),
 		_json("capture/sources", "", r => captura.sources_json(arg(r, "thumbs") != "0")),
 		_full("capture/ws", "", _capture),
-
 		_json("network", "", _network),
 		_json("network/sessions", "", _sessions),
 		_json("network/discover", "", r => rede.found_json(r.app.hub, _instance(r.app), _lan_host(), _beacon())),

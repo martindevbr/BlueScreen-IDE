@@ -138,7 +138,7 @@ async function rcRecall() {
     const old = Object.entries(await api('page/state', {}, { quiet: true })).filter(([k, v]) => k.startsWith('bs.') && typeof v === 'string');
     for (const [k, v] of old) localStorage.setItem(k, v);
     localStorage.setItem('bs.espelho', '1'); // por último: sem ela, a cópia do núcleo não é trocada pela memória vazia
-    if (!old.length) return false;
+    if (!old.length) { sessionStorage.setItem('bs.mudanca.nova', '1'); return false; } // nunca abriu antes: mudanca.js
     location.reload(); return true;
   } catch { return false; }
 }
