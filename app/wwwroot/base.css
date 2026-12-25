@@ -41,11 +41,11 @@ a { color: var(--accent-2); }
 /* ===== Peças comuns: o que é igual em várias telas diz-se só aqui; cada tela diz o que tem de seu ===== */
 /* texto de uma linha, cortado com reticências */
 #seBtn span, .commit .subj, .dash .hd .path, .dcard .subj, .netp .url span, .netp .net-ws b, .netp .net-ws small, .netp .net-dev b,
-.netp .net-dev small, .ctx .hd, .apr-p .nm, .dlg .where, .wel-resume h1, .rs-subj, .rs-by, .wel-row .pa, .sd-crumb, .sd-proj b, .sd-proj .pa,
+.netp .net-dev small, .ctx .hd, .apr-p .nm, .dlg .where, .wel-resume h1, .rs-subj, .rs-by, .wel-row .tx b, .wel-row .pa, .sd-crumb, .sd-proj b, .sd-proj .pa,
 .ws-tx span, .nt-nm small, .nt-step, .nf-pop .nf-t span, .nf-pop .nf-msg, .sdk-k span, .sdk-row .nm small, .cmpsub, .dp-dir, .dp-sample, .up-meta,
 .up-line, #status .s.foot > span, .ps-navlist button span, .ps-tile-nm, .ps-tile-sub, .ps-inm b, .ps-itx p, .ps-who b, .ps-who small, .ps-node b,
 .mr-grp, .cx-ln, .cx-ct .subj, .cx-ovg, .c-nm .br, .cx-lc .s, .cx-hot .nm, .cfg-items button span, .cfg-sub, .cb-amend, .cb-note, .br-row b, .vt-nm b,
-.vt-pl > span, .apr-cur, .tm-busy span, .berrs a, .btask .steps code, .bsys .nm, .bsys .fl, .btask .ds, #buildCon .bhead .t > span, .bb-it b, .bb-ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-pl > span, .apr-cur, #probSub, .vw-meta, .tm-busy span, .berrs a, .btask .steps code, .bsys .nm, .bsys .fl, .btask .ds, #buildCon .bhead .t > span, .bb-it b, .bb-ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* o mesmo, onde a linha única já vem do pai */
 #strip .lbl, .row .name, .section .meta, .prob .file, .se-row .nm, .se-row .loc, .se-row.hit .code, .trow .name, .trow .path, .wel-row .br, .wel-root,
 .bv-hit .tx, .section.dir .dn, .commit.hc .m > span, .hfiles .row .dir, .row.chg .dir, .ctools .hfile, .section.repo .br, .midn .h,

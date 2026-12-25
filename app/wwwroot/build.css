@@ -2,7 +2,7 @@
 #buildCon { border-top: var(--edge); background: var(--panel); display: flex; flex-direction: column; position: relative; min-height: 120px; min-width: 0; overflow: hidden; }
 #bcResize:hover { background: var(--accent); opacity: .5; }
 #buildCon .head {
-  height: 32px; gap: 8px; font-size: 12px; white-space: nowrap; overflow: hidden;
+  height: 32px; gap: 8px; font-size: 12px; white-space: nowrap; overflow: auto hidden; scrollbar-width: none;
   .ttl { font-weight: 600; }
   .sub { color: var(--muted); }
 }
@@ -102,7 +102,7 @@
 .bc-empty > .i { width: 30px; height: 30px; color: var(--accent-2); opacity: .7; margin-bottom: 4px; }
 .bc-empty b { color: var(--fg-2); font-size: 13px; }
 .bc-empty kbd { font: 11px var(--mono); padding: 1px 5px; border: var(--edge); background: var(--panel); }
-@media (max-width: 760px) { #buildCon .bc-side { width: 200px; } }
+@media (max-width: 760px) { #buildCon .bc-side { width: 40%; } }
 
 /* Terminal (Alt+F12): painel embaixo do editor, com abas */
 #termCon { min-height: 120px; }
@@ -269,4 +269,13 @@ body.resizing-v .tm-body { pointer-events: none; }
 .monaco-editor .dbg-inl { color: var(--sx-comment, #7D8BA6) !important; font-style: italic; opacity: .95; }
 .monaco-editor .dbg-inl.chg { color: #F5B800 !important; }
 body.debugging #strip [data-tool="debug"] { color: var(--add); }
-@media (max-width: 760px) { .db-body { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; } .db-col { border-right: 0; border-bottom: var(--edge); max-height: 40%; } #dbBar .dbc-cursor, #dbBar .dbc-again { display: none; } }
+/* o Depurar fica estreito também numa tela larga, com outro painel ao lado */
+#dbgCon { container-type: inline-size; }
+@container (max-width: 700px) { .db-body { display: block; overflow: auto; } .db-col { border-right: 0; border-bottom: var(--edge); } .db-con { min-height: 160px; } }
+@media (max-width: 760px) { #dbBar .dbc-cursor, #dbBar .dbc-again { display: none; } }
+
+/* terminal com algo rodando: o que seria encerrado ao fechar (terminal.js, tmAsk) */
+.tm-busy { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.tm-busy li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 10px; border-radius: 8px; }
+.tm-busy b { flex: none; font-weight: 600; }
+.tm-busy span { min-width: 0; }

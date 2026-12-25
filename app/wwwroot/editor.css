@@ -1,5 +1,5 @@
 /* ===== Editor (ilha principal) ===== */
-#editor { grid-area: editor; margin-right: var(--gap); display: grid; grid-template-rows: 38px auto minmax(0, 1fr); grid-auto-rows: auto; background: var(--bg); }
+#editor { grid-area: editor; margin-right: var(--gap); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 38px auto minmax(0, 1fr); grid-auto-rows: auto; background: var(--bg); }
 #tabs { display: flex; align-items: stretch; background: var(--panel); border-bottom: var(--edge); overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
 .tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 13px; border-right: var(--edge); white-space: nowrap; position: relative; cursor: default; user-select: none; }
@@ -21,7 +21,7 @@
 .row.unsaved .name::after, .trow.unsaved .name::after { content: ""; display: inline-block; border-radius: 50%; background: var(--accent-2); margin-left: 6px; vertical-align: middle; }
 .stat { font-family: var(--mono); font-size: 11px; display: inline-flex; gap: 5px; }
 .stat .a { color: var(--add); } .stat .d { color: var(--del); }
-#crumbs { height: 30px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; border-bottom: var(--edge); overflow: hidden; white-space: nowrap; background: var(--bg); }
+#crumbs { height: 30px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; border-bottom: var(--edge); overflow: auto hidden; scrollbar-width: none; white-space: nowrap; background: var(--bg); }
 #crumbPath { display: flex; align-items: center; min-width: 0; overflow: hidden; }
 #crumbs .cr { padding: 2px 5px; border-radius: 4px; cursor: pointer; }
 #crumbs .sep { opacity: .5; padding: 0 1px; } #crumbs .last { color: var(--fg-2); }

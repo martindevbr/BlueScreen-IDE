@@ -56,6 +56,8 @@
 @keyframes dk-tab-in { from { opacity: 0; transform: translateY(6px) scale(.9); } }
 @keyframes dk-bump { 40% { transform: scale(1.35); } }
 @keyframes dk-pulse { 50% { opacity: .35; transform: scale(.7); } }
+/* editor estreito: só a aba aberta mostra o nome, para sobrar lugar às ferramentas do painel */
+@media (max-width: 900px) { .dk-tab:not(.on) .nm { display: none; } }
 
 /* ===== Regiões em volta do editor (dock.js): em cima, à esquerda e à direita, com as abas numa barra própria ===== */
 .dk-region { --spring: cubic-bezier(.34, 1.36, .64, 1);

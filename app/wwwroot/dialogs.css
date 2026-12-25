@@ -176,3 +176,21 @@
 .aic-out { margin: 10px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.45 var(--mono); color: var(--fg-2); border-left: 3px solid var(--add); border-radius: var(--r-sm); }
 .aic-out.bad { border-left-color: var(--del); }
 @media (max-width: 480px) { .aic-two { grid-template-columns: minmax(0, 1fr); } }
+
+/* Rede local: instalar no celular (QR code para a página /instalar) */
+.net-app { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 12px; }
+.net-app .qr { flex: none; width: 128px; height: 128px; padding: 6px; border-radius: 10px; background: #fff; }
+.net-app .qr svg { display: block; width: 100%; height: 100%; }
+.net-app .txt {
+  min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  b { font-size: 13px; color: var(--fg); }
+  p { margin: 0; color: var(--muted); line-height: 1.5; }
+  a { overflow-wrap: anywhere; }
+}
+@media (max-width: 420px) { .net-app { flex-direction: column; align-items: flex-start; } }
+
+/* confiar numa pasta (trust.js) */
+.trust-dir { font-family: var(--mono); overflow-wrap: anywhere; }
+.trust-p { margin: 0 0 10px; line-height: 1.5; }
+.trust-l { margin: 0 0 12px; padding: 10px 12px 10px 28px; border: var(--edge-2); border-radius: 8px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.s.trust-off { color: var(--warn); }

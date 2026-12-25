@@ -186,3 +186,6 @@ html.desktop:not(.maxed) .rz { display: block; }
 /* etiquetas pequenas (núcleo, build e plugins) */
 .tag { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap; flex: none; }
 .tag.warn { background: rgba(227,166,58,.16); color: var(--warn); }
+/* aviso de log pesado (logwatch.js) */
+#status .st-logs { display: inline-flex; align-items: center; gap: 5px; color: #E0A040; cursor: pointer; }
+#status .st-logs .i { stroke-width: 2.2; }

@@ -1,7 +1,7 @@
 """Prova de estilo: abre a página em cada estado de estilos.mjs, fotografa com o estilo de antes e com o de agora e compara
 ponto a ponto. Só pela estação de testes:
 
-  python estacao.py python estilos.py [--antes <commit>] [--porta 4860] [--so <parte do nome>]
+  python estacao.py python estilos.py [--antes <commit>] [--porta 4860] [--so <parte do nome>] [--conserto <regras>]
 
 As fotos ficam em app/target/lab/estilo/prints (<estado>-antes.png, <estado>-agora.png e, se diferem, <estado>-onde.png).
 """
@@ -15,6 +15,7 @@ a = argparse.ArgumentParser()
 a.add_argument("--antes", default="lychee")
 a.add_argument("--porta", type=int, default=4860)
 a.add_argument("--so", default="")
+a.add_argument("--conserto", default="", help="regras a somar ao estilo de antes: o defeito consertado de propósito não conta como diferença")
 o = a.parse_args()
 assert 4800 <= o.porta <= 4899, "porta de teste entre 4800 e 4899"
 lab = os.path.join(app, "target", "lab", "estilo")
@@ -50,8 +51,7 @@ def write(where, **files):
 top = git(here, "rev-parse", "--show-toplevel").strip()
 page = git(top, "show", f"{o.antes}:app/wwwroot/index.html")
 before = [git(top, "show", f"{o.antes}:app/wwwroot/{n}") for n in re.findall(r'<link rel="stylesheet" href="((?!vendor/)[^"]+)"', page)]
-# defeitos do estilo de antes já consertados: escondidos pelo JavaScript, estes continuavam na tela
-before.append("#diffInfo[hidden], #netApp[hidden], #netPlain[hidden], .cfg-pane .netp[hidden] { display: none; }")
+before.append(o.conserto)
 with open(os.path.join(lab, "antes.json"), "w", encoding="utf8") as f:
     json.dump(before, f)
 

@@ -17,7 +17,7 @@ const tools = (old, names) => {
   for (const s of [...links, ...mine]) walk(s.sheet.cssRules);
   const list = [...props];
   const still = () => { for (let i = 0; i < 2; i++) for (const a of document.getAnimations()) { try { if (a.effect.getComputedTiming().endTime === Infinity) { a.pause(); a.currentTime = 300; } else a.finish(); } catch { a.cancel(); } } };
-  const use = async which => { for (const s of mine) s.disabled = which !== 'antes'; for (const l of links) l.sheet.disabled = which === 'antes'; document.body.offsetWidth; still(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); still(); };
+  const use = async which => { for (const s of mine) s.disabled = which !== 'antes'; for (const l of links) l.sheet.disabled = which === 'antes'; document.body.offsetWidth; still(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); still(); await new Promise(r => setTimeout(r, 60)); still(); };
   const name = e => { const a = []; for (; e && e.tagName !== 'HTML' && a.length < 4; e = e.parentElement) a.unshift(e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.classList].map(c => '.' + c).join('')); return a.join(' > '); };
   // valores de cada elemento e dos pseudo-elementos dele, um texto por elemento
   const read = (all, win = window) => all.map(e => ['', '::before', '::after'].map(p => { const c = win.getComputedStyle(e, p || null); return p && c.content === 'none' ? '' : list.map(k => c.getPropertyValue(k)).join('\u0001'); }));
@@ -98,7 +98,7 @@ for (const [name, go, wait, stay] of states) {
     let d; for (let n = 0; n < 3; n++) {
       await js(`(async()=>{await T.use('antes');window.V=T.live();window.X=T.read(V)})()`); await shot(id + '-antes');
       d = await js(`(async()=>{await T.use('agora');return T.diff(V,X,T.read(V))})()`); await shot(id + '-agora');
-      if (['antes', 'agora'].map(x => fs.readFileSync(`${LAB}/prints/e-${id}-${x}.png`, 'base64')).every((x, _, l) => x === l[0]) && !d.length) break; await sleep(300);
+      if (['antes', 'agora'].map(x => fs.readFileSync(`${LAB}/prints/e-${id}-${x}.png`, 'base64')).every((x, _, l) => x === l[0])) break; await sleep(300);
     }
     photos++;
     report(id, Array.isArray(d) ? d : [String(d)]);
