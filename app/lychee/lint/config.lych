@@ -42,7 +42,7 @@ fn toml(s str) []Problem {
 	value := base.re("^(?:[\"'\\[{]|[+-]?(?:\\d|(?:inf|nan)\\b)|(?:true|false)\\b)")
 	tidy := fn(k str) str { return join(map(split(k, "."), p => trim(p)), ".") }
 	tables := make(map[str]bool)
-	keys_ := make(map[str]bool)
+	keys_ := {}
 	table := ""
 	depth := 0
 	unclosed := Check{rule: "toml"}
@@ -120,8 +120,8 @@ fn toml(s str) []Problem {
 // `strict`: neste tipo de arquivo, uma chave repetida é descuido.
 fn ini(s str, strict bool) []Problem {
 	c := Check{rule: "ini"}
-	sections := make(map[str]int)
-	seen := make(map[str]int)
+	sections := {}
+	seen := {}
 	for i, l in rows(s) {
 		n := i + 1
 		t := trim(l)
@@ -154,7 +154,7 @@ fn ini(s str, strict bool) []Problem {
 fn dotenv(s str) []Problem {
 	c := Check{rule: "env"}
 	name_ := base.re("^(?:export\\s+)?[A-Za-z_][\\w.-]*$")
-	seen := make(map[str]int)
+	seen := {}
 	all_ := rows(s)
 	// até onde vai o valor entre aspas de uma linha de cima; as aspas que não aparecem mais no arquivo
 	inside := 0
@@ -188,7 +188,7 @@ fn dotenv(s str) []Problem {
 
 fn properties(s str) []Problem {
 	c := Check{rule: "properties"}
-	seen := make(map[str]int)
+	seen := {}
 	more := false
 	for i, l in rows(s) {
 		n := i + 1
@@ -232,7 +232,7 @@ fn yaml(s str) []Problem {
 	text := base.re("(?:^|[:-])\\s*[|>][\\d+-]*(?:\\s+#.*)?$")
 	open := make([]_Key, 0)
 	// linha da chave de cima + nome -> já vista
-	seen := make(map[str]int)
+	seen := {}
 	block := -1
 	for i, l in rows(s) {
 		n := i + 1

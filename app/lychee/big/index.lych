@@ -21,7 +21,7 @@ fn _key(path str) str { return "grande:${base.fold_case(path)}" }
 
 // O resumo em JSON numa linha; depois, seis bytes para cada marco: num arquivo de muitos GB são centenas de milhares.
 fn _pack(m Marks) str {
-	b := make([]byte, 0)
+	b := []
 	at := m.at
 	m.at = []
 	push(b, json_encode(m) + "\n")

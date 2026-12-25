@@ -63,7 +63,7 @@ struct Mark { start int  text str  key str }
 
 // Os trechos {{...}} cujo miolo serve para `good`.
 fn marks(s str, good fn(str) bool) []Mark {
-	out := make([]Mark, 0)
+	out := []
 	at := find(s, "{{")
 	while at >= 0 {
 		end := find_from(s, "}}", at)
@@ -99,7 +99,7 @@ fn fill(v Val, x Seen) !Val {
 		Txt(s) {
 			found := expressions(s)
 			if len(found) == 1 && found[0].text == clean(s) { return _resolve(found[0].key, x)? }
-			b := make([]byte, 0)
+			b := []
 			at := 0
 			for m in found {
 				push(b, s[at..m.start])
@@ -110,12 +110,12 @@ fn fill(v Val, x Seen) !Val {
 			return Txt(str(b))
 		}
 		Arr(xs) {
-			out := make([]Val, 0)
+			out := []
 			for y in xs { append(out, fill(y, x)?) }
 			return Arr(out)
 		}
 		Obj(m) {
-			out := make(map[str]Val)
+			out := {}
 			for k in names(v) { out[k] = fill(m[k], x)? }
 			return Obj(out)
 		}

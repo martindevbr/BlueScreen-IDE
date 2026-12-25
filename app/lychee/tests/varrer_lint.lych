@@ -38,7 +38,7 @@ fn _walk(dir str, seen map[str]_Kind, depth int) {
 }
 
 fn main() {
-	seen := make(map[str]_Kind)
+	seen := {}
 	for d in filter(args(), a => a != "--nomes") { _walk(d, seen, 0) }
 	names := keys(seen)
 	sort_strs(names)

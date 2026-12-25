@@ -17,7 +17,7 @@ fn _has_marker(s str) bool { return contains(s, "{{vault:") || contains(s, "{{se
 
 fn _fill(f Fill, s str) !str {
 	if !_has_marker(s) { return s }
-	out := make([]byte, 0)
+	out := []
 	rest := s
 	while true {
 		a := find(rest, "{{secret:")
@@ -112,8 +112,8 @@ fn exec_json(who Caller, b Json) !str {
 	spawn(win.child_pump, c.output, out)
 	spawn(win.child_pump, c.errors, err)
 	until := time_ms() + ms
-	said := make([]byte, 0)
-	complained := make([]byte, 0)
+	said := []
+	complained := []
 	late := false
 	open := 2
 	gone := 0

@@ -77,7 +77,7 @@ fn _made_up(field str, name str, family str) str {
 		return "${h[..8]}-${h[8..12]}-4${h[13..16]}-${split("8 9 a b", " ")[_dice(4)]}${h[17..20]}-${h[20..]}"
 	}
 	if field == "texto" {
-		words := make([]str, 0)
+		words := []
 		for i in 0.._dice(5) + 5 { append(words, _one_of("palavras")) }
 		return "${upper(words[0][..1])}${words[0][1..]} ${join(words[1..], " ")}."
 	}
@@ -106,7 +106,7 @@ fn _person(list []str) Val {
 fn _people(j Job) !Val {
 	list := filter(map(list_at(j.p, "fields"), f => txt(f)), f => f != "")
 	if len(list) == 0 { fail wrong("escolha pelo menos um dado para gerar") }
-	all := make([]Val, 0)
+	all := []
 	for i in 0..int_in(j.p, "count", 1, 1, 500) { append(all, _person(list)) }
 	return pick(len(all) == 1, all[0], Arr(all))
 }
@@ -140,7 +140,7 @@ fn _load(j Job) !Val {
 		put(count, k, Int(int_at(count, k) + 1))
 	}
 	percent := float(bad) * 100.0 / float(total)
-	why := make([]str, 0)
+	why := []
 	most := real(get(j.p, "max_error_percent")) or 0.0
 	if percent > most { append(why, "${_fixed(percent, 1)}% das chamadas falharam (o aceito é ${shown(number_val(most))}%)") }
 	p95 := int_at(j.p, "max_p95_ms")
@@ -157,7 +157,7 @@ struct Case { suite str  name str  went int  ms int  why str }
 
 // Os passos de Testar site, as conferências de Testar API, ou o resultado sozinho.
 fn cases_of(v Val) []Case {
-	all := make([]Case, 0)
+	all := []
 	for x in list_of(json_in(v)) {
 		r := json_in(x)
 		suite := either(word(r, "name"), "Teste")

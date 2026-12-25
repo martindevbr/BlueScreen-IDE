@@ -20,7 +20,7 @@ fn watch_next(h int) ![]Change {
 	got := make([]byte, 8, 0)
 	// nomes de arquivos e de pastas, gravações e tamanho
 	if _read_changes(h, buf, len(buf), 1, 0x1B, got, 0, 0) == 0 { fail why(error_code()) }
-	out := make([]Change, 0)
+	out := []
 	n := sys.get32(got, 0)
 	at := 0
 	while n > 0 && at + 12 <= n {

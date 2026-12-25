@@ -22,7 +22,7 @@ fn server_url(s str) !str {
 }
 
 fn servers(s Site) []str {
-	out := make([]str, 0)
+	out := []
 	for x in base.items_at(config(s), "servers") {
 		u := base.text_at(x, "url")
 		match x {
@@ -37,7 +37,7 @@ fn servers(s Site) []str {
 fn servers_json(s Site) str { return "{\"servers\":${base.list_of(map(servers(s), u => "{\"url\":${base.quote(u)}}"))}}" }
 
 fn save_servers(s Site, b Json) ! {
-	urls := make([]str, 0)
+	urls := []
 	for x in base.items_at(b, "servers") {
 		u := server_url(base.text_at(x, "url"))?
 		if !contains(urls, u) { append(urls, u) }
@@ -127,15 +127,15 @@ fn market_json(s Site, fresh bool) str {
 	if !fresh {
 		if t := hub.get(s.hub, _LAST) { return t }
 	}
-	best := make(map[str]map[str]Json)
+	best := {}
 	store := _store_part(s, fresh, best)
-	teams := make([]str, 0)
+	teams := []
 	for u in servers(s) { append(teams, _team_part(s, u, best)) }
 	there := find_plugins(s)
 	ids := keys(best)
 	sort_by(ids, id => base.fold_case(_name_in(best[id])))
 	updates := 0
-	out := make([]str, 0)
+	out := []
 	for id in ids {
 		e := best[id]
 		e["installed"] = JNull
@@ -239,7 +239,7 @@ struct _Installed { id str  version str  disk int }
 
 fn install(s Site, server str, id str, version str) !str {
 	if !valid_id(id) { fail base.oops(400, "id inválido: ${id}") }
-	items := make([]Item, 0)
+	items := []
 	from := STORE
 	if server == "" || server == STORE { items = _from_store(s, id)? } else {
 		from = server_url(server)?
@@ -264,7 +264,7 @@ fn _from_store(s Site, id str) ![]Item {
 		x = shelf(s, true) catch e { fail base.oops(502, e) }
 	}
 	k := pack_of(x, id) or fail base.oops(502, "a loja não tem o plugin ${id}")
-	out := make([]Item, 0)
+	out := []
 	least := _too_new(s, k.json)
 	if least == "" {
 		for f in k.files { append(out, Item{path: f.path, data: shelf_read(x, k, f.path)?}) }
@@ -280,7 +280,7 @@ fn _from_team(s Site, server str, id str, version str) ![]Item {
 	r := _get(s, url, 60000) catch e { fail base.oops(502, e) }
 	if len(r.body) > 268435456 { fail base.oops(502, "o pacote passa de 256 MB") }
 	j := json_parse(r.body) catch e { fail base.oops(502, "pacote inválido: ${e}") }
-	out := make([]Item, 0)
+	out := []
 	for f in base.items_at(j, "files") {
 		p := base.text_at(f, "path")
 		if !safe_rel(p) || p == ".origin.json" { fail base.oops(502, "o pacote tem um caminho inválido: ${p}") }

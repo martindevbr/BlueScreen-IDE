@@ -29,7 +29,7 @@ fn strftime(f str, t int) !str {
 		"V": two(iso_week(d).week), "G": str(iso_week(d).year), "F": date, "T": "${clock}:${two(d.second)}", "X": "${clock}:${two(d.second)}", "R": clock, "D": short, "x": short,
 		"s": str(_secs(t)), "f": _zeros(t - _secs(t) * 1000, 3) + "000000", "z": replace(zone, ":", ""), "Z": zone, "n": "\n", "t": "\t", "%": "%"
 	}
-	b := make([]byte, 0)
+	b := []
 	parts := split(replace(f, "%%", "%\0"), "%")
 	push(b, parts[0])
 	for x in parts[1..] {
@@ -53,7 +53,7 @@ fn _read_csv(j Job) !Val {
 		for c in ["\t", ","] { sep = pick(count(c) >= count(sep), c, sep) }
 	}
 	rows := csv_rows(text, sep[0])
-	list := make([]Val, 0)
+	list := []
 	for r in rows[min(1, len(rows))..] {
 		o := nothing()
 		for i, h in rows[0] { put(o, clean(h), Txt(clean(nth(r, i) or ""))) }
@@ -64,9 +64,9 @@ fn _read_csv(j Job) !Val {
 
 // O da biblioteca recusa aspas no meio de um campo, que as planilhas de verdade têm.
 fn csv_rows(s str, sep byte) [][]str {
-	rows := make([][]str, 0)
-	row := make([]str, 0)
-	cell := make([]byte, 0)
+	rows := []
+	row := []
+	cell := []
 	inside := false
 	closed := -2
 	for i, c in bytes(s + "\n") {
@@ -91,7 +91,7 @@ fn _filter_list(j Job) !Val { return Arr(filter(list_of(get(j.p, "list")), x => 
 
 // Quantos, soma, média, menor e maior; sem número nenhum, os três últimos são nulos.
 fn _sums(list []Val) map[str]Val {
-	xs := make([]float, 0)
+	xs := []
 	for v in list { append(xs, number_of(v) or continue) }
 	total := fold(xs, 0.0, (a, x) => a + x)
 	if len(xs) == 0 { return {"count": Int(0), "sum": Num(0.0), "avg": Nil, "min": Nil, "max": Nil} }
@@ -105,7 +105,7 @@ fn html_text(s str) str { return replace(replace(replace(s, "&", "&amp;"), "<", 
 fn _md_cell(s str) str { return replace(replace(s, "|", "\\|"), "\n", " ") }
 
 fn columns_of(rows []Val) []str {
-	seen := make(map[str]bool)
+	seen := {}
 	for r in rows {
 		for k in names(r) { seen[k] = true }
 	}
@@ -146,7 +146,7 @@ fn _item_key(x Val, field str) str { return folded(clean(shown(at_path(x, field)
 
 fn _dedupe(j Job) !Val {
 	seen := make(map[str]bool)
-	list := make([]Val, 0)
+	list := []
 	for x in list_of(get(j.p, "list")) {
 		k := _item_key(x, trimmed(j.p, "field"))
 		if !has(seen, k) { append(list, x) }

@@ -27,7 +27,7 @@ fn _plain(x Code, i int) bool { return _kind(x, i) == 'w' && !_at(x, i - 1, ". ?
 
 fn functions(x Code) []Func {
 	id := x.g.id
-	out := make([]Func, 0)
+	out := []
 	if id == "py" { _in_lines(x, out) } else if _is("lua rb sh", id) { _in_words(x, out) } else {
 		i := 0
 		while i < len(x.toks) {

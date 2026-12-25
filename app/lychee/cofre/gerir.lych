@@ -169,8 +169,8 @@ fn _enter(v Vault, b Json, name str) ! {
 	cur := entry_of(_read(v)?, name)
 	r := _reach(b, cur)?
 	fields := fields_for(b)
-	old := make([]byte, 0)
-	was := make([]Field, 0)
+	old := []
+	was := []
 	if e := cur {
 		was = e.fields
 		if len(fields) == 0 { fields = e.fields }
@@ -188,7 +188,7 @@ fn _enter(v Vault, b Json, name str) ! {
 }
 
 fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, was []Field, old []byte) ! {
-	at := make(map[str]Span)
+	at := {}
 	if len(was) > 0 { at = spans(old) or at } else if len(old) > 0 {
 		// um valor só que ganha campos vale como o campo principal
 		at[main_field(fields)] = Span{to: len(old)}
@@ -305,11 +305,11 @@ fn _given_to(cur Entry, j Json, many bool) !_Given {
 // Libera um plugin ou vários, com uma pergunta só, e só quando alguém ganha alguma coisa.
 fn _grant(v Vault, name str, asked []Json, many bool) ! {
 	cur := _known(v, name)?
-	list := make([]_Given, 0)
+	list := []
 	for j in asked { append(list, _given_to(cur, j, many)?) }
 	if len(list) == 0 { fail base.oops(400, "nenhum plugin") }
 	if len(list) > 12 { fail base.oops(400, "plugins demais de uma vez: até 12") }
-	wider := make([]str, 0)
+	wider := []
 	how := "Quem usa não recebe o valor: o BlueScreen o coloca nos pedidos."
 	title := "Permitir o uso de \"${name}\"?"
 	for x in list {

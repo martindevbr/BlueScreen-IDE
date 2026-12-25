@@ -17,7 +17,7 @@ fn talks() []Talk {
 
 // O que a página receberia: o "ready" sem o que muda, e as respostas.
 fn talk_with(url str, dir str, t Talk) []str {
-	out := make([]str, 0)
+	out := []
 	path := replace(t.path, "{P}", replace(base.slashes(dir), " ", "%20"))
 	ws := client_open(url, path) catch e { return [e] }
 	first := client_read(ws) catch e { return ["fechou: ${e}"] }

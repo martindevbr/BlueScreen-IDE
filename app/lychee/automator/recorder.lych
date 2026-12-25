@@ -42,7 +42,7 @@ fn record_route(d Desk, v Val, x Specs) !str {
 	n := parse_int(_rec_get(r, "n") or "") or 0
 	// primeiro se acabou, depois as linhas: nada fica para trás
 	over := _rec_get(r, "fim") != none
-	rows := make([]str, 0)
+	rows := []
 	for i in int_in(v, "from", 0, 0, n)..n { append(rows, _rec_get(r, "${i}") or continue) }
 	why := _rec_get(r, "erro") or ""
 	if word(v, "action") == "stop" { _record_stop(d.hub) }

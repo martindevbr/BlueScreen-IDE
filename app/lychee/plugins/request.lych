@@ -13,7 +13,7 @@ struct Answer { status int  url str  headers map[str]str  body str }
 
 // O endereço com o que um navegador codificaria sozinho: espaços, letras com acento, aspas.
 fn clean_url(s str) str {
-	b := make([]byte, 0)
+	b := []
 	for c in trim(s) {
 		if c <= 32 || c >= 127 || contains("\"<>\\^`{|}", chr(c)) {
 			h := "0123456789ABCDEF"
@@ -56,7 +56,7 @@ fn exchange(m Message) !Answer {
 	target := u.path
 	if target == "" { target = "/" }
 	if u.query != "" { target += "?${u.query}" }
-	b := make([]byte, 0)
+	b := []
 	push(b, "${m.method} ${target} HTTP/1.1\r\n")
 	if !has_header(m, "host") { push(b, "Host: ${at}\r\n") }
 	if !has_header(m, "accept") { push(b, "Accept: */*\r\n") }
@@ -101,7 +101,7 @@ fn _talk(c NetConn, m Message, host str, secure bool, b []byte) !Answer {
 	size := -1
 	if t := r.headers["content-length"] { size = parse_int(split(t, ",")[0]) or fail "a resposta não é HTTP" }
 	if size > MAX_ANSWER { fail "resposta grande demais (mais de 64 MB)" }
-	body := make([]byte, 0)
+	body := []
 	while size < 0 || len(body) < size {
 		net_timeout(c, _left(m.until)?)?
 		if size >= 0 {
@@ -118,7 +118,7 @@ fn _talk(c NetConn, m Message, host str, secure bool, b []byte) !Answer {
 }
 
 fn _read_headers(c NetConn) !map[str]str {
-	out := make(map[str]str)
+	out := {}
 	n := 0
 	while true {
 		l := net_read_line(c)?
@@ -135,7 +135,7 @@ fn _read_headers(c NetConn) !map[str]str {
 }
 
 fn _chunks(c NetConn, until int) !str {
-	body := make([]byte, 0)
+	body := []
 	while true {
 		net_timeout(c, _left(until)?)?
 		n := _hex(split(trim(net_read_line(c)?), ";")[0])?

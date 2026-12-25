@@ -60,7 +60,7 @@ fn _part(f Ask, id int) forms.Part {
 // Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com clipboard.wipe.
 fn type_box(title str, text str, fields []Ask, look forms.Look) ?[][]byte {
 	parts := [forms.Part{text: text}]
-	hidden := make([]int, 0)
+	hidden := []
 	first := _FIELDS
 	for i, f in fields {
 		append(parts, _part(f, _FIELDS + i))
@@ -72,7 +72,7 @@ fn type_box(title str, text str, fields []Ask, look forms.Look) ?[][]byte {
 	forms.SetFocus(d.at[first] or 0)
 	frame.timer(d.h, forms.GIVE_UP, forms.PATIENCE)
 	edits := map(range_of(len(fields)), i => (d.at[_FIELDS + i] or 0))
-	out := make([][]byte, 0)
+	out := []
 	done := false
 	while e := forms.next(d, forms.YES) {
 		if e.kind == frame.EV_TIMER || e.a == forms.NO { break }
@@ -107,7 +107,7 @@ fn wipe_all(list [][]byte) {
 }
 
 fn range_of(n int) []int {
-	out := make([]int, 0)
+	out := []
 	for i in 0..n { append(out, i) }
 	return out
 }

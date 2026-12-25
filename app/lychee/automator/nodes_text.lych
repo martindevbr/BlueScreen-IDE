@@ -9,7 +9,7 @@ fn matches(pattern str, s str) !bool { return rx.captures(_user_regex(pattern)?,
 // `s` com cada ocorrência trocada por `to`, onde valem $1, ${nome} e $$.
 fn replace_all(p rx.Prog, s str, to str) !str {
 	marks := every_match(regex("\\\$(?:(\\\$)|\\{([^}]+)\\}|(\\w+))")?, to)?
-	b := make([]byte, 0)
+	b := []
 	at := 0
 	for h in every_match(p, s)? {
 		push(b, s[at..h.start])
@@ -99,7 +99,7 @@ fn _join_list(j Job) !Val {
 fn upper_text(s str) str { return upper(replace(replace(s, "ß", "SS"), "µ", "Μ")) }
 
 fn _title(s str) !str {
-	b := make([]byte, 0)
+	b := []
 	for h in every_match(regex("(\\s*)(\\S?)(\\S*)")?, s)? { push(b, h.groups[1] + upper_text(h.groups[2]) + folded(h.groups[3])) }
 	return str(b)
 }
@@ -129,7 +129,7 @@ fn _seconds(ms int) str { return _fixed(float(ms) / 1000.0, 1) }
 // 1234.5 vira "1.234,50".
 fn br_format(v float, decimals int) str {
 	s := cut_at(_fixed(abs(v), decimals), ".")
-	b := make([]byte, 0)
+	b := []
 	if v < 0.0 && any(bytes(s.left + s.right), c => (c >= '1' && c <= '9')) { append(b, '-') }
 	for i, c in bytes(s.left) {
 		if i > 0 && (len(s.left) - i) % 3 == 0 { append(b, '.') }

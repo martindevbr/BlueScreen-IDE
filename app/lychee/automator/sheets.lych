@@ -9,7 +9,7 @@ struct _Element { attrs str  inner str }
 
 // Todos os elementos com este nome, na ordem (não serve para um dentro de outro igual, que estes arquivos não têm).
 fn _elements(s str, name str) []_Element {
-	list := make([]_Element, 0)
+	list := []
 	at := find(s, "<" + name)
 	while at >= 0 {
 		start := at + len(name) + 1
@@ -118,9 +118,9 @@ fn read_xlsx(path str, want str, header bool) !Val {
 	if data == "" { fail oops(500, "não consegui abrir a aba da planilha") }
 	shared := map(_elements(entry("xl/sharedStrings.xml"), "si"), e => _texts(e.inner))
 	looks := _looks(entry("xl/styles.xml"))?
-	rows := make([][]Val, 0)
+	rows := []
 	for r in _elements(data, "row") {
-		row := make([]Val, 0)
+		row := []
 		for n, c in _elements(r.inner, "c") {
 			at := n
 			if ref := _attr(c.attrs, "r") { at = min(2000, _col_index(ref)) }
@@ -146,7 +146,7 @@ fn _sheet_path(book str, rels str, want str) !str {
 // Uma linha por item, com os nomes da primeira linha (ou as letras das colunas) como campos.
 fn _as_items(rows [][]Val, header bool) Val {
 	width := fold(rows, 0, (n, r) => max(n, len(r)))
-	cols := make([]str, 0)
+	cols := []
 	for i in 0..width {
 		n := _col_name(i)
 		if header {
@@ -156,7 +156,7 @@ fn _as_items(rows [][]Val, header bool) Val {
 		}
 		append(cols, n)
 	}
-	list := make([]Val, 0)
+	list := []
 	for r in rows[min(len(rows), int(header))..] {
 		o := nothing()
 		for i, n in cols { put(o, n, nth(r, i) or Txt("")) }
@@ -189,8 +189,8 @@ fn write_xlsx(path str, list []Val, sheet str) ! {
 	cols := columns_of(list)
 	if len(cols) == 0 && len(list) > 0 { append(cols, "valor") }
 	if len(cols) > 1000 { fail oops(413, "colunas demais para uma planilha: até mil") }
-	letters := make([]str, 0)
-	b := make([]byte, 0)
+	letters := []
+	b := []
 	push(b, "<row r=\"1\">")
 	for i, c in cols {
 		append(letters, _col_name(i))
@@ -204,7 +204,7 @@ fn write_xlsx(path str, list []Val, sheet str) ! {
 	}
 	push(b, "</row>")
 	name := either(_cut(str(filter(bytes(clean(sheet)), c => !contains("[]:*?/\\", chr(c)))), 31), "Planilha")
-	files := make(map[str]str)
+	files := {}
 	for part, text in fields(_j(embed("planilha.json"))) { files[part] = _filled(txt(text), {"nome": _xml(name), "linhas": str(b)}) }
 	save_file(path, zip_files(files)?)?
 }

@@ -38,7 +38,7 @@ fn edits_save(home str, path str, e Edits) ! {
 fn apply(patches []Patch, orig int, v0 int, v1 int, new []str) ![]Patch {
 	total := total_lines(patches, orig)
 	if v0 < 0 || v0 > v1 || v1 > total { fail base.oops(409, "Linhas fora do arquivo (${v0}–${v1} de ${total})") }
-	starts := make([]int, 0)
+	starts := []
 	moved := 0
 	for p in patches {
 		append(starts, p.o0 + moved)
@@ -46,7 +46,7 @@ fn apply(patches []Patch, orig int, v0 int, v1 int, new []str) ![]Patch {
 	}
 	o0 := _to_orig(patches, starts, v0)
 	o1 := _to_orig(patches, starts, v1)
-	text := make([]str, 0)
+	text := []
 	a := _inside(patches, starts, v0)
 	if a >= 0 {
 		o0 = patches[a].o0
@@ -84,14 +84,14 @@ fn _to_orig(patches []Patch, starts []int, v int) int {
 struct Piece { patch int  from int  n int }
 
 fn pieces(patches []Patch, orig int, from int, to int) []Piece {
-	all_ := make([]Piece, 0)
+	all_ := []
 	o := 0
 	for i, p in patches {
 		append(all_, Piece{patch: -1, from: o, n: p.o0 - o}, Piece{patch: i, n: len(p.lines)})
 		o = p.o1
 	}
 	append(all_, Piece{patch: -1, from: o, n: orig - o})
-	out := make([]Piece, 0)
+	out := []
 	v := 0
 	for x in all_ {
 		skip := max(0, from - v)
@@ -106,18 +106,18 @@ test "remendos iguais a um modelo simples" {
 	orig := map(make([]int, 50, 0), _ => "")
 	for i in 0..50 { orig[i] = "l${i}" }
 	model := orig[..]
-	patches := make([]Patch, 0)
+	patches := []
 	for step in 0..400 {
 		a := random(len(model) + 1)
 		b := min(len(model), a + random(4))
-		new := make([]str, 0)
+		new := []
 		for k in 0..random(4) { append(new, "n${step}.${k}") }
 		patches = apply(patches, 50, a, b, new)?
 		next := model[..a]
 		for x in new { append(next, x) }
 		for x in model[b..] { append(next, x) }
 		model = next
-		got := make([]str, 0)
+		got := []
 		for p in pieces(patches, 50, 0, 1000000) {
 			src := orig
 			if p.patch >= 0 { src = patches[p.patch].lines }

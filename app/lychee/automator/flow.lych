@@ -15,7 +15,7 @@ fn flow_by(v Val, form Val) !Flow {
 	f := Flow{v: o, id: word(o, "id"), name: word(o, "name")}
 	for n in list_at(o, "nodes") { append(f.nodes, _node_of(n, get(form, "nó"))?) }
 	put(o, "nodes", Arr(map(f.nodes, n => n.v)))
-	links := make([]Val, 0)
+	links := []
 	for x in list_at(o, "edges") {
 		e := shaped_by(x, "conexão", get(form, "conexão"))?
 		append(links, e)
@@ -138,7 +138,7 @@ fn validate(f Flow, x Specs) ![]int {
 		if contains(f.edges[..i], e) { fail wrong("conexão repetida") }
 		waits[b] += 1
 	}
-	order := make([]int, 0)
+	order := []
 	// entre os nós prontos, vai primeiro o que aparece antes no documento
 	while contains(waits, 0) {
 		at := 0

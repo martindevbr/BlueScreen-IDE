@@ -4,7 +4,7 @@ import "github.com/martindevbr/guarana/sys"
 
 // O PATH como está no registro agora: o deste processo é o de quando a IDE abriu.
 fn reg_path() []str {
-	out := make([]str, 0)
+	out := []
 	for t in [sys.reg_text(sys.USER, "Environment", "Path"), sys.reg_text(sys.MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "Path")] {
 		for d in split(t, ";") {
 			if trim(d) != "" { append(out, trim(d)) }

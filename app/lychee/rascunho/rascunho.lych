@@ -135,7 +135,7 @@ fn take(d Drafts, window str, open []str, only str) ![]Found { return _locked(d,
 fn _take_now(d Drafts, window str, open []str, only str) ![]Found {
 	_here(d)?
 	_sweep(d, open)
-	out := make([]Found, 0)
+	out := []
 	size := 0
 	for e in _by_age(d) {
 		if !ends_with(e.name, ".json") || len(e.name) < 38 { continue }

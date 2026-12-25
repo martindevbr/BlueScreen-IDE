@@ -72,7 +72,7 @@ fn _talk(c NetConn, kind str, dir str) {
 // A carta sem o que muda a cada envio: data, identificador e a marca das partes.
 fn _smtp(c NetConn, dir str) ! {
 	_say(c, "220 mentira")?
-	log := make([]str, 0)
+	log := []
 	while true {
 		l := net_read_line(c)?
 		up := upper(l)
@@ -106,7 +106,7 @@ const _LETTER = "From: =?UTF-8?B?Sm/Do28=?= <joao@exemplo.com>\r\nTo: voce@exemp
 
 fn _imap(c NetConn, dir str) ! {
 	_say(c, "* OK mentira")?
-	log := make([]str, 0)
+	log := []
 	while true {
 		l := net_read_line(c)?
 		tag := split(l, " ")[0]
@@ -166,7 +166,7 @@ fn _ftp(c NetConn, dir str) ! {
 		} else if word == "STOR" {
 			d := net_accept(data)?
 			_say(c, "150 vem")?
-			b := make([]byte, 0)
+			b := []
 			while true {
 				s := net_read_some(d)?
 				if s == "" { break }
@@ -213,7 +213,7 @@ fn fake_servers(dir str) !Fake {
 	win.save(dir + "\\ftp\\sub\\dois.txt", "2")?
 	spawn(_serve, dir)
 	f := Fake{http: "http://127.0.0.1:${http_port()?}", dir: dir}
-	ports := make([]int, 0)
+	ports := []
 	for kind in ["smtp", "imap", "ftp", "mqtt"] {
 		l := net_listen(0)?
 		append(ports, net_port(l))

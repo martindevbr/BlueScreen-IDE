@@ -12,8 +12,8 @@ fn _dotted(b []byte, at int, or_ []byte) str { return join(map([0, 1, 2, 3], i =
 
 // A tabela do Windows: a quantidade e, de 24 em 24 bytes, endereço, placa, máscara.
 fn _nets(b []byte, best int) []Net4 {
-	out := make([]Net4, 0)
-	rest := make([]Net4, 0)
+	out := []
+	rest := []
 	for i in 0..sys.get32(b, 0) {
 		at := 4 + 24 * i
 		if at + 24 > len(b) { break }

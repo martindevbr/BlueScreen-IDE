@@ -17,7 +17,7 @@ fn _feed(c win.Child, text str) {
 }
 
 fn _drain(pipe int, into chan str) {
-	b := make([]byte, 0)
+	b := []
 	while true {
 		s := win.child_read(pipe)
 		if s == "" { break }

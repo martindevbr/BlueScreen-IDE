@@ -24,7 +24,7 @@ fn to_trash(paths []str) ! {
 		}
 		return
 	}
-	from := make([]byte, 0)
+	from := []
 	for p in paths { push(from, str(sys.wide(replace(p, "/", "\\")))) }
 	append(from, byte(0))
 	append(from, byte(0))

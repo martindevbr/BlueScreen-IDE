@@ -77,7 +77,7 @@ fn _tamed(c _Config) []_Setting {
 // Os programas a que a configuração do repositório dá nome, para a pessoa decidir se confia nele: "chave: programa".
 fn named_programs(dir str) []str {
 	r := _tool("git", ["-c", _NO_BARE, "config"], dir, ["--includes", "--show-scope", "-z", "--list"], QUERY)
-	out := make([]str, 0)
+	out := []
 	for s in _read_config(r.out).theirs {
 		k := lower(s.key)
 		told := _is_helper(k) || k == "core.fsmonitor" || k == "core.hookspath" || k == "diff.external" || (starts_with(k, "diff.") && (ends_with(k, ".command") || ends_with(k, ".textconv"))) || (starts_with(k, "merge.") && ends_with(k, ".driver"))

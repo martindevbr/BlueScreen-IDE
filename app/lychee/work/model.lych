@@ -102,7 +102,7 @@ fn _has_java(dir str, depth int) bool {
 
 fn _scan(project str, m Model, rel str, depth int) {
 	list := win.list(base.join(project, rel))
-	names := make(map[str]bool)
+	names := {}
 	for e in list { names[e.name] = true }
 	kind := ""
 	for k in ["package.json:node", ".classpath:eclipse", ".project:eclipse", "build.gradle.kts:gradle", "build.gradle:gradle", "pom.xml:maven"] {

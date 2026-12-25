@@ -87,7 +87,7 @@ fn studio_open(h hub.Hub) bool {
 }
 
 test "lugar guardado" {
-	m := make(map[str]Json)
+	m := {}
 	assert place_for(m, "ide", false) == guarana.Place{w: 1500, h: 920}
 	remember(m, "ide", false, guarana.Place{x: -1200, y: 30, w: 1000, h: 700, max: true})
 	remember(m, "doc", false, guarana.Place{x: 5, y: 5, w: 800, h: 500})

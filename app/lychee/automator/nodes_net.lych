@@ -3,7 +3,7 @@ import "std/encoding"
 import "std/url"
 
 fn headers_of(v Val) map[str]str {
-	h := make(map[str]str)
+	h := {}
 	for k, x in fields(json_in(v)) {
 		if is_txt(x) || is_num(x) { h[k] = shown(x) }
 	}
@@ -135,7 +135,7 @@ fn _problems(j Job) !Val {
 }
 
 fn metric_series(v Val) Val {
-	list := make([]Val, 0)
+	list := []
 	for r in list_at(v, "result") {
 		for d in list_at(r, "data") {
 			xs := filter(list_at(d, "values"), x => is_num(x))

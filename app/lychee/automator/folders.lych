@@ -19,7 +19,7 @@ fn put_folder(v Val, name str) { if name == "" { delete(fields(v), "folder") } e
 // Na ordem em que a pessoa deixou. Pasta que só aparece num fluxo entra no fim, e a pasta de cima de uma subpasta sempre
 // existe, antes dela.
 fn folder_list(b Book) []str {
-	out := make([]str, 0)
+	out := []
 	all := b.folders[..]
 	add_all(all, map(b.flows, f => folder_of(f)))
 	for n in all {

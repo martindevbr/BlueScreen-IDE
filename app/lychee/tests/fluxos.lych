@@ -29,7 +29,7 @@ fn _place(t str, s Side, f Fake) str {
 }
 
 fn flow_json(c automator.Val, name str) str {
-	nodes := make([]automator.Val, 0)
+	nodes := []
 	for i, n in automator.items(automator.get(c, "nodes")) {
 		x := automator.items(n)
 		o := automator.nothing()
@@ -40,7 +40,7 @@ fn flow_json(c automator.Val, name str) str {
 		if len(x) > 3 { automator.put(o, "disabled", x[3]) }
 		append(nodes, o)
 	}
-	edges := make([]automator.Val, 0)
+	edges := []
 	for e in automator.items(automator.get(c, "edges")) {
 		p := split(automator.txt(e), ">")
 		from := split(p[0], ":")
@@ -77,7 +77,7 @@ fn run_once(s Side, flow str, skip []str) !Got {
 }
 
 fn _essence(s Side, run automator.Val, skip []str) str {
-	out := make([]str, 0)
+	out := []
 	append(out, "${automator.txt(automator.get(run, "status"))} ${automator.val_text(automator.get(run, "error"))}")
 	for n in automator.items(automator.get(run, "nodes")) {
 		id := automator.txt(automator.get(n, "id"))
@@ -101,7 +101,7 @@ fn one(s Side, c automator.Val, name str, server Fake) !Got {
 		win.make_dirs(base.parent("${s.dir}\\${f}"))?
 		win.save("${s.dir}\\${f}", automator.txt(t))?
 	}
-	others := make([]str, 0)
+	others := []
 	for k, o in automator.fields(automator.get(c, "others")) {
 		saved := api(s, "POST", "automator/flows", _place(flow_json(o, k), s, server))?
 		append(others, automator.txt(automator.get(saved, "id")))
@@ -111,7 +111,7 @@ fn one(s Side, c automator.Val, name str, server Fake) !Got {
 	got := run_once(s, id, map(automator.items(automator.get(c, "skip")), k => automator.txt(k)))?
 	append(others, id)
 	for o in others { api(s, "POST", "automator/flows", "{\"action\":\"delete\",\"id\":\"${o}\"}")? }
-	extra := make([]str, 0)
+	extra := []
 	for f in automator.items(automator.get(c, "made")) { append(extra, "${automator.txt(f)}: ${win.read_all_of("${s.dir}\\${automator.txt(f)}") or "(não existe)"}") }
 	if len(extra) > 0 { got.text += "\n" + join(extra, "\n") }
 	return got

@@ -44,7 +44,7 @@ fn make_sample(d str) ! {
 	_put(d, "nomes/[colchete]{chave}.txt", "x\n")?
 	_put(d, "a/b/c/d/fundo.txt", "no fundo\n")?
 	_put(d, "dados/imagem.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + repeat("\x00\xFF", 500))?
-	b := make([]byte, 0)
+	b := []
 	for i in 0..40000 { push(b, "${i} linha de registro com valor=${i * 7} e texto para encher\n") }
 	_put(d, "dados/grande.log", str(b))?
 	_put(d, "codigo/longo.js", "var a=1;" + repeat("função(x);", 300) + "procurado;" + repeat("y();", 200) + "\n")?

@@ -198,7 +198,7 @@ fn _look(r _Run, pc int, at int, ahead bool) bool {
 // O maior trecho de letras que toda ocorrência tem de conter, ou "": deixa pular depressa o que não interessa.
 fn required(p Prog) str {
 	best := ""
-	now := make([]byte, 0)
+	now := []
 	for op in p.ops {
 		match op {
 			Letter(c) { base.put_rune(now, c) }

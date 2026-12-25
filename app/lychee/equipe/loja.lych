@@ -142,7 +142,7 @@ struct _Index { server str  version str  name str  plugins []Listed }
 
 fn _index(st Store) []Listed {
 	file_drops(st)
-	out := make([]Listed, 0)
+	out := []
 	ids := map(filter(win.list(st.dir), e => (e.dir && !e.link && plugins.valid_id(e.name))), e => e.name)
 	sort_strs(ids)
 	for id in ids {

@@ -82,7 +82,7 @@ fn _end_scenario(f _Feature) {
 		}
 		return
 	}
-	columns := make([]str, 0)
+	columns := []
 	for x in s.examples {
 		if !x.there { warn_at(x.line, x.col, "Exemplos (Examples) sem tabela", "gherkin") } else if x.rows == 0 { warn_at(x.line, x.col, "Exemplos só com o cabeçalho: nenhuma linha para rodar", "gherkin") }
 		for h in x.header {
@@ -178,7 +178,7 @@ fn _feature_line(f _Feature, l str) {
 }
 
 fn _tag_line(f _Feature, t str) {
-	seen := make([]str, 0)
+	seen := []
 	for w in words(t) {
 		if w[0] == '#' { break }
 		if w[0] != '@' || len(w) == 1 {

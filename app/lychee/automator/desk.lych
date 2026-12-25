@@ -39,7 +39,7 @@ fn open_desk(home str, port int) Desk {
 
 // Nasce com a primeira execução. Só guarda e entrega: um erro aqui encerraria o programa.
 fn _keeper(asks chan Keep) {
-	all := make(map[str]Live)
+	all := {}
 	used := false
 	while true {
 		a := recv(asks, 2000) catch e {

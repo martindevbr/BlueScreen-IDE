@@ -14,7 +14,7 @@ extern "ws2_32.dll" "closesocket" fn _udp_close(s int) i32
 fn ip_parts(ip str) ?[]int {
 	p := split(ip, ".")
 	if len(p) != 4 { return none }
-	out := make([]int, 0)
+	out := []
 	for x in p {
 		if x == "" || len(x) > 3 || !all(bytes(x), c => is_digit(c)) { return none }
 		n := parse_int(x) or 256

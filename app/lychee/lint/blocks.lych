@@ -12,7 +12,7 @@ fn template_blocks(text str) []Problem {
 	c := Check{s: _only_logic(text), rule: "template"}
 	tags := tokens("(?s)\\{%-?\\s*([${WORD}]+)(.*?)%\\}", c.s)
 	// um nome abre bloco se o arquivo tem o "end" dele
-	ends := make(map[str]bool)
+	ends := {}
 	for t in tags { ends[t.groups[0]] = true }
 	for t in tags {
 		name := t.groups[0]

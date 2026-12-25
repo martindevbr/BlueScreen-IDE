@@ -41,7 +41,7 @@ fn _new(name str, text str) !_Case {
 }
 
 test "índice, linhas e busca" {
-	b := make([]byte, 0)
+	b := []
 	for i in 0..5000 { push(b, "linha ${i} valor=${i * 3}\r\n") }
 	c := _new("ler", str(b))?
 	assert _ready(c)?.lines == 5000
@@ -80,7 +80,7 @@ test "editar, buscar e salvar" {
 	for k in 0..3 {
 		eol := ["\r\n", "\n", "\n"][k]
 		ends := k == 0
-		b := make([]byte, 0)
+		b := []
 		for i in 0..3000 {
 			push(b, "linha ${i}")
 			if i < 2999 || ends { push(b, eol) }

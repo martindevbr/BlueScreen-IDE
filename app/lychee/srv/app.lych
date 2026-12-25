@@ -30,7 +30,7 @@ fn refuse(status int, text str) Response { return reply(status, "{\"error\":${ba
 fn decode_part(s str) str { return base.lossy(url_decode(replace(s, "+", " "))) }
 
 fn parse_query(q str) map[str]str {
-	out := make(map[str]str)
+	out := {}
 	for pair in split(q, "&") {
 		if pair == "" { continue }
 		eq := find(pair, "=")

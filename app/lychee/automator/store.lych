@@ -27,7 +27,7 @@ fn book_of(text str) !Book {
 
 // Como `map`, com uma função que pode falhar.
 fn each[A, B](xs []A, f fn(A) !B) ![]B {
-	out := make([]B, 0)
+	out := []
 	for x in xs { append(out, f(x)?) }
 	return out
 }

@@ -14,7 +14,7 @@ fn history_file(d Desk) str { return "${base.parent(d.file)}\\automation-histori
 fn _row_text(r RunRow) str { return "${r.at}\t${r.id}\t${r.status}\t${url_encode(r.flow)}\t${r.text}\n" }
 
 fn _rows_in(text str) []RunRow {
-	out := make([]RunRow, 0)
+	out := []
 	for l in split(text, "\n") {
 		p := split(l, "\t")
 		if len(p) == 5 { append(out, RunRow{at: parse_int(p[0]) or 0, id: p[1], status: p[2], flow: url_decoded(p[3]), text: p[4]}) }
@@ -32,7 +32,7 @@ fn history(d Desk) ![]RunRow {
 // As primeiras `limit` do histórico (de um fluxo, ou de todos), sem as que ainda estão na memória. Como a mais nova vem
 // primeiro, quase sempre basta o começo do arquivo.
 fn stored_runs(d Desk, flow str, limit int, going []str) []RunRow {
-	out := make([]RunRow, 0)
+	out := []
 	h := win.open_read(history_file(d)) or return out
 	for size in [65536, 1 << 40] {
 		text := win.read_at(h, 0, min(size, (win.stat(history_file(d)) or win.Entry{}).size))
@@ -54,7 +54,7 @@ fn edit_history(d Desk, change fn([]RunRow) []RunRow) ! {
 
 // Corta no limite. O que está rodando fica sempre.
 fn trim_runs(rows []RunRow, keep int) []RunRow {
-	out := make([]RunRow, 0)
+	out := []
 	for r in rows {
 		if r.status != "running" { keep -= 1 }
 		if r.status == "running" || keep >= 0 { append(out, r) }
@@ -124,7 +124,7 @@ fn _interrupted(rows []RunRow, old []RunRow, began []RunRow, live []str) []RunRo
 }
 
 test "histórico" {
-	rows := make([]RunRow, 0)
+	rows := []
 	for i in 0..8 { rows = put_run(rows, RunRow{id: "r${i}", at: 10 * i, status: "completed", text: "{}"}) }
 	rows = put_run(rows, RunRow{id: "velha", at: 5, status: "running", text: "{}"})
 	assert rows[0].id == "r7" && rows[7].id == "velha" && len(trim_runs(rows, 5)) == 6

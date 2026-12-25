@@ -128,7 +128,7 @@ fn somebody_at(h hub.Hub, ip str) bool { return any(net_of(h).sessions, sid => (
 
 fn sessions_json(h hub.Hub) str {
 	n := net_of(h)
-	list := make([]Session, 0)
+	list := []
 	for sid in n.sessions {
 		if s := _session(h, sid) { append(list, s) }
 	}

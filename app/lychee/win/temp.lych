@@ -7,7 +7,7 @@ fn _tests_root() str { return "${env("TEMP") or "."}\\bluescreen-testes" }
 fn temp_dir(name str) str {
 	root := _tests_root()
 	old := list(root) // antes dos programas: quem começar no meio não perde a pasta
-	alive := make(map[str]bool)
+	alive := {}
 	for p in processes() { alive["${p.id}"] = true }
 	for e in old {
 		if !has(alive, e.name) { delete_all("${root}\\${e.name}") }

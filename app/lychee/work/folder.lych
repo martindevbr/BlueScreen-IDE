@@ -26,7 +26,7 @@ fn text_in(f Folder, name str) str {
 // Os arquivos que servem: nomes separados por ", ". "*.a|.b" são os que terminam de um desses jeitos; "nome~expressão"
 // pede que o arquivo tenha isso dentro.
 fn matches(f Folder, marks str) []str {
-	out := make([]str, 0)
+	out := []
 	for mark in split(marks, ", ") {
 		p := split(mark, "~")
 		found := filter([p[0]], n => holds(f, n))

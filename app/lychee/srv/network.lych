@@ -180,7 +180,7 @@ fn _from_gate(app App, req Request) bool { return entry.same_secret(req.headers[
 
 // O pedido como o aparelho o fez: o endereço e a origem dele, e nenhum cabeçalho que só vale nesta máquina.
 fn _undress(req Request) Request {
-	h := make(map[str]str)
+	h := {}
 	for k, v in req.headers {
 		if k == H_KEY || (!starts_with(k, "x-bluescreen") && !starts_with(k, "x-lan-")) { h[k] = v }
 	}

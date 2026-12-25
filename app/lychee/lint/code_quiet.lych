@@ -54,7 +54,7 @@ struct _Quiet { from int  to int  names []str  family str }
 // Tira de `list` o que alguém calou.
 fn hushed(x Code, list []Problem) []Problem {
 	if len(list) == 0 || !any(_HINTS, h => contains(x.s, h)) { return list }
-	q := make([]_Quiet, 0)
+	q := []
 	starts := _line_starts(x.s)
 	fs := functions(x)
 	for n in x.notes { _noticed(q, x, n, starts, fs) }
@@ -181,7 +181,7 @@ fn _attribute(q []_Quiet, x Code, i int, starts []int) {
 	} else if t == "[" && id == "cs" { end = x.toks[i].mate } else { return }
 	if end <= i || (i > 0 && id == "cs" && !_at(x, i - 1, "{ } ; ] ( ,")) { return }
 	said := x.s[x.toks[i].at..x.toks[end].end]
-	names := make([]str, 0)
+	names := []
 	if id == "rs" {
 		at := max(find(said, "allow("), find(said, "expect("))
 		if at < 0 { return }

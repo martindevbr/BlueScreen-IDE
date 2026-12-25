@@ -6,7 +6,7 @@ import "../win"
 struct Plugin { id str  name str  dir str  data str }
 
 fn plugin_nodes(list []Plugin) []Val {
-	out := make([]Val, 0)
+	out := []
 	for p in list {
 		for n in list_at(val_parse(win.read_all_of(p.dir + "\\automator.json") or "") or Nil, "nodes") {
 			o := shaped(n, "nó de plugin") or continue
@@ -133,10 +133,10 @@ fn _choices_here(kind str, clis []Cli) []Val {
 // cada thread que os pedisse). As categorias novas, de plugins, vêm depois das de sempre.
 fn _catalog[T](plugins []Plugin, clis []Cli, wanted fn(str) bool, use fn(Val) T) []T {
 	groups := split(embed("nos.txt"), "\n# ")
-	shared := make(map[str]str)
+	shared := {}
 	for f in split(trim_end(groups[0]), "\n- ")[1..] { shared[split(replace(f, ":", " "), " ")[0]] = f }
 	more := filter(plugin_nodes(plugins), n => wanted(word(n, "type")))
-	out := make([]T, 0)
+	out := []
 	for g in plus(groups[1..], map(more, n => word(n, "category"))) {
 		h := cut_at(g, "\n")
 		for text in split(trim_end(h.right), "\n\n") {

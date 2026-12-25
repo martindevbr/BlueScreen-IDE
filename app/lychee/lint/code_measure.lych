@@ -53,7 +53,7 @@ fn _measure(p _Pass, x Code) int {
 	open := make([]_Frame, 0)
 	classes := make([]int, 0)
 	// o while do fim de cada do sem chaves
-	tails := make(map[int]bool)
+	tails := {}
 	n := 0
 	hole := 0
 	i := 0
@@ -252,7 +252,7 @@ fn _python_blocks(x Code) {
 
 // a = b = 1 e a: int = 1, no começo de uma linha.
 fn _python_names(x Code) map[int]bool {
-	out := make(map[int]bool)
+	out := {}
 	for l in logical(x) {
 		k := l.from
 		if k + 2 < l.to && _kind(x, k) == 'w' && _word(x, k + 1) == ":" && !_is("else try finally lambda", x.toks[k].text) { out[k] = true }

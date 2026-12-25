@@ -35,7 +35,7 @@ fn found_json(h hub.Hub, me str, host str, port int) str {
 	why := state or ""
 	if why == "" { hub.put(h, _LISTENING, "", 60000) }
 	if state == none { spawn(_listen, h, host, port) }
-	list := make([]str, 0)
+	list := []
 	for x in (json_decode[[]_Seen](hub.get(h, _HEARD) or "[]") or []) {
 		j := json_parse(x.text) or continue
 		p := int(base.number_at(j, "port") or 0.0)

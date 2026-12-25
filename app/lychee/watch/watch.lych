@@ -159,7 +159,7 @@ fn _tick(s _State) {
 	for k in keys(s.watches) {
 		w := s.watches[k]
 		if len(w.polls) > 0 {
-			rest := make([]_Poll, 0)
+			rest := []
 			for p in w.polls {
 				if p.since < 0 {
 					// antes da primeira espera o Windows não guarda nada: o número só vale depois dela

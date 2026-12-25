@@ -32,7 +32,7 @@ fn _pkg(version str, parts int) Pkg {
 
 // Os pacotes que a leitura de cada item dá, um só por pasta.
 fn _each(items []Json, read fn(Json) ?Pkg) []Pkg {
-	out := make([]Pkg, 0)
+	out := []
 	seen := make(map[str]bool)
 	for x in items {
 		p := read(x) or continue
@@ -179,7 +179,7 @@ fn _sources() map[str]_From {
 
 fn _catalog(kind str) ![]Pkg {
 	if kind == "rust" { return map(["stable", "beta", "nightly"], c => Pkg{id: c, version: c, dir: c, major: c, lts: c == "stable", pre: c != "stable"}) }
-	out := make([]Pkg, 0)
+	out := []
 	if kind == "maven" { out = _maven_list(get_text(APACHE + "/maven-metadata.xml")?) } else if kind == "zig" {
 		j := get_json("https://ziglang.org/download/index.json")?
 		out = _each(map(base.names_at(JObj({"": j}), ""), v => JStr(v)), v => _zig(j, base.text_in(v)))

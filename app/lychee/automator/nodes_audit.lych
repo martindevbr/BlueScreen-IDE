@@ -103,7 +103,7 @@ fn _broken_links(j Job) !Val {
 	page := _page_of(j.p)?
 	links := page_links(body_text(page), page.url, int_in(j.p, "max", 50, 1, 300))
 	faults := base.together(0, links, 8, _link_fault)
-	bad := make([]Val, 0)
+	bad := []
 	for i, why in faults {
 		if why != "" { append(bad, Obj({"url": Txt(links[i]), "reason": Txt(why)})) }
 	}

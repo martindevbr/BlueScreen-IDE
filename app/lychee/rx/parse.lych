@@ -59,7 +59,7 @@ fn _alternatives(x _Parser) ![]Op {
 	x.depth -= 1
 	size := sum(map(parts, p => len(p) + 2)) - 2
 	if size > PROG_MAX { fail "expressão grande demais" }
-	out := make([]Op, 0)
+	out := []
 	for i, p in parts {
 		last := i + 1 == len(parts)
 		if !last { append(out, Split(1, len(p) + 2)) }
@@ -70,7 +70,7 @@ fn _alternatives(x _Parser) ![]Op {
 }
 
 fn _sequence(x _Parser) ![]Op {
-	out := make([]Op, 0)
+	out := []
 	while x.i < len(x.s) && !contains("|)", chr(x.s[x.i])) {
 		base.add(out, _repeat(x, _atom(x)?)?)
 		if len(out) > PROG_MAX { fail "expressão grande demais" }
@@ -106,7 +106,7 @@ fn _repeat(x _Parser, one []Op) ![]Op {
 	low := times[0]
 	more := times[1] - low
 	if low * len(one) + max(0, more) * (len(one) + 1) > PROG_MAX { fail "expressão grande demais" }
-	out := make([]Op, 0)
+	out := []
 	for i in 0..low { base.add(out, one) }
 	for i in 0..more {
 		append(out, _split((more - i) * (len(one) + 1), lazy))
@@ -167,7 +167,7 @@ fn _group(x _Parser) ![]Op {
 	from := x.i - 1
 	lines := x.lines
 	all_ := x.all
-	out := make([]Op, 0)
+	out := []
 	for i, t in ["?=", "?!", "?<=", "?<!"] {
 		if !_eat(x, t) { continue }
 		out = _alternatives(x)?

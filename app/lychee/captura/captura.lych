@@ -30,13 +30,13 @@ fn sources_json(thumbs bool) str {
 	nativo.true_sizes()
 	maker := 0
 	if thumbs { maker = nativo.jpeg_maker() }
-	screens := make([]str, 0)
+	screens := []
 	for i, m in nativo.monitors() {
 		t := "null"
 		if maker != 0 { t = _thumb(maker, m.area, 0) }
 		append(screens, base.object(["id", "\"m${i}\"", "name", "\"Tela ${i + 1}\"", "primary", "${m.primary}", "w", "${m.area.w}", "h", "${m.area.h}", "thumb", t]))
 	}
-	windows := make([]str, 0)
+	windows := []
 	for w in nativo.open_windows() {
 		t := "null"
 		if maker != 0 && !w.minimized { t = _thumb(maker, nativo.visible_rect(w.h), w.h) }

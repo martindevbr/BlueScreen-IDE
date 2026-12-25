@@ -34,7 +34,7 @@ fn _with(kind str, params str) str { return "${node("t", "trigger.manual", "{\"s
 fn _steady(v automator.Val) automator.Val {
 	match v {
 		automator.Obj(m) {
-			o := make(map[str]automator.Val)
+			o := {}
 			for k, x in m {
 				if !contains(["t", "ms", "started_at", "ended_at", "id_run", "data"], k) { o[k] = _steady(x) }
 			}
@@ -69,7 +69,7 @@ fn plugin_part(a App, t Tally, rust str) {
 	sides := [a]
 	if rust != "" { append(sides, App{url: rust}) }
 	for c in cases() {
-		said := make([]str, 0)
+		said := []
 		for s in sides {
 			flow := save(s, "Prova: ${c.name}", c.nodes, c.edges, false)
 			append(said, _nodes(run_flow(s, flow, 20000)))

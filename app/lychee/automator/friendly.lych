@@ -29,7 +29,7 @@ struct Hit { start int  end int  text str  groups []str }
 fn regex(pattern str) !rx.Prog { return rx.compile(pattern, false)? }
 
 fn every_match(p rx.Prog, s str) ![]Hit {
-	out := make([]Hit, 0)
+	out := []
 	at := 0
 	last := -1
 	while at <= len(s) {
@@ -42,7 +42,7 @@ fn every_match(p rx.Prog, s str) ![]Hit {
 			if at > len(s) { break }
 			continue
 		}
-		groups := make([]str, 0)
+		groups := []
 		for i in 0..len(c) / 2 { append(groups, s[max(0, c[2 * i])..max(0, c[2 * i + 1])]) }
 		append(out, Hit{start: c[0], end: c[1], text: groups[0], groups: groups})
 		at = c[1]

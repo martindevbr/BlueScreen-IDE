@@ -27,7 +27,7 @@ fn loaded(s Site) bool { return hub.get(s.hub, _STATE) != none }
 
 // O que muda quando se mexe no servidor ou no plugin.json: aí o programa precisa subir de novo.
 fn _stamp(p Plugin) str {
-	out := make([]str, 0)
+	out := []
 	for e in win.list(p.dir) {
 		if !e.dir && (starts_with(lower(e.name), "server") || e.name == "plugin.json") { append(out, "${e.name}:${e.size}:${e.mtime}") }
 	}
@@ -74,10 +74,10 @@ fn _load(s Site, old _State, again bool, without str) !_State {
 	}
 	ids := map(all_, p => p.id)
 	st := _State{}
-	kept := make([]str, 0)
-	ups := make(map[str]Starting)
-	runs := make(map[str]_Live)
-	why := make(map[str]str)
+	kept := []
+	ups := {}
+	runs := {}
+	why := {}
 	// quem pode ficar como está
 	for l in old.live {
 		p := filter(all_, x => x.id == l.run.id)
@@ -89,7 +89,7 @@ fn _load(s Site, old _State, again bool, without str) !_State {
 	// em ondas: sobe junto todo mundo que não espera por ninguém da mesma onda
 	waiting := filter(all_, p => p.id != without)
 	settled := make([]str, 0)
-	active := make([]str, 0)
+	active := []
 	while len(waiting) > 0 {
 		wave := filter(waiting, p => all(base.texts_at(p.json, "requires"), q => (contains(settled, q) || !contains(ids, q))))
 		// um círculo de dependências: ninguém dele vai ficar ativo
@@ -132,7 +132,7 @@ fn _refusal(s Site, p Plugin, off []str, active []str, ids []str) str {
 
 // Rota do núcleo ou de outro plugin não é tomada: a primeira fica. A do núcleo ganha sempre, porque é olhada antes.
 fn _enroll(s Site, st _State, p Plugin, on bool, why str, runs map[str]_Live, active bool) {
-	mine := make([]str, 0)
+	mine := []
 	if l := runs[p.id] {
 		for r in l.said {
 			if contains(CORE, r) || any(st.live, x => contains(x.run.routes, r)) { base.note(s.home, "plugin ${p.id}: a rota ${r} já tem dono; ignorada") } else { append(mine, r) }
