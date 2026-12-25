@@ -1,0 +1,80 @@
+/* ===== Editor (ilha principal) ===== */
+#editor { grid-area: editor; margin-right: var(--gap); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 38px auto minmax(0, 1fr); grid-auto-rows: auto; background: var(--bg); }
+#tabs { display: flex; align-items: stretch; background: var(--panel); border-bottom: var(--edge); overflow-x: auto; scrollbar-width: none; }
+#tabs::-webkit-scrollbar { display: none; }
+.tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 13px; border-right: var(--edge); white-space: nowrap; position: relative; cursor: default; user-select: none; }
+.tab.on { color: var(--fg); background: var(--tab-active-bg); }
+.tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.tab.drag { opacity: .45; } .tab.drop-l { box-shadow: inset 2px 0 0 var(--accent); } .tab.drop-r { box-shadow: inset -2px 0 0 var(--accent); }
+.tab .x { border-radius: 4px; display: grid; place-items: center; opacity: 0; position: relative; }
+.tab:hover .x, .tab.on .x, .tab.dirty .x { opacity: 1; } .tab .x:hover { background: var(--hover); }
+.tab.dirty .x {
+  svg { opacity: 0; }
+  &::before { content: ""; border-radius: 50%; background: var(--accent-2); position: absolute; }
+  &:hover::before { display: none; } &:hover svg { opacity: 1; }
+}
+.tab.dirty .nm { color: var(--fg); font-style: italic; }
+.tab .nm.c-M { color: var(--mod); } .tab .nm.c-A, .tab .nm.c-\? { color: var(--add); } .tab .nm.c-D { color: var(--del); }
+.tab .mode { font-size: 9.5px; color: var(--accent-2); font-weight: 600; letter-spacing: .03em; padding: 0 4px; border-radius: 3px; background: rgba(76,141,255,.12); }
+.name.c-M { color: var(--mod); } .name.c-A, .name.c-\? { color: var(--add); } .name.c-D { color: var(--del); text-decoration: line-through; } .name.c-R, .name.c-C { color: var(--warn); }
+.name.c-\? { opacity: .85; }
+.row.unsaved .name::after, .trow.unsaved .name::after { content: ""; display: inline-block; border-radius: 50%; background: var(--accent-2); margin-left: 6px; vertical-align: middle; }
+.stat { font-family: var(--mono); font-size: 11px; display: inline-flex; gap: 5px; }
+.stat .a { color: var(--add); } .stat .d { color: var(--del); }
+#crumbs { height: 30px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; border-bottom: var(--edge); overflow: auto hidden; scrollbar-width: none; white-space: nowrap; background: var(--bg); }
+#crumbPath { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+#crumbs .cr { padding: 2px 5px; border-radius: 4px; cursor: pointer; }
+#crumbs .sep { opacity: .5; padding: 0 1px; } #crumbs .last { color: var(--fg-2); }
+#crumbs .tools { display: flex; gap: 2px; align-items: center; }
+#diffInfo { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; color: var(--muted); }
+#mon { min-height: 0; position: relative; }
+kbd { font: 500 10.5px var(--mono); background: var(--panel-2); border: var(--edge-2); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--fg-2); }
+
+/* ===== Tela inicial: lista de projetos ===== */
+#welcome { overflow: auto; color: var(--muted); }
+
+/* ===== Visualização ao lado (Markdown / HTML) ===== */
+.pv-seg { display: inline-flex; gap: 1px; padding: 1px; margin-right: 6px; border: var(--edge); border-radius: var(--r-sm); }
+#crumbs .tools .pv-seg .icon-btn { width: 24px; height: 22px; }
+#mon > #pv { left: 50%; background: var(--bg); border-left: var(--edge); }
+#pv.only { border-left: 0; }
+#pvSplit { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
+#pvSplit:hover { background: var(--accent); opacity: .5; }
+#pv.only #pvSplit { display: none; }
+#pvBody {
+  overflow: auto;
+  &.pv-html { overflow: hidden; background: #fff; }
+  .md { max-width: 860px; margin: 0 auto; }
+  .md .pvb:first-child > :first-child { margin-top: 0; }
+  .pv-empty, .pv-err { color: var(--muted); padding: 22px 34px; }
+}
+.pv-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+.pv-frame.loading { visibility: hidden; }
+body.resizing #pv { pointer-events: none; }
+
+/* ===== Alterações feitas fora da IDE (sync.js) ===== */
+#mon > #extBar { inset: 10px 18px auto auto; max-width: min(640px, calc(100% - 36px)); z-index: 30; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0,0,0,.28); }
+#extBar .xi { border-radius: 50%; background: var(--warn); color: #1C1F26; font-weight: 700; font-size: 12px; }
+#extBar .xt { line-height: 1.45; }
+/* janela estreita (celular): o texto em cima, na largura toda, e os botões embaixo */
+@media (max-width: 700px) { #extBar { flex-wrap: wrap; } #extBar .xt { flex: 1 1 calc(100% - 40px); } }
+#extBar .xs { display: block; }
+#extBar .chip { flex: none; height: 26px; }
+.ext-flash { background: rgba(76,141,255,.16); transition: background .4s; } .ext-flash-gut { border-left: 3px solid var(--accent-2); margin-left: 3px; }
+.ext-conflict { background: rgba(227,166,58,.14); } .ext-conflict-gut { border-left: 3px solid var(--warn); margin-left: 3px; }
+.tab .mode.ext { color: var(--warn); background: rgba(227,166,58,.14); }
+.tab.ext-c .nm { text-decoration: underline wavy var(--warn); text-underline-offset: 3px; }
+
+/* ===== Markdown: barra de formatação em cima do editor (markdown.js) ===== */
+#mon > #mdBar { inset: 0 0 auto 0; height: 36px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 0 10px; background: var(--bg); border-bottom: var(--edge); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#mon > #mdBar::-webkit-scrollbar { display: none; }
+#mon.md-on > #ed, #mon.md-on > #pv { top: 36px; }
+.md-b { height: 26px; min-width: 28px; padding: 0 6px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--fg-2); flex: none; }
+.md-b:active { background: var(--sel); }
+.md-h { padding: 0 5px 0 7px; }
+.md-sep { width: 1px; height: 16px; background: var(--line-2); margin: 0 5px; flex: none; }
+#app.present #mon > #mdBar { display: none; } #app.present #mon.md-on > #ed, #app.present #mon.md-on > #pv { top: 0; }
+
+/* ===== Problemas (painel abaixo do editor) ===== */
+#problems { background: var(--panel); display: flex; flex-direction: column; position: relative; }
+#problems .head { height: 32px; gap: 8px; font-weight: 600; font-size: 12px; }

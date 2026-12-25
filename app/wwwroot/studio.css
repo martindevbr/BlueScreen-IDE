@@ -1,0 +1,70 @@
+/* O Estúdio e as telas dos plugins */
+/* IDE sem projeto ("Só os plugins") */
+.bare { overflow: auto; container-type: inline-size; }
+/* janela do Estúdio: da IDE ficam só a barra de cima (nome e botões da janela), a barra dos plugins e a área das telas */
+/* da barra de baixo fica só o que os plugins põem lá (a Agenda) */
+body.studio-mode {
+  #status > .s:not(.foot) { display: none !important; }
+  #seBtn, #saveGrp, #projBranch, #btnPanel, #wel, #plugPill, #updPill, #projChip > svg { display: none !important; }
+  #projChip { pointer-events: none; }
+  #strip :is([data-tool="project"], [data-tool="changes"], [data-tool="history"], [data-tool="problems"], [data-tool="build"], [data-tool="debug"], [data-tool="terminal"], [data-tool="qa"]) { display: none; }
+  #crumbs { display: none; }
+  #projChip { display: none !important; }
+  #editor { position: relative; }
+  #editor > #bare { z-index: 20; background: var(--bg); border-radius: inherit; }
+}
+/* no início, o painel da tela que ficou aberta (a lista de fluxos do Automator) sai da frente junto com ela */
+body.sd-hide-tool #app { grid-template-columns: 46px 0 var(--lw) minmax(0, 1fr) var(--rw); } body.sd-hide-tool #tool { display: none; }
+/* barra de cima do Estúdio: "‹ Estúdio › Automator". Dentro de um plugin, o nome vira o botão de voltar */
+.sd-home { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px 0 8px; margin-left: 4px; border-radius: 8px; font-size: 13px; color: var(--fg); -webkit-app-region: no-drag; transition: background-color .15s; }
+.sd-home b { font-weight: 600; }
+.sd-home .back { color: var(--accent-2); }
+.sd-home:hover { background: var(--hover); }
+body.sd-at-home .sd-home { pointer-events: none; padding-left: 10px; } body.sd-at-home .sd-home .back { display: none; }
+.sd-crumb { font-size: 13px; color: var(--fg-2); min-width: 0; }
+.sd-crumb:not(:empty)::before { content: '›'; margin: 0 8px 0 2px; color: var(--muted); }
+.ws-apps i[data-app] { cursor: pointer; transition: transform .15s; } .ws-apps i[data-app]:hover { transform: translateY(-2px) scale(1.12); z-index: 1; }
+/* Estúdio: o início. A saudação, um cartão por plugin e os projetos recentes */
+.bare { background: radial-gradient(90% 60% at 50% -10%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 70%); }
+.sd { width: min(900px, 100%); margin: 0 auto; padding: clamp(24px, 7cqh, 64px) 28px 48px; display: flex; flex-direction: column; gap: 28px; }
+.sd-hello { margin: 0; font-size: clamp(24px, 4cqi, 34px); line-height: 1.15; letter-spacing: -.02em; }
+.sd-date { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+.sd-date::first-letter { text-transform: uppercase; }
+.sd-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sd-h { margin: 0; display: flex; align-items: baseline; gap: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.sd-projs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 12px; }
+.sd-proj {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; padding: 7px 10px; border-radius: 10px;
+  transition: background-color .15s;
+  &:hover { background: var(--hover); }
+  .av { grid-row: 1 / 3; border-radius: 8px; display: grid; font-size: 10.5px; font-weight: 700; }
+  b { font-size: 13px; font-weight: 600; }
+  .pa { direction: rtl; text-align: left; }
+  &.ghost { grid-template-rows: auto; color: var(--fg-2); min-height: 44px; } &.ghost b { font-weight: 500; }
+  &.ghost svg { justify-self: center; color: var(--muted); }
+}
+.sd-card { display: flex; gap: 14px; padding: 16px; background: var(--panel); border: var(--edge); border-radius: 14px;
+  transition: transform .2s var(--ease), border-color .2s, box-shadow .2s, background-color .2s; }
+@keyframes sd-in { from { opacity: 0; transform: translateY(8px); } }
+.sd-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--hue) 55%, var(--line)); background: color-mix(in srgb, var(--hue) 6%, var(--panel)); box-shadow: 0 12px 28px -18px var(--hue); }
+.sd-card:focus-visible { outline: 2px solid var(--hue); outline-offset: 2px; }
+.sd-ic { width: 44px; height: 44px; border-radius: 12px; color: #fff; background: linear-gradient(140deg, var(--hue), color-mix(in srgb, var(--hue) 62%, #000)); }
+.sd-tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sd-tx b { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.sd-tx span { line-height: 1.4; overflow-wrap: anywhere; }
+.sd-none { padding: 30px; text-align: center; color: var(--muted); font-size: 13px; border: 1px dashed var(--line-2); border-radius: 14px; }
+.sd-none a { cursor: pointer; }
+@container (max-width: 620px) { .sd { padding: 20px 16px 32px; gap: 22px; } }
+@media (prefers-reduced-motion: reduce) { .sd-card:hover { transform: none; } }
+
+/* tela de plugin numa aba (bs.pages) */
+.vw-page > .pg-body { min-height: 0; position: relative; }
+#editor.pg-on { grid-template-rows: 38px minmax(0, 1fr); } #editor.pg-on #crumbs { display: none; }
+.tab .pg-ic { display: inline-flex; flex: none; }
+/* aba fixa de um painel (pinned): sempre a primeira, presa à esquerda quando as outras rolam, sem o X */
+.tab.pinned { position: sticky; left: 0; z-index: 2; padding-right: 13px; background: var(--panel); color: var(--fg-2); box-shadow: 1px 0 0 var(--line); }
+.tab.pinned:hover { background: color-mix(in srgb, var(--hover) 100%, var(--panel)); }
+.tab.pinned.on { background: var(--tab-active-bg); color: var(--fg); }
+.tab.pinned .pg-ic { color: var(--accent); }
+.tab.pinned .pin-dot { border-radius: 50%; background: var(--accent-2); flex: none; }

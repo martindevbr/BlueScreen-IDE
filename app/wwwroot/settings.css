@@ -1,0 +1,132 @@
+/* ===== Aparência (Ctrl+Alt+S): predefinições à esquerda, editor à direita, tudo ao vivo ===== */
+/* a Aparência é uma seção das Configurações (settings.js): ocupa o painel inteiro */
+#apr { height: 100%; min-height: 0; display: grid; grid-template-columns: 230px minmax(0, 1fr); }
+.apr-side { background: var(--panel-2); border-right: var(--edge); display: flex; flex-direction: column; min-height: 0; }
+.apr-h { padding: 14px 16px 8px; }
+.apr-list { flex: 1; overflow: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.apr-p { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; color: var(--fg-2); }
+.apr-p:hover { background: var(--hover); } .apr-p.on { background: var(--sel); color: var(--fg); }
+.apr-p .del { opacity: 0; } .apr-p:hover .del { opacity: 1; }
+.sw4 { display: inline-flex; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px rgba(127,127,127,.25); flex: none; }
+.sw4 i { width: 9px; height: 22px; } .sw4 i:first-child { width: 14px; }
+.apr-save { display: flex; gap: 6px; padding: 10px 12px; border-top: var(--edge); } .apr-save input { font-size: 12px; }
+.apr-io { display: flex; gap: 14px; padding: 0 14px 12px; font-size: 12px; } .apr-io a { cursor: pointer; }
+.apr-main { display: flex; flex-direction: column; min-height: 0; }
+.apr-top { display: flex; align-items: center; gap: 12px; padding: 8px 10px 0 16px; border-bottom: var(--edge); }
+.apr-tabs {
+  display: flex; gap: 2px;
+  button { padding: 7px 11px 8px; color: var(--fg-2); border-bottom: 2px solid transparent; }
+  button:hover { color: var(--fg); } button.on { border-bottom-color: var(--accent); }
+}
+.apr-cur { margin-left: auto; }
+.apr-body { flex: 1; overflow: auto; padding: 14px 18px 20px; }
+.cgrp { margin-bottom: 16px; } .cgrp h4 { margin: 0 0 6px; font-weight: 600; }
+.cgrp { columns: 2 260px; column-gap: 24px; } .cgrp h4 { column-span: all; }
+.crow { display: flex; align-items: center; gap: 8px; padding: 3px 0; break-inside: avoid; }
+.crow input[type=color] {
+  width: 28px; height: 22px; padding: 0; border: var(--edge-2); border-radius: 5px; background: none; cursor: pointer;
+  &::-webkit-color-swatch-wrapper { padding: 2px; } &::-webkit-color-swatch { border: 0; border-radius: 3px; }
+}
+.crow .hex { width: 86px; font: 12px var(--mono); padding: 2px 6px; }
+.apr-prev { margin: 4px 0 0; height: 270px; border-radius: 8px; overflow: hidden; }
+.fgrid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; align-items: start;
+  label { display: flex; flex-direction: column; gap: 5px; }
+  label input:not([type]), label input[list] { font-size: 13px; padding: 5px 8px; }
+  label.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--fg-2); }
+}
+.rng { display: flex; align-items: center; gap: 10px; } .rng input { flex: 1; accent-color: var(--accent); } .rng b { width: 48px; font: 500 12px var(--mono); color: var(--fg-2); }
+.fnote { grid-column: 1 / -1; margin: 0; } .fnote a { cursor: pointer; }
+.fprev { grid-column: 1 / -1; border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; color: var(--fg-2); }
+.imp { display: flex; flex-direction: column; gap: 10px; } .imp textarea { height: 300px; font: 12px var(--mono); color: var(--fg); background: var(--bg); border: var(--edge-2); border-radius: 8px; padding: 10px; resize: vertical; }
+.imp p { margin: 0; color: var(--fg-2); }
+
+/* ===== Configurações (settings.js): seções à esquerda, preferências à direita ===== */
+#btnSettings.net-on::after { content: ""; position: absolute; top: 4px; right: 4px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 0 2px var(--canvas); }
+#cfgBack { padding: 24px 16px; align-items: center; }
+#cfg { width: min(1060px, 100%); height: min(740px, 100%); display: grid; grid-template-columns: 216px minmax(0, 1fr); overflow: hidden;
+  background: var(--panel); }
+.cfg-nav { display: flex; flex-direction: column; min-height: 0; background: var(--panel-2); border-right: var(--edge); padding: 16px 10px 12px; }
+.cfg-nav h2 { margin: 0 8px 12px; font-size: 15px; font-weight: 600; }
+.cfg-items { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
+.cfg-items button { gap: 10px; height: 34px; border-radius: 8px; flex: none; }
+.cfg-items button span { min-width: 0; }
+.cfg-items button.on { font-weight: 500; }
+.cfg-items button.on svg { color: var(--accent-2); }
+.cfg-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cfg-top { display: flex; align-items: baseline; gap: 10px; padding: 14px 12px 12px 24px; border-bottom: var(--edge); flex: none; }
+.cfg-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: none; }
+.cfg-top .icon-btn { align-self: center; flex: none; margin-left: auto; }
+.cfg-panes { overflow: auto; }
+.cfg-pane { padding: 18px 24px 26px; display: flex; flex-direction: column; gap: 20px; }
+.cfg-pane.cfg-flush { padding: 0; height: 100%; }
+.cfg-grp { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cfg-grp h4 { margin: 0 2px; }
+.cfg-card { border-radius: 10px; overflow: hidden; }
+.cfg-row { display: flex; align-items: center; gap: 16px; padding: 10px 14px; min-height: 48px; }
+.cfg-row.tall { align-items: flex-start; }
+.cfg-row textarea { width: 320px; max-width: 100%; resize: vertical; font: 12px/1.5 var(--mono, Consolas, monospace); padding: 7px 9px; border: var(--edge-2); border-radius: 6px; background: var(--bg); color: var(--text); }
+.cfg-row + .cfg-row { border-top: var(--edge); }
+.cfg-tx { gap: 2px; }
+.cfg-tx b { font-weight: 500; color: var(--fg); }
+.cfg-tx small { line-height: 1.4; overflow-wrap: anywhere; }
+.cfg-ct { flex: none; display: flex; align-items: center; gap: 8px; max-width: 58%; }
+.cfg-ct select { max-width: 100%; min-width: 0; height: 30px; cursor: pointer; }
+.cfg-ct .toggle { padding: 4px 0; }
+.cfg-ct .rng { width: 210px; max-width: 100%; }
+.cfg-step { display: inline-flex; align-items: center; gap: 4px; border: var(--edge); border-radius: var(--r-sm); background: var(--panel); padding: 1px; }
+.cfg-step b { min-width: 46px; text-align: center; font: 500 12px var(--mono); color: var(--fg-2); }
+.cfg-none { margin: 20px 2px; }
+.cfg-foot { margin: -6px 2px 0; font-size: 12px; } .cfg-foot a { cursor: pointer; }
+/* atalhos */
+.cfg-kbar { display: flex; align-items: center; gap: 10px; position: sticky; top: -18px; z-index: 2; margin: -18px -24px -6px; padding: 14px 24px 10px; background: var(--panel); }
+.cfg-search:focus-within { border-color: var(--accent); }
+.cfg-search input { padding: 0; outline: none; }
+.cfg-keys { display: flex; flex-direction: column; gap: 20px; }
+.cfg-key { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.cfg-key.changed .cfg-tx b { color: var(--accent-2); }
+.cfg-kb { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 8px; border-radius: var(--r-sm); border: 1px solid transparent; color: var(--fg-2); white-space: nowrap; }
+.cfg-kb i { font-style: normal; margin: 0 4px; }
+button.cfg-kb:hover { background: var(--hover); border-color: var(--line-2); }
+.cfg-kb.cap { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--fg); font-size: 12px; }
+.cfg-kb.fixed { opacity: .7; }
+/* sobre */
+.cfg-about { display: flex; align-items: center; gap: 14px; padding: 4px 2px; }
+.cfg-about img { width: 46px; height: 46px; flex: none; }
+.cfg-about b { font-size: 16px; font-weight: 600; } .cfg-about small { color: var(--muted); }
+/* rede e aparência dentro das Configurações */
+.cfg-pane .netp .toggle { font-weight: 500; }
+#cfg[data-sec="aparencia"] .cfg-panes { overflow: hidden; }
+@media (max-width: 760px) {
+  #cfgBack { padding: 8px; }
+  #cfg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+  .cfg-nav { border-right: 0; border-bottom: var(--edge); padding: 10px 8px 8px; }
+  .cfg-nav h2 { display: none; }
+  .cfg-items { flex-direction: row; overflow-y: hidden; scrollbar-width: none; }
+  .cfg-items button { height: 32px; }
+  .cfg-top { padding-left: 16px; } .cfg-pane { padding: 14px 16px 22px; }
+  .cfg-kbar { margin: -14px -16px -6px; padding: 12px 16px 10px; top: -14px; flex-wrap: wrap; }
+  .cfg-row { flex-wrap: wrap; gap: 8px 16px; } .cfg-ct { max-width: 100%; }
+  #apr { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .apr-side { max-height: 170px; border-right: 0; border-bottom: var(--edge); } .fgrid { grid-template-columns: 1fr; }
+  .apr-top { flex-wrap: wrap; } .apr-tabs { overflow-x: auto; }
+}
+.cfg-ct .chip, .cfg-about .chip, .cfg-kbar .chip, .netp .chip { border: var(--edge-2); background: var(--panel); flex: none; }
+.cfg-ct .chip:hover, .cfg-about .chip:hover, .cfg-kbar .chip:hover, .netp .chip:hover { background: var(--hover); }
+.cfg-pane .netp {
+  display: flex; flex-direction: column; gap: 12px; max-width: 640px;
+  > .toggle, > #netInfo, > .pop-sec, > .net-remote { border-radius: 10px; padding: 12px 14px; margin: 0; }
+  > .toggle { display: flex; }
+  .url, .net-ws, .net-dev { background: var(--panel); }
+  #mirrorInfo { margin: 8px 0 0; }
+}
+
+/* Configurações em telas estreitas: o texto de cada linha tem um mínimo (o controle desce para a linha de baixo) e a
+   Aparência se ajusta à largura do painel, não à da janela */
+.cfg-panes { container-type: inline-size; }
+.apr-main, .apr-top { min-width: 0; }
+.apr-tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .apr-tabs button { white-space: nowrap; flex: none; }
+.apr-cur { min-width: 0; }
+.apr-top .icon-btn { flex: none; }
+@container (max-width: 640px) { #apr { grid-template-columns: 190px minmax(0, 1fr); } .apr-cur { display: none; } .apr-top .icon-btn { margin-left: auto; } .cgrp { columns: 1; } }
+@container (max-width: 500px) { #apr { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .apr-side { max-height: 168px; border-right: 0; border-bottom: var(--edge); } .apr-h { padding: 10px 14px 6px; } .fgrid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .cfg-tx { flex: 1 1 190px; } .cfg-ct .rng { width: 100%; } .cfg-ct:has(.rng) { flex: 1 1 100%; } }
