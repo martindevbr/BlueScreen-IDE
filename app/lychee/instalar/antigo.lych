@@ -1,0 +1,25 @@
+// O BlueScreen antigo (o de Rust) nesta conta do Windows: onde está e se está aberto. Nada aqui o muda nem o encerra.
+
+import "github.com/martindevbr/guarana/sys"
+import "../atualizar"
+import "../base"
+import "../win"
+
+const _OLD_KEY = "{6B3F2D1A-9C4E-4E8B-A7D2-B1E5C0F3A9D4}_is1"
+
+// A pasta do programa antigo; "" quando não está instalado. Vale a do instalador ou, sem ela, a de sempre.
+fn old_dir() str {
+	w := places()
+	for d in [sys.reg_text(sys.USER, w.apps + "\\" + _OLD_KEY, "InstallLocation"), w.old] {
+		at := d
+		while ends_with(at, "\\") { at = at[..len(at) - 1] }
+		// uma pasta com a nossa lista é uma instalação desta versão
+		if base.is_absolute(at) && win.regular("${at}\\${atualizar.EXE}") && !win.exists("${at}\\${atualizar.LIST}") { return at }
+	}
+	return ""
+}
+
+fn old_running() bool {
+	d := old_dir()
+	return d != "" && atualizar.running(d)
+}

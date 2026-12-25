@@ -1,8 +1,10 @@
 // Copiar uma pasta inteira sem mexer na original: cada arquivo vai pelo próprio Windows, com data e tudo.
 
 import "std/fs"
+import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" "CopyFileExW" fn _copy_file(from ptr, to ptr, progress int, data int, stop int, flags int) i32
+extern "kernel32.dll" "GetDiskFreeSpaceExW" fn _free_space(dir ptr, mine ptr, all_ int, free int) i32
 
 // `missed`: o que não deu para copiar, com o motivo.
 struct Copied { files int  bytes int  missed []str }
@@ -12,18 +14,31 @@ fn copy_file(from str, to str) ! {
 	if _copy_file(wide_path(from), wide_path(to), 0, 0, 0, 1) == 0 { fail why(error_code()) }
 }
 
+// Quanto esta pessoa ainda pode gravar no disco de `dir`, que existe; none quando não se sabe.
+fn free_space(dir str) ?int {
+	b := make([]byte, 8, 0)
+	if _free_space(wide_path(dir), b, 0, 0) == 0 { return none }
+	return sys.get64(b, 0)
+}
+
+// `go` recebe o tamanho de cada arquivo antes de ele ser copiado; `false` para tudo.
+fn all_the_way(size int) bool { return true }
+
+const STOPPED = "cancelado"
+
 // Atalhos e junções ficam de fora: o que eles apontam não é da pasta.
-fn copy_tree(from str, to str) !Copied {
+fn copy_tree(from str, to str, go fn(int) bool) !Copied {
 	c := Copied{}
-	_copy_into(from, to, "", c)?
+	_copy_into(from, to, "", c, go)?
 	return c
 }
 
-fn _copy_into(from str, to str, rel str, c Copied) ! {
+fn _copy_into(from str, to str, rel str, c Copied, go fn(int) bool) ! {
 	make_dirs(to)?
 	for e in list(from) {
 		name := rel + e.name
-		if e.link { append(c.missed, "${name}: é um atalho") } else if e.dir { _copy_into("${from}\\${e.name}", "${to}\\${e.name}", name + "\\", c)? } else {
+		if e.link { append(c.missed, "${name}: é um atalho") } else if e.dir { _copy_into("${from}\\${e.name}", "${to}\\${e.name}", name + "\\", c, go)? } else {
+			if !go(e.size) { fail STOPPED }
 			copy_file("${from}\\${e.name}", "${to}\\${e.name}") catch why_ {
 				append(c.missed, "${name}: ${why_}")
 				continue
@@ -35,9 +50,9 @@ fn _copy_into(from str, to str, rel str, c Copied) ! {
 }
 
 // Copia ao lado e só então põe o nome certo: uma queda no meio não deixa uma pasta pela metade parecendo inteira.
-fn copy_folder(from str, to str) !Copied {
+fn copy_folder(from str, to str, go fn(int) bool) !Copied {
 	next := "${to}.vindo-${unique()}"
-	c := copy_tree(from, next) catch e {
+	c := copy_tree(from, next, go) catch e {
 		delete_all(next)
 		fail e
 	}
@@ -53,8 +68,10 @@ test "copiar uma pasta" {
 	make_dirs(dir + "\\a\\b")?
 	save(dir + "\\a\\b\\ção.txt", "x")?
 	save(dir + "\\a\\y.txt", "yy")?
-	c := copy_folder(dir + "\\a", dir + "\\c")?
+	c := copy_folder(dir + "\\a", dir + "\\c", all_the_way)?
 	assert c.files == 2 && c.bytes == 3 && len(c.missed) == 0 && read_all_of(dir + "\\c\\b\\ção.txt")? == "x"
-	assert error_of(copy_folder(dir + "\\a", dir + "\\c")) != none && len(list(dir)) == 2
+	assert error_of(copy_folder(dir + "\\a", dir + "\\c", all_the_way)) != none && len(list(dir)) == 2
+	// quem para no meio não deixa nada
+	assert error_of(copy_folder(dir + "\\a", dir + "\\d", n => n != 2)) == STOPPED && len(list(dir)) == 2 && (free_space(dir) or 0) > 0
 	delete_all(dir)
 }

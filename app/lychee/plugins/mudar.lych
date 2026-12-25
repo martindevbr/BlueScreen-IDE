@@ -61,7 +61,7 @@ fn _take_one(s Site, id str, from str, was_off bool) !base.Moved {
 }
 
 fn _bring_in(s Site, id str, from str, was_off bool, fresh str) !base.Moved {
-	c := win.copy_tree(from, fresh)?
+	c := win.copy_tree(from, fresh, win.all_the_way)?
 	if len(c.missed) > 0 { fail base.oops(500, "não veio inteiro: ${c.missed[0]}") }
 	p := Plugin{id: id, dir: fresh, user: true, json: JNull}
 	_read_manifest(p) catch e { fail base.oops(500, e) }
@@ -82,7 +82,7 @@ fn _bring_in(s Site, id str, from str, was_off bool, fresh str) !base.Moved {
 }
 
 // O que os plugins guardaram (também os da IDE): ajustes, dados e segredos, que continuam cifrados.
-fn take_data(s Site, from str) ![]base.Moved {
+fn take_data(s Site, from str, go fn(int) bool) ![]base.Moved {
 	out := []
 	for e in win.list(from + "\\plugin-data") {
 		if !e.dir || e.link || !valid_id(e.name) { continue }
@@ -93,7 +93,7 @@ fn take_data(s Site, from str) ![]base.Moved {
 		}
 		win.delete_all(to)
 		win.make_dirs(base.parent(to))?
-		c := win.copy_folder("${from}\\plugin-data\\${e.name}", to) catch why {
+		c := win.copy_folder("${from}\\plugin-data\\${e.name}", to, go) catch why {
 			append(out, base.stayed(e.name, why))
 			continue
 		}

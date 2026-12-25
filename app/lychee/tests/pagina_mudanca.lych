@@ -65,6 +65,15 @@ fn _bring_all(p longan.Page) ! {
 	longan.until(p, "tudo trazido", "document.querySelector('#mvDlg [data-go]').dataset.end === '1'")?
 }
 
+// Nada cortado nem para fora da caixa, nas larguras que a pessoa sempre confere.
+fn _fits(p longan.Page, name str) ! {
+	for w in [375, 768, 816, 1280] {
+		longan.viewport(p, w, 800)?
+		assert longan.get[bool](p, "(() => { const b = document.querySelector('#mvDlg .dlg-box').getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && b.left >= 0 && b.right <= innerWidth && [...document.querySelectorAll('#mvDlg .dlg-box *')].every(e => { const r = e.getBoundingClientRect(); return !r.width || r.left >= b.left - 1 && r.right <= b.right + 1; }); })()")?
+		longan.shot(p, "mudanca-${name}-${w}")?
+	}
+}
+
 fn moving_house(p longan.Page) ! { with_core(p, _moving)? }
 
 fn _moving(x Ide) ! {
@@ -73,12 +82,19 @@ fn _moving(x Ide) ! {
 	home := x.lab + "\\casa"
 	before := {}
 	_all(old, "", before)?
+	// a janela do antigo segura este arquivo enquanto está aberta
+	open_ := win.hold_file(x.lab + "\\antiga-janela\\EBWebView\\lockfile")?
 	enter_page(x)?
 	// a primeira vez oferece sozinha
 	longan.wait_for(p, "#mvDlg .mv-row")?
-	longan.shot(p, "mudanca-escolher")?
+	longan.wait_text(p, "O BlueScreen antigo está aberto.")?
+	assert asked(x, "mudanca", "{\"bring\":\"settings\"}")?.status == 409
+	_fits(p, "escolher")?
+	win.close_handle(open_)
+	longan.click(p, "#mvDlg [data-again]")?
+	longan.until(p, "o aviso some", "document.querySelector('.mv-open').hidden && document.querySelector('#mvDlg [data-go]').textContent === 'Trazer'")?
 	_bring_all(p)?
-	longan.shot(p, "mudanca-veio")?
+	_fits(p, "veio")?
 	told := longan.get[str](p, "document.querySelector('#mvDlg .mv-list').innerText")?
 	assert contains(told, "alheio") && contains(told, "programa") && !contains(told, "Não veio.") && !contains(told, _SECRET)
 

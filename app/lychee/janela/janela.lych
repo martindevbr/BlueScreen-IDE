@@ -64,7 +64,7 @@ fn run(o Options) str {
 	g.on_note = text => base.note(o.home, "janela: ${replace(text, "would open: ", "abriria no navegador: ")}")
 	g.on_show = () => {
 		base.note(o.home, "janela na tela")
-		if o.notice != "" { _say(w, "Atualização do BlueScreen", o.notice) }
+		if o.notice != "" { _say(w, "BlueScreen", o.notice) }
 	}
 	g.on_max = on => guarana.run_js(g, "window.BS_WIN && BS_WIN.max(${on})")
 	g.on_place = _p => _save(w)

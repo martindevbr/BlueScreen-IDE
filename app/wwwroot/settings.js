@@ -266,14 +266,15 @@ section({ id: 'terminal', title: 'Terminal', icon: IC.term, order: 60, sub: 'She
 // ---------- Sobre ----------
 section({ id: 'sobre', title: 'Sobre', icon: IC.about, order: 90,
   render(el) { this.paint = () => {
-    const home = (bs.plugins.dirs || []).map(String).find(d => /[\\/]\.bluescreen[\\/]plugins$/i.test(d)), data = home ? home.replace(/[\\/]plugins$/i, '') : '';
+    const home = (bs.plugins.dirs || []).map(String).find(d => /[\\/]\.bluescreen(-lychee)?[\\/]plugins$/i.test(d)), data = home ? home.replace(/[\\/]plugins$/i, '') : '';
     const on = bs.plugins.list.filter(p => p.enabled).length;
     el.innerHTML = `<div class="cfg-about"><img src="icon.svg" alt=""><div><b>BlueScreen</b><small>Versão ${esc(bs.version || '?')}</small></div>${bs.update ? `<button type="button" class="chip" data-upd>${bs.I.refresh}Procurar atualização</button>` : ''}</div>`
-      + group('Esta instalação', [
+      + '<div data-place></div>' + group('Esta instalação', [
         row('Plugins', `${plural(on, 'ligado')} de ${bs.plugins.list.length}`, '<button type="button" class="chip" data-plug>Abrir a loja</button>'),
         ...(data ? [row('Pasta de dados', data, `<button type="button" class="chip" data-data>${IC.folder}Mostrar</button>`), row('Registro', 'O que o BlueScreen anotou enquanto rodava (erros de plugins, atualizações).', '<button type="button" class="chip" data-log>Abrir</button>')] : []),
       ]);
     const on1 = (s, fn) => { const b = el.querySelector(s); if (b) b.onclick = fn; };
+    bs.lugar?.row(el.querySelector('[data-place]'), group, row, () => close());
     on1('[data-upd]', () => bs.update.check(true, false));
     on1('[data-plug]', () => { close(); bs.openTool('plugins'); });
     on1('[data-data]', () => bs.reveal(data));

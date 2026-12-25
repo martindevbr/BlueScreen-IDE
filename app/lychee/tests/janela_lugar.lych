@@ -1,0 +1,144 @@
+// Tomar o lugar do BlueScreen antigo e devolver, numa instalação de mentira: atalhos em pastas do teste e registro num
+// canto à parte. No fim, cada atalho e cada valor têm de ser os de antes.
+
+import "github.com/martindevbr/guarana/sys"
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "../nativo"
+import "../win"
+import "janela_apoio.lych"
+
+const _ROOT = "Software\\BlueScreenCiclo"
+
+fn _registry() str {
+	r := run(["reg", "query", "HKCU\\" + _ROOT, "/s"]) catch e { return e }
+	return r.out
+}
+
+fn _links(dir str) map[str]str {
+	out := {}
+	for d in ["menu", "mesa", "barra"] {
+		for e in win.list("${dir}\\${d}") { out["${d}\\${e.name}"] = win.read_all_of("${dir}\\${d}\\${e.name}") or "" }
+	}
+	return out
+}
+
+// O programa que a troca abriu é outro: acha-se pela página dele, na mesma porta de depuração.
+fn _reopened(t Trial, o Program, port int) !longan.Page {
+	limit := time_ms() + 25000
+	while true {
+		p := longan.attach(t.name, o.dbg, ":${port}", longan.Options{wait_ms: 4000, shots: t.lab + "\\prints"}) catch e {
+			if time_ms() > limit { fail "a IDE não voltou na porta ${port}: ${e}\n${read_file(t.home + "\\bluescreen.log") or ""}" }
+			sleep(200)
+			continue
+		}
+		longan.until(p, "a página de pé", "typeof S === 'object' && S.started === true && !location.search.includes('lembrar')")?
+		return p
+	}
+	fail "nunca"
+}
+
+fn _gone(t Trial) bool { return soon(12000, () => !win.in_use(t.home + "\\aberto.trava")) }
+
+fn taking_place(t Trial) ! {
+	lab := t.lab + "\\lugar"
+	fresh(lab)?
+	inst := lab + "\\programa"
+	place := lab + "\\win"
+	make_dir(inst)?
+	for d in ["wwwroot", "plugins", "sdk"] { copy_dir("app\\${d}", "${inst}\\${d}")? }
+	copy_file(t.exe, inst + "\\BlueScreen.exe")?
+	write_file(inst + "\\.bluescreen-lychee", "BlueScreen.exe\n")?
+	for d in ["menu", "mesa", "barra", "antigo"] { make_dir("${place}\\${d}")? }
+	old := place + "\\antigo\\BlueScreen.exe"
+	write_file(old, "o antigo")?
+	mine := inst + "\\BlueScreen.exe"
+	nativo.link_save(place + "\\menu\\BlueScreen.lnk", old, "", "BlueScreen IDE")?
+	nativo.link_save(place + "\\barra\\BlueScreen.lnk", old, "", "BlueScreen IDE")?
+	nativo.link_save(place + "\\menu\\BlueScreen Lychee.lnk", mine, "", "BlueScreen IDE")?
+	// um atalho da pessoa com o mesmo nome, para outro programa
+	nativo.link_save(place + "\\mesa\\BlueScreen.lnk", exe_path(), "", "outro")?
+	sys.reg_drop(_ROOT)
+	command := _ROOT + "\\Classes\\BlueScreen.Planilha\\shell\\open\\command"
+	sys.reg_put(command, "", "\"${old}\" --doc \"%1\"")
+	sys.reg_put(_ROOT + "\\Classes\\.csv\\OpenWithProgids", "BlueScreen.Planilha", "")
+	sys.reg_put(_ROOT + "\\Classes\\.csv\\OpenWithProgids", "BlueScreenLychee.Planilha", "")
+	sys.reg_put(_ROOT + "\\Uninstall\\BlueScreenLychee", "DisplayName", "BlueScreen Lychee")
+	links := _links(place)
+	registry := _registry()
+
+	to := t.port + 2
+	it := Trial{name: t.name, exe: mine, port: t.port, bar: t.bar, lab: t.lab, home: t.home}
+	vars := {"BLUESCREEN_INSTALAR_TESTE": place, "BLUESCREEN_INSTALAR_PORTA": str(to)}
+	why := error_of(_there_and_back(it, vars, place, to, old, mine, command, links, registry))
+	sys.reg_drop(_ROOT)
+	// os programas que a troca abriu não são filhos do teste: saem a pedido, ou pelo caminho deles
+	for p in win.processes() {
+		if lower(p.name) == "bluescreen.exe" && lower(nativo.program_of(p.id)) == lower(mine) { run(["taskkill", "/F", "/T", "/PID", str(p.id)])? }
+	}
+	t.bad += it.bad
+	for p in it.opened { append(t.opened, p) }
+	if e := why { fail e }
+}
+
+fn _there_and_back(t Trial, vars map[str]str, place str, to int, old str, mine str, command str, links map[str]str, registry str) ! {
+	o := open_with(t, [], vars)?
+	p := started(t, o)?
+	longan.eval(p, "store.set('daqui', 'antes'); BS.settings.open('sobre')")?
+	longan.wait_for(p, "[data-place] button")?
+	longan.shot(p, "lugar-sobre")?
+	longan.click(p, "[data-place] button")?
+	longan.wait_for(p, "#lugarDlg [data-go]")?
+	for w in [375, 768, 816, 1280] {
+		longan.viewport(p, w, 720)?
+		check(t, "a pergunta cabe em ${w}", holds(p, "(() => { const b = document.querySelector('#lugarDlg .dlg-box'); return document.documentElement.scrollWidth <= innerWidth && [...b.querySelectorAll('*')].every(e => e.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1); })()"), "")
+		longan.shot(p, "lugar-${w}")?
+	}
+	longan.click(p, "#lugarDlg [data-go]")?
+	longan.detach(p)
+	p = _reopened(t, o, to)?
+	now := _links(place)
+	check(t, "os atalhos do antigo abrem este", nativo.link_target(place + "\\menu\\BlueScreen.lnk") == mine && nativo.link_target(place + "\\barra\\BlueScreen.lnk") == mine, "")
+	check(t, "o atalho da pessoa ficou", now["mesa\\BlueScreen.lnk"] == links["mesa\\BlueScreen.lnk"], "")
+	check(t, "a volta está no menu, e o nome de antes saiu", has(now, "menu\\Voltar ao BlueScreen antigo.lnk") && !has(now, "menu\\BlueScreen Lychee.lnk"), join(keys(now), ", "))
+	check(t, "\"Abrir com\" e o nome", contains(sys.reg_text(sys.USER, command, ""), mine) && sys.reg_text(sys.USER, _ROOT + "\\Uninstall\\BlueScreenLychee", "DisplayName") == "BlueScreen" && !nativo.reg_has(_ROOT + "\\Classes\\.csv\\OpenWithProgids", "BlueScreenLychee.Planilha"), "")
+	check(t, "a página lembra no endereço novo", holds(p, "store.get('daqui') === 'antes'"), "")
+
+	// o antigo é aberto e retoma o "Abrir com"; no próximo início deste, volta
+	sys.reg_put(command, "", "\"${old}\" --doc \"%1\"")
+	longan.eval(p, "store.set('daqui', 'depois')")?
+	longan.eval(p, "api('page/state', {}, { method: 'POST', body: JSON.stringify(rcMemory()) }).then(() => 1)")?
+	without_click(p, "ipc.postMessage('{\"type\":\"quit\"}')")?
+	longan.detach(p)
+	check(t, "sai", _gone(t), "")
+	o = open_with(t, [], vars)?
+	p = _reopened(t, o, to)?
+	check(t, "\"Abrir com\" volta para este", contains(sys.reg_text(sys.USER, command, ""), mine), "")
+
+	longan.eval(p, "BS.settings.open('sobre')")?
+	longan.wait_text(p, "Voltar para o antigo")?
+	longan.click(p, "[data-place] button")?
+	longan.click(p, "#lugarDlg [data-go]")?
+	longan.detach(p)
+	p = _reopened(t, o, t.port)?
+	check(t, "a volta deixa os atalhos como eram", _links(place) == links, join(keys(_links(place)), ", "))
+	check(t, "e o registro", _registry() == registry, _registry())
+	check(t, "a página lembra o que se fez no outro endereço", holds(p, "store.get('daqui') === 'depois'"), "")
+	check(t, "não sobra nada na pasta de dados", !win.exists(t.home + "\\lugar.json") && !win.exists(t.home + "\\lugar"), "")
+
+	// uma queda no meio da troca: o próximo início desfaz
+	longan.eval(p, "void apiPost('lugar', { take: true })")?
+	longan.detach(p)
+	p = _reopened(t, o, to)?
+	without_click(p, "ipc.postMessage('{\"type\":\"quit\"}')")?
+	longan.detach(p)
+	check(t, "sai de novo", _gone(t), "")
+	file := t.home + "\\lugar.json"
+	write_file(file, replace(read_file(file)?, "\"state\":\"aqui\"", "\"state\":\"indo\""))?
+	o = open_with(t, [], vars)?
+	p = _reopened(t, o, t.port)?
+	check(t, "uma troca pela metade é desfeita", _links(place) == links && _registry() == registry, "")
+	without_click(p, "ipc.postMessage('{\"type\":\"quit\"}')")?
+	longan.detach(p)
+	check(t, "sai no fim", _gone(t), "")
+}

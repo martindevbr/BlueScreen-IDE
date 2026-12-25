@@ -35,6 +35,7 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 |---|---|
 | `janela.lych`: uso | abrir, lembrar o lugar, segundo início, links, baixar, soltar arquivos, queda da página, Estúdio, bandeja, documento, sem WebView2 |
 | `janela.lych`: tela | maximizar, tela cheia, minimizar, tela que sumiu, escolher pasta, 1.500 mensagens de lixo |
+| `janela.lych`: lugar | tomar o lugar do antigo e devolver, com atalhos e registro de mentira; uma queda no meio |
 | `janela.lych`: cofre, credencial | as caixas de verdade, a área de transferência e a memória do programa depois |
 | `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa, desinstalar |
 | `tests/caixas.py` | todas as caixas, em 4 escalas, 3 alturas de tela, clara e escura: botões inteiros e pintados, molduras iguais, Tab sempre à vista |
@@ -83,7 +84,22 @@ Na primeira abertura, e depois em **Buscar em tudo › Trazer do BlueScreen anti
 - **Fluxos ligados vêm desligados**, para não rodarem nos dois; o botão "Ligar agora" os liga quando o antigo for fechado de vez. Um compromisso que roda um fluxo desligado espera do mesmo jeito.
 - **Projetos recentes, teclas e painéis** estão no perfil do WebView2 antigo, num LevelDB que `leveldb.lych` lê sem abrir. Se não der para ler, é fechar o antigo e repetir.
 - **Não vêm:** pastas de confiança (a pergunta volta), execuções no meio, os caches da loja e dos servidores de linguagem, e o registro.
+- **O antigo aberto** é avisado antes de copiar (a janela dele segura `EBWebView\lockfile`, ou o programa dele está rodando). Quem o fecha é a pessoa.
+- **Cópias grandes** (SDKs, dados, navegador dos fluxos) conferem o espaço antes, deixam 1 GB livre, dizem quanto falta e podem ser canceladas; o que ficou pela metade é apagado.
 - **Testes:** "mudança" de `tests/pagina.lych`, com uma casa antiga inventada (`BLUESCREEN_IMPORT`, `BLUESCREEN_IMPORT_PAGE`, `BLUESCREEN_IMPORT_ORIGIN`).
+
+## Tomar o lugar do BlueScreen antigo (`instalar/lugar.lych`)
+
+Um botão em **Configurações › Sobre**, só numa instalação e quando há o antigo. A IDE sai, uma cópia do processo faz a troca e abre a IDE de novo:
+
+- os atalhos `BlueScreen` do menu Iniciar, da área de trabalho e da barra de tarefas que abriam o antigo passam a abrir este (um com o mesmo nome para outro programa fica como está);
+- "Abrir com", o nome em Configurações › Aplicativos e a porta 4747 (rede: 4748).
+
+Antes de mudar, o que havia vai para `lugar.json` e `lugar\`. **A volta** está no mesmo lugar, em "Voltar ao BlueScreen antigo" no menu Iniciar e na desinstalação. Ela só desfaz o que ainda está como a troca deixou. Uma troca que parou no meio é desfeita no próximo início. A pasta e os dados do antigo não são tocados.
+
+O navegador guarda a memória da página por endereço; a primeira janela no endereço novo (`?lembrar=1`) usa a cópia de `pagina.json`.
+
+Se o antigo for aberto, ele retoma o "Abrir com" para si; este o toma de novo no início seguinte. Com este aberto na 4747, o antigo diz que a porta está ocupada.
 
 ## Os arquivos da própria IDE
 

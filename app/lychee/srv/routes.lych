@@ -37,6 +37,7 @@ fn _table() []Route {
 		_json("POST notices", "", _notices),
 		_json("page/state", "", _page_state),
 		_json("mudanca", "", _moving),
+		_json("lugar", "", _place),
 		_json("POST draft/config", "", _draft_rules),
 		_json("POST draft/take", "", _of_window(_take_drafts)),
 		_json("POST draft/put", "", _of_window(_put_draft)),

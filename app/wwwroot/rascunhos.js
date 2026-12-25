@@ -134,12 +134,17 @@ const rcHere = () => !S.remote && !DOC && !STUDIO;
 // num navegador sem memória, a cópia volta antes de a página abrir: quem já digitou não perde nada com a recarga
 async function rcRecall() {
   try {
-    if (!rcHere() || localStorage.getItem('bs.espelho')) return false;
+    if (!rcHere()) return false;
+    // a IDE mudou de endereço (instalar/lugar.lych): vale a cópia, e não o que este endereço lembrava de antes
+    const moved = new URLSearchParams(location.search).has('lembrar');
+    if (!moved && localStorage.getItem('bs.espelho')) return false;
     const old = Object.entries(await api('page/state', {}, { quiet: true })).filter(([k, v]) => k.startsWith('bs.') && typeof v === 'string');
+    if (moved && old.length) Object.keys(rcMemory()).forEach(k => localStorage.removeItem(k));
     for (const [k, v] of old) localStorage.setItem(k, v);
     localStorage.setItem('bs.espelho', '1'); // por último: sem ela, a cópia do núcleo não é trocada pela memória vazia
     if (!old.length) { sessionStorage.setItem('bs.mudanca.nova', '1'); return false; } // nunca abriu antes: mudanca.js
-    location.reload(); return true;
+    if (moved) location.replace(location.pathname); else location.reload();
+    return true;
   } catch { return false; }
 }
 function rcMirror() {

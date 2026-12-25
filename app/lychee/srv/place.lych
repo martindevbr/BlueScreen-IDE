@@ -1,0 +1,29 @@
+// Tomar o lugar do BlueScreen antigo, e devolver (instalar/lugar.lych). GET: o que mudaria; POST { take: true|false } sai,
+// troca e abre de novo.
+
+import "std/json"
+import "../base"
+import "../hub"
+import "../instalar"
+import "../janela"
+
+struct _PlaceNow { here bool  old str  why str  changes []str }
+
+fn _place(r Req) !str {
+	if has(r.http.headers, H_PLUGIN) { fail base.oops(403, "só a janela da IDE troca de lugar") }
+	exe := base.absolute(exe_path(), "C:\\")
+	x := _PlaceNow{here: instalar.place_taken(r.app.home), old: instalar.old_dir()}
+	if !x.here { x.why = instalar.take_problem(exe) }
+	if !is_post(r) {
+		if !x.here { x.changes = instalar.changes(exe) }
+		return base.json(x)
+	}
+	take := base.flag_at(body_json(r)?, "take")
+	if take && x.why != "" { fail base.oops(409, x.why) }
+	if take == x.here { fail base.oops(409, "já está assim") }
+	if hub.get(r.app.hub, "estudio-sujo") != none { fail base.oops(409, "O Estúdio tem alterações não salvas: salve ou feche antes.") }
+	instalar.start_change(take)?
+	base.note(r.app.home, "Saindo para trocar de lugar com o BlueScreen antigo.")
+	if _tell(r.app, janela.ASK_LEAVE) { spawn(_leave, 5000) } else { spawn(_leave, 300) }
+	return DONE
+}
