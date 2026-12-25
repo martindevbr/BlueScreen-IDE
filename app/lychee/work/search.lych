@@ -2,6 +2,7 @@
 
 import "std/fs"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -26,11 +27,17 @@ fn search(h hub.Hub, project str, q Query, tmp str) !str {
 		// à parte, como a varredura: a lista de caminhos sai da memória com a thread
 		out := make(chan str, 1)
 		spawn(_search_apart, h, w, cut, out)
-		return recv(out)?
+		return recv(out) or fail "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
 	})?
 }
 
-fn _search_apart(h hub.Hub, w _Want, cut bool, out chan str) { send(out, base.json(_search_all(lines(hub.get(h, _paths_key(w.project)) or ""), w, cut))) }
+fn _search_apart(h hub.Hub, w _Want, cut bool, out chan str) {
+	if !guard.safe("a busca", () => _search_apart_now(h, w, cut, out)) {
+		close(out)
+	}
+}
+
+fn _search_apart_now(h hub.Hub, w _Want, cut bool, out chan str) { send(out, base.json(_search_all(lines(hub.get(h, _paths_key(w.project)) or ""), w, cut))) }
 
 struct _Want { m Matcher  project str  until int }
 

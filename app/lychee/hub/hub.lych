@@ -1,6 +1,8 @@
 // O que os pedidos precisam dividir. Cada pedido roda na sua thread e não enxerga a memória das outras; o que é comum
 // (caches, chaves de preview, quem está gravando qual arquivo) mora numa thread só, que guarda textos com validade.
-// Ela não faz conta nenhuma de propósito: um erro numa thread solta encerra o programa, e num pedido só dá erro 500.
+// Um pedido que dá errado aqui fica sem resposta (quem perguntou ouve isso) e não leva os outros.
+
+import "../guard"
 
 enum Ask {
 	Put(str, str, int)
@@ -84,8 +86,13 @@ fn free(h Hub, key str, ticket int) { send(h.ask, Free(key, ticket)) }
 // Faz `work` na sua vez em `key` e devolve a vez, dê certo ou não.
 fn alone[T](h Hub, key str, hold int, work fn() !T) !T {
 	ticket := claim(h, key, hold)
-	v := work() catch e {
+	// também um erro de programa devolve a vez: os outros não esperam o prazo dela
+	v := attempt(work) catch e {
 		free(h, key, ticket)
+		if starts_with(e, "trap: ") {
+			guard.slip("a vez de ${split(key, ":")[0]}", e)
+			fail "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
+		}
 		fail e
 	}
 	free(h, key, ticket)
@@ -113,37 +120,51 @@ fn _run(asks chan Ask, s _State) {
 	while true {
 		a := recv(asks, 1000) catch e {
 			if e != "timeout" { return }
-			_sweep(s)
+			guard.safe("a limpeza da guarda", () => _sweep(s))
 			if s.passed > max(WORN, 2 * s.size) {
 				spawn(_run, asks, s)
 				return
 			}
 			continue
 		}
-		match a {
-			Put(key, value, ttl) {
-				_forget(s, key)
-				s.kept[key] = _Kept{value: value, until: time_ms() + ttl, ttl: ttl}
-				s.size += len(key) + len(value)
-				s.passed += len(value)
-				if s.size > HUB_MAX { _shrink(s) }
-			}
-			Get(key, renew, reply) { send(reply, _find(s, key, renew)) }
-			Drop(key) { _forget(s, key) }
-			Claim(key, hold, reply) {
-				w := _Wait{reply: reply, hold: hold}
-				if c := s.claims[key] { append(c.queue, w) } else { _grant(s, key, [w]) }
-			}
-			Free(key, ticket) {
-				if c := s.claims[key] {
-					if c.ticket == ticket { _grant(s, key, c.queue) }
-				}
-			}
-			Bump(key, by, reply) {
-				s.counts[key] = (s.counts[key] or 0) + by
-				send(reply, s.counts[key])
+		if !guard.safe("a guarda", () => _serve(s, a)) { _unanswered(a) }
+	}
+}
+
+fn _serve(s _State, a Ask) {
+	match a {
+		Put(key, value, ttl) {
+			_forget(s, key)
+			s.kept[key] = _Kept{value: value, until: time_ms() + ttl, ttl: ttl}
+			s.size += len(key) + len(value)
+			s.passed += len(value)
+			if s.size > HUB_MAX { _shrink(s) }
+		}
+		Get(key, renew, reply) { send(reply, _find(s, key, renew)) }
+		Drop(key) { _forget(s, key) }
+		Claim(key, hold, reply) {
+			w := _Wait{reply: reply, hold: hold}
+			if c := s.claims[key] { append(c.queue, w) } else { _grant(s, key, [w]) }
+		}
+		Free(key, ticket) {
+			if c := s.claims[key] {
+				if c.ticket == ticket { _grant(s, key, c.queue) }
 			}
 		}
+		Bump(key, by, reply) {
+			s.counts[key] = (s.counts[key] or 0) + by
+			send(reply, s.counts[key])
+		}
+	}
+}
+
+// Um canal fechado é a resposta de quem ficou sem nenhuma.
+fn _unanswered(a Ask) {
+	match a {
+		Get(_key, _renew, reply) { close(reply) }
+		Claim(_key, _hold, reply) { close(reply) }
+		Bump(_key, _by, reply) { close(reply) }
+		else { }
 	}
 }
 
@@ -194,6 +215,28 @@ fn _sweep(s _State) {
 test "a semente é de um só" {
 	c := seed()
 	assert !sprouted(c) && !sprouted(c) && sprout(c) && sprouted(c) && !sprout(c)
+}
+
+test "um pedido que estoura não leva a guarda" {
+	h := hub_start()
+	most := 9223372036854775807
+	put(h, "a", "1", 60000)
+	assert _bump(h, "x", most) == most && _bump(h, "x", most) == 0
+	assert get(h, "a") == "1" && bump(h, "y") == 1
+	none_ := make([]int, 0)
+	assert contains(error_of(alone(h, "vez", 60000, () => none_[3])) or "", "bluescreen.log")
+	assert alone(h, "vez", 60000, () => 7)? == 7
+}
+
+test "um pedido que estoura não leva a guarda" {
+	h := hub_start()
+	most := 9223372036854775807
+	put(h, "a", "1", 60000)
+	assert _bump(h, "x", most) == most && _bump(h, "x", most) == 0
+	assert get(h, "a") == "1" && bump(h, "y") == 1
+	none_ := make([]int, 0)
+	assert contains(error_of(alone(h, "vez", 60000, () => none_[3])) or "", "bluescreen.log")
+	assert alone(h, "vez", 60000, () => 7)? == 7
 }
 
 fn _add(h Hub, done chan int) {

@@ -3,6 +3,7 @@
 
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../cofre"
 import "../win"
@@ -79,74 +80,101 @@ fn _keep(inbox chan _Msg) {
 	while true {
 		m := recv(inbox, 250) catch e {
 			if e != "timeout" { return }
-			_answer(a, -1)
-			now := time_ms()
-			a.list = filter(a.list, p => !p.done || now - p.ended < 300000)
+			if !guard.safe("os programas dos plugins", () => _tidy(a)) { a.readers = [] }
 			continue
 		}
-		match m {
-			Begin(plugin, label, child, reply) {
-				a.last += 1
-				append(a.list, _Proc{id: a.last, plugin: plugin, label: label, child: child, input: true})
-				send(reply, a.last)
-			}
-			Said(id, stream, text) {
-				if p := _find_proc(a, id) {
-					append(p.chunks, _Chunk{n: p.next, s: stream, t: text})
-					p.next += 1
-					p.size += len(text)
-					while p.size > _MOST && len(p.chunks) > 1 {
-						p.size -= len(p.chunks[0].t)
-						remove(p.chunks, 0)
-					}
+		if !guard.safe("os programas dos plugins", () => _handle(a, m)) { _unanswered(m) }
+	}
+}
+
+fn _handle(a _All, m _Msg) {
+	match m {
+		Begin(plugin, label, child, reply) {
+			a.last += 1
+			append(a.list, _Proc{id: a.last, plugin: plugin, label: label, child: child, input: true})
+			send(reply, a.last)
+		}
+		Said(id, stream, text) {
+			if p := _find_proc(a, id) {
+				append(p.chunks, _Chunk{n: p.next, s: stream, t: text})
+				p.next += 1
+				p.size += len(text)
+				while p.size > _MOST && len(p.chunks) > 1 {
+					p.size -= len(p.chunks[0].t)
+					remove(p.chunks, 0)
 				}
-				_answer(a, id)
 			}
-			Over(id, code, reply) {
-				open := false
-				if p := _find_proc(a, id) {
-					open = p.input
-					p.input = false
-					p.done = true
-					p.code = code
-					p.ended = time_ms()
+			_answer(a, id)
+		}
+		Over(id, code, reply) {
+			open := false
+			if p := _find_proc(a, id) {
+				open = p.input
+				p.input = false
+				p.done = true
+				p.code = code
+				p.ended = time_ms()
+			}
+			send(reply, open)
+			_answer(a, id)
+		}
+		Read(id, plugin, since, until, reply) {
+			mine := false
+			if p := _find_proc(a, id) {
+				mine = p.plugin == plugin
+				if mine && (p.next > since || p.done || until <= time_ms()) {
+					send(reply, _since(p, since))
+					return
 				}
-				send(reply, open)
-				_answer(a, id)
 			}
-			Read(id, plugin, since, until, reply) {
-				mine := false
-				if p := _find_proc(a, id) {
-					mine = p.plugin == plugin
-					if mine && (p.next > since || p.done || until <= time_ms()) {
-						send(reply, _since(p, since))
-						continue
-					}
-				}
-				if mine { append(a.readers, _Reader{id: id, since: since, until: until, reply: reply}) } else { send(reply, "") }
+			if mine { append(a.readers, _Reader{id: id, since: since, until: until, reply: reply}) } else { send(reply, "") }
+		}
+		List(plugin, reply) { send(reply, "{\"procs\":${base.json(map(filter(a.list, p => p.plugin == plugin), _told))}}") }
+		Find(id, plugin, reply) {
+			l := Look{child: win.Child{}}
+			if p := _find_proc(a, id) {
+				if p.plugin == plugin { l = Look{found: true, child: p.child, input: p.input && !p.done} }
 			}
-			List(plugin, reply) { send(reply, "{\"procs\":${base.json(map(filter(a.list, p => p.plugin == plugin), _told))}}") }
-			Find(id, plugin, reply) {
-				l := Look{child: win.Child{}}
-				if p := _find_proc(a, id) {
-					if p.plugin == plugin { l = Look{found: true, child: p.child, input: p.input && !p.done} }
-				}
-				send(reply, l)
-			}
-			Shut(id) {
-				if p := _find_proc(a, id) { p.input = false }
-			}
-			Reap(active) {
-				for p in a.list {
-					if !p.done && !contains(active, p.plugin) { win.child_stop(p.child) }
-				}
+			send(reply, l)
+		}
+		Shut(id) {
+			if p := _find_proc(a, id) { p.input = false }
+		}
+		Reap(active) {
+			for p in a.list {
+				if !p.done && !contains(active, p.plugin) { win.child_stop(p.child) }
 			}
 		}
 	}
 }
 
+// Quem perguntou ouve que não há resposta.
+fn _unanswered(m _Msg) {
+	match m {
+		Begin(_plugin, _label, _child, reply) { close(reply) }
+		Over(_id, _code, reply) { close(reply) }
+		Read(_id, _plugin, _since, _until, reply) { close(reply) }
+		List(_plugin, reply) { close(reply) }
+		Find(_id, _plugin, reply) { close(reply) }
+		else { }
+	}
+}
+
+fn _tidy(a _All) {
+	_answer(a, -1)
+	now := time_ms()
+	a.list = filter(a.list, p => !p.done || now - p.ended < 300000)
+}
+
 // Leva uma saída para a guarda, sem cortar letra no meio e, havendo segredos, sem deixar passar metade de um.
 fn _carry(inbox chan _Msg, id int, stream str, pipe int, hide []str, done chan int) {
+	if !guard.safe("a saída de um programa", () => _carry_now(inbox, id, stream, pipe, hide, done)) {
+		win.close_handle(pipe)
+		close(done)
+	}
+}
+
+fn _carry_now(inbox chan _Msg, id int, stream str, pipe int, hide []str, done chan int) {
 	tail := 0
 	if len(hide) > 0 { tail = cofre.scrub_tail(hide) }
 	rest := ""
@@ -177,6 +205,14 @@ fn _settle(pipe int, done chan int) {
 }
 
 fn _await(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
+	if !guard.safe("a espera de um programa", () => _await_now(inbox, id, c, out, err)) {
+		reply := make(chan bool)
+		send(inbox, Over(id, -1, reply))
+		recv(reply) or false
+	}
+}
+
+fn _await_now(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
 	code := win.child_wait(c, -1) or -1
 	_settle(c.output, out)
 	_settle(c.errors, err)

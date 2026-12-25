@@ -7,6 +7,7 @@ import "std/json"
 import "std/url"
 import "../base"
 import "../cofre"
+import "../guard"
 import "../win"
 
 struct Caller { site Site  vault cofre.Vault  plugin str }
@@ -84,6 +85,12 @@ fn _allowed(f Fill, b Json) ! {
 fn _decode(text str, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
 
 fn _feed(c win.Child, text str, done chan int) {
+	if !guard.safe("a entrada de um programa", () => _feed_now(c, text, done)) {
+		close(done)
+	}
+}
+
+fn _feed_now(c win.Child, text str, done chan int) {
 	win.child_write(c, text)
 	win.child_close_input(c)
 	close(done)

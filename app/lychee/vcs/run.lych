@@ -2,6 +2,7 @@
 
 import "std/regex"
 import "../base"
+import "../guard"
 import "../win"
 
 const QUERY = 20000
@@ -41,7 +42,13 @@ fn _tool_in(name str, first []str, dir str, args []str, ms int, more map[str]str
 	return r
 }
 
-fn _ask(dir str, args []str, vars map[str]str, out chan RunResult) { send(out, _tool_in("git", _ALWAYS, dir, args, QUERY, vars)) }
+fn _ask(dir str, args []str, vars map[str]str, out chan RunResult) {
+	if !guard.safe("uma pergunta ao Git", () => _ask_now(dir, args, vars, out)) {
+		close(out)
+	}
+}
+
+fn _ask_now(dir str, args []str, vars map[str]str, out chan RunResult) { send(out, _tool_in("git", _ALWAYS, dir, args, QUERY, vars)) }
 
 // Várias perguntas ao Git ao mesmo tempo, cada uma numa linha (só palavras fixas: nada que venha da página); as respostas na ordem em que foram feitas.
 fn _together(dir str, asks []str) []RunResult {

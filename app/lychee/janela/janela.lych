@@ -8,6 +8,7 @@ import "github.com/martindevbr/guarana/forms"
 import "github.com/martindevbr/guarana/frame"
 import "github.com/martindevbr/guarana/tray"
 import "../base"
+import "../guard"
 import "../hub"
 
 // `notice`: um aviso a mostrar quando a janela aparecer.
@@ -67,12 +68,16 @@ fn run(o Options) str {
 		if o.notice != "" { _say(w, "BlueScreen", o.notice) }
 	}
 	g.on_max = on => guarana.run_js(g, "window.BS_WIN && BS_WIN.max(${on})")
-	g.on_place = _p => _save(w)
-	g.on_drop = paths => guarana.run_js(g, dropped(paths))
-	g.on_post = (what, _n) => _posted(w, what)
-	g.on_close = () => _close_asked(w)
+	g.on_place = _p => { guard.safe("o lugar da janela", () => _save(w)) }
+	g.on_drop = paths => { guard.safe("arquivos soltos na janela", () => guarana.run_js(g, dropped(paths))) }
+	g.on_post = (what, _n) => { guard.safe("um pedido à janela", () => _posted(w, what)) }
+	// um erro ao fechar não prende ninguém na janela
+	g.on_close = () => attempt(() => _close_asked(w)) catch e {
+		guard.slip("o fechar da janela", e)
+		return true
+	}
 	guarana.on(g, "ipc", (text str) => {
-		_message(w, text)
+		guard.safe("uma mensagem da página", () => _message(w, text))
 		return true
 	})
 	why := error_of(guarana.run(g)) or ""
@@ -88,7 +93,9 @@ fn _canvas(dark bool) str {
 
 fn _add_icon(w _Win) {
 	t := tray.add(w.g.loop, _icon(), n => {
-		if n == 1 { guarana.show(w.g) } else { _quit(w) }
+		guard.safe("a bandeja", () => {
+			if n == 1 { guarana.show(w.g) } else { _quit(w) }
+		})
 	}) catch e { return }
 	if t.shown { w.icon = t } else { tray.dismiss(t) }
 }

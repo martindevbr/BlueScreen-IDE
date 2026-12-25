@@ -1,6 +1,8 @@
 // Uma conexão com um programa desta máquina em que uma thread lê enquanto outra escreve (as de std/net são de uma
 // thread só). É o que um depurador precisa: ele fala quando quer. Só conecta em 127.0.0.1.
 
+import "../guard"
+
 extern "ws2_32.dll" "WSAStartup" fn _sock_start(version int, data ptr) i32
 extern "ws2_32.dll" "socket" fn _sock_new(family int, kind int, protocol int) int
 extern "ws2_32.dll" "connect" fn _sock_connect(s int, addr ptr, n int) i32
@@ -56,6 +58,12 @@ fn socket_free(s int) { _sock_close(s) }
 
 // Lê até o fim e põe num canal, numa thread própria.
 fn socket_pump(s int, out chan str) {
+	if !guard.safe("uma conexão", () => _socket_pump_now(s, out)) {
+		close(out)
+	}
+}
+
+fn _socket_pump_now(s int, out chan str) {
 	while true {
 		t := socket_read(s)
 		if t == "" { break }

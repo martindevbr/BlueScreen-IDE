@@ -2,6 +2,7 @@
 // fluxo é outro processo (ver engine.lych), então nenhum erro de um fluxo chega à IDE.
 import "std/crypto"
 import "std/encoding"
+import "../guard"
 import "../hub"
 
 struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  seed chan bool  bell chan int  secret str  shell ?Shell }
@@ -37,9 +38,9 @@ fn open_desk(home str, port int) Desk {
 	return d
 }
 
-// Nasce com a primeira execução. Só guarda e entrega: um erro aqui encerraria o programa.
+// Nasce com a primeira execução. Só guarda e entrega; um pedido que dá errado fica sem resposta e não leva os outros.
 fn _keeper(asks chan Keep) {
-	all := {}
+	all := make(map[str]Live)
 	used := false
 	while true {
 		a := recv(asks, 2000) catch e {
@@ -52,39 +53,53 @@ fn _keeper(asks chan Keep) {
 			continue
 		}
 		used = true
-		match a {
-			Enter(l, reply) {
-				why := _refusal(all, l)
-				if why == "" { all[l.run] = l }
-				send(reply, why)
-			}
-			Nested(l) { all[l.run] = l }
-			Entry(run, at, text) {
-				l := all[run] or continue
-				if at < len(l.nodes) && at >= 0 { l.nodes[at] = text } else { append(l.nodes, text) }
-			}
-			Set(run, what, value) {
-				l := all[run] or continue
-				if what == "proc" { l.proc = value } else if what == "saved" { l.saved = now_ms() } else { l.halted = true }
-			}
-			Look(reply) { send(reply, map(keys(all), k => all[k])) }
-			Over(run, status, text) {
-				l := all[run] or continue
-				l.over = text
-				l.status = status
-				l.nodes = []
-				_wake(l)
-			}
-			Leave(run) {
-				_wake(all[run] or continue)
-				delete(all, run)
-			}
-			Await(run, reply) {
-				l := all[run] or Live{over: "-"}
-				append(l.waits, reply)
-				if l.over != "" { _wake(l) }
-			}
+		if !guard.safe("as execuções dos fluxos", () => _handle(all, a)) { _unanswered(a) }
+	}
+}
+
+fn _handle(all map[str]Live, a Keep) {
+	match a {
+		Enter(l, reply) {
+			why := _refusal(all, l)
+			if why == "" { all[l.run] = l }
+			send(reply, why)
 		}
+		Nested(l) { all[l.run] = l }
+		Entry(run, at, text) {
+			l := all[run] or return
+			if at < len(l.nodes) && at >= 0 { l.nodes[at] = text } else { append(l.nodes, text) }
+		}
+		Set(run, what, value) {
+			l := all[run] or return
+			if what == "proc" { l.proc = value } else if what == "saved" { l.saved = now_ms() } else { l.halted = true }
+		}
+		Look(reply) { send(reply, map(keys(all), k => all[k])) }
+		Over(run, status, text) {
+			l := all[run] or return
+			l.over = text
+			l.status = status
+			l.nodes = []
+			_wake(l)
+		}
+		Leave(run) {
+			_wake(all[run] or return)
+			delete(all, run)
+		}
+		Await(run, reply) {
+			l := all[run] or Live{over: "-"}
+			append(l.waits, reply)
+			if l.over != "" { _wake(l) }
+		}
+	}
+}
+
+// Quem perguntou ouve que não há resposta.
+fn _unanswered(a Keep) {
+	match a {
+		Enter(_live, reply) { close(reply) }
+		Look(reply) { close(reply) }
+		Await(_run, reply) { close(reply) }
+		else { }
 	}
 }
 

@@ -3,6 +3,7 @@
 
 import "std/regex"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -79,21 +80,43 @@ fn _now() float { return float(unix_time()) * 1000.0 }
 fn _keep(inbox chan Msg) {
 	a := _All{}
 	for m in inbox {
-		match m {
-			Begin(o, reply) {
-				a.last += 1
-				append(a.list, _Run{id: a.last, dir: o.dir, title: o.title, steps: map(o.steps, s => s.label), status: "running", started: _now(), interactive: o.interactive})
-				_forget_old(a)
-				send(reply, a.last)
+		if !guard.safe("as execuções", () => _handle(a, m)) { _unanswered(m) }
+	}
+}
+
+fn _handle(a _All, m Msg) {
+	match m {
+		Begin(o, reply) {
+			a.last += 1
+			append(a.list, _Run{id: a.last, dir: o.dir, title: o.title, steps: map(o.steps, s => s.label), status: "running", started: _now(), interactive: o.interactive})
+			_forget_old(a)
+			send(reply, a.last)
+		}
+		List(dir, reply) { send(reply, _summary(a, dir)) }
+		About(id, what) {
+			// uma que já saiu da lista: as respostas são de uma parada e sem número
+			r := _Run{stopped: true}
+			for x in a.list {
+				if x.id == id { r = x }
 			}
-			List(dir, reply) { send(reply, _summary(a, dir)) }
-			About(id, what) {
-				// uma que já saiu da lista: as respostas são de uma parada e sem número
-				r := _Run{stopped: true}
-				for x in a.list {
-					if x.id == id { r = x }
-				}
-				_about(r, what)
+			_about(r, what)
+		}
+	}
+}
+
+// Quem perguntou ouve que não há resposta.
+fn _unanswered(m Msg) {
+	match m {
+		Begin(_order, reply) { close(reply) }
+		List(_dir, reply) { close(reply) }
+		About(_id, what) {
+			match what {
+				AtStep(_n, reply) { close(reply) }
+				Ended(reply) { close(reply) }
+				Read(_from, reply) { close(reply) }
+				Halt(reply) { close(reply) }
+				Type(_text, reply) { close(reply) }
+				else { }
 			}
 		}
 	}
@@ -213,6 +236,15 @@ fn _summary(a _All, dir str) str {
 fn _tell(inbox chan Msg, id int, text str) { send(inbox, About(id, Said(text))) }
 
 fn _work(inbox chan Msg, id int, o Order) {
+	if !guard.safe("uma execução", () => _work_now(inbox, id, o)) {
+		_tell(inbox, id, "\n[BlueScreen] um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log\n")
+		_asked(inbox, id, reply => Halt(reply))
+		_asked(inbox, id, reply => Ended(reply))
+		send(inbox, About(id, Over(-1)))
+	}
+}
+
+fn _work_now(inbox chan Msg, id int, o Order) {
 	_tell(inbox, id, o.head)
 	code := 0
 	for i, s in o.steps {
@@ -248,11 +280,23 @@ fn _step(inbox chan Msg, id int, o Order, s Step) int {
 }
 
 fn _feed(c win.Child, input chan str, done chan int) {
+	if !guard.safe("a entrada de uma execução", () => _feed_now(c, input, done)) {
+		close(done)
+	}
+}
+
+fn _feed_now(c win.Child, input chan str, done chan int) {
 	for t in input { win.child_write(c, t) }
 	send(done, 1)
 }
 
-fn _wait_end(c win.Child, done chan int) { send(done, win.child_wait(c, -1) or -1) }
+fn _wait_end(c win.Child, done chan int) {
+	if !guard.safe("a espera de uma execução", () => _wait_end_now(c, done)) {
+		close(done)
+	}
+}
+
+fn _wait_end_now(c win.Child, done chan int) { send(done, win.child_wait(c, -1) or -1) }
 
 // Passa a saída adiante até ela acabar. Um neto que ficou vivo segura os canos do programa que já saiu: passado um
 // segundo sem novidade, a leitura é solta.

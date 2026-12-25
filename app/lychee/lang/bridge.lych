@@ -6,6 +6,7 @@ import "std/json"
 import "std/net"
 import "std/ws"
 import "../base"
+import "../guard"
 import "../win"
 
 // `port`: só conectar num depurador que já está escutando.
@@ -119,6 +120,10 @@ fn _drain(c chan str) {
 
 // O que vai para a ferramenta passa por aqui, numa thread própria: um programa que não lê não prende a sessão.
 fn _writer(way _Way, texts chan str) {
+	guard.safe("a conversa com uma ferramenta", () => _writer_now(way, texts))
+}
+
+fn _writer_now(way _Way, texts chan str) {
 	for t in texts {
 		if way.socket != 0 { win.socket_write(way.socket, t) } else { win.child_write(way.child, t) }
 	}

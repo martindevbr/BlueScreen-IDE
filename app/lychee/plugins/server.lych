@@ -5,6 +5,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -76,6 +77,13 @@ fn token_owner(h hub.Hub, token str) ?str { return hub.get(h, _token_key(token))
 
 // Lê uma saída do servidor até o fim, linha por linha, para o registro; a do aviso vai para quem espera por ele.
 fn _listen(home str, id str, pipe int, ready chan str) {
+	if !guard.safe("a saída de um plugin", () => _listen_now(home, id, pipe, ready)) {
+		win.close_handle(pipe)
+		close(ready)
+	}
+}
+
+fn _listen_now(home str, id str, pipe int, ready chan str) {
 	s := win.Lines{}
 	told := false
 	while true {

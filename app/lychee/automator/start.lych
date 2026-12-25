@@ -5,6 +5,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -61,6 +62,12 @@ fn _launch(d Desk, l Live) ! {
 
 // Numa thread solta, então só espera e avisa: a conta é do pedido.
 fn _watch(p Proc, run str, port int, secret str) {
+	if !guard.safe("a espera de um fluxo", () => _watch_now(p, run, port, secret)) {
+		_tell(port, secret, "gone?run=${run}&code=-1")
+	}
+}
+
+fn _watch_now(p Proc, run str, port int, secret str) {
 	code := proc_wait(p, -1) or -1
 	_tell(port, secret, "gone?run=${run}&code=${code}")
 }

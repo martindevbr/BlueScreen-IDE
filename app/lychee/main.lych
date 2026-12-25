@@ -18,6 +18,7 @@ import "atualizar"
 import "automator"
 import "base"
 import "entry"
+import "guard"
 import "hub"
 import "instalar"
 import "janela"
@@ -45,9 +46,7 @@ fn _app_dir() ?str {
 }
 
 fn _home(here str) str {
-	h := env("BLUESCREEN_HOME") or ""
-	if h != "" { return base.absolute(h, here) }
-	return "${env("USERPROFILE") or here}\\.bluescreen-lychee"
+	return base.absolute(guard.data_home(), here)
 }
 
 // Na primeira vez, traz as preferências da versão em Rust, que valem antes de a janela abrir; o resto a pessoa escolhe
@@ -100,6 +99,12 @@ fn _start(port int, app srv.App) str {
 
 // Numa thread que acaba: o que um pedido ocupa de memória não fica com a principal, que vive até o fim.
 fn _until_up(port int, token str, out chan str, said chan str) {
+	if !guard.safe("o início", () => _until_up_now(port, token, out, said)) {
+		close(said)
+	}
+}
+
+fn _until_up_now(port int, token str, out chan str, said chan str) {
 	for i in 0..400 {
 		e := recv(out, 5) or ""
 		if e != "" {
@@ -121,9 +126,11 @@ fn _ask(port int, name str, token str, body str) Response { return http_fetch("P
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
 	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), lasting: entry.lasting_secret(home), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
-	wait(spawn(kits.apply_path, app.hub, home, false))
+	wait(spawn(_find_sdks, app.hub, home))
 	return app
 }
+
+fn _find_sdks(h hub.Hub, home str) { guard.safe("os SDKs", () => kits.apply_path(h, home, false)) }
 
 struct Start { home str  dir str  root str  port int  devtools bool }
 
@@ -205,12 +212,20 @@ fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
 
 // Quem carrega os plugins é um pedido como outro qualquer: a página abre sem esperar por eles.
 fn _wake_plugins(port int, token str) {
+	guard.safe("o início dos plugins", () => _wake_plugins_now(port, token))
+}
+
+fn _wake_plugins_now(port int, token str) {
 	http_timeout(120000)
 	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token, "connection": "close"}, "") catch e { }
 }
 
 // --lan: a rede ligada desde o começo.
-fn _open_lan(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } }
+fn _open_lan(port int, token str) {
+	guard.safe("a rede", () => _open_lan_now(port, token))
+}
+
+fn _open_lan_now(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } }
 
 fn _ide(x Start, window bool, web bool) {
 	started := time_ms()

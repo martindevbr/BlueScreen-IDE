@@ -3,6 +3,7 @@
 
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -50,6 +51,12 @@ fn _kept(h hub.Hub, key str) ?Summary {
 }
 
 fn _sweep(h hub.Hub, project str, fresh bool, tmp str, out chan Summary) {
+	if !guard.safe("a varredura do projeto", () => _sweep_body(h, project, fresh, tmp, out)) {
+		send(out, Summary{failed: "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"})
+	}
+}
+
+fn _sweep_body(h hub.Hub, project str, fresh bool, tmp str, out chan Summary) {
 	send(out, _sweep_now(h, project, fresh, tmp) catch e { Summary{failed: e} })
 }
 

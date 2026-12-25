@@ -5,6 +5,7 @@
 import "std/encoding"
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 import "../work"
@@ -89,6 +90,14 @@ fn _tail_same(path str, m Marks) bool {
 }
 
 fn _build(h hub.Hub, path str, m Marks) {
+	if !guard.safe("a leitura do arquivo grande", () => _build_now(h, path, m)) {
+		m.failed = "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
+		m.building = false
+		hub.put(h, _key(path), _pack(m), KEEP_MS)
+	}
+}
+
+fn _build_now(h hub.Hub, path str, m Marks) {
 	key := _key(path)
 	f := win.open_read(path) catch e {
 		m.failed = e

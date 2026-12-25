@@ -4,11 +4,20 @@
 import "std/json"
 import "std/ws"
 import "../base"
+import "../guard"
 import "../win"
 
 struct Open { shell Shell  dir str  cols int  rows int }
 
 fn _read(output int, out chan str) {
+	if !guard.safe("a saída do terminal", () => _read_now(output, out)) {
+		send(out, "\r\n[BlueScreen] um erro da própria IDE parou este terminal; abra outra aba. O detalhe está em bluescreen.log\r\n")
+		win.close_handle(output)
+		close(out)
+	}
+}
+
+fn _read_now(output int, out chan str) {
 	while true {
 		s := win.pty_read(output)
 		if s == "" { break }
@@ -19,6 +28,12 @@ fn _read(output int, out chan str) {
 }
 
 fn _wait(process int, done chan int) {
+	if !guard.safe("a espera do terminal", () => _wait_now(process, done)) {
+		close(done)
+	}
+}
+
+fn _wait_now(process int, done chan int) {
 	send(done, win.process_wait(process))
 	close(done)
 }

@@ -3,6 +3,7 @@
 
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../kits"
 import "../win"
@@ -70,6 +71,12 @@ fn install_tool(h hub.Hub, home str, id str) !str {
 }
 
 fn _install(w kits.Work, home str, id str, p []str) {
+	if !guard.safe("a instalação de uma ferramenta", () => _install_now(w, home, id, p)) {
+		kits.job_end(w, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
+	}
+}
+
+fn _install_now(w kits.Work, home str, id str, p []str) {
 	failed := ""
 	_bring(w, home, id, p) catch e { failed = e }
 	if failed == "" {

@@ -11,6 +11,7 @@
 // Um Child é só números: pode ir de uma thread para outra. Uma thread lê cada saída; qualquer uma escreve ou encerra.
 
 import "github.com/martindevbr/guarana/sys"
+import "../guard"
 
 extern "kernel32.dll" "SetHandleInformation" fn _set_inherit(h int, mask int, flags int) i32
 extern "kernel32.dll" "CreateFileW" fn _open_null(path ptr, access int, share int, sec int, how int, flags int, model int) int
@@ -198,6 +199,13 @@ fn child_there(pipe int) int {
 
 // Lê uma saída até o fim e a põe num canal, numa thread própria. Fecha o cano e o canal.
 fn child_pump(pipe int, out chan str) {
+	if !guard.safe("uma saída de programa", () => _child_pump_now(pipe, out)) {
+		close_handle(pipe)
+		close(out)
+	}
+}
+
+fn _child_pump_now(pipe int, out chan str) {
 	while true {
 		s := pty_read(pipe)
 		if s == "" { break }
