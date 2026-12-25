@@ -98,7 +98,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `big/`, `watch/`, `term/`, `vcs/` | arquivos grandes, vigia, terminal, Git e SVN |
 | `tasks/`, `kits/` | build e execução (`systems.txt`, `run_file.txt`); SDKs, dependências (`needs.txt`), downloads |
 | `lang/` | servidores de linguagem e depuradores: achar, instalar, ligar à página |
-| `lint/` | conferência de arquivos: `formats.txt` diz o formato de cada extensão, um arquivo por família de regras; `code.lych` (com `code_text`, `code_tongues` e `code_habits`) confere 16 linguagens de programação só pelo texto e na dúvida cala |
+| `lint/` | conferência de arquivos: `formats.txt` diz o formato de cada extensão, um arquivo por família de regras; `code.lych` (com `code_text`, `code_tongues`, `code_habits`, `code_asks` e `code_measure`; `code_quiet` lê os comentários que calam uma regra só) confere 16 linguagens de programação só pelo texto e na dúvida cala |
 | `plugins/` | manifesto, servidores, ganchos, dados e segredos, programas e HTTP, loja |
 | `automator/` | fluxos, nós, agenda e credenciais ([LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md)) |
 | `equipe/` | o servidor de plugins da equipe, um programa à parte |
