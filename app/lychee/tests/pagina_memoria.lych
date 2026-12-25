@@ -45,3 +45,31 @@ fn _remembering(x Ide) ! {
 	assert longan.refused(p)? == []
 	longan.eval(p, "S.tabs.forEach(t => { t.dirty = false; })")?
 }
+
+// O rascunho chega devagar, e a pessoa abre o arquivo e põe o cursor assim que a aba aparece: o texto que voltou
+// já está nela, e o cursor não sai mais do lugar.
+fn draft_and_haste(p longan.Page) ! { with_ide(p, _draft_and_haste)? }
+
+const _LATE = "(() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (/draft\\/take/.test(String(a[0]?.url ?? a[0]))) { await new Promise(f => setTimeout(f, 1500)); window.__entregue = true; } return r; }; })()"
+
+fn _draft_and_haste(x Ide) ! {
+	p := x.p
+	put(x, "nota.txt", "fim\n")?
+	trust_it(x)?
+	open_project(x)?
+	open_file(x, "nota.txt")?
+	longan.eval(p, "editor.setPosition({lineNumber: 1, column: 1}); editor.focus()")?
+	longan.type(p, "antes")?
+	longan.until(p, "o rascunho guardado", "S.active.rc?.kept === true")?
+	longan.call(p, "Page.addScriptToEvaluateOnNewDocument", json_encode({"source": _LATE}))?
+	longan.eval(p, "void location.reload()")?
+	longan.until(p, "o projeto de volta", "typeof S !== 'undefined' && !!S.started && S.project?.path === ${json_quote(x.dir)}")?
+	open_file(x, "nota.txt")?
+	assert longan.get[str](p, "S.active.model.getValue() + editor.getPosition().column")? == "antesfim\n6"
+	longan.eval(p, "editor.setPosition({lineNumber: 1, column: 1}); editor.focus()")?
+	longan.until(p, "o aviso do que voltou", "window.__entregue === true && document.body.innerText.includes('Voltou o que não estava salvo')")?
+	assert longan.get[int](p, "editor.getPosition().column")? == 1
+	longan.type(p, "agora")?
+	assert longan.get[str](p, "S.active.model.getValue()")? == "agoraantesfim\n"
+	longan.eval(p, "S.tabs.forEach(t => { t.dirty = false; })")?
+}

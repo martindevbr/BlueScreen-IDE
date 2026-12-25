@@ -21,6 +21,7 @@ fn main() ! {
 		longan.Test{name: "git", do: git_page},
 		longan.Test{name: "memória", do: remembering},
 		longan.Test{name: "automator", do: automating},
+		longan.Test{name: "rascunho", do: draft_and_haste},
 		longan.Test{name: "terminal", do: terminals},
 		longan.Test{name: "rede", do: network},
 		longan.Test{name: "editar", do: editing},

@@ -5,7 +5,7 @@
 // o que ficou de uma janela que morreu volta para as abas: com o cursor e, se o arquivo mudou no disco nesse meio tempo,
 // pela mesma mesclagem (e a mesma tela de conflito) do sync.js.
 // Cada janela tem um nome próprio, e só leva os rascunhos das que não existem mais.
-const RC = { id: null, REST: 600, LATE: 2000, said: new Set() };
+const RC = { id: null, REST: 600, LATE: 2000, said: new Set(), list: [], taken: null };
 const rcPost = (route, params, body) => api(route, { win: RC.id, ...params }, { method: 'POST', body, quiet: true });
 const rcOf = (t) => ({ project: t.project, file: t.path });
 const rcTabs = () => S.tabs.filter(t => t.rc);
@@ -61,15 +61,20 @@ function rcCursor(t) {
 function rcDrop(t) { const r = t.rc; clearTimeout(r.timer); r.kept = false; r.base = r.stamp = null; return rcQueue(t, () => t.dirty && S.tabs.includes(t) ? null : rcPost('draft/drop', rcOf(t))); }
 
 // ----- devolver -----
+// Pedidos uma vez só. Quem abre um arquivo espera por eles: o texto que volta entra antes de a aba aceitar a primeira tecla.
+const rcTaken = () => RC.taken ??= (async () => {
+  try {
+    RC.id = await rcName(); if (!RC.id) return RC.list;
+    RC.list = (await rcPost('draft/take', { open: (await rcOpen()).join(','), only: DOC || null })).drafts;
+  } catch (e) { RC.id = null; console.warn('rascunhos', e); }
+  return RC.list;
+})();
 async function rcRestore() {
-  RC.id = await rcName(); if (!RC.id) return;
-  const only = DOC || null;
-  let list; try { list = (await rcPost('draft/take', { open: (await rcOpen()).join(','), only })).drafts; } catch (e) { RC.id = null; return console.warn('rascunhos', e); }
-  if (!list.length) return;
+  const list = await rcTaken(); if (!list.length) return;
   if (!S.project) await openProject(list[0].project);
   if (!S.project) return;
   const back = [], failed = [];
-  for (const d of list.reverse()) { try { (await rcBring(d) ? back : failed).push(fileName(d.file)); } catch (e) { console.error('rascunho', d.file, e); failed.push(fileName(d.file)); } }
+  for (const d of [...list].reverse()) { try { (await rcBring(d) ? back : failed).push(fileName(d.file)); } catch (e) { console.error('rascunho', d.file, e); failed.push(fileName(d.file)); } }
   if (back.length) toast(`Voltou o que não estava salvo: ${rcNames(back)}`, 'ok');
   if (failed.length) toast(`Há texto não salvo guardado, mas não deu para abrir: ${rcNames(failed)}`, 'err');
 }
@@ -79,14 +84,26 @@ async function rcBring(d) {
   if (st) await openFile(d.file, 'editor', d.big ? d.line : undefined, false, d.project); else rcOrphan(d);
   const t = S.tabs.find(x => x.path === d.file && x.project === d.project && (d.big ? x.kind === 'big' : x.key === tabKey(d.file, 'editor', d.project)));
   if (!t) return false;
-  t.rc = { chain: Promise.resolve(), since: 0, kept: true, at: { line: d.line, col: d.col, top: d.top } };
+  if (!st || d.big) rcMark(t, d);
   if (d.big) return true; // as edições já estão no núcleo; a aba as mostra
-  if (st) rcApply(t, d); else xsGone(t);
+  if (!st) xsGone(t);
   if (S.active !== t) activate(t);
-  editor.setPosition(t.model.validatePosition({ lineNumber: d.line, column: d.col }));
-  editor.layout(); editor.setScrollTop(d.top); editor.revealPositionInCenterIfOutsideViewport(editor.getPosition());
+  if (t.conflict && XS.rule !== 'merge') xsOpenExt(t);
+  rcCaret(t);
   rcTouch(t); // o disco pode ter mudado o texto; se ele ficou igual ao do disco, o rascunho sai
   return true;
+}
+const rcMark = (t, d) => { t.rc = { chain: Promise.resolve(), since: 0, kept: true, back: true, at: { line: d.line, col: d.col, top: d.top } }; };
+function rcFill(t) {
+  const d = t.mode === 'editor' && t.model && RC.list.find(d => !d.big && !d.used && d.file === t.path && d.project === t.project); if (!d) return;
+  rcMark(t, d); rcApply(t, d); d.used = true;
+}
+// o cursor volta uma vez, no instante em que a aba aparece: depois disso ele é de quem está usando
+function rcCaret(t) {
+  if (!t.rc?.back || !t.model || editor?.getModel() !== t.model) return;
+  const { line, col, top } = t.rc.at; t.rc.back = false;
+  editor.setPosition(t.model.validatePosition({ lineNumber: line, column: col }));
+  editor.layout(); editor.setScrollTop(top); editor.revealPositionInCenterIfOutsideViewport(editor.getPosition());
 }
 function rcApply(t, d) {
   const disk = t.saved, same = t.stamp === d.stamp;
@@ -133,11 +150,14 @@ function rcMirror() {
 
 BS.drafts = {
   get id() { return RC.id; },
+  ready: rcTaken,
   flush: () => Promise.all(rcTabs().filter(t => t.dirty).map(rcFlush)),
   dropAll: async () => { if (!RC.id) return; S.tabs.forEach(t => { if (t.rc) { clearTimeout(t.rc.timer); t.rc.no = true; } }); await Promise.all(rcTabs().map(t => t.rc.chain)); await rcPost('draft/drop', { all: 1 }).catch(() => {}); },
   config: (c) => api('draft/config', {}, { method: 'POST', body: c ? JSON.stringify(c) : '', quiet: true }),
   recheck: () => rcTabs().forEach(t => { t.rc.no = false; t.rc.ver = null; rcTouch(t); }),
 };
+BS.hooks.on('tab:open', rcFill);
+BS.hooks.on('tab:activate', rcCaret);
 BS.hooks.on('tab:edit', rcTouch);
 // salvo: o núcleo já tirou o rascunho junto; o que foi digitado enquanto salvava começa outro
 BS.hooks.on('tab:save', (t) => { if (t.rc) { t.rc.base = t.rc.stamp = null; if (t.dirty) rcTouch(t); else rcDrop(t); } });
