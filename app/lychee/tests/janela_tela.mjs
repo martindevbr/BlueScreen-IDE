@@ -1,5 +1,5 @@
 // Maximizar, tela cheia, minimizar, voltar de uma tela que sumiu, e lixo vindo da página. Janela visível: rode sempre
-// numa estação à parte:   LAB=<pasta> python estacao.py node janela_tela.mjs <bluescreen.exe> [porta]
+// numa estação à parte:   LAB=<pasta> estacao node janela_tela.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { clean, LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT, trust } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url)); const py = (...a) => execFileSync('python', [PY, ...a.map(String)], { encoding: 'utf8' }).trim();

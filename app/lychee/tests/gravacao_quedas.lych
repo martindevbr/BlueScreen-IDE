@@ -1,0 +1,62 @@
+// O programa morre num instante qualquer enquanto grava: tem de haver sempre um arquivo, e inteiro.
+//   gravacao_quedas <pasta de trabalho> [mortes]        ele abre a si mesmo como quem grava
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+import "../base"
+import "../win"
+import "limpo.lych"
+
+struct _Written { n int  x str }
+
+fn main() ! {
+	a := args()
+	if len(a) == 3 && a[0] == "grava" { _write(a[1], a[2])? }
+	begin_clean()?
+	dir := a[0]
+	deaths := 250
+	if len(a) > 1 { deaths = parse_int(a[1])? }
+	delete_tree(dir)?
+	make_dir(dir)?
+	wrong := 0
+	for mode in ["salvar", "guardar"] { wrong += _die(dir, mode, deaths)? }
+	delete_tree(dir)?
+	if wrong > 0 { exit(1) }
+}
+
+fn _write(file str, mode str) ! {
+	i := 0
+	while true {
+		i += 1
+		// grande: gravar tem de demorar o bastante para a morte cair no meio
+		n := 200 + i % 7 * 40000
+		t := json_encode(_Written{n: n, x: repeat("a", n)})
+		if mode == "salvar" { win.save(file, t)? } else { base.keep(file, t)? }
+	}
+}
+
+fn _die(dir str, mode str, deaths int) !int {
+	file := "${dir}\\${mode}.json"
+	gone := 0
+	torn := 0
+	wrote := false
+	for i in 0..deaths {
+		p := proc_start([exe_path(), "grava", file, mode], RunOptions{output: dir + "\\saida.log"})?
+		sleep(30 + random(60))
+		proc_stop(p, 0)
+		for f in [file, file + ".antes"] {
+			t := read_file(f) catch e {
+				if f == file && wrote { gone += 1 }
+				continue
+			}
+			wrote = true
+			x := json_decode[_Written](t) or _Written{n: -1}
+			if x.n != len(x.x) { torn += 1 }
+		}
+	}
+	left := filter(list_dir(dir)?, n => ends_with(n, ".tmp"))
+	println("${mode}: ${deaths} mortes, sem arquivo ${gone}, pela metade ${torn}, sobras ${len(left)}")
+	if !wrote { fail "nada foi gravado: ${read_file(dir + "\\saida.log") or ""}" }
+	return gone + torn
+}

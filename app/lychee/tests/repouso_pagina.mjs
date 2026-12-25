@@ -1,5 +1,5 @@
 // Memória do núcleo com uma página aberta: sem projeto, com um projeto e um arquivo, e um minuto parada; e o que a página
-// pede enquanto ninguém mexe.   LAB=<pasta> python estacao.py node repouso_pagina.mjs <porta> 1280 z <pid do núcleo> <projeto> <arquivo>
+// pede enquanto ninguém mexe.   LAB=<pasta> estacao node repouso_pagina.mjs <porta> 1280 z <pid do núcleo> <projeto> <arquivo>
 import { execFileSync } from 'node:child_process';
 import { trust, cmd, js, until, sleep, errs, port, end } from './cdp.mjs';
 const [pid, P, FILE] = process.argv.slice(5);

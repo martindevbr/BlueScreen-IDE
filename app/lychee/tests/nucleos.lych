@@ -1,0 +1,68 @@
+// Abre um núcleo, o em Rust ou o em Lychee, para um teste.
+//
+// O em Rust, antes de abrir, manda /api/shutdown a quem estiver na porta dele, e sem BLUESCREEN_PORT ela é a 4747: a da
+// IDE que a pessoa está usando. Por isso os testes só o abrem por aqui, sempre com porta e pasta de teste.
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "chave.lych"
+
+struct Core { proc Proc  port int  url str  home str }
+
+// O que vem depois de um nome nos argumentos: option("--porta", "4800").
+fn option(name str, usual str) str {
+	a := args()
+	for i in 0..len(a) - 1 {
+		if a[i] == name { return a[i + 1] }
+	}
+	return usual
+}
+
+fn port_busy(port int) bool {
+	server := http_open("127.0.0.1", port) or return true
+	http_shutdown(server)
+	return false
+}
+
+// Diz por que este lugar não serve para um núcleo de teste; "" quando serve.
+fn core_refusal(port int, home str) str {
+	if port < 4800 || port > 4898 { return "porta de teste entre 4800 e 4898, não ${port}" }
+	at := split(lower(replace(home, "/", "\\")), "\\")
+	if !contains(at, "target") || contains(at, "..") { return "a pasta de teste fica abaixo de uma pasta target, não em ${home}" }
+	return ""
+}
+
+// `home` nasce de novo; `fill` põe nela o que o núcleo já deve achar. A porta seguinte é a da rede local.
+fn open_core(exe str, port int, home str, lab str, more map[str]str, fill fn(str) !) !Core {
+	why := core_refusal(port, home)
+	if why != "" { fail why }
+	if port_busy(port) { fail "a porta ${port} está em uso por outro; escolha outra com --porta" }
+	delete_tree(home)?
+	make_dir(home)?
+	fill(home)?
+	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_PORT": str(port), "BLUESCREEN_LAN_PORT": str(port + 1), "BLUESCREEN_HOME": home, "BLUESCREEN_SEM_LIXEIRA": lab, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json"}
+	for k, v in more { vars[k] = v }
+	p := proc_start([exe, lab, "--no-open", "--web"], RunOptions{env: vars, output: home + ".log"})?
+	c := Core{proc: p, port: port, url: "http://127.0.0.1:${port}", home: home}
+	limit := time_ms() + 15000
+	while time_ms() < limit {
+		if code := proc_wait(p, 10) { fail "${exe} saiu ao abrir (${code}): ${read_file(home + ".log") or ""}" }
+		r := keyed_get(c.url + "/api/session") or continue
+		if r.status == 200 { return c }
+	}
+	proc_stop(p, 0)
+	fail "${exe} não abriu em 15 s: ${read_file(home + ".log") or ""}"
+}
+
+fn close_core(c Core) { proc_stop(c.proc, 0) }
+
+test "um núcleo de teste nunca fica no lugar da IDE aberta" {
+	assert core_refusal(4747, "D:\\x\\target\\casa") != "" && core_refusal(0, "D:\\x\\target\\casa") != "" && core_refusal(4899, "D:\\x\\target\\casa") != ""
+	assert core_refusal(4830, "C:\\Users\\a\\.bluescreen") != "" && core_refusal(4830, "D:/x/target/../casa") != ""
+	assert core_refusal(4830, "D:/x/Target/casa") == ""
+	assert _says_no(4747) && _says_no(80)
+}
+
+fn _says_no(port int) bool { return contains(error_of(open_core("nada.exe", port, "target\\x", "", make(map[str]str), h => { })) or "", "porta de teste") }

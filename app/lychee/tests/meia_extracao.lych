@@ -1,0 +1,52 @@
+// O programa morre num instante qualquer enquanto extrai uma versão por cima de outra já pronta: o que fica dito pronto
+// tem de estar inteiro.   meia_extracao <pacote.zip> <pasta de trabalho>        ele abre a si mesmo como quem extrai
+
+import "std/fs"
+import "std/proc"
+import "../atualizar"
+import "../win"
+import "limpo.lych"
+
+fn main() ! {
+	a := args()
+	if a[0] == "por" {
+		atualizar.prepare(a[1], win.read_all_of(a[2])?, a[3])?
+		return
+	}
+	begin_clean()?
+	zip := a[0]
+	dir := a[1]
+	delete_tree(dir)?
+	make_dir(dir)?
+	began := time_ms()
+	_put(dir, zip, "3.0.1")?
+	span := time_ms() - began
+	whole := _files(dir)
+	if whole == 0 || atualizar.ready(dir) != "3.0.1" { fail "o pacote não ficou pronto nem sem morte nenhuma" }
+	bad := 0
+	seen := make(map[str]int)
+	for i in 0..60 {
+		_put(dir, zip, "3.0.1")?
+		p := proc_start([exe_path(), "por", dir, zip, "3.0.2"], RunOptions{})?
+		sleep(random(span * 11 / 10 + 1))
+		proc_stop(p, 0)
+		said := atualizar.ready(dir)
+		name := said
+		if name == "" { name = "nada" }
+		seen[name] = (seen[name] or 0) + 1
+		if said != "" && _files(dir) != whole {
+			bad += 1
+			println("dito pronto ${said} com ${_files(dir)} de ${whole} arquivos")
+		}
+	}
+	println("60 mortes em até ${span} ms; ficou pronto: ${seen}; pela metade: ${bad}")
+	delete_tree(dir)?
+	if bad > 0 { exit(1) }
+}
+
+fn _put(dir str, zip str, version str) ! {
+	r := run([exe_path(), "por", dir, zip, version])?
+	if r.code != 0 { fail "extrair ${version}: ${r.err}" }
+}
+
+fn _files(dir str) int { return len(atualizar.files_below(atualizar.work_dir(dir) + "\\novo")) }

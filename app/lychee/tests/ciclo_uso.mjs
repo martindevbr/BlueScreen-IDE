@@ -1,5 +1,5 @@
 // Instalar, atualizar, falhar de várias maneiras, voltar e desinstalar. Tudo de mentira: servidor em 127.0.0.1, registro
-// e atalhos num canto à parte.   python estacao.py node ciclo_uso.mjs <instalador.exe> <porta> <lychee.exe> <chave> <pacote bom.zip> <versão boa>
+// e atalhos num canto à parte.   estacao node ciclo_uso.mjs <instalador.exe> <porta> <lychee.exe> <chave> <pacote bom.zip> <versão boa>
 import { core } from './limpo.mjs'; import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { fresh, page, until, api as direct, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
 const [, , , , LY, KEY, GOOD, GOODV] = process.argv; const tools = fileURLToPath(new URL('../ferramentas/', import.meta.url));

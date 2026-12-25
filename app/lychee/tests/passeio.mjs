@@ -1,5 +1,5 @@
 // O caminho de quem usa, dentro da janela, com fotos: abrir, editar, Estúdio, tela cheia, documento, fechar sem salvar.
-//   LAB=<pasta> python estacao.py node passeio.mjs <bluescreen.exe> [porta]
+//   LAB=<pasta> estacao node passeio.mjs <bluescreen.exe> [porta]
 import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { clean, LABDIR, fresh, open, page, until, api, check, kill, sleep, failures, HOME, PORT } from './janela.mjs';
 const PY = fileURLToPath(new URL('./janela.py', import.meta.url)); const py = (...a) => execFileSync('python', [PY, ...a.map(String)], { encoding: 'utf8' }).trim();

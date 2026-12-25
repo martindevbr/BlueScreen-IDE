@@ -1,0 +1,139 @@
+// Memória e tempos dos dois núcleos com um projeto de 10.000 arquivos.
+//   lychee run app/lychee/tests/medir.lych --rust <bluescreen.exe em Rust> [--porta 4810] [--so Rust|Lychee]
+// Cada passo mostra a memória só do processo (em MB) e o tempo da resposta. Um núcleo de cada vez, na raiz do repositório.
+
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "../win"
+import "chave.lych"
+import "limpo.lych"
+import "nucleos.lych"
+
+struct Seen { name str  core Core }
+
+fn _sample(dir str) ! {
+	if file_exists(dir + "\\pronto") { return }
+	delete_tree(dir)?
+	for i in 0..100 {
+		at := "${dir}\\modulo${_two(i)}\\src"
+		make_dir(at)?
+		for j in 0..100 {
+			text := ""
+			for k in 0..40 { text += "linha ${k} do arquivo ${i}-${j}: valor = ${i * j * k}; // comentário qualquer\n" }
+			write_file("${at}\\Arquivo${_two(i)}_${_two(j)}.${["java", "js", "py", "txt", "xml"][j % 5]}", text)?
+		}
+	}
+	write_file(dir + "\\pronto", "")?
+}
+
+fn _two(n int) str { return replace(pad_left(str(n), 2), " ", "0") }
+
+fn main() ! {
+	begin_clean()?
+	lab := win.current_dir() + "\\target\\lab"
+	dir := lab + "\\dez-mil"
+	_sample(dir)?
+	only := option("--so", "")
+	port := parse_int(option("--porta", "4810"))?
+	for name in ["Rust", "Lychee"] {
+		if only != "" && only != name { continue }
+		exe := win.current_dir() + "\\app\\target\\lychee\\bluescreen.exe"
+		if name == "Rust" { exe = option("--rust", "") }
+		if !file_exists(exe) { fail "não há ${name} em '${exe}'" }
+		began := time_ms()
+		c := open_core(exe, port, "${lab}\\home-medir-${name}", lab, {"BLUESCREEN_PLUGIN_REPO": lab + "\\loja"}, h => { })?
+		s := Seen{name: name, core: c}
+		println("${pad_right(name, 7)} abriu em ${time_ms() - began} ms")
+		_measure(s, dir)?
+		close_core(c)
+	}
+}
+
+fn _still(s Seen, what str) { _line(s, what, "") }
+
+fn _line(s Seen, what str, took str) {
+	m := proc_use(s.core.proc)
+	println("${pad_right(s.name, 7)} ${pad_right(what, 34)} ${pad_left(took, 24)}  memória ${fmt(float(m.memory) / 1048576.0, 1)} MB (pico ${m.peak / 1048576})")
+	flush()
+}
+
+struct Asked { url str  out chan int }
+
+fn _ask(jobs chan Asked) {
+	for j in jobs {
+		r := keyed_get(j.url) catch e {
+			send(j.out, -1)
+			continue
+		}
+		n := len(r.body)
+		if r.status >= 400 { n = -1 }
+		send(j.out, n)
+	}
+}
+
+// Como a página: até seis pedidos ao mesmo tempo.
+fn _step(s Seen, what str, paths []str) ! {
+	jobs := make(chan Asked)
+	out := make(chan int)
+	began := time_ms()
+	for i in 0..min(6, len(paths)) { spawn(_ask, jobs) }
+	for p in paths { send(jobs, Asked{url: "${s.core.url}/api/${p}", out: out}) }
+	close(jobs)
+	size := 0
+	for p in paths {
+		n := recv(out, 60000)?
+		if n < 0 { fail "${s.name}, ${what}: um pedido falhou entre ${paths}" }
+		size += n
+	}
+	_line(s, what, "${time_ms() - began} ms ${pad_left(str(size / 1024), 8)} KB")
+}
+
+fn _measure(s Seen, dir str) ! {
+	sleep(8000)
+	_still(s, "8 s depois de abrir")
+	q := "project=" + replace(replace(dir, "\\", "%5C"), ":", "%3A")
+	_step(s, "parado", ["session"])?
+	if s.name == "Lychee" { keyed_post("${s.core.url}/api/trust?${q}", "{\"trust\":true}")? }
+	_step(s, "página (config, plugins...)", ["config", "plugins", "settings", "session", "terminal/shells", "config"])?
+	_step(s, "projeto (árvore, resumo, visão)", map(["tree", "summary", "overview", "changes", "watch"], r => "${r}?${q}"))?
+	_step(s, "índice", ["index?${q}&meta=1"])?
+	_step(s, "índice de novo", ["index?${q}&meta=1"])?
+	_step(s, "busca comum", ["search?${q}&q=valor"])?
+	_step(s, "busca rara", ["search?${q}&q=arquivo%2099-99"])?
+	six := make([]str, 0)
+	for i in 0..6 { append(six, "search?${q}&q=linha%20${i}") }
+	_step(s, "seis buscas juntas", six)?
+	_step(s, "busca com expressão", ["search?${q}&regex=1&q=valor%20%3D%20%5Cd%2B7%3B"])?
+	files := make([]str, 0)
+	for i in 0..30 {
+		for r in ["file", "summary"] { append(files, "${r}?${q}&file=modulo${_two(i)}/src/Arquivo${_two(i)}_01.js") }
+	}
+	_step(s, "60 arquivos abertos e conferidos", files)?
+	_flows(s)?
+	_still(s, "20 fluxos")
+	for n in [20, 40, 30] {
+		sleep(n * 1000)
+		_still(s, "mais ${n} s sem ninguém pedir")
+	}
+	_step(s, "o primeiro pedido depois disso", ["session"])?
+}
+
+const _FLOW = "{\"name\":\"medida\",\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.manual\",\"params\":{},\"position\":[0,0]},{\"id\":\"r\",\"type\":\"logic.repeat\",\"params\":{\"times\":200},\"position\":[0,0]},{\"id\":\"x\",\"type\":\"util.text\",\"params\":{\"text\":\"volta {{nodes.r.index}}\"},\"position\":[0,0]}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"r\",\"to_port\":\"in\"},{\"from\":\"r\",\"from_port\":\"loop\",\"to\":\"x\",\"to_port\":\"in\"}]}"
+
+fn _flows(s Seen) ! {
+	began := time_ms()
+	for i in 0..20 {
+		made := json_parse(keyed_post(s.core.url + "/api/automator/flows", replace(_FLOW, "\"medida\"", "\"medida ${i}\""))?.body)?
+		id := json_text(json_get(made, "id") or fail "o fluxo não foi criado: ${json_text(made)}")
+		while true {
+			r := keyed_post(s.core.url + "/api/automator/run", "{\"flow_id\":${id}}")?
+			if r.status == 200 { break }
+			// as vagas estão ocupadas
+			if r.status != 409 && r.status != 429 { fail "o fluxo não começou: ${r.status} ${r.body}" }
+			sleep(50)
+		}
+	}
+	println("${pad_right(s.name, 7)} 20 fluxos começados em ${time_ms() - began} ms")
+}

@@ -1,6 +1,6 @@
 // Os testes da página de verdade, num navegador só, escondido, com vários de cada vez.
 //   lychee build app/lychee/tests/pagina.lych -o target/pagina.exe
-//   python app/lychee/tests/estacao.py target\pagina.exe [partes de nomes]     na raiz do repositório, depois de montar
+//   target\estacao.exe target\pagina.exe [partes de nomes]     na raiz do repositório, depois de montar
 // BLUESCREEN_EXE: outro programa que não app/target/lychee/bluescreen.exe. Os prints ficam em target/shots.
 
 import "github.com/martindevbr/longan"

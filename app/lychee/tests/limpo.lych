@@ -1,0 +1,31 @@
+// O que todo programa de teste faz primeiro: o que ele abrir acaba junto com ele, também se ele for morto de fora, e um
+// núcleo de teste nunca herda as chaves de quem roda o teste.
+
+import "github.com/martindevbr/guarana/sys"
+import "../win"
+
+extern "kernel32.dll" "CreateJobObjectW" fn _job_new(sec int, name int) int
+extern "kernel32.dll" "SetInformationJobObject" fn _job_set(job int, class int, info ptr, n int) i32
+extern "kernel32.dll" "AssignProcessToJobObject" fn _job_add(job int, process int) i32
+extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
+
+const _KEEP = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE"]
+// Dos próprios testes e do compilador.
+const _OURS = ["LAB", "LYCHEE", "LYCHEE_HOST", "LYCHEE_PKG", "PROVA", "AGENTE", "WV", "LISTA"]
+
+fn _of_core(name str) bool { return contains(_KEEP, upper(name)) || starts_with(upper(name), "BLUESCREEN_") }
+
+fn begin_clean() ! {
+	job := _job_new(0, 0)
+	// encerrar todos quando o último dono do conjunto fechar
+	limits := make([]byte, 144, 0)
+	sys.put32(limits, 16, 0x2000)
+	if job == 0 || _job_set(job, 9, limits, 144) == 0 || _job_add(job, _myself()) == 0 { fail "não deu para juntar os programas do teste: ${win.why(win.error_code())}" }
+	// os pacotes baixados ficam abaixo de LOCALAPPDATA, que sai do ambiente
+	if local := env("LOCALAPPDATA") {
+		if env("LYCHEE_PKG") == none { win.set_env("LYCHEE_PKG", local + "\\lychee\\pkg") }
+	}
+	for name in keys(win.env_all()) {
+		if !_of_core(name) && !contains(_OURS, upper(name)) { win.unset_env(name) }
+	}
+}

@@ -126,16 +126,16 @@ O que isso não segura: um programa que já roda como a mesma pessoa pode ler a 
 ## Testes
 
 - **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
-- **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
+- **Os dois núcleos, pedido a pedido:** `lychee run app/lychee/tests/comparar.lych --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
 - **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
 - **A rede local:** `node app/lychee/tests/rede.mjs <porta>` sobe o próprio núcleo e faz de aparelho hostil; a página num aparelho é o teste "rede" de `pagina.lych`.
-- **A página de verdade:** `lychee build app/lychee/tests/pagina.lych -o target/pagina.exe` e `python app/lychee/tests/estacao.py target\pagina.exe [partes de nomes]`. Um navegador escondido só, com o [Longan](https://github.com/martindevbr/longan): cada teste tem o próprio núcleo, a própria pasta e a própria página, quatro ao mesmo tempo (portas 4840 a 4847). O que falha deixa um print em `target/shots`. Um teste novo é uma função em `pagina_*.lych` e uma linha em `pagina.lych`; nunca `sleep`, sempre esperar pelo que se quer ver.
-- **Memória e tempos com 10.000 arquivos:** `python app/lychee/tests/medir.py --rust <bluescreen.exe em Rust>`.
+- **A página de verdade:** `lychee build app/lychee/tests/pagina.lych -o target/pagina.exe` e `target\estacao.exe target\pagina.exe [partes de nomes]` (a estação de janelas à parte, de `tests/estacao.lych`). Um navegador escondido só, com o [Longan](https://github.com/martindevbr/longan): cada teste tem o próprio núcleo, a própria pasta e a própria página, quatro ao mesmo tempo (portas 4840 a 4847). O que falha deixa um print em `target/shots`. Um teste novo é uma função em `pagina_*.lych` e uma linha em `pagina.lych`; nunca `sleep`, sempre esperar pelo que se quer ver.
+- **Memória e tempos com 10.000 arquivos:** `lychee run app/lychee/tests/medir.lych --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 
-Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`juntos.py` nos de Python), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
+Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`tests/limpo.lych`), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
 
-**Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só pelo `comparar.py` ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
+**Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só por `tests/nucleos.lych` (o `comparar` e o `medir`) ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
 ## Medidas
 
@@ -161,7 +161,7 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e igual nos dois.
 
-A memória foi medida com `tests/medir.py` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
+A memória foi medida com `tests/medir.lych` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
 
 Comparação de respostas (`tests/comparar.lych`): 620 pedidos, execuções e conversas; 573 iguais, 47 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
 

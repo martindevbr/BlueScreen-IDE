@@ -1,0 +1,67 @@
+// Uma DLL do Windows copiada para o lado do programa: ele carrega a do Windows ou a plantada?
+//   plantadas <programa.exe> <pasta vazia> [argumentos]
+
+import "github.com/martindevbr/guarana/sys"
+import "std/fs"
+import "std/proc"
+import "../win"
+import "limpo.lych"
+
+extern "kernel32.dll" "OpenProcess" fn _open(access int, inherit int, pid int) int
+extern "kernel32.dll" "CloseHandle" fn _close(h int) i32
+extern "psapi.dll" "EnumProcessModulesEx" fn _modules(h int, list ptr, n int, need ptr, which int) i32
+extern "psapi.dll" "GetModuleFileNameExW" fn _name(h int, module int, buf ptr, n int) i32
+
+const _MORE = ["version.dll", "winhttp.dll", "uxtheme.dll", "textshaping.dll", "propsys.dll", "msimg32.dll"]
+
+fn main() ! {
+	begin_clean()?
+	program := args()[0]
+	system := lower("${env("SYSTEMROOT") or "C:\\Windows"}\\System32\\")
+	make_dir(args()[1])?
+	// inteiro, como o Windows diz de onde veio cada DLL
+	dir := win.real_path(args()[1]) or fail "sem a pasta ${args()[1]}"
+	me := "${dir}\\${path_name(program)}"
+	copy_file(program, me)?
+	names := make([]str, 0)
+	for m in _loaded(me, dir)? {
+		n := lower(path_name(m))
+		if starts_with(lower(m), system) && !contains(names, n) { append(names, n) }
+	}
+	println("${len(names)} DLLs do Windows em uso")
+	for n in _MORE {
+		if !contains(names, n) { append(names, n) }
+	}
+	for n in names {
+		if !contains(["ntdll.dll", "kernel32.dll", "kernelbase.dll"], n) { copy_file(system + n, "${dir}\\${n}") catch e { } }
+	}
+	bad := filter(_loaded(me, dir)?, m => starts_with(lower(m), lower(dir) + "\\") && !ends_with(lower(m), ".exe"))
+	if len(bad) > 0 {
+		println("carregadas da pasta do programa: ${join(map(bad, path_name), ", ")}")
+		exit(1)
+	}
+	println("carregadas da pasta do programa: nenhuma")
+}
+
+// Abre o programa por três segundos e diz os caminhos do que ele carregou.
+fn _loaded(me str, dir str) ![]str {
+	cmd := [me]
+	for a in args()[2..] { append(cmd, a) }
+	p := proc_start(cmd, RunOptions{dir: dir, output: dir + "\\saida.log"})?
+	code := proc_wait(p, 3000)
+	if c := code { fail "o programa saiu antes de ser visto (${c}): ${read_file(dir + "\\saida.log") or ""}" }
+	h := _open(0x410, 0, p.id)
+	list := make([]byte, 8192, 0)
+	need := make([]byte, 4, 0)
+	_modules(h, list, 8192, need, 3)
+	out := make([]str, 0)
+	for i in 0..min(1024, sys.get32(need, 0) / 8) {
+		b := make([]byte, 1200, 0)
+		n := _name(h, sys.get64(list, 8 * i), b, 600)
+		append(out, sys.narrow(b, int(n)))
+	}
+	_close(h)
+	proc_stop(p, 0)
+	if len(out) == 0 { fail "não deu para ver o que ele carregou" }
+	return out
+}
