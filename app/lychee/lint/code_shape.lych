@@ -6,8 +6,6 @@ import "../base"
 // Do pedaço `from` ao `to`, os dois incluídos. `args`: quantos parâmetros. `head`: onde se fala dela.
 struct Func { head int  name str  from int  to int  args int }
 
-const _SCRIPT = ["js", "ts", "tsx"]
-
 // Antes de um ( estas não dão nome a uma função.
 const _NOT_NAMES = " if for while switch try catch with return synchronized using lock fixed foreach unchecked checked when until elseif new typeof sizeof throw case else do in of not and or declare await "
 
@@ -25,7 +23,7 @@ fn _seek(x Code, i int, list str) int {
 }
 
 // O que esta palavra tem antes a torna um nome (a.if) ou um rótulo?
-fn _plain(x Code, i int) bool { return x.toks[i].kind == 'w' && !_at(x, i - 1, ". ?. -> ::") && (_word(x, i + 1) != ":" || x.g.id == "py" || _is("else default", x.toks[i].text)) }
+fn _plain(x Code, i int) bool { return _kind(x, i) == 'w' && !_at(x, i - 1, ". ?. -> ::") && (_word(x, i + 1) != ":" || x.g.id == "py" || _is("else default", x.toks[i].text)) }
 
 fn functions(x Code) []Func {
 	id := x.g.id
@@ -133,7 +131,7 @@ fn _value_end(x Code, i int) int {
 
 // O > de nome<A, B>( ou de new Nome<A, B>; o próprio `i` quando < é uma conta.
 fn _types_end(x Code, i int) int {
-	if x.toks[i - 1].kind != 'w' || x.toks[i - 1].end != x.toks[i].at { return i }
+	if _kind(x, i - 1) != 'w' || x.toks[i - 1].end != x.toks[i].at { return i }
 	depth := 0
 	k := i
 	while k < len(x.toks) {
@@ -174,7 +172,7 @@ fn _func_at(x Code, i int) ?Func {
 	t := x.toks[i]
 	id := x.g.id
 	if t.kind == 'w' {
-		if (t.text == "function" && _is("js ts tsx php ps1", id)) || (t.text == "fn" && (_is("rs php", id))) || (t.text == "func" && id == "go") || (t.text == "fun" && id == "kt") || (t.text == "delegate" && id == "cs") {
+		if (t.text == "function" && _is("js ts tsx php ps1", id)) || (t.text == "fn" && _is("rs php", id)) || (t.text == "func" && id == "go") || (t.text == "fun" && id == "kt") || (t.text == "delegate" && id == "cs") {
 			if _word(x, i - 1) == "." || _word(x, i + 1) == ":" { return none }
 			return _with_word(x, i)
 		}
@@ -183,7 +181,7 @@ fn _func_at(x Code, i int) ?Func {
 	if t.kind != 'o' { return none }
 	if t.text == "=>" && _is("js ts tsx cs", id) || t.text == "->" && id == "java" { return _arrow(x, i) }
 	if t.text == "(" && t.mate > 0 && _is("js ts tsx java cs c cpp", id) { return _method(x, i) }
-	if id == "rs" && (_is("| ||", t.text)) { return _closure(x, i) }
+	if id == "rs" && _is("| ||", t.text) { return _closure(x, i) }
 	if id == "cpp" && t.text == "[" && t.mate > 0 { return _cpp_lambda(x, i) }
 	if id == "kt" && t.text == "{" && t.mate > 0 && _kt_lambda(x, i) { return Func{head: i, from: i, to: t.mate} }
 	return none
@@ -201,14 +199,14 @@ fn _with_word(x Code, i int) ?Func {
 	if _word(x, k) != "(" || x.toks[k].mate < 0 { return none }
 	if id == "go" && k == i + 1 {
 		n := x.toks[k].mate + 1
-		if n + 1 < len(x.toks) && x.toks[n].kind == 'w' && _word(x, n + 1) == "(" { k = n + 1 } else if _word(x, n + 1) == "[" && _word(x, x.toks[n + 1].mate + 1) == "(" { k = x.toks[n + 1].mate + 1 }
+		if n + 1 < len(x.toks) && _kind(x, n) == 'w' && _word(x, n + 1) == "(" { k = n + 1 } else if _word(x, n + 1) == "[" && _word(x, x.toks[n + 1].mate + 1) == "(" { k = x.toks[n + 1].mate + 1 }
 	}
 	head := k - 1
 	if _word(x, head) == ">" {
 		// nome<T>(
 		head = i + 1
 	}
-	if _word(x, head) == "*" || head == i || x.toks[head].kind != 'w' { head = i }
+	if _word(x, head) == "*" || head == i || _kind(x, head) != 'w' { head = i }
 	to := _body_end(x, x.toks[k].mate + 1) or return none
 	return Func{head: head, name: pick(head == i, "", x.toks[head].text), from: i, to: to, args: _args(x, k)}
 }
@@ -221,18 +219,18 @@ fn _body_end(x Code, i int) ?int {
 	while k < len(x.toks) {
 		w := _word(x, k)
 		p := _word(x, k - 1)
-		if w == "{" && x.toks[k].kind == 'o' {
+		if w == "{" && _kind(x, k) == 'o' {
 			if x.toks[k].mate < 0 { return none }
 			// struct{} e { a: b } num tipo; a{b} antes do corpo de um construtor do C++
-			member := init && x.toks[k - 1].kind == 'w'
-			if (id == "go" && (_is("struct interface", p))) || (contains(_SCRIPT, id) && _is(": | < & =>", p)) || member {
+			member := init && _kind(x, k - 1) == 'w'
+			if (id == "go" && _is("struct interface", p)) || (x.g.script && _is(": | < & =>", p)) || member {
 				k = x.toks[k].mate + 1
 				continue
 			}
 			return x.toks[k].mate
 		}
-		if (w == "=>" && (_is("php cs", id))) || (w == "=" && id == "kt") { return _value_end(x, k + 1) }
-		if x.toks[k].kind == 'p' || _is("; = } ) ]", w) || (w == "," && !(init || _is("java cs ts tsx rs", id))) || _is("return if for while case", w) { return none }
+		if (w == "=>" && _is("php cs", id)) || (w == "=" && id == "kt") { return _value_end(x, k + 1) }
+		if _kind(x, k) == 'p' || _is("; = } ) ]", w) || (w == "," && !(init || _is("java cs ts tsx rs", id))) || _is("return if for while case", w) { return none }
 		if id == "go" && x.toks[k].nl { return none }
 		if w == ":" && id == "cpp" { init = true }
 		k = _next(x, k)
@@ -259,7 +257,7 @@ fn _arrow(x Code, i int) ?Func {
 		if k > 0 { from = x.toks[k - 1].mate } else if p.kind != 'w' { return none }
 	} else if p.kind != 'w' { return none }
 	if from < 0 { return none }
-	if !_is("js ts tsx", id) {
+	if !x.g.script {
 		// case A -> { } e A => b dentro de um switch
 		k := from - 1
 		while k >= 0 && !_at(x, k, "{ ; } ( = -> =>") {
@@ -268,7 +266,7 @@ fn _arrow(x Code, i int) ?Func {
 		}
 		if p.text == "default" || (id == "cs" && _at(x, from - 1, "{ ,") && !_in_call(x, from)) { return none }
 		// int F(int a) => a; fica com _method
-		if id == "cs" && p.text == ")" && x.toks[max(0, from - 1)].kind == 'w' && !_at(x, from - 1, "async static return in") { return none }
+		if id == "cs" && p.text == ")" && _kind(x, max(0, from - 1)) == 'w' && !_at(x, from - 1, "async static return in") { return none }
 	}
 	args := pick(_word(x, from) == "(", _args(x, from), 1)
 	if _at(x, from - 1, "async static") { from -= 1 }
@@ -301,18 +299,18 @@ fn _method(x Code, i int) ?Func {
 		if h < 0 { return none }
 	}
 	t := x.toks[h]
-	named := t.kind == 'w' || (contains(_SCRIPT, id) && (t.kind == 's' || t.text == "]")) || (id == "cpp" && (_word(x, h - 1) == "operator" || _word(x, h - 2) == "operator"))
-	if !named || (_is(_NOT_NAMES, t.text) && !(contains(_SCRIPT, id) && !_is("if for while switch catch with", t.text))) || t.text == "function" || _word(x, h - 1) == "function" || _word(x, h - 2) == "function" || (id == "cs" && t.text == "delegate") { return none }
+	named := t.kind == 'w' || (x.g.script && (t.kind == 's' || t.text == "]")) || (id == "cpp" && (_word(x, h - 1) == "operator" || _word(x, h - 2) == "operator"))
+	if !named || (_is(_NOT_NAMES, t.text) && !(x.g.script && !_is("if for while switch catch with", t.text))) || t.text == "function" || _word(x, h - 1) == "function" || _word(x, h - 2) == "function" || (id == "cs" && t.text == "delegate") { return none }
 	next := _word(x, x.toks[i].mate + 1)
 	// abstract, native, de uma interface: sem corpo
-	bare := next == ";" && (_is("java cs", id)) && _typed(x, i)
+	bare := next == ";" && _is("java cs", id) && _typed(x, i)
 	if !bare && !_is("{ : throws => where const noexcept override final -> try & && __attribute__", next) { return none }
 	if id != "cpp" && _is("-> const final", next) || (next == "=>" && id != "cs") || (next == ":" && !_is("ts tsx cs cpp", id)) { return none }
 	// a ponta de a.b.c<T>: new A.B() { } é uma classe sem nome
 	from := h
 	while from > 1 && _at(x, from - 1, ". ::") { from -= 2 }
 	if _at(x, from - 1, "new case return") { return none }
-	if contains(_SCRIPT, id) {
+	if x.g.script {
 		if _at(x, h - 1, ". ?.") { return none }
 		if next == ":" && _at(x, x.toks[i].mate + 2, "? {") { return none }
 	} else {
@@ -330,13 +328,13 @@ fn _method(x Code, i int) ?Func {
 // (Tipo nome, ...: há duas palavras seguidas?
 fn _typed(x Code, i int) bool {
 	for k in i + 1..x.toks[i].mate {
-		if x.toks[k].kind == 'w' && (x.toks[k - 1].kind == 'w' || _is("> ] ... ?", x.toks[k - 1].text)) { return true }
+		if _kind(x, k) == 'w' && (_kind(x, k - 1) == 'w' || _is("> ] ... ?", x.toks[k - 1].text)) { return true }
 	}
 	return false
 }
 
 fn _cpp_lambda(x Code, i int) ?Func {
-	if i > 0 && (x.toks[i - 1].kind != 'o' || _is("] ) [", x.toks[i - 1].text)) && _word(x, i - 1) != "return" { return none }
+	if i > 0 && (_kind(x, i - 1) != 'o' || _is("] ) [", x.toks[i - 1].text)) && _word(x, i - 1) != "return" { return none }
 	k := x.toks[i].mate + 1
 	args := 0
 	if _word(x, k) == "(" {
@@ -395,8 +393,8 @@ fn _kt_head(x Code, i int) bool {
 
 // O que está dentro de um macro do Rust, a!(...), não se lê: pode ser qualquer coisa.
 fn macro_end(x Code, i int) int {
-	if x.g.id != "rs" || x.toks[i].text != "!" || i == 0 || x.toks[i - 1].kind != 'w' { return i }
-	k := pick(i + 1 < len(x.toks) && x.toks[min(len(x.toks) - 1, i + 1)].kind == 'w', i + 2, i + 1)
+	if x.g.id != "rs" || x.toks[i].text != "!" || i == 0 || _kind(x, i - 1) != 'w' { return i }
+	k := pick(i + 1 < len(x.toks) && _kind(x, i + 1) == 'w', i + 2, i + 1)
 	if k >= len(x.toks) || x.toks[k].mate < k { return i }
 	return x.toks[k].mate
 }
@@ -433,7 +431,7 @@ fn head_of(x Code, i int) Head {
 	k := i + 1
 	if _is("go rs", id) {
 		h := Head{from: k}
-		while k < len(x.toks) && !(_word(x, k) == "{" && x.toks[k].kind == 'o') {
+		while k < len(x.toks) && !(_word(x, k) == "{" && _kind(x, k) == 'o') {
 			if _word(x, k) == ";" {
 				h.binds = true
 				h.from = k + 1

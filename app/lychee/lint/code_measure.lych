@@ -130,7 +130,7 @@ fn _unused(p _Pass, x Code) {
 	s := x.s
 	places := make(map[str][]int)
 	for v in p.vars { places[v.name] = [] }
-	dollar := _is("js ts tsx", x.g.id)
+	dollar := x.g.script
 	notes := x.notes
 	note := 0
 	i := 0
@@ -243,7 +243,7 @@ fn _python_blocks(x Code) {
 		at := l.from
 		if _word(x, at) == "async" { at += 1 }
 		w := _word(x, at)
-		if !_is("if for while except class case", w) || x.toks[at].kind != 'w' || (w == "case" && !_has_colon(x, l)) { continue }
+		if !_is("if for while except class case", w) || _kind(x, at) != 'w' || (w == "case" && !_has_colon(x, l)) { continue }
 		k := i + 1
 		while k < len(list) && (list[k].indent > l.indent || (list[k].indent == l.indent && _at(x, list[k].from, "elif else") && _is("if for while", w))) { k += 1 }
 		x.ends[at] = list[k - 1].to - 1
@@ -255,8 +255,8 @@ fn _python_names(x Code) map[int]bool {
 	out := make(map[int]bool)
 	for l in logical(x) {
 		k := l.from
-		if k + 2 < l.to && x.toks[k].kind == 'w' && _word(x, k + 1) == ":" && !_is("else try finally lambda", x.toks[k].text) { out[k] = true }
-		while k + 2 < l.to && x.toks[k].kind == 'w' && _word(x, k + 1) == "=" {
+		if k + 2 < l.to && _kind(x, k) == 'w' && _word(x, k + 1) == ":" && !_is("else try finally lambda", x.toks[k].text) { out[k] = true }
+		while k + 2 < l.to && _kind(x, k) == 'w' && _word(x, k + 1) == "=" {
 			out[k] = true
 			k += 2
 		}
@@ -281,14 +281,14 @@ const _NOT_TYPES = " return throw new else case default goto package import brea
 fn _declared(x Code, i int, out []int) {
 	id := x.g.id
 	t := x.toks[i]
-	if _is("js ts tsx", id) {
+	if x.g.script {
 		if t.kind == 'w' && _is("let const var", t.text) && _plain(x, i) && !_at(x, i - 1, "as < , declare") { _listed(x, i + 1, out) }
 	} else if id == "rs" {
 		if t.text != "let" || _at(x, i - 1, "if while && (") { return }
 		k := pick(_word(x, i + 1) == "mut", i + 2, i + 1)
-		if _at(x, k + 1, ": = ;") && x.toks[k].kind == 'w' { append(out, k) }
+		if _at(x, k + 1, ": = ;") && _kind(x, k) == 'w' { append(out, k) }
 	} else if id == "kt" {
-		if (_is("val var", t.text)) && t.kind == 'w' && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' && _word(x, i + 2) != "." && !_at(x, i - 1, "( ,") { append(out, i + 1) }
+		if _is("val var", t.text) && t.kind == 'w' && _kind(x, i + 1) == 'w' && _word(x, i + 2) != "." && !_at(x, i - 1, "( ,") { append(out, i + 1) }
 	} else if id == "rb" {
 		if t.kind == 'w' && _word(x, i + 1) == "=" && (t.nl || _word(x, i - 1) == ";") && (t.text[0] == '_' || (t.text[0] >= 'a' && t.text[0] <= 'z')) { append(out, i) }
 	} else if id == "go" { _go_names(x, i, out) } else if _is("java cs c", id) { _typed_names(x, i, out) }
@@ -330,20 +330,20 @@ fn _go_names(x Code, i int, out []int) {
 	if t.text == ":=" {
 		if _word(x, i + 1) == "range" { return }
 		k := i - 1
-		while k > 0 && x.toks[k].kind == 'w' && x.toks[k - 1].text == "," { k -= 2 }
+		while k > 0 && _kind(x, k) == 'w' && x.toks[k - 1].text == "," { k -= 2 }
 		if k < 0 || _at(x, k - 1, "case switch") { return }
 		while k < i {
-			if x.toks[k].kind == 'w' { append(out, k) }
+			if _kind(x, k) == 'w' { append(out, k) }
 			k += 2
 		}
-	} else if t.text == "var" && t.kind == 'w' && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' { append(out, i + 1) }
+	} else if t.text == "var" && t.kind == 'w' && _kind(x, i + 1) == 'w' { append(out, i + 1) }
 }
 
 // Tipo nome = 1, outro;
 fn _typed_names(x Code, i int, out []int) {
 	id := x.g.id
 	p := _word(x, i - 1)
-	if !(_is("{ } ; :", p) || (p == "(" && _word(x, i - 2) == "for") || (i > 0 && x.toks[i - 1].kind == 'p')) || x.toks[i].kind != 'w' { return }
+	if !(_is("{ } ; :", p) || (p == "(" && _word(x, i - 2) == "for") || (i > 0 && _kind(x, i - 1) == 'p')) || _kind(x, i) != 'w' { return }
 	k := i
 	n := 0
 	while k < len(x.toks) {
@@ -373,7 +373,7 @@ fn _typed_names(x Code, i int, out []int) {
 	first := k
 	stop := _seek(x, first, "; } )")
 	if stop >= len(x.toks) || _word(x, stop) == "}" || (id == "c" && contains(lower(x.s[x.toks[i].at..x.toks[stop].end]), "unused")) { return }
-	while k < stop && x.toks[k].kind == 'w' {
+	while k < stop && _kind(x, k) == 'w' {
 		if _word(x, k + 1) != "[" || id == "java" { append(out, k) }
 		k = _value_end(x, k) + 2
 		while id == "c" && _word(x, k) == "*" { k += 1 }

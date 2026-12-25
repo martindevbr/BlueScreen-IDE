@@ -60,7 +60,7 @@ fn hushed(x Code, list []Problem) []Problem {
 	for n in x.notes { _noticed(q, x, n, starts, fs) }
 	for i, t in x.toks {
 		if t.kind == 'p' && x.g.id == "cs" && contains(t.text, "pragma") { _noticed(q, x, Note{at: t.at, end: t.end}, starts, fs) }
-		if t.kind == 'o' && (_is("# @ [", t.text)) { _attribute(q, x, i, starts) }
+		if t.kind == 'o' && _is("# @ [", t.text) { _attribute(q, x, i, starts) }
 	}
 	if len(q) == 0 { return list }
 	return filter(list, p => !any(q, k => p.line >= k.from && p.line <= k.to && _silences(k.names, p.rule)))
@@ -87,7 +87,6 @@ fn _silences(names []str, rule str) bool {
 
 fn _noticed(q []_Quiet, x Code, n Note, starts []int, fs []Func) {
 	s := x.s[n.at..n.end]
-	if !any(_HINTS, h => contains(s, h)) && !contains(s, "enable") && !contains(s, "restore") && !contains(s, "NOLINTEND") && !contains(s, "biome") && !contains(s, "todo") { return }
 	mark := filter(_MARKS, m => contains(s, m[..find(m, "|")]))
 	if len(mark) == 0 { return }
 	p := split(mark[0], "|")
@@ -173,7 +172,7 @@ fn _attribute(q []_Quiet, x Code, i int, starts []int) {
 		end = pick(inner, i + 2, i + 1)
 		if _word(x, end) != "[" { return }
 		end = x.toks[end].mate
-	} else if t == "@" && (_is("java kt", id)) {
+	} else if t == "@" && _is("java kt", id) {
 		inner = _word(x, i + 1) == "file"
 		k := pick(inner, i + 3, i + 1)
 		while _word(x, k + 1) == "." { k += 2 }
@@ -237,7 +236,7 @@ fn _item_end(x Code, i int) int {
 	first := min(k, len(x.toks) - 1)
 	while _at(x, first, "pub unsafe async") { first = _next(x, first) }
 	list := id == "rs" && !_at(x, first, _RUST_ITEMS)
-	loose := !contains(_SEMIS, id) || contains(_SCRIPT, id)
+	loose := !contains(_SEMIS, id) || x.g.script
 	while k < len(x.toks) {
 		t := x.toks[k]
 		if t.text == ";" || (list && t.text == ",") { return k }

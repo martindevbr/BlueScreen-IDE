@@ -58,39 +58,40 @@ const _MAY_FOLLOW = " case default function async class interface type enum stru
 
 // Um comando que sai, no começo de uma linha ou logo depois de { } ou ; e o que vem depois dele no mesmo bloco.
 fn _dead_code(f _Found) {
-	t := f.x.toks
-	id := f.x.g.id
+	x := f.x
+	t := x.toks
+	id := x.g.id
 	// sem ; no fim, o comando acaba com a linha
 	semis := contains(_SEMIS, id)
-	loose := !semis || _is("js ts tsx", id)
+	loose := !semis || x.g.script
 	jumps := _jumps(id)
 	for i in 1..len(t) {
 		if t[i].kind != 'w' || !contains(jumps, t[i].text) { continue }
 		p := t[i - 1]
 		start := p.kind == 'o' && _is("{ } ;", p.text)
 		if !semis && t[i].nl && !start { start = p.kind != 'o' && !_is("else do try", p.text) }
-		if !start || _at(f.x, i + 1, ": = ( .") && id != "ps1" && _word(f.x, i + 1) != "(" { continue }
+		if !start || _at(x, i + 1, ": = ( .") && id != "ps1" && _word(x, i + 1) != "(" { continue }
 		k := i + 1
 		// return(valor): T, um método com esse nome
-		if _word(f.x, k) == "?" || (_word(f.x, k) == "(" && t[k].mate > 0 && _at(f.x, t[k].mate + 1, ": {")) { continue }
+		if _word(x, k) == "?" || (_word(x, k) == "(" && t[k].mate > 0 && _at(x, t[k].mate + 1, ": {")) { continue }
 		while k < len(t) && t[k].text != "}" && t[k].text != ")" && t[k].kind != 'p' {
 			if semis && t[k].text == ";" { break }
 			if t[k].nl && loose && !_goes_on(t[k - 1], t[k]) && !(id == "ps1" && t[k - 2].text == "-" && t[k - 2].end == t[k - 1].at) { break }
 			if t[k].mate > k { k = t[k].mate }
 			k += 1
 		}
-		if !loose || _word(f.x, k) == ";" {
-			if _word(f.x, k) != ";" { continue }
-			while _word(f.x, k) == ";" { k += 1 }
+		if !loose || _word(x, k) == ";" {
+			if _word(x, k) != ";" { continue }
+			while _word(x, k) == ";" { k += 1 }
 		}
 		if k >= len(t) || t[k].kind == 'p' || _is("} ) # @ [ ::", t[k].text) || _is(_MAY_FOLLOW, t[k].text) { continue }
 		// um nome todo em maiúsculas é um macro
-		if (_is("c cpp", id)) && t[k].kind == 'w' && upper(t[k].text) == t[k].text { continue }
+		if _is("c cpp", id) && t[k].kind == 'w' && upper(t[k].text) == t[k].text { continue }
 		// "var a, b;" no fim de uma função minificada só declara
-		if t[k].text == "var" && _at(f.x, k + 2, ", ; }") { continue }
+		if t[k].text == "var" && _at(x, k + 2, ", ; }") { continue }
 		// return gen\n("..."): o parêntese continua a linha de cima
-		if _is("js ts tsx", id) && t[k].text == "(" && t[k - 1].text != ";" { continue }
-		if _word(f.x, k + 1) == ":" || (id == "cs" && _declares(f.x, k)) { continue }
+		if x.g.script && t[k].text == "(" && t[k - 1].text != ";" { continue }
+		if _word(x, k + 1) == ":" || (id == "cs" && _declares(x, k)) { continue }
 		_warn(f, t[k].at, "Código depois de '${t[i].text}' nunca roda", "unreachable")
 	}
 }
@@ -152,13 +153,13 @@ fn _keys(f _Found) {
 	if !_is("js ts tsx py rb lua php", id) { return }
 	for i, t in x.toks {
 		if t.mate <= i || t.text == "(" || (t.text == "[") != (id == "php") { continue }
-		if _is("js ts tsx", id) && !_object(x, i) { continue }
+		if x.g.script && !_object(x, i) { continue }
 		seen := make(map[str]bool)
 		k := i + 1
 		while k < t.mate {
 			key := x.toks[k]
 			j := k + 1
-			if id == "lua" && key.text == "[" && key.mate == k + 2 && x.toks[k + 1].kind != 'w' {
+			if id == "lua" && key.text == "[" && key.mate == k + 2 && _kind(x, k + 1) != 'w' {
 				key = x.toks[k + 1]
 				j = k + 3
 			}
@@ -201,7 +202,7 @@ const _FOCUS = ["it", "test", "describe", "context", "suite", "specify"]
 fn _left_behind(f _Found) {
 	x := f.x
 	id := x.g.id
-	js := _is("js ts tsx", id)
+	js := x.g.script
 	for i, t in x.toks {
 		if t.kind != 'w' { continue }
 		p := _word(x, i - 1)
@@ -218,9 +219,9 @@ fn _left_behind(f _Found) {
 			k := i + 1
 			while _word(x, k) == "." && _at(x, k + 1, "concurrent describe parallel serial") { k += 2 }
 			if _word(x, k + 1) == "only" { only = k }
-			focus = (contains(_FOCUS, t.text) && _word(x, k) == "." && _word(x, k + 1) == "only" && _at(x, k + 2, "( .")) || (_is("fit fdescribe", t.text) && n == "(" && x.toks[min(len(x.toks) - 1, i + 2)].kind == 's')
+			focus = (contains(_FOCUS, t.text) && _word(x, k) == "." && _word(x, k + 1) == "only" && _at(x, k + 2, "( .")) || (_is("fit fdescribe", t.text) && n == "(" && _kind(x, i + 2) == 's')
 		}
-		if id == "rb" && t.nl { focus = _is("fit fdescribe fcontext fspecify fexample fscenario ffeature", t.text) && i + 1 < len(x.toks) && x.toks[i + 1].kind == 's' }
+		if id == "rb" && t.nl { focus = _is("fit fdescribe fcontext fspecify fexample fscenario ffeature", t.text) && i + 1 < len(x.toks) && _kind(x, i + 1) == 's' }
 		if focus {
 			_warn(f, t.at, "Teste focado: só ele roda, os outros são pulados", "focused-test")
 			// it.only vira it; fit vira it
@@ -231,9 +232,9 @@ fn _left_behind(f _Found) {
 
 // Depois de a.b.c que começa em `i`.
 fn _chain(x Code, i int) int {
-	if i >= len(x.toks) || x.toks[i].kind != 'w' { return i }
+	if i >= len(x.toks) || _kind(x, i) != 'w' { return i }
 	k := i + 1
-	while _at(x, k, ". -> ::") && k + 1 < len(x.toks) && x.toks[k + 1].kind == 'w' { k += 2 }
+	while _at(x, k, ". -> ::") && _kind(x, k + 1) == 'w' { k += 2 }
 	return k
 }
 
@@ -254,7 +255,7 @@ fn _same_sides(f _Found) {
 		e := _chain(x, i)
 		if _word(x, e) != "=" || _at(x, i - 1, ", ( .") || _chain(x, e + 1) != e + 1 + e - i || !_said_same(x, i, e + 1, e - i) { continue }
 		n := 2 * e - i + 1
-		if n < len(x.toks) && x.toks[n].text != ";" && (!x.toks[n].nl || x.toks[n].kind == 'o') && x.toks[n].text != "}" { continue }
+		if n < len(x.toks) && x.toks[n].text != ";" && (!x.toks[n].nl || _kind(x, n) == 'o') && x.toks[n].text != "}" { continue }
 		// no corpo de uma classe, "x = x" copia o de fora
 		if e - i > 1 || _is("js java c cpp cs", id) || (id == "py" && _in_def(x, i)) { _warn(f, t.at, "'${x.s[t.at..x.toks[e - 1].end]}' recebe ele mesmo", "self-assign") }
 	}
@@ -329,7 +330,7 @@ fn _brought(x Code, from int, to int, py_from bool) []Tok {
 	js := id != "py"
 	if js && !any(x.toks[from..to], q => q.text == "from") { return out }
 	k := from
-	while k < to && !(js && x.toks[k].text == "from" && x.toks[k].kind == 'w' && x.toks[min(len(x.toks) - 1, k + 1)].kind == 's') {
+	while k < to && !(js && x.toks[k].text == "from" && _kind(x, k) == 'w' && _kind(x, min(len(x.toks) - 1, k + 1)) == 's') {
 		n := x.toks[k]
 		p := _word(x, k - 1)
 		// "import a.b" costuma ser pelo que o arquivo faz ao carregar

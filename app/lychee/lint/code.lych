@@ -75,15 +75,20 @@ fn _lost_words(x Code) {
 		if t.kind != 'w' || i == 0 { continue }
 		p := x.toks[i - 1]
 		next := _word(x, i + 1)
-		if t.text == "else" && (_is("{ ( =", p.text)) && p.kind == 'o' && !_is(": ( , } = )", next) { _accuse(x, t.at, "'else' sem um 'if' antes") }
+		if t.text == "else" && _is("{ ( =", p.text) && p.kind == 'o' && !_is(": ( , } = )", next) { _accuse(x, t.at, "'else' sem um 'if' antes") }
 		if _is("if while switch", t.text) && next == "(" && _word(x, i + 2) == ")" && _is("{ } ; else", p.text) && id != "go" { _accuse(x, t.at, "'${t.text}' sem condição") }
-		if (_is("java cs", id)) && (_is("catch finally", t.text)) && p.text != "}" && (_is("( {", next)) && p.text != "." { _accuse(x, t.at, "'${t.text}' sem um 'try' antes") }
+		if _is("java cs", id) && _is("catch finally", t.text) && p.text != "}" && _is("( {", next) && p.text != "." { _accuse(x, t.at, "'${t.text}' sem um 'try' antes") }
 	}
 }
 
 fn _word(x Code, i int) str {
 	if i < 0 || i >= len(x.toks) { return "" }
 	return x.toks[i].text
+}
+
+fn _kind(x Code, i int) byte {
+	if i < 0 || i >= len(x.toks) { return 0 }
+	return x.toks[i].kind
 }
 
 // O pedaço `i` é uma destas palavras?
@@ -157,10 +162,10 @@ fn _python_lines(x Code) {
 		}
 		last := said[len(said) - 1]
 		if w == "async" { w = _word(x, l.from + 1) }
-		if (w == "elif" && !_is("if elif", last)) || (w == "else" && !_is("if elif for while except", last)) || ((_is("except finally", w)) && !_is("try except else", last)) { _accuse(x, at, "'${w}' sem o que vem antes dele") }
+		if (w == "elif" && !_is("if elif", last)) || (w == "else" && !_is("if elif for while except", last)) || (_is("except finally", w) && !_is("try except else", last)) { _accuse(x, at, "'${w}' sem o que vem antes dele") }
 		said[len(said) - 1] = w
 		wants = _word(x, l.to - 1) == ":"
-		if _is(_OPENS, w) && x.toks[l.from].kind == 'w' && !_has_colon(x, l) {
+		if _is(_OPENS, w) && _kind(x, l.from) == 'w' && !_has_colon(x, l) {
 			_accuse(x, x.toks[l.to - 1].at, "Falta ':' no fim de '${w}'")
 			wants = true
 		}
@@ -196,11 +201,11 @@ fn _ends(x Code) {
 			starts = _is("function if do repeat", w)
 		} else if id == "rb" {
 			starts = _ruby_opens(x, i, loop)
-			if starts && (_is("while until for", w)) { loop = true }
+			if starts && _is("while until for", w) { loop = true }
 			if _named(x, i) { continue }
 		} else {
 			if !_command(x, i) { continue }
-			if (_is("[ [[", w)) && !_tested(x, i) { _accuse(x, t.at, "'${w}' não fechado") }
+			if _is("[ [[", w) && !_tested(x, i) { _accuse(x, t.at, "'${w}' não fechado") }
 			if w[0] == '-' && _at(x, i - 1, "if elif while until") { _accuse(x, t.at, "Falta [ antes de '${w}'") }
 			starts = _is("if case do {", w)
 		}

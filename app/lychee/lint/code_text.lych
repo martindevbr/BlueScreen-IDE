@@ -21,8 +21,8 @@ struct Note { at int  end int }
 // Um <<TEXTO cujo conteúdo começa na linha de baixo.
 struct _Late { id str  loose bool  at int }
 
-// `plain`: um < deste arquivo já não era uma tag; não se tenta de novo.
-struct Tongue { id str  title str  line []str  open str  close str  nest bool  plain bool }
+// `script`: JavaScript e os parentes. `plain`: um < deste arquivo já não era uma tag; não se tenta de novo.
+struct Tongue { id str  title str  line []str  open str  close str  nest bool  plain bool  script bool  quotes [][]str }
 
 // id | título | extensões | comentário de linha | de bloco | n: um dentro do outro
 const TONGUES = ["py|python|py pyw pyi|#||", "js|javascript|js mjs cjs jsx|//|/* */|", "ts|typescript|ts mts cts|//|/* */|", "tsx|typescript|tsx|//|/* */|", "java|java|java|//|/* */|", "rs|rust|rs|//|/* */|n", "go|go|go|//|/* */|", "c|c|c|//|/* */|", "cpp|c++|h cc cpp cxx hpp hh hxx inl ipp|//|/* */|", "cs|c#|cs|//|/* */|", "kt|kotlin|kt kts|//|/* */|n", "php|php|php phtml|// #|/* */|", "rb|ruby|rb rake gemspec|#||", "lua|lua|lua|--||", "sh|shell|sh bash ksh|#||", "ps1|powershell|ps1 psm1 psd1|#|<# #>|"]
@@ -31,7 +31,7 @@ fn tongue_of(ext str) ?Tongue {
 	for l in TONGUES {
 		p := split(l, "|")
 		if !contains(" ${p[2]} ", " ${ext} ") { continue }
-		g := Tongue{id: p[0], title: p[1], line: words(p[3]), nest: p[5] == "n"}
+		g := Tongue{id: p[0], title: p[1], line: words(p[3]), nest: p[5] == "n", script: _is("js ts tsx", p[0]), quotes: filter(map(_QUOTES, q => split(q, "|")), q => _is(q[0], p[0]))}
 		b := words(p[4])
 		if len(b) == 2 {
 			g.open = b[0]
@@ -124,6 +124,17 @@ fn _after_value(x Code) bool {
 	if t.text == "}" { return !x.nl }
 	if t.text == ")" && t.mate > 0 { return !_is("if while for", x.toks[t.mate - 1].text) }
 	return t.kind != 'o' || _is("] ) ++ --", t.text)
+}
+
+// linguagens | aspas | o sinal que escapa | l: cabem quebras; t: a aspa dobrada é uma só | o que abre código dentro
+const _QUOTES = ["js ts tsx|\"'|\\||", "js ts tsx|`|\\|l|\${", "py lua java go c cpp cs|\"'|\\||", "kt|\"|\\||\${", "kt|'|\\||", "rs|\"|\\|l|", "php rb|'|\\|l|", "php|\"`|\\|l|{$", "rb|\"`|\\|l|#{", "sh|\"|\\|l|$( \${", "ps1|'||lt|", "ps1|\"|`|lt|$("]
+
+// O texto comum que a aspa em `i` abre; 0 se nesta linguagem ela não abre nada.
+fn _quoted(x Code, i int) int {
+	for p in x.g.quotes {
+		if one_of(p[1], x.s[i]) { return _quotes(x, i, i + 1, x.s[i], (p[2] + "\0")[0], contains(p[3], "l"), contains(p[3], "t"), words(p[4])) }
+	}
+	return 0
 }
 
 // Um texto entre aspas. `esc`: o sinal que escapa, 0 se nenhum. `into`: o que abre código dentro do texto.
@@ -228,10 +239,11 @@ fn _one(x Code, i int) int {
 		return i + 2
 	}
 	e := 0
-	if id == "py" { e = _in_python(x, i) } else if _is("js ts tsx", id) { e = _in_script(x, i) } else if id == "rs" { e = _in_rust(x, i) } else if _is("c cpp cs", id) { e = _in_c(x, i) } else if _is("kt java go", id) { e = _in_java(x, i) } else if id == "php" { e = _in_php(x, i) } else if id == "rb" { e = _in_ruby(x, i) } else if id == "sh" { e = _in_shell(x, i) } else if id == "ps1" { e = _in_power(x, i) } else if c == '"' || c == '\'' { e = _quotes(x, i, i + 1, c, '\\', false, false, []) }
+	if id == "py" { e = _in_python(x, i) } else if g.script { e = _in_script(x, i) } else if id == "rs" { e = _in_rust(x, i) } else if _is("c cpp cs", id) { e = _in_c(x, i) } else if _is("kt java go", id) { e = _in_java(x, i) } else if id == "php" { e = _in_php(x, i) } else if id == "rb" { e = _in_ruby(x, i) } else if id == "sh" { e = _in_shell(x, i) } else if id == "ps1" { e = _in_power(x, i) }
+	if e == 0 && one_of("\"'`", c) { e = _quoted(x, i) }
 	if e != 0 { return e }
 	if is_digit(c) { return _add(x, 'n', i, _digits_end(s, i, id)) }
-	if word_byte(c) || (c == '$' && id != "rs") || (c == '@' && (_is("rb cs", id))) {
+	if word_byte(c) || (c == '$' && id != "rs") || (c == '@' && _is("rb cs", id)) {
 		k := i + 1
 		while k < len(s) && (word_byte(s[k]) || (s[k] == '$' && id != "rb")) { k += 1 }
 		return _add(x, 'w', i, k)
@@ -253,7 +265,7 @@ fn _digits_end(s str, i int, id str) int {
 	k := i + 1
 	while k < len(s) {
 		more := word_byte(s[k])
-		if k + 1 < len(s) && !more { more = (s[k] == '.' && is_digit(s[k + 1])) || (s[k] == '\'' && (_is("c cpp", id)) && word_byte(s[k + 1])) }
+		if k + 1 < len(s) && !more { more = (s[k] == '.' && is_digit(s[k + 1])) || (s[k] == '\'' && _is("c cpp", id) && word_byte(s[k + 1])) }
 		if !more { break }
 		k += 1
 	}

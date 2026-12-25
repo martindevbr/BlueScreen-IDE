@@ -16,7 +16,7 @@ fn _same_tests(f _Found) {
 	} else if id != "sh" {
 		i := 0
 		while i < len(x.toks) {
-			if (_is("if unless", x.toks[i].text)) && x.toks[i].kind == 'w' && _plain(x, i) && _weight(x, i) == 2 { _asked(f, pick(_is("lua rb", id), _words_asked(x, i), _braces_asked(x, i))) }
+			if _is("if unless", x.toks[i].text) && _kind(x, i) == 'w' && _plain(x, i) && _weight(x, i) == 2 { _asked(f, pick(_is("lua rb", id), _words_asked(x, i), _braces_asked(x, i))) }
 			i = max(i, macro_end(x, i)) + 1
 		}
 	}
@@ -54,7 +54,7 @@ fn _may_change(x Code, from int, to int) bool {
 	if to - from > 2 && _word(x, from) == "(" && x.toks[from].mate == to - 1 { return _may_change(x, from + 1, to - 1) }
 	// <-canal do Go tira outro valor a cada vez
 	if x.g.id == "go" && contains(x.s[x.toks[from].at..x.toks[to - 1].end], "<-") { return true }
-	return any(x.toks[from..to], t => (t.kind == 'o' && _is("( ++ -- = := { !", t.text) && !(t.text == "!" && x.g.id != "rs")) || (t.kind == 'w' && (_is("await yield", t.text))) || (t.kind == 's' && contains(t.text, "{")))
+	return any(x.toks[from..to], t => (t.kind == 'o' && _is("( ++ -- = := { !", t.text) && !(t.text == "!" && x.g.id != "rs")) || (t.kind == 'w' && _is("await yield", t.text)) || (t.kind == 's' && contains(t.text, "{")))
 }
 
 fn _braces_asked(x Code, i int) []_Branch {
@@ -123,7 +123,7 @@ fn _binds(x Code, i int) int {
 	t := x.toks[i]
 	id := x.g.id
 	if t.kind == 'n' || t.kind == 's' { return 9 }
-	if id == "ps1" && ((t.text == "-" && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' && x.toks[i + 1].at == t.end) || (t.kind == 'w' && _word(x, i - 1) == "-" && x.toks[i - 1].end == t.at)) {
+	if id == "ps1" && ((t.text == "-" && _kind(x, i + 1) == 'w' && x.toks[i + 1].at == t.end) || (t.kind == 'w' && _word(x, i - 1) == "-" && x.toks[i - 1].end == t.at)) {
 		w := lower(pick(t.text == "-", _word(x, i + 1), t.text))
 		return pick(w == "or", 1, pick(w == "and", 2, pick(_is("eq ne", w), 4, -1)))
 	}
@@ -138,7 +138,7 @@ fn _binds(x Code, i int) int {
 	if t.text == "||" { return 1 }
 	if t.text == "&&" { return 2 }
 	// >> e << vêm em dois pedaços
-	if (_is("< >", t.text)) && ((_word(x, i + 1) == t.text && x.toks[i + 1].at == t.end) || (_word(x, i - 1) == t.text && x.toks[i - 1].end == t.at)) { return -1 }
+	if _is("< >", t.text) && ((_word(x, i + 1) == t.text && x.toks[i + 1].at == t.end) || (_word(x, i - 1) == t.text && x.toks[i - 1].end == t.at)) { return -1 }
 	if _is("== != === !== <= >= < > =~ <=> ~=", t.text) { return 4 }
 	if _is(". ?. -> :: + - * / % ! [ ] ( ) ++ --", t.text) { return 9 }
 	if t.text == "&" && !(i > 0 && _ends_value(x, i - 1)) { return 9 }
@@ -193,8 +193,8 @@ fn _same_choice(f _Found, i int) {
 	if x.g.id == "py" {
 		if x.toks[i].nl || _word(x, i + 1) == ":" { return }
 		q := i - 1
-		while q > 0 && !(_word(x, q) == "if" && x.toks[q].kind == 'w') {
-			if (x.toks[q].kind == 'o' && x.toks[q].mate > q) || x.toks[q].text == "else" { return }
+		while q > 0 && !(_word(x, q) == "if" && _kind(x, q) == 'w') {
+			if (_kind(x, q) == 'o' && x.toks[q].mate > q) || x.toks[q].text == "else" { return }
 			q = _back(x, q)
 		}
 		if q <= 0 { return }
