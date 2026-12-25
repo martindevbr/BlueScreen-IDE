@@ -240,7 +240,7 @@ fn _script_in(text str) !_Script {
 	start := find(text, "```")
 	if start < 0 { fail oops(422, "a IA respondeu sem o script") }
 	end := find_last(text, "```")
-	if end <= start { fail oops(422, "a IA mandou o script pela metade") }
+	if end < start + 3 { fail oops(422, "a IA mandou o script pela metade") }
 	// a primeira linha do bloco é o nome da linguagem, ou vazia
 	body := trim_end(replace(cut_at(text[start + 3..end], "\n").right, "\r\n", "\n"))
 	if clean(body) == "" { fail oops(422, "a IA devolveu um script vazio") }

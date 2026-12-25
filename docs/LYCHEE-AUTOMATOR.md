@@ -43,7 +43,7 @@ O que mexe na tela, no som, na área de transferência ou em contas de fora só 
 
 **Endpoint pela rede local.** Só chega o de um fluxo que diz aceitar a rede, pelo porteiro (`rede/`) e em HTTPS com o certificado do PC; nenhuma outra rota do Automator atende de longe. Ligar por aqui mantém o jeito em que a rede já está.
 
-**Segredos.** `{{cred:nome}}` e `{{vault:nome}}` só valem escritos no próprio nó (`refs.lych`): num dado que chega são texto. Uma chamada com um segredo do Cofre é feita pelo núcleo, que confere o destino, não segue redirecionamento e tira o valor da resposta; o processo do fluxo não o vê. `tests/cofre_automator.lych` e `tests/credencial_uso.mjs` conferem isso e a janela de digitar.
+**Segredos.** `{{cred:nome}}` e `{{vault:nome}}` só valem escritos no próprio nó (`refs.lych`): num dado que chega são texto. Uma chamada com um segredo do Cofre é feita pelo núcleo, que confere o destino, não segue redirecionamento e tira o valor da resposta; o processo do fluxo não o vê. `tests/cofre_automator.lych` e `tests/cofre_uso.lych` conferem isso e a janela de digitar.
 
 `automation-memoria.json`, ao lado dos fluxos, guarda os valores do nó Mudou desde a última vez?. O valor novo só entra quando a execução termina bem: se o aviso não saiu, a mudança é avisada de novo na próxima.
 
