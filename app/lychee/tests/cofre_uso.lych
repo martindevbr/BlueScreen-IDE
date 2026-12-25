@@ -7,6 +7,7 @@ import "fora.lych"
 import "janela_apoio.lych"
 
 const _PASS = "Zq7~segredo~Kx91mW~#ção"
+const _USER = "ana-da-contabilidade"
 const _TOKEN = "ghp_Colado_8812_abcdef"
 
 fn _box(o Program) ?int {
@@ -69,10 +70,11 @@ fn _type_one(c _Case) ! {
 	edits := _fields(h)
 	_press(h, "Guardar")?
 	check(t, "campo vazio não passa", soon(2000, () => contains(_texts(h), "Preencha: Usuário")) && _box(c.o) == h, "")
-	type_into(edits[0].h, "ana")
+	type_into(edits[0].h, _USER)
 	type_into(edits[1].h, _PASS)
 	sleep(400)
-	check(t, "outro programa lê o usuário mas não a senha", text_inside(edits[0].h) == "ana" && !contains(text_inside(edits[1].h), "segredo"), "")
+	check(t, "outro programa lê o usuário mas não a senha", text_inside(edits[0].h) == _USER && !contains(text_inside(edits[1].h), "segredo"), "")
+	check(t, "o teste acha na memória o que a caixa mostra (a senha, o próprio Windows cifra)", !_nowhere(c.o, _USER)?, "")
 	_press(h, "Guardar")?
 	a := answer(r)
 	check(t, "guardou", a.status == 200, a.text)
@@ -88,7 +90,7 @@ fn _again(c _Case) ! {
 	before := dig_text(_entry(c, "banco"), "value")
 	r := _post(c, "{\"action\":\"enter\",\"name\":\"banco\"}")
 	h := _wait_box(c.o)?
-	check(t, "o usuário aparece, a senha não", map(_fields(h), p => p.title) == ["ana", ""], "")
+	check(t, "o usuário aparece, a senha não", map(_fields(h), p => p.title) == [_USER, ""], "")
 	_press(h, "Guardar")?
 	check(t, "em branco mantém", answer(r).status == 200 && before != "" && dig_text(_entry(c, "banco"), "value") != before && _nowhere(c.o, _PASS)?, "")
 	// um pedido que diz que a senha é um campo aberto não a mostra

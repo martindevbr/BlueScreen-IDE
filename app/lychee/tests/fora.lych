@@ -172,6 +172,29 @@ fn times_in_memory(pid int, text str) !int {
 	return n
 }
 
+// As portas em que um programa, ou o que ele abriu, escuta fora desta máquina: a primeira já faz o Windows perguntar à
+// pessoa se o libera na rede.
+fn exposed(pid int) ![]str {
+	ours := [pid]
+	i := 0
+	while i < len(ours) {
+		for p in win.processes() {
+			if p.parent == ours[i] && !contains(ours, p.id) { append(ours, p.id) }
+		}
+		i += 1
+	}
+	r := run([(env("SYSTEMROOT") or "C:\\Windows") + "\\System32\\netstat.exe", "-ano"])?
+	out := []
+	for l in split(r.out, "\n") {
+		w := filter(split(trim(l), " "), x => x != "")
+		if len(w) < 4 || !contains(["TCP", "UDP"], w[0]) || !contains(map(ours, x => str(x)), w[len(w) - 1]) { continue }
+		// as que estão à espera de alguém têm o outro lado vazio
+		if !contains(["0.0.0.0:0", "[::]:0", "*:*"], w[2]) || starts_with(w[1], "127.") || starts_with(w[1], "[::1]") { continue }
+		append(out, "${w[0]} ${w[1]}")
+	}
+	return out
+}
+
 // Os navegadores que um programa abriu, também depois de ele sair.
 fn browsers_of(pid int) []int { return map(filter(win.processes(), p => p.parent == pid && lower(p.name) == "msedgewebview2.exe"), p => p.id) }
 

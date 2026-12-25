@@ -29,7 +29,10 @@ fn check(t Trial, what str, ok bool, extra str) {
 		t.bad += 1
 	}
 	more := ""
-	if extra != "" { more = "  (${extra[..min(300, len(extra))]})" }
+	said_ := trim(extra)
+	// de quem passou basta a primeira linha
+	if ok { said_ = split(said_, "\n")[0] }
+	if said_ != "" { more = "  (${said_[..min(300, len(said_))]})" }
 	println("${word} ${what}${more}")
 	flush()
 }

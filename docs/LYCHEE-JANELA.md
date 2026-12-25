@@ -29,23 +29,23 @@ app\lychee\montar.ps1 -Testes                                    roda os testes 
 app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e instalador em app\target\lychee\pacote
 ```
 
-`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `lychee build app/lychee/tests/estacao.lych -o target/estacao.exe` e `target\estacao.exe <comando>` roda um comando numa estação de janelas à parte: outra tela e outra área de transferência, sem tocar na de quem está no PC. Um teste com navegador roda por vez neste computador, e tudo o que ele abriu acaba junto com ele, mesmo que falhe ou seja morto.
+`BLUESCREEN_JANELA=fora` abre a janela fora da tela e sem foco. `lychee build app/lychee/tests/estacao.lych -o target/estacao.exe` monta quem roda um teste longe da pessoa: `target\estacao.exe --tela <comando>` numa área de trabalho só dele, onde as janelas aparecem sem ninguém ver, e `target\estacao.exe <comando>` numa estação à parte, com outra área de transferência e sem janelas à vista. Ela confere onde o programa ficou antes de abrir qualquer coisa. Os testes da janela são um programa, `tests/janela.lych`: `target\estacao.exe --tela target\janela.exe [partes de nomes]`; `cofre` e `credencial` copiam e colam, e só rodam sem `--tela`.
 
 | Teste | O que cobre |
 |---|---|
-| `tests/janela_uso.mjs` | abrir, lembrar o lugar, segundo início, links, baixar, soltar arquivos, queda da página, Estúdio, bandeja, documento, sem WebView2 |
-| `tests/janela_tela.mjs` | maximizar, tela cheia, minimizar, tela que sumiu, escolher pasta, 1.500 mensagens de lixo |
-| `tests/cofre_uso.mjs` | as caixas de verdade, a área de transferência e a memória do programa depois |
+| `janela.lych`: uso | abrir, lembrar o lugar, segundo início, links, baixar, soltar arquivos, queda da página, Estúdio, bandeja, documento, sem WebView2 |
+| `janela.lych`: tela | maximizar, tela cheia, minimizar, tela que sumiu, escolher pasta, 1.500 mensagens de lixo |
+| `janela.lych`: cofre, credencial | as caixas de verdade, a área de transferência e a memória do programa depois |
 | `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa, desinstalar |
 | `tests/caixas.py` | todas as caixas, em 4 escalas, 3 alturas de tela, clara e escura: botões inteiros e pintados, molduras iguais, Tab sempre à vista |
 | `tests/meia_extracao.lych` | 60 quedas em instantes ao acaso enquanto se extrai |
 | `tests/rascunhos_uso.mjs` | o texto volta depois de o programa ser morto digitando, com o arquivo mudado ou apagado por fora |
 | `tests/gravacao_quedas.lych` | 500 mortes durante gravações: o arquivo está sempre inteiro |
-| `tests/uma_so.mjs` | dez inícios ao mesmo tempo: sobra um programa e uma janela |
+| `janela.lych`: uma_so | dez inícios ao mesmo tempo: sobra um programa e uma janela |
 | `tests/tecla_medir.mjs` | da tecla à tinta, com e sem guardar o texto |
-| `tests/sair_cedo.mjs` | sair enquanto a página ainda carrega |
-| `tests/resto_navegador.mjs` | o processo do navegador sai junto com a IDE |
-| `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
+| `janela.lych`: cedo | sair enquanto a página ainda carrega |
+| `janela.lych`: navegador | o processo do navegador sai junto com a IDE |
+| `janela.lych`: passeio | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.lych` | DLLs com nome do Windows ao lado do instalador |
 | `tests/captura_igual.mjs` | cada janela e a tela mostram o mesmo que no núcleo em Rust |
 | `tests/captura_medir.mjs` | quadros por segundo e processador, contra o núcleo em Rust |

@@ -33,6 +33,8 @@ fn using_window(t Trial) ! {
 fn _basics(t Trial, o Program, p longan.Page, dir str) ! {
 	pid := o.proc.id
 	check(t, "a página sabe que está na janela", holds(p, "BS_DESKTOP === true && BS_DOC === false && document.documentElement.classList.contains('desktop')"), "")
+	exposed_ := exposed(pid)?
+	check(t, "não escuta fora desta máquina", len(exposed_) == 0, "${exposed_}")
 	check(t, "config diz que há janela", dig(parsed(ask(t, "config").text), "desktop") == JBool(true), "")
 	// a página começa antes de a janela aparecer
 	seen := () => len(filter(windows_of(pid), w => w.shown && w.class == MAIN))
