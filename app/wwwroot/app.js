@@ -1802,10 +1802,17 @@ async function runLint(tab = S.active, quiet) {
   try {
     const r = await api('lint', { project: tab.project, file: tab.path });
     if (!S.tabs.includes(tab)) return; // a aba fechou (ou o arquivo foi movido) enquanto o lint rodava
-    if (r.client === 'ts' && (tab.lang === 'typescript' || tab.lang === 'javascript')) { const d = await tsDiagnostics(tab); r.problems = r.problems.concat(d); if (d.length || !r.problems.length) r.tool = (r.tool || '') + (r.tool && r.tool.includes('typescript') ? '' : ' + typescript'); }
-    tab.problems = r.problems; tab.lintTool = r.tool || r.note;
-    tab.toolProblems = r.problems.slice(0, r.extra || 0); // o que só a ferramenta sabe dizer: o lint ao vivo não apaga
-    lintMarkers(tab); renderProblems(tab);
+    const show = () => {
+      tab.problems = r.problems; tab.lintTool = r.tool || r.note;
+      tab.toolProblems = r.problems.slice(0, r.extra || 0); // o que só a ferramenta sabe dizer: o lint ao vivo não apaga
+      lintMarkers(tab);
+    };
+    if (r.client === 'ts' && (tab.lang === 'typescript' || tab.lang === 'javascript')) {
+      show(); // o TypeScript do editor pode demorar, e o que o núcleo achou não espera por ele
+      const d = await tsDiagnostics(tab); if (!S.tabs.includes(tab)) return;
+      r.problems = r.problems.concat(d); if (d.length || !r.problems.length) r.tool = (r.tool || '') + (r.tool && r.tool.includes('typescript') ? '' : ' + typescript');
+    }
+    show();
     if (r.problems.length) { if (quiet !== 'auto') $('#problems').hidden = false; } else if (!quiet) toast(r.tool ? 'Lint ok' : r.note);
     return r;
   } catch (e) { toast('Lint falhou: ' + e.message); }

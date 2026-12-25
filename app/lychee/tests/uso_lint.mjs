@@ -19,7 +19,8 @@ if(x){ await text('// oi\n'+files['src/A.java']); await sleep(1500); check('o qu
 await js(`openFile('src/d.ts','editor').then(()=>1)`); await sleep(500);
 const T="it.only('a', () => {\n  debugger;\n});\n// eslint-disable-next-line no-debugger\ndebugger;\n";
 fs.writeFileSync(P+'/src/e.test.ts',T);
-await js(`openFile('src/e.test.ts','editor').then(()=>runLint(S.active,true)).then(()=>1)`); x=(await problems()).replace(/ \d+:TS\d+/g,''); check('um comentário cala só a regra e a linha dele',x==='1:focused-test 2:debugger',x);
+await js(`window.ts0=tsDiagnostics; window.tsDiagnostics=()=>new Promise(()=>{}); openFile('src/e.test.ts','editor').then(()=>{ runLint(S.active,true); return 1; })`); x=await wait(p=>p!=='');
+check('o que o núcleo achou não espera pelo TypeScript do editor',x==='1:focused-test 2:debugger',x); await js(`window.tsDiagnostics=ts0; runLint(S.active,true).then(()=>1)`); x=(await problems()).replace(/ \d+:TS\d+/g,''); check('um comentário cala só a regra e a linha dele',x==='1:focused-test 2:debugger',x);
 // enquanto o servidor de linguagem ainda chega, o Monaco cancela o pedido e diz que não há conserto: pede-se de novo
 const fix=async(line,title)=>{ await js(`editor.setPosition({lineNumber:${line},column:3}); editor.focus()`); for(let i=0;i<150;i++){ if(i%30===0) await js(`editor.trigger('t','editor.action.quickFix')`); if(await js(`[...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e=>e.textContent.includes(${JSON.stringify(title)}))`))break; await sleep(100); } await shot('l3-conserto-'+line); await key('Enter','Enter',13); await sleep(500); };
 await fix(1,'Desfocar o teste'); await fix(2,'Remover'); x=await js('S.active.model.getValue()'); check('a lâmpada conserta',x===T.replace('.only','').replace('  debugger;\n','  \n'),x);
