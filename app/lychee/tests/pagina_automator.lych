@@ -9,6 +9,10 @@ import "pagina_apoio.lych"
 const _WATCH = "{\"name\":\"Vigiar o site\",\"active\":false,\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.schedule\",\"params\":{\"mode\":\"interval\",\"every_minutes\":5},\"position\":[60,80]},{\"id\":\"m\",\"type\":\"logic.changed\",\"params\":{\"value\":\"{{input.at}}\",\"key\":\"\",\"first\":\"yes\"},\"position\":[300,80]},{\"id\":\"s\",\"type\":\"util.text\",\"params\":{\"text\":\"mudou para {{input.now}}\"},\"position\":[560,40]}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"m\",\"to_port\":\"in\"},{\"from\":\"m\",\"from_port\":\"true\",\"to\":\"s\",\"to_port\":\"in\"}]}"
 const _WARN = "{\"name\":\"Avisos de falha\",\"active\":true,\"nodes\":[{\"id\":\"f\",\"type\":\"trigger.failure\",\"params\":{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"},\"position\":[60,80]},{\"id\":\"n\",\"type\":\"util.text\",\"params\":{\"text\":\"{{input.flow}} falhou {{input.times}}x: {{input.error}}\"},\"position\":[320,80]}],\"edges\":[{\"from\":\"f\",\"from_port\":\"out\",\"to\":\"n\",\"to_port\":\"in\"}]}"
 
+// Cada pedido da lista de fluxos demora 1,5 s a mais que o anterior: a segunda carga da tela chega depois de a pessoa já ter escolhido.
+const _SLOW = "(() => { const real = window.fetch; const n = window.__listas = { asked: 0, done: 0 };
+window.fetch = async (...a) => { const r = real(...a); if (!/automator\\/flows/.test(String(a[0]?.url ?? a[0]))) return r; const wait = 1500 * n.asked++; const v = await r; await new Promise(f => setTimeout(f, wait)); n.done++; return v; }; return 1; })()"
+
 fn automating(p longan.Page) ! { with_ide(p, _automating)? }
 
 fn _automating(x Ide) ! {
@@ -18,8 +22,11 @@ fn _automating(x Ide) ! {
 	open_project(x)?
 	watch := base.text_at(api(x, "automator/flows", _WATCH)?, "id")
 	warn := base.text_at(api(x, "automator/flows", _WARN)?, "id")
+	longan.eval(p, _SLOW)?
 	_page(p)?
 	_node(p, "Vigiar o site", "m")?
+	longan.until(p, "todas as listas de fluxos entregues", "window.__listas.done >= 1 && window.__listas.done === window.__listas.asked && new Promise(r => setTimeout(() => r(window.__listas.done === window.__listas.asked), 300))")?
+	assert longan.get[str](p, "document.querySelector('.am-node.selected')?.dataset.id ?? 'nenhum'")? == "m"
 	longan.shot(p, "mudou")?
 	assert contains(_ran(x, watch)?, "mudou para ")
 	_node(p, "Avisos de falha", "f")?

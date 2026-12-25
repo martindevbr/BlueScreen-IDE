@@ -2157,11 +2157,17 @@ function mount(pane) {
   new ResizeObserver(() => { if (A.cam && R.cv.offsetWidth) applyCam(); }).observe(R.cv);
   paintBar();
 }
+// O painel e a tela pedem a carga quase juntos: a primeira é uma só, e só abre um fluxo se ninguém escolheu outro antes.
+let starting = null;
+const begin = async () => {
+  A.specs = await bs.api('automator/catalog'); A.byType = new Map(A.specs.map(s => [s.type, s]));
+  await refreshFlows(); A.loaded = true;
+  if (!A.flow) open(A.flows[0] || null);
+};
 const load = guard(async () => {
-  const first = !A.loaded;
-  if (first) { A.specs = await bs.api('automator/catalog'); A.byType = new Map(A.specs.map(s => [s.type, s])); A.loaded = true; }
-  await refreshFlows();
-  if (first) open(A.flows[0] || null); else pollRuns();
+  if (A.loaded) { await refreshFlows(); return pollRuns(); }
+  starting ??= begin();
+  try { await starting; } finally { starting = null; }
 });
 
 // (registrado antes da tela: ao reabrir a aba num recarregamento, o núcleo já acha o painel dela)

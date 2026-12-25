@@ -33,7 +33,7 @@ async function openFile(path, mode, line, preview, project) {
         tab.editable = S.changeMode === 'working' || (S.changeMode === 'range' && !S.rev); // Comparar com o disco: o lado direito é o arquivo
         if (tab.editable) { tab.enc = d.encoding; tab.bom = !!d.bom; } // lado do disco: grava de volta na mesma codificação
       } else {
-        const f = await api('file', { project: proj, file: path });
+        const [f] = await Promise.all([api('file', { project: proj, file: path }), BS.drafts?.ready()]);
         if (f.binary) return BS.fileViewer ? BS.fileViewer.open(path, 'hex') : toast('Arquivo binário');
         if (f.tooBig) return BS.fileViewer ? BS.fileViewer.openBig(path, f.size, line) : toast('Arquivo grande demais');
         tab.model = monaco.editor.createModel(f.content, tab.lang, tabUri(tab));
