@@ -21,7 +21,7 @@ fn _walk(dir str, seen map[str]_Kind, depth int) {
 		if contains(data[..min(8000, len(data))], "\x00") { continue }
 		was := time_ms()
 		if len(args()) > 1 && args()[1] == "--nomes" { eprintln(at) }
-		r := lint.lint_live(e.name, data, lint.no_plugin())
+		r := lint.lint_live(e.name, data, lint.no_plugin(), false)
 		if time_ms() - was > 300 { eprintln("lento: ${at} (${time_ms() - was} ms)") }
 		if r.quiet { continue }
 		if !has(seen, ext) { seen[ext] = _Kind{} }
