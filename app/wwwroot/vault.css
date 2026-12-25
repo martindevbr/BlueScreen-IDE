@@ -1,0 +1,107 @@
+/* Cofre (vault.js) */
+/* faixa no topo da aba Plugins */
+.vt-banner { align-items: center; margin: 8px 8px 2px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel-2)); }
+.vt-banner.ask { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.vt-banner .vt-key { width: 36px; height: 36px; border-radius: 9px; }
+.vt-bs { margin-top: 2px; }
+.vt-bs b { color: var(--accent-2); font-weight: 600; }
+.vt-wrap { container-type: inline-size; }
+/* pedidos agrupados (mesmo site) e botões dos pedidos */
+.vt-gbtns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.vt-mut { font-style: normal; }
+@media (max-width: 560px) { .vt-gbtns { grid-column: 1 / -1; } }
+/* tela de configuração no painel de um plugin que precisa de um token do Cofre */
+.vg { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.vg-card { border: var(--edge); border-radius: 12px; padding: 14px; background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
+.vg-hd { display: flex; gap: 12px; align-items: flex-start; }
+.vg-ic { width: 36px; height: 36px; border-radius: 9px; color: #e9b949; background: color-mix(in srgb, #e9b949 16%, transparent); }
+.vg-hd h4 { margin: 0; font-size: 14px; color: var(--fg); }
+.vg-hd p { margin: 3px 0 0; line-height: 1.45; }
+.vg-steps { list-style: none; margin: 14px 0 12px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.vg-st { display: flex; gap: 10px; align-items: flex-start; }
+.vg-st b { color: var(--fg-2); font-weight: 600; }
+.vg-st code { font: 11.5px var(--mono); color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); padding: 1px 6px; border-radius: 4px; display: inline-block; margin-top: 3px; }
+.vg-d { margin-top: 2px; font-size: 12px; line-height: 1.4; }
+.vg-n { border-radius: 50%; font: 600 11px var(--mono); border: 1.5px solid var(--line-2); color: var(--muted); margin-top: -1px; }
+.vg-st.cur .vg-n { border-color: var(--accent); color: var(--accent-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.vg-st.cur b { color: var(--fg); }
+.vg-st.done .vg-n { border-color: #2fa35c; background: #2fa35c; color: #fff; }
+.vg-st.done b { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg) 30%, transparent); }
+.vg-go { width: 100%; justify-content: center; height: 34px; }
+.vg-go .i { margin-right: 6px; }
+@container (max-width: 360px) { .vt-banner { grid-template-columns: auto minmax(0, 1fr); } .vt-banner .chip { grid-column: 1 / -1; justify-content: center; } }
+.vt-body { margin-top: 4px; padding-bottom: 4px; }
+.vt-sub { margin: 16px 0 8px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+.vt-n { font: 600 10.5px var(--mono); color: var(--fg-2); background: color-mix(in srgb, var(--fg) 10%, transparent); padding: 1px 6px; border-radius: 8px; letter-spacing: 0; }
+.vt-req, .vt-ent, .vt-new { border: var(--edge); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: color-mix(in srgb, var(--panel-2) 50%, transparent); }
+.vt-req { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.vt-req.focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.vt-pi { width: 26px !important; height: 26px !important; border-radius: 7px !important; font-size: 11px !important; flex: none; }
+.vt-tx { min-width: 0; }
+.vt-why { margin-top: 3px; line-height: 1.45; }
+.vt-warn { color: var(--warn); font-size: 12px; margin-top: 4px; }
+.vt-row { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.vt-chip { font: 11.5px var(--mono); color: var(--fg-2); background: color-mix(in srgb, var(--fg) 8%, transparent); border: var(--edge); padding: 1px 7px; border-radius: 6px; }
+.vt-none { font-style: italic; }
+.vt-empty { padding: 4px 2px 8px; }
+.vt-hd { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
+.vt-key { border-radius: 7px; display: grid; place-items: center; color: var(--accent-2); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.vt-lbl { color: var(--muted); font-weight: 400; }
+.vt-meta { margin-top: 2px; }
+.vt-add { margin-top: 4px; height: 28px; font-size: 12px; max-width: 260px; }
+.vt-form .fld { margin-top: 8px; }
+.vt-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vt-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.vt-btns .chip .i { margin-right: 4px; }
+.vt-chk { font-size: 12px !important; }
+.vt-new .fld select { width: 100%; height: 32px; font-size: 12.5px; }
+.vt-log {
+  margin-top: 14px;
+  summary { cursor: pointer; font-weight: 600; color: var(--fg-2); }
+  > div { display: flex; gap: 6px; align-items: baseline; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+  > div > span { width: 48px; flex: none; font: 11px var(--mono); }
+  > div.bad em { color: var(--del); font-style: normal; }
+}
+.vt-file { align-self: center; }
+@media (max-width: 560px) { .vt-2 { grid-template-columns: 1fr; } }
+
+/* ===== Cofre: pedidos com um botão, credenciais em cartões simples, o resto em Detalhes (vault.js) ===== */
+.dlg-box.vt-box { width: 640px; }
+.vt-sub .vt-plus { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 500; height: 26px; border: var(--edge-2); color: var(--fg-2); }
+.vt-req { align-items: center; }
+.vt-req .vt-gbtns { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+.vt-ent { padding: 12px; }
+.vt-hd { align-items: center; }
+.vt-nm { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vt-nm b { font-size: 13.5px; min-width: 0; }
+.vt-nm code { flex: none; }
+.vt-meta { font: 11.5px var(--ui); }
+.vt-acts {
+  display: flex; align-items: center; gap: 4px; flex: none;
+  .chip { border: var(--edge-2); height: 26px; }
+  .icon-btn { color: var(--muted); } .icon-btn:hover { color: var(--del); }
+}
+.vt-use { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; min-width: 0; }
+.vt-ul { margin-right: 2px; }
+.vt-pl { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 3px 0 3px; border-radius: 12px; min-width: 0; max-width: 100%; }
+.vt-pl .vt-pi { width: 18px !important; height: 18px !important; border-radius: 50% !important; font-size: 9px !important; }
+.vt-pl button { border-radius: 50%; color: var(--muted); }
+.vt-pl button:hover { background: var(--hover); color: var(--del); }
+.vt-eye { font-style: normal; font-size: 10.5px; color: var(--warn); flex: none; }
+.vt-more { margin-left: auto; font-size: 12px; color: var(--accent-2); padding: 2px 4px; border-radius: 4px; }
+.vt-more:hover { background: var(--hover); }
+.vt-det { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 4px; }
+.vt-det .vt-row { margin-top: 0; } .vt-rl { width: 78px; flex: none; color: var(--muted); }
+.vt-det .fld { margin-top: 6px; }
+.vt-btns.left {
+  justify-content: flex-start; flex-wrap: wrap;
+  .chip { border: var(--edge-2); } .vt-add { margin-top: 0; }
+}
+.vt-new { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); padding: 14px; }
+.vt-nt { display: grid; gap: 2px; margin-bottom: 4px; } .vt-nt b { color: var(--fg); font-size: 13.5px; }
+.vt-new .fld input, .vt-new .fld select { width: 100%; height: 32px; }
+.vt-adv { margin-top: 10px; } .vt-adv summary { cursor: pointer; font-size: 12px; color: var(--accent-2); width: fit-content; }
+.vt-new .err:empty { display: none; } .vt-new .err { margin: 8px 0 0; }
+.vt-zero { display: grid; justify-items: center; gap: 4px; padding: 26px 16px; border: 1px dashed var(--line-2); border-radius: 10px; text-align: center; }
+.vt-zero .i { color: var(--accent-2); margin-bottom: 4px; } .vt-zero b { color: var(--fg); font-size: 13.5px; }
+@media (max-width: 560px) { .vt-hd { grid-template-columns: auto minmax(0, 1fr); } .vt-acts { grid-column: 1 / -1; justify-content: flex-end; } .vt-req .vt-gbtns { justify-content: flex-start; } }

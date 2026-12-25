@@ -1,0 +1,84 @@
+/* Toque, celular e PC fraco. Vem por último: ajusta o que os outros arquivos dizem */
+/* alças de arrastar (painéis, consoles, divisórias): o dedo arrasta em vez de rolar a página */
+#toolResize, #dockResize, #bcResize, #dbResize, #tmResize, #pvSplit, .db-grip { touch-action: none; }
+#btnPanel { display: none; }
+
+/* tela estreita (celular): o painel flutua por cima do editor, com a barra de painéis em cima dele, e abre e fecha
+   pelo botão do topo; atalhos de teclado e tema saem do topo (o tema continua na Aparência) */
+@media (max-width: 640px) {
+  #app, #app.tool-right { grid-template-columns: 0 0 0 minmax(0, 1fr) 0; } #strip { display: none; } #tool { display: none; } .dk-region { display: none !important; }
+  #app:not(.no-tool) {
+    #tool { display: flex; position: fixed; z-index: 30; margin: 0; box-shadow: var(--shadow); }
+    #strip { display: flex; position: fixed; height: 44px; width: auto; z-index: 31; flex-direction: row; align-items: center; gap: 2px; padding: 0 4px;
+      overflow-x: auto; scrollbar-width: none; border: var(--edge); border-radius: 12px; background: var(--canvas); box-shadow: var(--shadow); transition: none; }
+    #strip:hover, #strip:has(:focus-visible) { backdrop-filter: none; }
+  }
+  #strip {
+    &::after, .lbl, .k, .hide-t, .arr-bar { display: none; }
+    .grow { flex: 1 0 8px; }
+    .icon-btn { width: 40px; height: 36px; flex: none; justify-content: center; padding: 0; }
+    .icon-btn.on::before { left: 10px; right: 10px; top: auto; bottom: -3px; width: auto; height: 3px; }
+    .icon-btn .badge { left: 22px; }
+  }
+  #btnPanel { display: grid; flex: none; }
+  #top { gap: 4px; padding: 0 6px; }
+  #top .logo { padding: 0 2px; }
+  .proj-chip { flex: 1 1 auto; min-width: 0; }
+  .proj-chip b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #seBtn { flex: none; min-width: 0; width: 32px; padding: 0; justify-content: center; margin: 0; }
+  #seBtn kbd, #updPill .up-txt, #plugPill .pp-txt { display: none; }
+  #editor { margin: 0 6px; }
+}
+
+/* ===== Celular: app instalado (iOS pela Tela de Início, ou Safari em paisagem) =====
+   viewport-fit=cover deixa a página ir até as bordas: o notch, a ilha e a barra de gestos viram margens.
+   Fora do celular, env() vale 0 e nada muda. */
+:root { --sa-t: env(safe-area-inset-top, 0px); --sa-r: env(safe-area-inset-right, 0px); --sa-b: env(safe-area-inset-bottom, 0px); --sa-l: env(safe-area-inset-left, 0px); }
+#app { padding: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l); }
+#wel { padding: calc(24px + var(--sa-t)) calc(24px + var(--sa-r)) calc(24px + var(--sa-b)) calc(24px + var(--sa-l)); }
+#login { padding: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l); }
+#login .box { max-width: calc(100vw - 32px); }
+#toasts { bottom: calc(38px + var(--sa-b)); }
+@media (max-width: 640px) {
+  #app:not(.no-tool) #tool { top: calc(96px + var(--sa-t)); bottom: calc(30px + var(--sa-b)); left: calc(8px + var(--sa-l)); right: calc(8px + var(--sa-r)); }
+  #app:not(.no-tool) #strip { top: calc(48px + var(--sa-t)); left: calc(8px + var(--sa-l)); right: calc(8px + var(--sa-r)); }
+}
+
+/* Rede local: instalar no celular (QR code para a página /instalar) */
+.net-app { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 12px; }
+.net-app .qr { flex: none; width: 128px; height: 128px; padding: 6px; border-radius: 10px; background: #fff; }
+.net-app .qr svg { display: block; width: 100%; height: 100%; }
+.net-app .txt {
+  min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  b { font-size: 13px; color: var(--fg); }
+  p { margin: 0; color: var(--muted); line-height: 1.5; }
+  a { overflow-wrap: anywhere; }
+}
+@media (max-width: 420px) { .net-app { flex-direction: column; align-items: flex-start; } }
+html.standalone body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+
+/* ===== Modo leve (Configurações › Geral › Desempenho): para PC e placa de vídeo fracos =====
+   Vale para a IDE inteira e para o CSS dos plugins: nada anima nem desliza (só o giro de "carregando", que avisa que
+   algo está acontecendo), nada desfoca o que está atrás (o efeito mais caro para a placa de vídeo) e as sombras
+   grandes viram uma borda fina. As cores e o tema continuam os mesmos. */
+html.lite {
+  --shadow: 0 0 0 1px var(--line-2); scroll-behavior: auto;
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important;
+    backdrop-filter: none !important; }
+  .spin { animation: spin .8s linear infinite !important; }
+  #strip::after { display: none; }
+}
+/* aviso de log pesado (logwatch.js) */
+#status .st-logs { display: inline-flex; align-items: center; gap: 5px; color: #E0A040; cursor: pointer; }
+#status .st-logs .i { stroke-width: 2.2; }
+/* terminal com algo rodando: o que seria encerrado ao fechar (terminal.js, tmAsk) */
+.tm-busy { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; }
+.tm-busy li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 10px; border-radius: 8px; }
+.tm-busy b { flex: none; font-weight: 600; }
+.tm-busy span { min-width: 0; }
+
+/* confiar numa pasta (trust.js) */
+.trust-dir { font-family: var(--mono); overflow-wrap: anywhere; }
+.trust-p { margin: 0 0 10px; line-height: 1.5; }
+.trust-l { margin: 0 0 12px; padding: 10px 12px 10px 28px; border: var(--edge-2); border-radius: 8px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.s.trust-off { color: var(--warn); }
