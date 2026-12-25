@@ -2,6 +2,7 @@
 
 import "std/fs"
 import "github.com/martindevbr/guarana/sys"
+import "../win"
 
 extern "advapi32.dll" "RegGetValueW" fn _value(root int, key ptr, name ptr, flags int, kind int, data int, size int) i32
 
@@ -83,7 +84,7 @@ test "chaves vazias" {
 test "atalhos" {
 	dir := replace(make_temp_dir()?, "/", "\\")
 	link_save(dir + "\\ação.lnk", exe_path(), "--x \"a b\"", "teste")?
-	assert lower(link_target(dir + "\\ação.lnk")) == lower(replace(exe_path(), "/", "\\")) && link_target(dir + "\\nada.lnk") == ""
+	assert win.real_path(link_target(dir + "\\ação.lnk")) == win.real_path(exe_path()) && link_target(dir + "\\nada.lnk") == ""
 	write_file(dir + "\\lixo.lnk", "não é um atalho")?
 	assert link_target(dir + "\\lixo.lnk") == "" && reg_has("Environment", "TEMP") && !reg_has("Environment", "Nao-Existe-Mesmo")
 	delete_tree(dir)?
