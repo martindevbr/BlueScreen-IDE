@@ -32,6 +32,34 @@ jobs:
       - run: ./app/lychee/montar.ps1 -Testes -Parte ${{ matrix.parte }}/3
         shell: pwsh
 
+  telas:
+    name: Windows (telas no navegador e na janela)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar o programa e os testes
+        shell: pwsh
+        run: |
+          $l = & ./app/lychee/compilador.ps1
+          ./app/lychee/montar.ps1 -Lychee $l
+          foreach ($n in 'estacao', 'pagina', 'janela') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
+      - name: Páginas
+        run: target\estacao.exe target\pagina.exe
+        shell: cmd
+      - name: Janela e troca de versão
+        if: always()
+        run: target\estacao.exe --tela target\janela.exe
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: telas
+          path: |
+            target/shots
+            target/lab/prints
+          retention-days: 5
+
   pacote:
     name: Windows (compilação e pacote)
     runs-on: windows-latest
