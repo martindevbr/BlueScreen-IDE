@@ -43,6 +43,7 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `tests/gravacao_quedas.py` | 400 mortes durante gravações: o arquivo está sempre inteiro |
 | `tests/uma_so.mjs` | dez inícios ao mesmo tempo: sobra um programa e uma janela |
 | `tests/tecla_medir.mjs` | da tecla à tinta, com e sem guardar o texto |
+| `tests/sair_cedo.mjs` | sair enquanto a página ainda carrega |
 | `tests/resto_navegador.mjs` | o processo do navegador sai junto com a IDE |
 | `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.py` | DLLs com nome do Windows ao lado do instalador |

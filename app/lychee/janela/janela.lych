@@ -128,7 +128,8 @@ fn _quit(w _Win) {
 	// a página responde "ouvi" antes de perguntar o que for preciso
 	guarana.cancel(w.g, w.quitting)
 	w.quitting = guarana.after(w.g, 6000, () => _leave_anyway(w))
-	guarana.run_js(w.g, "window.ipc.postMessage('{\"type\":\"ouvi\"}');window.BS_APP_QUIT ? BS_APP_QUIT() : window.ipc.postMessage('{\"type\":\"quit\"}')")
+	// enquanto ela ainda carrega, a pergunta pode falhar: tenta de novo por 5 segundos, e só então quem pergunta é a janela
+	guarana.run_js(w.g, "ipc.postMessage('{\"type\":\"ouvi\"}');(async function q(n){try{window.BS_APP_QUIT?await BS_APP_QUIT():ipc.postMessage('{\"type\":\"quit\"}')}catch(e){n<20?setTimeout(q,250,n+1):ipc.postMessage('{\"type\":\"presa\"}')}})(0)")
 }
 
 fn _leave_anyway(w _Win) {
@@ -167,7 +168,7 @@ fn _message(w _Win, text str) {
 	kind := base.text_at(m, "type")
 	mine := g.from == g.origin
 	ide := w.o.mode == "ide"
-	if kind == "ouvi" { guarana.cancel(g, w.quitting) } else if kind == "shown" {
+	if kind == "ouvi" { guarana.cancel(g, w.quitting) } else if kind == "presa" && mine { _leave_anyway(w) } else if kind == "shown" {
 		if !g.shown { guarana.show(g) }
 	} else if kind == "theme" {
 		w.dark = json_get(m, "dark") != JBool(false)
