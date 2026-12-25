@@ -20,16 +20,15 @@ enum _Said {
 	Say(int, str, bool)
 }
 
-struct Room { inbox chan _Said }
+struct Room { inbox chan _Said  seed chan bool }
 
 fn room_new() Room {
-	r := Room{inbox: make(chan _Said, 256)}
-	spawn(_host, r.inbox)
-	return r
+	return Room{inbox: make(chan _Said, 256), seed: hub.seed()}
 }
 
 // Quem perdeu a sessão sai do espelho, e só então isto volta: o PC recebe a resposta com o espelho já fechado.
 fn expel(r Room, sids []str) {
+	if !hub.sprouted(r.seed) { return }
 	done := make(chan bool, 1)
 	send(r.inbox, Expel(sids, done))
 	recv(done, 3000) catch e { false }
@@ -124,6 +123,7 @@ fn mirror(ws Ws, g Guest) ! {
 	who := "deste PC"
 	if far { who = "da rede (${g.ip})" }
 	base.note(g.home, "espelho: entrou uma janela ${who}")
+	if hub.sprout(g.room.seed) { spawn(_host, g.room.inbox) }
 	send(g.room.inbox, In(id, ws, g))
 	_relay(ws, g, id, far) catch e { }
 	send(g.room.inbox, Out(id))

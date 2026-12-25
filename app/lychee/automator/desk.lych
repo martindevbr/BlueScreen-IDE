@@ -4,7 +4,7 @@ import "std/crypto"
 import "std/encoding"
 import "../hub"
 
-struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  bell chan int  secret str  shell ?Shell }
+struct Desk { home str  file str  port int  hub hub.Hub  keep chan Keep  seed chan bool  bell chan int  secret str  shell ?Shell }
 
 // Um pedido, já separado. `window`: a janela da IDE, para uma janela do Windows abrir na frente dela; 0 sem ela.
 // `far`: veio de um aparelho da rede, de `ip`.
@@ -33,15 +33,25 @@ fn open_desk(home str, port int) Desk {
 	d := test_desk(home, either(env("BLUESCREEN_AUTOMATION_FILE") or "", home + "\\automation.json"))
 	d.port = port
 	d.secret = hex_encode(random_bytes(20))
-	spawn(_keeper, d.keep)
-	spawn(_metronome, d.bell, port, d.secret)
+	spawn(_metronome, d)
 	return d
 }
 
-// Só guarda e entrega: um erro aqui encerraria o programa.
+// Nasce com a primeira execução. Só guarda e entrega: um erro aqui encerraria o programa.
 fn _keeper(asks chan Keep) {
 	all := make(map[str]Live)
-	for a in asks {
+	used := false
+	while true {
+		a := recv(asks, 2000) catch e {
+			if e != "timeout" { return }
+			// tudo gravado: outra thread assume, e a memória das execuções volta ao Windows
+			if used && len(all) == 0 {
+				spawn(_keeper, asks)
+				return
+			}
+			continue
+		}
+		used = true
 		match a {
 			Enter(l, reply) {
 				why := _refusal(all, l)
@@ -93,12 +103,14 @@ fn _refusal(all map[str]Live, l Live) str {
 fn enter(d Desk, l Live) str {
 	l.began = now_ms()
 	l.saved = l.began
+	if hub.sprout(d.seed) { spawn(_keeper, d.keep) }
 	reply := make(chan str)
 	send(d.keep, Enter(l, reply))
 	return recv(reply) or "full"
 }
 
 fn all_live(d Desk) []Live {
+	if !hub.sprouted(d.seed) { return [] }
 	reply := make(chan []Live)
 	send(d.keep, Look(reply))
 	return filter(recv(reply) or [], l => l.flow != "")
@@ -116,6 +128,7 @@ fn going(d Desk, flow str) []Live { return filter(all_live(d), l => (l.flow == f
 
 // Espera a execução sair, no máximo `ms`.
 fn await_run(d Desk, run str, ms int) bool {
+	if !hub.sprouted(d.seed) { return true }
 	reply := make(chan bool)
 	send(d.keep, Await(run, reply))
 	return recv(reply, ms) or false
@@ -138,10 +151,11 @@ fn count_call(d Desk, key str, window int, limit int) !int {
 fn live_text(l Live) str { return pick(l.over != "", l.over, "${l.head[..max(1, len(l.head)) - 1]},\"nodes\":[${join(l.nodes, ",")}]}") }
 
 // Sem as threads, para um teste usar as funções daqui sem abrir o servidor.
-fn test_desk(home str, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), bell: make(chan int)} }
+fn test_desk(home str, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), seed: hub.seed(), bell: make(chan int)} }
 
 test "quem está rodando" {
 	d := test_desk("", "")
+	hub.sprout(d.seed)
 	t := spawn(_keeper, d.keep)
 	assert enter(d, Live{run: "r1", flow: "a", head: "{\"id\":\"r1\"}"}) == "" && enter(d, Live{run: "r2", flow: "a"}) == "running"
 	send(d.keep, Entry("r1", 0, "{\"n\":1}"))

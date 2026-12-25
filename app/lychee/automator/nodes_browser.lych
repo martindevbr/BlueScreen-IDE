@@ -78,7 +78,7 @@ fn sweep_profile(dir str) {
 
 // Perfis de uma vez que ficaram para trás porque a IDE caiu no meio: de mais de uma hora e sem navegador neles.
 fn sweep_old_profiles(dir str) {
-	for e in filter(win.list(dir), e => (e.dir && once_only(e.name) != "" && now_ms() - int(e.mtime) > HOUR)) {
+	for e in filter(win.list_like(dir, _CLEAN_NAME + "*"), e => (e.dir && once_only(e.name) != "" && now_ms() - int(e.mtime) > HOUR)) {
 		if _port_in("${dir}\\${e.name}") == 0 { erase_tree("${dir}\\${e.name}") }
 	}
 }

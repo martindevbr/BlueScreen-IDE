@@ -1,14 +1,13 @@
 // Instalar, atualizar, falhar de várias maneiras, voltar e desinstalar. Tudo de mentira: servidor em 127.0.0.1, registro
 // e atalhos num canto à parte.   python estacao.py node ciclo_uso.mjs <instalador.exe> <porta> <lychee.exe> <chave> <pacote bom.zip> <versão boa>
-import { clean } from './ambiente.mjs';
-import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { core } from './limpo.mjs'; import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'; import { execFileSync, spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { fresh, page, until, api as direct, check, sleep, failures, LABDIR, EXE, PORT } from './janela.mjs';
 const [, , , , LY, KEY, GOOD, GOODV] = process.argv; const tools = fileURLToPath(new URL('../ferramentas/', import.meta.url));
 const T = LABDIR + '\\ciclo'; fs.rmSync(T, { recursive: true, force: true }); fs.mkdirSync(T + '\\w', { recursive: true });
 const dir = T + '\\Blue Screen ção'; const home = T + '\\casa'; const exe = dir + '\\BlueScreen.exe'; const dbg = 9390;
 fs.mkdirSync(T + '\\temp');
 // a cópia que desinstala fica em TEMP: nos testes, numa pasta que o próprio teste apaga
-const env = clean({ TEMP: T + '\\temp', TMP: T + '\\temp', BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: 'chave-de-teste-chave-de-teste-chave-de-teste', BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` });
+const env = { ...core(), TEMP: T + '\\temp', TMP: T + '\\temp', BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: 'chave-de-teste-chave-de-teste-chave-de-teste', BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
 const ly = (f, ...a) => execFileSync(LY, ['run', tools + f, ...a], { encoding: 'utf8' });
 const reg = (...a) => spawnSync('reg', a, { encoding: 'latin1' }); const log = () => { try { return fs.readFileSync(home + '/bluescreen.log', 'utf8'); } catch { return ''; } };
 const snap = () => { const out = {}; const go = (d, r) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.bs-update') continue; if (e.isDirectory()) go(d + '\\' + e.name, r + e.name + '/'); else out[r + e.name] = fs.statSync(d + '\\' + e.name).size; } }; go(dir, ''); return JSON.stringify(out); };

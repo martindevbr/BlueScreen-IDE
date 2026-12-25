@@ -1,12 +1,11 @@
 // Digitar uma credencial do Automator na janela do Windows, numa estação de janelas à parte (não toca na tela):
 //   LAB=<pasta> python estacao.py node credencial_uso.mjs <bluescreen.exe> [porta]
-import { clean } from './ambiente.mjs';
-import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { core as bare } from './limpo.mjs'; import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const KEY = 'chave-de-teste-chave-de-teste-chave-de-teste';
 const LAB = process.env.LAB.replaceAll('/', '\\'), [, , EXE, PORT = '4897'] = process.argv, HOME = LAB + '\\casa-credencial', here = f => fileURLToPath(new URL('./' + f, import.meta.url));
 if (+PORT < 4860 || +PORT > 4899) { console.error('porta de testes: 4860 a 4899'); process.exit(2); }
 fs.rmSync(HOME, { recursive: true, force: true }); fs.mkdirSync(HOME, { recursive: true });
-const p = spawn(EXE, [LAB, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'], env: clean({ BLUESCREEN_HOME: HOME, BLUESCREEN_AUTOMATION_FILE: HOME + '\\automation.json', BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_CHAVE: KEY }) });
+const p = spawn(EXE, [LAB, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...bare(), BLUESCREEN_HOME: HOME, BLUESCREEN_AUTOMATION_FILE: HOME + '\\automation.json', BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_CHAVE: KEY } });
 process.on('exit', () => { try { execFileSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { } });
 let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
 const sleep = ms => new Promise(r => setTimeout(r, ms)); let bad = 0; const check = (w, ok, x = '') => { if (!ok) bad++; console.log(`${ok ? 'ok    ' : 'FALHOU'} ${w}${x ? '  (' + x + ')' : ''}`); };

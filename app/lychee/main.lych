@@ -79,7 +79,7 @@ struct Running { pid int }
 // Quem atende na porta, perguntado com o segredo dele.
 fn _running(port int, token str) ?Running {
 	http_timeout(3000)
-	r := http_fetch("GET", "http://127.0.0.1:${port}/api/config", {srv.H_TOKEN: token}, "") or return none
+	r := http_fetch("GET", "http://127.0.0.1:${port}/api/config", {srv.H_TOKEN: token, "connection": "close"}, "") or return none
 	if r.status != 200 { return none }
 	return json_decode[Running](r.body) or return none
 }
@@ -88,23 +88,35 @@ fn _running(port int, token str) ?Running {
 fn _start(port int, app srv.App) str {
 	out := make(chan str, 1)
 	spawn(_serve, port, app, out)
-	for i in 0..400 {
-		e := recv(out, 5) or ""
-		if e != "" { return e }
-		if c := _running(port, app.token) {
-			if c.pid == proc_id() { return "" }
-		}
-	}
-	return "o servidor não respondeu"
+	said := make(chan str, 1)
+	wait(spawn(_until_up, port, app.token, out, said))
+	return recv(said, 0) or "o servidor não respondeu"
 }
 
-fn _ask(port int, name str, token str, body str) Response { return http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token}, body) or Response{} }
+// Numa thread que acaba: o que um pedido ocupa de memória não fica com a principal, que vive até o fim.
+fn _until_up(port int, token str, out chan str, said chan str) {
+	for i in 0..400 {
+		e := recv(out, 5) or ""
+		if e != "" {
+			send(said, e)
+			return
+		}
+		if c := _running(port, token) {
+			if c.pid == proc_id() {
+				send(said, "")
+				return
+			}
+		}
+	}
+}
+
+fn _ask(port int, name str, token str, body str) Response { return http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token, "connection": "close"}, body) or Response{} }
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
 fn _app(dir str, root str, home str, port int, flows str) srv.App {
 	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), lasting: entry.lasting_secret(home), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
-	kits.apply_path(app.hub, home, false)
+	wait(spawn(kits.apply_path, app.hub, home, false))
 	return app
 }
 
@@ -189,11 +201,11 @@ fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
 // Quem carrega os plugins é um pedido como outro qualquer: a página abre sem esperar por eles.
 fn _wake_plugins(port int, token str) {
 	http_timeout(120000)
-	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token}, "") catch e { }
+	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token, "connection": "close"}, "") catch e { }
 }
 
 // --lan: a rede ligada desde o começo.
-fn _open_lan(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token}, "{\"enable\":true}") catch e { } }
+fn _open_lan(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } }
 
 fn _ide(x Start, window bool, web bool) {
 	started := time_ms()

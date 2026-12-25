@@ -3,8 +3,7 @@
 // Com vários programas, eles se alternam a cada rodada: um momento ruim da máquina pesa para todos.
 // Cada rodada sobe o programa duas vezes. Fria: navegador novo, sem nada guardado. Quente: o mesmo navegador, depois de
 // já ter aberto a página, numa aba nova. É sempre um navegador só, escondido e privado, e tudo fecha no fim.
-import { clean } from './ambiente.mjs';
-import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
+import { core as bare } from './limpo.mjs'; import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
 const [,, PORT, ROUNDS, ...LIST] = process.argv, WHO = LIST.map(x => ({ name: x.split('=')[0], exe: x.split('=').slice(1).join('='), cold: [], warm: [] })), LAB = path.resolve(process.env.LAB || '.');
 if (+PORT < 4800 || +PORT > 4897 || !WHO.length) { console.error('uso: LAB=<pasta> node abertura.mjs <porta 4800-4897> <rodadas> <nome>=<programa>...'); process.exit(2); }
 const KEY = 'chave-de-teste-chave-de-teste-chave-de-teste', BASE = `http://127.0.0.1:${PORT}`, ROOT = `${LAB}\\projetos`, PROJ = `${ROOT}\\abertura`;
@@ -17,7 +16,7 @@ if (!fs.existsSync(PROJ)) { fs.mkdirSync(PROJ + '\\src', { recursive: true }); f
 const HEAD = { 'x-bluescreen-token': KEY };
 async function core({ exe: EXE, home: HOME }) {
   const t0 = performance.now(), py = /\.py$/.test(EXE);
-  const p = spawn(py ? 'python' : EXE, [...(py ? [EXE, PORT, HOME] : []), ROOT, '--no-open', '--web'], { stdio: 'ignore', env: clean({ BLUESCREEN_CHAVE: KEY, BLUESCREEN_HOME: HOME, BLUESCREEN_PORT: PORT, BLUESCREEN_LAN_PORT: '' + (+PORT + 1), BLUESCREEN_LAN_HOST: '127.0.0.1', BLUESCREEN_BEACON_PORT: '4829', BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB, BLUESCREEN_PLUGIN_REPO: LAB + '\\loja' }) });
+  const p = spawn(py ? 'python' : EXE, [...(py ? [EXE, PORT, HOME] : []), ROOT, '--no-open', '--web'], { stdio: 'ignore', env: { ...bare(), BLUESCREEN_CHAVE: KEY, BLUESCREEN_HOME: HOME, BLUESCREEN_PORT: PORT, BLUESCREEN_LAN_PORT: '' + (+PORT + 1), BLUESCREEN_LAN_HOST: '127.0.0.1', BLUESCREEN_BEACON_PORT: '4829', BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB, BLUESCREEN_PLUGIN_REPO: LAB + '\\loja' } });
   kids.add(p);
   for (;;) { try { const r = await fetch(BASE + '/api/session', { headers: HEAD }); await r.text(); break; } catch { if (performance.now() - t0 > 20000) throw new Error('o núcleo não abriu'); await sleep(5); } }
   p.took = performance.now() - t0;

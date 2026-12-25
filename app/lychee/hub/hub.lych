@@ -19,16 +19,29 @@ struct _Wait { reply chan int  hold int }
 
 struct _Claim { ticket int  until int  queue []_Wait }
 
-struct _State { kept map[str]_Kept  size int  claims map[str]_Claim  counts map[str]int  ticket int }
+struct _State { kept map[str]_Kept  size int  claims map[str]_Claim  counts map[str]int  ticket int  passed int }
 
 // Bytes guardados ao todo; passou disso, os mais antigos saem. O que vale por um ano ou mais não é cache e fica.
 const HUB_MAX = 134217728
 const YEAR = 31536000000
 const ALWAYS = 1000000000000
 
+// Uma thread parada custa uns 200 KB. A que guarda algo raro só nasce no primeiro uso: quem tira a semente do canal a
+// começa, e o que os outros mandarem antes disso espera na caixa dela.
+fn seed() chan bool {
+	c := make(chan bool, 1)
+	send(c, true)
+	return c
+}
+
+// Verdade uma vez só: cabe a quem recebeu começar a thread.
+fn sprout(c chan bool) bool { return recv(c, 0) or false }
+
+fn sprouted(c chan bool) bool { return select(c, 0) != 0 }
+
 fn hub_start() Hub {
 	h := Hub{ask: make(chan Ask)}
-	spawn(_run, h.ask)
+	spawn(_run, h.ask, _State{})
 	return h
 }
 
@@ -90,12 +103,21 @@ fn _bump(h Hub, key str, by int) int {
 	return recv(reply) or 0
 }
 
-fn _run(asks chan Ask) {
-	s := _State{}
+// Quanto pode passar por esta thread antes de ela passar o lugar.
+const WORN = 524288
+
+// A memória de uma thread só volta ao Windows quando ela acaba. Depois de muito texto, e no primeiro segundo sem pedido,
+// outra continua com o que ainda vale; os pedidos esperam no canal, que é o mesmo.
+fn _run(asks chan Ask, s _State) {
+	s.passed = 0
 	while true {
 		a := recv(asks, 1000) catch e {
 			if e != "timeout" { return }
 			_sweep(s)
+			if s.passed > max(WORN, 2 * s.size) {
+				spawn(_run, asks, s)
+				return
+			}
 			continue
 		}
 		match a {
@@ -103,6 +125,7 @@ fn _run(asks chan Ask) {
 				_forget(s, key)
 				s.kept[key] = _Kept{value: value, until: time_ms() + ttl, ttl: ttl}
 				s.size += len(key) + len(value)
+				s.passed += len(value)
 				if s.size > HUB_MAX { _shrink(s) }
 			}
 			Get(key, renew, reply) { send(reply, _find(s, key, renew)) }
@@ -167,6 +190,11 @@ fn _sweep(s _State) {
 	}
 }
 
+test "a semente é de um só" {
+	c := seed()
+	assert !sprouted(c) && !sprouted(c) && sprout(c) && sprouted(c) && !sprout(c)
+}
+
 fn _add(h Hub, done chan int) {
 	for i in 0..50 {
 		t := claim(h, "x", 5000)
@@ -190,6 +218,13 @@ test "guarda, vence e faz fila" {
 	for i in 0..4 { spawn(_add, h, done) }
 	for i in 0..4 { recv(done)? }
 	assert get(h, "n") == "200"
+	// depois de muito texto outra thread assume, e nada se perde
+	for i in 0..20 { put(h, "grande", repeat("x", 100000), 1500) }
+	held := claim(h, "w", 60000)
+	sleep(2500)
+	assert get(h, "n") == "200" && get(h, "grande") == none && count(h, "c") == 2
+	free(h, "w", held)
+	assert claim(h, "w", 1000) > held
 	// quem segura e some perde a vez
 	claim(h, "y", 50)
 	t := time_ms()

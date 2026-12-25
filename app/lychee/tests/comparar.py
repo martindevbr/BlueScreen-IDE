@@ -64,7 +64,7 @@ lab = os.path.join(os.path.dirname(app), "target", "lab")
 os.makedirs(os.path.join(lab, "bin"), exist_ok=True)
 subprocess.run([o.lychee, "build", os.path.join(here, "svn_falso.lych"), "-o", os.path.join(lab, "bin", "svn.exe")], check=True, stdout=subprocess.DEVNULL)
 # datas fixas: o mesmo commit tem o mesmo hash nos dois
-env = juntos.clean(PATH=os.path.join(lab, "bin") + ";" + os.environ["PATH"], GIT_AUTHOR_DATE="2026-02-03T04:05:06Z", GIT_COMMITTER_DATE="2026-02-03T04:05:06Z")
+env = juntos.limpo(PATH=os.path.join(lab, "bin") + ";" + os.environ["PATH"], GIT_AUTHOR_DATE="2026-02-03T04:05:06Z", GIT_COMMITTER_DATE="2026-02-03T04:05:06Z")
 # a loja de plugins é uma pasta: nenhum dos dois pede nada ao GitHub
 shop = os.path.join(lab, "loja")
 subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", shop], stderr=subprocess.DEVNULL)
