@@ -1,18 +1,20 @@
-// A janela da IDE, a do Estúdio e a de um documento. A página conversa com ela por window.ipc.postMessage(JSON), com as
-// mesmas mensagens da versão em Rust. Tudo roda na thread principal; o servidor segue nas dele e fala com a janela por
-// mensagens que levam só um número, nunca um endereço: qualquer programa do usuário consegue mandar uma dessas.
+// A janela da IDE, a do Estúdio e a de um documento, sobre o guarana. A página conversa com ela por
+// window.ipc.postMessage(JSON), com as mesmas mensagens da versão em Rust. Tudo roda na thread principal; o servidor segue
+// nas dele e fala com a janela por mensagens que levam só um número: qualquer programa do usuário consegue mandar uma dessas.
 
 import "std/json"
+import "github.com/martindevbr/guarana"
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/tray"
 import "../base"
 import "../hub"
-import "../nativo"
-import "../win"
 
 // `notice`: um aviso a mostrar quando a janela aparecer.
 // `guest`: a janela de um BlueScreen que já roda sem janela; fechar encerra só ela. `extra`: mais uma, além da principal;
 // abre um pouco abaixo dela e não guarda o seu lugar.
 // `mode`: "ide", "doc" ou "studio". `quiet`: fora da tela e sem foco, para os testes.
-struct Options { url str  home str  loader str  data str  devtools bool  mode str  title str  quiet bool  guest bool  extra bool  notice str  hub hub.Hub }
+struct Options { url str  home str  devtools bool  mode str  title str  quiet bool  guest bool  extra bool  notice str  hub hub.Hub }
 
 const WELCOME_W = 920
 const WELCOME_H = 620
@@ -25,72 +27,58 @@ const ASK_QUIT = 2
 const ASK_NOTIFY = 3
 const ASK_LEAVE = 4
 
-const _T_SHOW = 1
-const _T_SAVE = 2
-const _T_OPEN = 3
-const _T_AGAIN = 4
-const _T_QUIT = 5
-
+// `quitting`: o relógio que não deixa uma página travada prender a pessoa na IDE.
 struct _Win {
 	o Options
-	s int
-	h int
-	saved map[str]Json
+	g guarana.Window
+	icon ?tray.Tray
 	dark bool
 	caption str
 	welcome bool
-	full []byte
-	is_full bool
-	tray bool
 	hinted bool
-	shown bool
-	ready bool
-	crashes int
-	waits int
-	crashed_at int
-	origin str
-	why str
-	max bool
+	quitting int
 }
+
+fn _icon() tray.Icon { return tray.Icon{tip: "BlueScreen — clique para abrir", menu: ["Abrir BlueScreen", "Sair do BlueScreen"]} }
 
 // Mostra a janela e fica nela até o fim. "" quando a pessoa saiu; senão, por que o WebView2 não abriu.
 fn run(o Options) str {
-	win.com_start()
-	w := _Win{o: o, s: nativo.block_new(), saved: _load(o.home), origin: nativo.origin_of(o.url)}
-	w.dark = _flag(w.saved, "dark", true)
-	w.caption = base.text_at(JObj(w.saved), "caption")
-	if nativo.color_of(w.caption) < 0 { w.caption = _canvas(w.dark) }
+	saved := _load(o.home)
+	dark := _flag(saved, "dark", true)
+	caption := base.text_at(JObj(saved), "caption")
+	if frame.color_of(caption) < 0 { caption = _canvas(dark) }
 	ide := o.mode == "ide"
-	w.welcome = ide && _flag(w.saved, "welcome", false)
-	p := place_for(w.saved, o.mode, w.welcome)
+	welcome := ide && _flag(saved, "welcome", false)
+	p := place_for(saved, o.mode, welcome)
 	if o.extra && p.known {
 		p.x += 32
 		p.y += 32
 	}
-	if o.quiet {
-		p.x = -20000
-		p.y = -20000
-	}
-	nativo.set_cell(w.s, nativo.AT_LEAST_W, 640)
-	nativo.set_cell(w.s, nativo.AT_LEAST_H, 420)
-	color := nativo.color_of(w.caption)
-	w.h = nativo.window_new(w.s, "BlueScreenLychee", o.title, nativo.Rect{x: p.x, y: p.y, w: 800, h: 600}, o.quiet, false, color) catch e { return e }
-	_first_place(w, p)
-	_paint(w)
+	// a janela aparece quando a página já pintou ("shown"); se ela demorar, aparece assim mesmo
+	g := guarana.window(guarana.Options{title: o.title, class: "BlueScreenLychee", url: o.url, home: o.home, frameless: true, dark: dark, back: caption, wait: true, popups: true, devtools: o.devtools, place: p, least_width: 640, least_height: 420, silent: true, hidden: o.quiet, script: _script(o.mode, p.max, welcome)}) catch e { return e }
+	w := _Win{o: o, g: g, dark: dark, caption: caption, welcome: welcome}
 	if ide {
-		hub.put(o.hub, "janela", "${w.h}", 1000000000000)
-		if !o.guest && (!o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1") { w.tray = nativo.tray_add(w.h, TIP) }
+		hub.put(o.hub, "janela", "${g.handle}", 1000000000000)
+		if !o.guest && (!o.quiet || (env("BLUESCREEN_BANDEJA") or "") == "1") { _add_icon(w) }
 	}
-	if nativo.view_version(o.loader) == "" { w.why = "o Microsoft Edge WebView2 não foi encontrado" } else if _open_view(w) {
-		// um WebView2 que não responde não pode deixar a pessoa sem nada na tela
-		nativo.timer(w.h, _T_OPEN, 30000)
-		_loop(w)
+	g.on_note = text => base.note(o.home, "janela: ${replace(text, "would open: ", "abriria no navegador: ")}")
+	g.on_show = () => {
+		base.note(o.home, "janela na tela")
+		if o.notice != "" { _say(w, "Atualização do BlueScreen", o.notice) }
 	}
-	if w.tray { nativo.tray_remove(w.h) }
+	g.on_max = on => guarana.run_js(g, "window.BS_WIN && BS_WIN.max(${on})")
+	g.on_place = _p => _save(w)
+	g.on_drop = paths => guarana.run_js(g, dropped(paths))
+	g.on_post = (what, _n) => _posted(w, what)
+	g.on_close = () => _close_asked(w)
+	guarana.on(g, "ipc", (text str) => {
+		_message(w, text)
+		return true
+	})
+	why := error_of(guarana.run(g)) or ""
+	if t := w.icon { tray.dismiss(t) }
 	hub.drop(o.hub, "janela")
-	nativo.view_close(w.s)
-	nativo.window_close(w.s)
-	return w.why
+	return why
 }
 
 fn _canvas(dark bool) str {
@@ -98,296 +86,137 @@ fn _canvas(dark bool) str {
 	return "#D9E3F5"
 }
 
-fn _loop(w _Win) {
-	while nativo.pump() {
-		while e := nativo.take_event(w.s) {
-			if !_on(w, e) { return }
-		}
-	}
+fn _add_icon(w _Win) {
+	t := tray.add(w.g.loop, _icon(), n => {
+		if n == 1 { guarana.show(w.g) } else { _quit(w) }
+	}) catch e { return }
+	if t.shown { w.icon = t } else { tray.dismiss(t) }
 }
 
-fn _first_place(w _Win, p Place) {
-	k := nativo.dpi_of(w.h)
-	r := nativo.Rect{x: p.x, y: p.y, w: p.w * k / 96, h: p.h * k / 96}
-	if !w.o.quiet && (!p.known || !nativo.on_screen(r)) { r = nativo.centered(w.h, p.w, p.h) }
-	nativo.move_to(w.h, r)
-	w.max = p.max
+fn _say(w _Win, title str, text str) {
+	if t := w.icon { tray.notify(t, title, text) }
 }
 
-fn _paint(w _Win) { nativo.paint_frame(w.h, w.dark, nativo.color_of(w.caption)) }
-
-fn _show(w _Win, how int) { nativo.ShowWindow(w.h, how) }
-
-fn _appear(w _Win) {
-	nativo.timer(w.h, _T_SHOW, 0)
-	if w.shown { return }
-	w.shown = true
-	if w.o.quiet { _show(w, nativo.SHOW_QUIET) } else {
-		if w.max { _show(w, nativo.SHOW_MAX) } else { _show(w, nativo.SHOW_NORMAL) }
-		nativo.bring_front(w.h)
-	}
-	base.note(w.o.home, "janela na tela")
-	if w.o.notice != "" && w.tray { nativo.tray_notify(w.h, "Atualização do BlueScreen", w.o.notice) }
-}
-
-fn _front(w _Win) {
-	if w.o.quiet { _show(w, nativo.SHOW_QUIET) } else { nativo.bring_front(w.h) }
-	nativo.view_rest(w.s, false)
-}
-
-fn _hide(w _Win) {
-	_show(w, nativo.SHOW_NONE)
-	nativo.view_rest(w.s, true)
-}
-
-// false encerra o laço.
-fn _on(w _Win, e nativo.Event) bool {
-	k := e.kind
-	if k == nativo.EV_READY {
-		nativo.timer(w.h, _T_OPEN, 0)
-		w.ready = true
-		nativo.view_setup(w.s, w.o.devtools, _script(w), w.origin)
-		nativo.view_go(w.s, w.o.url)
-		// a janela aparece quando a página já pintou ("shown"); se ela demorar, aparece assim mesmo
-		if !w.shown { nativo.timer(w.h, _T_SHOW, 1500) }
-	} else if k == nativo.EV_FAILED && (e.a == 0x8007139f || e.a == 0x800700aa) && w.waits < 20 {
-		// o navegador de uma janela que acabou de fechar ainda está saindo e segura a pasta de dados
-		w.waits += 1
-		nativo.timer(w.h, _T_AGAIN, 500)
-	} else if k == nativo.EV_FAILED {
-		w.why = "o WebView2 não abriu: ${win.why(e.a)}"
-		return false
-	} else if k == nativo.EV_MESSAGE {
-		cut := find(e.text, "\n")
-		return _message(w, nativo.origin_of(e.text[..cut]), e.text[cut + 1..])
-	} else if k == nativo.EV_DROPPED {
-		paths := split(e.text, "\n")
-		if nativo.origin_of(paths[0]) == w.origin { nativo.view_run(w.s, dropped(paths[1..])) }
-	} else if k == nativo.EV_TITLE {
-		nativo.SetWindowTextW(w.h, win.wide(e.text))
-	} else if k == nativo.EV_OUTSIDE {
-		_outside(w, e.text)
-	} else if k == nativo.EV_CHANGED || k == nativo.EV_MOVED {
-		if k == nativo.EV_CHANGED { nativo.view_run(w.s, "window.BS_WIN && BS_WIN.max(${nativo.is_max(w.h)})") }
-		if w.shown { nativo.timer(w.h, _T_SAVE, 800) }
-	} else if k == nativo.EV_TIMER {
-		return _tick(w, e.a)
-	} else if k == nativo.EV_CLOSE {
-		return _close_asked(w)
-	} else if k == nativo.EV_LEAVING {
-		_save(w)
-	} else if k == nativo.EV_TRAY {
-		return _tray(w, e.b)
-	} else if k == nativo.EV_POSTED {
-		return _posted(w, e.a)
-	} else if k == nativo.EV_CRASHED { return _crashed(w, e.a) }
-	return true
-}
-
-fn _tick(w _Win, id int) bool {
-	nativo.timer(w.h, id, 0)
-	if id == _T_QUIT { return !_leave_anyway(w) }
-	if id == _T_AGAIN { return _open_view(w) }
-	if id == _T_SHOW { _appear(w) } else if id == _T_SAVE { _save(w) } else if id == _T_OPEN {
-		w.why = "o WebView2 não respondeu em 30 segundos"
-		return false
-	}
-	return true
-}
-
-fn _outside(w _Win, url str) {
-	if !nativo.may_open(url) {
-		base.note(w.o.home, "endereço não aberto: ${url[..min(200, len(url))]}")
-	} else if w.o.quiet { base.note(w.o.home, "abriria no navegador: ${url}") } else { win.open_with_shell(url, "") }
-}
-
-// O processo do navegador pode cair (falta de memória, atualização dele). A IDE volta sozinha, sem fechar o núcleo.
-fn _crashed(w _Win, kind int) bool {
-	base.note(w.o.home, "a página parou (${kind}); abrindo de novo")
-	if kind > 1 { return true }
-	if time_ms() - w.crashed_at > 60000 { w.crashes = 0 }
-	w.crashes += 1
-	w.crashed_at = time_ms()
-	if w.crashes > 3 {
-		w.why = "a página caiu várias vezes seguidas"
-		return false
-	}
-	if kind == 1 {
-		nativo.view_reload(w.s)
-		return true
-	}
-	nativo.view_close(w.s)
-	return _open_view(w)
-}
-
-fn _open_view(w _Win) bool {
-	w.why = nativo.view_open(w.s, w.o.loader, w.o.data, nativo.color_of(w.caption))
-	return w.why == ""
-}
-
-const TIP = "BlueScreen — clique para abrir"
-
-// O que se pediu pelo ícone: 1 abre, 2 sai, 0 nada. Se a barra de tarefas nasceu de novo, põe o ícone de volta.
-fn tray_wish(h int, click int) int {
-	if click == -1 { nativo.tray_add(h, TIP) }
-	return nativo.tray_wish(h, click, ["Abrir BlueScreen", "Sair do BlueScreen"])
-}
-
-fn _tray(w _Win, click int) bool {
-	n := tray_wish(w.h, click)
-	if n == 1 { _front(w) }
-	return n != 2 || _quit(w)
-}
-
-fn _posted(w _Win, what int) bool {
+fn _posted(w _Win, what int) {
 	if what == ASK_FRONT {
-		_front(w)
+		guarana.show(w.g)
 		hub.bump(w.o.hub, CAME)
 		// já na frente, a página não veria a volta do foco e o pedido esperaria
-		nativo.view_run(w.s, "typeof ideInbox==='function'&&ideInbox()")
+		guarana.run_js(w.g, "typeof ideInbox==='function'&&ideInbox()")
 	}
-	if what == ASK_QUIT { return _quit(w) }
-	if what == ASK_LEAVE {
-		_save(w)
-		return false
-	}
+	if what == ASK_QUIT { _quit(w) }
+	if what == ASK_LEAVE { guarana.quit(w.g) }
 	if what == ASK_NOTIFY {
-		t := hub.get(w.o.hub, "janela-aviso") or return true
+		t := hub.get(w.o.hub, "janela-aviso") or return
 		cut := max(0, find(t, "\n"))
-		if w.tray { nativo.tray_notify(w.h, t[..cut], t[min(len(t), cut + 1)..]) }
+		_say(w, t[..cut], t[min(len(t), cut + 1)..])
 	}
-	return true
 }
 
 // Sair de verdade: quem confere se há algo sem salvar é a página, com a mesma pergunta do botão de fechar.
-fn _quit(w _Win) bool {
+fn _quit(w _Win) {
 	if studio_open(w.o.hub) && hub.get(w.o.hub, "estudio-sujo") != none {
 		hub.bump(w.o.hub, "estudio-foco")
-		if w.tray { nativo.tray_notify(w.h, "O Estúdio tem alterações não salvas", "Salve ou feche o Estúdio e saia de novo.") }
-		return true
+		_say(w, "O Estúdio tem alterações não salvas", "Salve ou feche o Estúdio e saia de novo.")
+		return
 	}
-	if !w.ready { return false }
-	_front(w)
-	// a página responde "ouvi" antes de perguntar o que for preciso; travada, ela não pode prender a pessoa na IDE
-	nativo.timer(w.h, _T_QUIT, 6000)
-	nativo.view_run(w.s, "window.ipc.postMessage('{\"type\":\"ouvi\"}');window.BS_APP_QUIT ? BS_APP_QUIT() : window.ipc.postMessage('{\"type\":\"quit\"}')")
-	return true
+	if !w.g.ready {
+		guarana.quit(w.g)
+		return
+	}
+	guarana.show(w.g)
+	// a página responde "ouvi" antes de perguntar o que for preciso
+	guarana.cancel(w.g, w.quitting)
+	w.quitting = guarana.after(w.g, 6000, () => _leave_anyway(w))
+	// enquanto ela ainda carrega, a pergunta pode falhar: tenta de novo por 5 segundos, e só então quem pergunta é a janela
+	guarana.run_js(w.g, "ipc.postMessage('{\"type\":\"ouvi\"}');(async function q(n){try{window.BS_APP_QUIT?await BS_APP_QUIT():ipc.postMessage('{\"type\":\"quit\"}')}catch(e){n<20?setTimeout(q,250,n+1):ipc.postMessage('{\"type\":\"presa\"}')}})(0)")
 }
 
-fn _leave_anyway(w _Win) bool {
+fn _leave_anyway(w _Win) {
 	base.note(w.o.home, "a página não respondeu ao pedido de sair")
-	if !w.o.quiet && !nativo.ask(nativo.Form{caption: "BlueScreen", title: "A tela do BlueScreen não responde", parts: [nativo.Part{text: "Sair mesmo assim? O que não foi salvo volta ao abrir de novo, menos os últimos instantes e os arquivos de senhas."}], yes: "Sair", no: "Esperar", look: nativo.Look{dark: w.dark, near: w.h}}) { return false }
-	_save(w)
-	return true
+	if w.o.quiet || forms.ask(forms.Form{caption: "BlueScreen", title: "A tela do BlueScreen não responde", parts: [forms.Part{text: "Sair mesmo assim? O que não foi salvo volta ao abrir de novo, menos os últimos instantes e os arquivos de senhas."}], yes: "Sair", no: "Esperar", look: forms.Look{dark: w.dark, near: w.g.handle}}) { guarana.quit(w.g) }
 }
 
 fn _close_asked(w _Win) bool {
-	if w.o.mode != "ide" && w.ready {
+	if w.o.mode != "ide" && w.g.ready {
 		// a página fecha, e pergunta antes se houver algo sem salvar
-		nativo.view_run(w.s, "window.BS_DOC_CLOSE ? BS_DOC_CLOSE() : window.ipc.postMessage('{\"type\":\"close\"}')")
-		return true
+		guarana.run_js(w.g, "window.BS_DOC_CLOSE ? BS_DOC_CLOSE() : window.ipc.postMessage('{\"type\":\"close\"}')")
+		return false
 	}
 	return _closed(w)
 }
 
-// A janela da IDE fechada continua na bandeja: agenda, fluxos e terminais seguem.
+// A janela da IDE fechada continua na bandeja: agenda, fluxos e terminais seguem. true: é para encerrar.
 fn _closed(w _Win) bool {
-	_save(w)
-	if w.o.mode == "ide" && w.tray {
-		_hide(w)
-		if !w.hinted {
-			w.hinted = true
-			nativo.tray_notify(w.h, "O BlueScreen continua aberto", "Agenda e fluxos seguem rodando. Clique no ícone para voltar; botão direito para sair.")
-		}
-		return true
-	}
-	base.note(w.o.home, "Janela fechada. Encerrando.")
-	return false
-}
-
-// Fora da janela da IDE, só o que é da própria janela; de outro PC (Conectar), nada que mexa neste.
-fn _message(w _Win, from str, text str) bool {
-	if from == "" { return true }
-	m := json_parse(text) or return true
-	kind := base.text_at(m, "type")
-	mine := from == w.origin
-	if kind == "ouvi" { nativo.timer(w.h, _T_QUIT, 0) }
-	if kind == "shown" { _appear(w) }
-	if kind == "theme" {
-		w.dark = !_is_false(m, "dark")
-		c := base.text_at(m, "caption")
-		if nativo.color_of(c) >= 0 { w.caption = c }
-		_paint(w)
-		nativo.timer(w.h, _T_SAVE, 800)
-	}
-	if kind == "drag" { nativo.drag(w.h, "") }
-	if kind == "resize" && !w.welcome && !nativo.is_max(w.h) { nativo.drag(w.h, base.text_at(m, "dir")) }
-	if kind == "min" { _show(w, nativo.SHOW_MIN) }
-	if kind == "max" && !w.welcome {
-		how := nativo.SHOW_MAX
-		if nativo.is_max(w.h) { how = nativo.SHOW_RESTORE }
-		_show(w, how)
-	}
-	if kind == "fullscreen" { _full(w, base.flag_at(m, "on")) }
-	if kind == "zoom" { nativo.view_zoom(w.s, min(2.0, max(0.6, base.number_at(m, "factor") or 1.0))) }
-	if kind == "hide" && w.o.mode == "ide" { _hide(w) }
-	if kind == "focus" { _front(w) }
-	if kind == "welcome" && w.o.mode == "ide" { _welcome(w, base.flag_at(m, "on")) }
-	if kind == "devtools" && w.o.devtools && mine { nativo.view_devtools(w.s) }
-	if kind == "connect" && mine { _connect(w, base.text_at(m, "url")) }
-	if kind == "disconnect" {
-		nativo.view_go(w.s, w.o.url)
-		nativo.view_other(w.s, "")
-	}
-	if kind == "close" { return _closed(w) }
-	if kind == "quit" && mine {
+	if w.o.mode == "ide" && w.icon != none {
 		_save(w)
+		guarana.hide(w.g)
+		if !w.hinted { _say(w, "O BlueScreen continua aberto", "Agenda e fluxos seguem rodando. Clique no ícone para voltar; botão direito para sair.") }
+		w.hinted = true
 		return false
 	}
+	base.note(w.o.home, "Janela fechada. Encerrando.")
 	return true
 }
 
-fn _is_false(j Json, key str) bool { return json_get(j, key) == JBool(false) }
-
-fn _connect(w _Win, url str) {
-	o := nativo.origin_of(url)
-	if !starts_with(o, "http://") && !starts_with(o, "https://") { return }
-	base.note(w.o.home, "Conectando ao espaço de trabalho ${o}")
-	nativo.view_other(w.s, o)
-	nativo.view_go(w.s, o + "/")
+// Fora da janela da IDE, só o que é da própria janela; de outro PC (Conectar), nada que mexa neste.
+fn _message(w _Win, text str) {
+	// as mensagens da IDE são curtas
+	if len(text) > 1000000 { return }
+	m := json_parse(text) or return
+	g := w.g
+	kind := base.text_at(m, "type")
+	mine := g.from == g.origin
+	ide := w.o.mode == "ide"
+	if kind == "ouvi" { guarana.cancel(g, w.quitting) } else if kind == "presa" && mine { _leave_anyway(w) } else if kind == "shown" {
+		if !g.shown { guarana.show(g) }
+	} else if kind == "theme" {
+		w.dark = json_get(m, "dark") != JBool(false)
+		c := base.text_at(m, "caption")
+		if frame.color_of(c) >= 0 { w.caption = c }
+		guarana.paint(g, w.dark, w.caption)
+		_save(w)
+	} else if kind == "drag" { guarana.drag(g, "") } else if kind == "resize" {
+		dir := base.text_at(m, "dir")
+		if dir != "" && !w.welcome && !frame.is_max(g.handle) { guarana.drag(g, dir) }
+	} else if kind == "min" { guarana.minimize(g) } else if kind == "max" {
+		if !w.welcome { guarana.maximize(g, !frame.is_max(g.handle)) }
+	} else if kind == "fullscreen" { guarana.full_screen(g, base.flag_at(m, "on")) } else if kind == "zoom" {
+		guarana.zoom(g, min(2.0, max(0.6, base.number_at(m, "factor") or 1.0)))
+	} else if kind == "hide" && ide { guarana.hide(g) } else if kind == "focus" { guarana.show(g) } else if kind == "welcome" && ide {
+		_welcome(w, base.flag_at(m, "on"))
+	} else if kind == "devtools" && w.o.devtools && mine { guarana.devtools(g) } else if kind == "connect" && mine {
+		_connect(w, base.text_at(m, "url"))
+	} else if kind == "disconnect" {
+		guarana.go(g, "")
+		guarana.trust(g, "")
+	} else if (kind == "close" && _closed(w)) || (kind == "quit" && mine) { guarana.quit(g) }
 }
 
-fn _full(w _Win, on bool) {
-	if on == w.is_full { return }
-	w.is_full = on
-	if on { w.full = nativo.full_enter(w.s) } else { nativo.full_leave(w.s, w.full) }
+fn _connect(w _Win, url str) {
+	o := guarana.origin_of(url)
+	if o == "" { return }
+	base.note(w.o.home, "Conectando ao espaço de trabalho ${o}")
+	guarana.trust(w.g, o)
+	guarana.go(w.g, o + "/")
 }
 
 // Sem projeto aberto a janela é pequena e fica no centro; o tamanho da IDE volta quando se abre um.
 fn _welcome(w _Win, on bool) {
 	if on == w.welcome { return }
-	if on {
-		_save(w)
-		w.welcome = true
-		if nativo.is_max(w.h) { _show(w, nativo.SHOW_RESTORE) }
-		if !w.o.quiet { nativo.move_to(w.h, nativo.centered(w.h, WELCOME_W, WELCOME_H)) }
-	} else {
-		w.welcome = false
-		p := place_for(_load(w.o.home), "ide", false)
-		_first_place(w, p)
-		if p.max && w.shown && !w.o.quiet { _show(w, nativo.SHOW_MAX) }
-	}
+	if on { _save(w) }
+	w.welcome = on
+	p := place_for(_load(w.o.home), "ide", on)
+	if on { guarana.maximize(w.g, false) }
+	if !on || !w.o.quiet { guarana.put(w.g, p) }
+	if p.max && w.g.shown && !w.o.quiet { guarana.maximize(w.g, true) }
 	_save(w)
 }
 
 fn _save(w _Win) {
-	if w.is_full || w.o.extra || nativo.is_min(w.h) { return }
-	r := nativo.normal_rect(w.h)
-	k := nativo.dpi_of(w.h)
-	r.w = r.w * 96 / k
-	r.h = r.h * 96 / k
+	if w.g.is_full || w.o.extra || frame.is_min(w.g.handle) { return }
 	saved := _load(w.o.home)
-	remember(saved, w.o.mode, w.welcome, r, nativo.is_max(w.h))
+	remember(saved, w.o.mode, w.welcome, guarana.place_of(w.g))
 	saved["dark"] = JBool(w.dark)
 	saved["caption"] = JStr(w.caption)
 	base.keep("${w.o.home}\\window.json", json_text(JObj(saved))) catch e { base.note(w.o.home, "window.json: ${e}") }

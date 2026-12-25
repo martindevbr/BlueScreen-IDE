@@ -5,16 +5,17 @@
 
 import "std/encoding"
 import "std/ws"
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/sys"
 import "../base"
 import "../nativo"
-import "../win"
 
 struct Wanted { source str  fps int  most int }
 
 const _GOOD = 0x3f4ccccd
 const _SMALL = 0x3f333333
 
-fn _thumb(maker int, area nativo.Rect, h int) str {
+fn _thumb(maker int, area frame.Rect, h int) str {
 	size := nativo.fit(area.w, area.h, 320, 200)
 	s := nativo.sheet_new(size.w, size.h, 24) or return "null"
 	data := ""
@@ -25,7 +26,7 @@ fn _thumb(maker int, area nativo.Rect, h int) str {
 }
 
 fn sources_json(thumbs bool) str {
-	win.com_start()
+	sys.com_start()
 	nativo.true_sizes()
 	maker := 0
 	if thumbs { maker = nativo.jpeg_maker() }
@@ -43,7 +44,7 @@ fn sources_json(thumbs bool) str {
 		if ends_with(lower(app), ".exe") { app = app[..len(app) - 4] }
 		append(windows, base.object(["id", "\"w${w.h}\"", "name", base.quote(w.title), "app", base.quote(app), "minimized", "${w.minimized}", "thumb", t]))
 	}
-	win.com_free(maker)
+	sys.com_free(maker)
 	return base.object(["supported", "true", "screens", base.list_of(screens), "windows", base.list_of(windows)])
 }
 
@@ -57,7 +58,7 @@ fn _still_there(ws Ws, ms int) bool {
 }
 
 fn session(ws Ws, w Wanted) ! {
-	win.com_start()
+	sys.com_start()
 	if w.source == "audio" {
 		_audio(ws)?
 	} else { _video(ws, w)? }
@@ -68,12 +69,12 @@ fn _error(ws Ws, text str) ! { ws_send(ws, "{\"error\":${base.quote(text)}}")? }
 fn _video(ws Ws, w Wanted) ! {
 	nativo.true_sizes()
 	h := 0
-	area := nativo.Rect{}
+	area := frame.Rect{}
 	n := parse_int(w.source[min(1, len(w.source))..]) or -1
 	if starts_with(w.source, "m") {
 		all_ := nativo.monitors()
 		if n >= 0 && n < len(all_) { area = all_[n].area }
-	} else if starts_with(w.source, "w") && n > 0 && nativo.IsWindow(n) != 0 {
+	} else if starts_with(w.source, "w") && n > 0 && frame.IsWindow(n) != 0 {
 		h = n
 		area = nativo.visible_rect(h)
 	}
@@ -89,26 +90,26 @@ fn _video(ws Ws, w Wanted) ! {
 	k := _Tools{maker: maker}
 	why := error_of(_frames(ws, w, h, area, k))
 	if s := k.now { nativo.sheet_free(s) }
-	win.com_free(maker)
+	sys.com_free(maker)
 	if e := why { fail e }
 }
 
 // Quem sai, por qualquer motivo, solta os dois. A folha de desenho serve para todos os quadros enquanto o tamanho não muda.
 struct _Tools { maker int  now ?nativo.Sheet }
 
-fn _frames(ws Ws, w Wanted, h int, screen nativo.Rect, k _Tools) ! {
+fn _frames(ws Ws, w Wanted, h int, screen frame.Rect, k _Tools) ! {
 	area := screen
-	said := nativo.Rect{}
+	said := frame.Rect{}
 	next := time_ms()
 	i := 0
 	turn := 0
 	while true {
-		if h != 0 && nativo.IsWindow(h) == 0 {
+		if h != 0 && frame.IsWindow(h) == 0 {
 			ws_send(ws, "{\"gone\":true}")?
 			return
 		}
 		// minimizada: a página segura o último quadro
-		if h == 0 || !nativo.is_min(h) {
+		if h == 0 || !frame.is_min(h) {
 			if h != 0 { area = nativo.visible_rect(h) }
 			size := nativo.fit(area.w, area.h, w.most, w.most)
 			k.now = nativo.sheet_sized(k.now, size.w, size.h, 24)

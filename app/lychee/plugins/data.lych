@@ -6,6 +6,7 @@
 
 import "std/encoding"
 import "std/json"
+import "github.com/martindevbr/guarana/clipboard"
 import "../base"
 import "../hub"
 import "../nativo"
@@ -49,7 +50,7 @@ fn secret(s Site, id str, key str) ?str {
 			sealed := base64_decode(t) or return none
 			b := nativo.unseal_bytes(sealed, id) or return none
 			text := str(b)
-			nativo.wipe(b)
+			clipboard.wipe(b)
 			return text
 		}
 		else { return none }

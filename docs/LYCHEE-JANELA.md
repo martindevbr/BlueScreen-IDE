@@ -6,20 +6,21 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 
 | Pacote | O que é |
 |---|---|
-| `nativo/` | o que fala com o Windows nestas partes: janela, WebView2, bandeja, caixas, registro, DPAPI, fotos da tela, som, recursos do programa. Junto com `win/`, os únicos com `extern` |
+| [guarana](https://github.com/martindevbr/guarana) | a biblioteca da janela: WebView2 sem DLL ao lado, bandeja, caixas, seletores de arquivo, área de transferência, atalhos e "Abrir com", ícone e versão do programa. Fica em `lychee.mod`, na versão e com a soma de `lychee.lock` |
+| `nativo/` | o que sobra de Windows só nosso: DPAPI, permissões de pastas, fotos da tela, som. Com `win/`, os únicos com `extern` |
 | `rascunho/` | o que se digitou e ainda não foi salvo; as rotas ficam em `srv/drafts.lych`, a página em `wwwroot/rascunhos.js` |
-| `janela/` | a janela da IDE, do Estúdio e de um documento; sem WebView2, o navegador com o ícone na bandeja |
+| `janela/` | o que a janela da IDE, a do Estúdio e a de um documento fazem; sem WebView2, o navegador com o ícone na bandeja |
 | `cofre/` | formato, valor, caixas e ações do cofre |
 | `captura/` | telas, janelas e som por WebSocket |
 | `atualizar/` | procurar, conferir, trocar e desfazer |
 | `instalar/` | atalhos, "Abrir com", Configurações > Aplicativos, desinstalar |
 | `ferramentas/` | programas de quem monta e publica: instalador, ícone e versão, assinatura |
 
-**A regra das funções que o Windows chama.** Um erro dentro delas encerra a IDE. Por isso só enfileiram (`nativo/fila.lych`) e respondem o que não pode esperar; quem decide é o laço da janela. As funções do Windows têm no código o nome dele (`SetWindowPos`), sem apelido.
+**A regra das funções que o Windows chama.** Um erro dentro delas encerra a IDE. Por isso, no guarana, só enfileiram e respondem o que não pode esperar; quem decide é o laço da janela. As funções do Windows têm no código o nome dele (`SetWindowPos`), sem apelido.
 
-**As caixas.** Quem abre uma descreve o que vai nela (`nativo.Form` com as linhas em `parts`); medir, desenhar, rolar, Tab e Enter são iguais para todas, em `nativo/dialogo.lych`.
+**As caixas.** Quem abre uma descreve o que vai nela (`forms.Form` com as linhas em `parts`); medir, desenhar, rolar, Tab e Enter são iguais para todas, no `forms` do guarana.
 
- Mensagens de outros programas trazem só um número, nunca um endereço.
+Mensagens de outros programas trazem só um número, nunca um endereço.
 
 ## Montar e testar
 
@@ -42,6 +43,7 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `tests/gravacao_quedas.py` | 400 mortes durante gravações: o arquivo está sempre inteiro |
 | `tests/uma_so.mjs` | dez inícios ao mesmo tempo: sobra um programa e uma janela |
 | `tests/tecla_medir.mjs` | da tecla à tinta, com e sem guardar o texto |
+| `tests/sair_cedo.mjs` | sair enquanto a página ainda carrega |
 | `tests/resto_navegador.mjs` | o processo do navegador sai junto com a IDE |
 | `tests/passeio.mjs` | o caminho de quem usa, com fotos a 1100 e 390 |
 | `tests/plantadas.py` | DLLs com nome do Windows ao lado do instalador |

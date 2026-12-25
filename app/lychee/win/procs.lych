@@ -1,5 +1,7 @@
 // Os processos da máquina numa olhada: quem é filho de quem.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "kernel32.dll" "CreateToolhelp32Snapshot" fn _snapshot(flags int, pid int) int
 extern "kernel32.dll" "Process32FirstW" fn _first_process(h int, entry ptr) i32
 extern "kernel32.dll" "Process32NextW" fn _next_process(h int, entry ptr) i32
@@ -11,10 +13,10 @@ fn processes() []Process {
 	h := _snapshot(2, 0)
 	if h == -1 || h == 0 { return out }
 	e := make([]byte, 568, 0)
-	put32(e, 0, 568)
+	sys.put32(e, 0, 568)
 	more := _first_process(h, e)
 	while more != 0 {
-		append(out, Process{id: get32(e, 8), parent: get32(e, 32), name: narrow_at(e, 44, 260)})
+		append(out, Process{id: sys.get32(e, 8), parent: sys.get32(e, 32), name: narrow_at(e, 44, 260)})
 		more = _next_process(h, e)
 	}
 	close_handle(h)

@@ -10,6 +10,9 @@ param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [string]$Parte 
 $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = & (Join-Path $PSScriptRoot 'compilador.ps1') }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }
+# as bibliotecas do lychee.mod, na versão e com a soma do lychee.lock; com elas já baixadas não usa a rede
+Push-Location $PSScriptRoot
+try { & $Lychee get; Feito 'não deu para baixar as bibliotecas do lychee.mod' } finally { Pop-Location }
 if ($Testes) {
   if ($Parte -notmatch '^([1-9]\d?)/([1-9]\d?)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "-Parte é 1/3, 2/3..." }
   $which = [int]$Matches[1] - 1; $of = [int]$Matches[2]
@@ -26,7 +29,6 @@ if ($Testes) {
 }
 $out = Join-Path $PSScriptRoot '..\target\lychee'
 New-Item -ItemType Directory -Force $out | Out-Null
-$loader = Join-Path $PSScriptRoot 'nativo\WebView2Loader.dll'
 $icon = Join-Path $PSScriptRoot '..\..\assets\bluescreen.ico'
 $main = Join-Path $PSScriptRoot 'main.lych'
 $code = [regex]::Match([IO.File]::ReadAllText($main), '(?m)^const VERSION = "([^"]+)"').Groups[1].Value
@@ -43,7 +45,6 @@ if (-not $Pacote) {
   $exe = Join-Path $out 'bluescreen.exe'
   & $Lychee build $main -o $exe
   Feito 'não compilou (se o programa estiver aberto, feche-o antes)'
-  Copy-Item $loader $out -Force
   Write-Host "pronto: $((Resolve-Path $exe).Path)"
   return
 }
@@ -65,7 +66,6 @@ try {
 $tools = Join-Path $PSScriptRoot 'ferramentas'
 & $Lychee run (Join-Path $tools 'selar.lych') (Join-Path $dist 'BlueScreen.exe') $icon $Versao 'BlueScreen'
 Feito 'não deu para pôr o ícone e a versão'
-Copy-Item $loader, (Join-Path $PSScriptRoot 'nativo\WebView2Loader.LICENSE.txt'), (Join-Path $PSScriptRoot 'nativo\WebView2Loader.NOTICE.txt') $dist
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\wwwroot') (Join-Path $dist 'wwwroot')
 & $Lychee run (Join-Path $tools 'juntar.lych') (Join-Path $dist 'wwwroot')
 Feito 'não deu para juntar os arquivos da página'

@@ -1,6 +1,8 @@
 // Arquivos e pastas pelo Windows: a lista de uma pasta com tamanho e data sem abrir arquivo por arquivo, leitura de
 // trechos e gravação que nunca deixa o arquivo pela metade.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "kernel32.dll" "FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op int, filter int, flags int) int
 extern "kernel32.dll" "FindNextFileW" fn _find_next(h int, data ptr) i32
 extern "kernel32.dll" "FindClose" fn _find_close(h int) int
@@ -36,13 +38,13 @@ struct Entry { name str  dir bool  link bool  size int  mtime float }
 
 // Data do Windows (centenas de ns desde 1601) em ms desde 1970, com a mesma conta que a página já conhece.
 fn _ms(data []byte, at int) float {
-	t := get32(data, at) | get32(data, at + 4) << 32
+	t := sys.get32(data, at) | sys.get32(data, at + 4) << 32
 	if t == 0 { return 0.0 }
 	t -= 116444736000000000
 	return (float(t / 10000000) + float(t % 10000000 * 100) / 1000000000.0) * 1000.0
 }
 
-fn _size_of(data []byte, high int, low int) int { return get32(data, high) << 32 | get32(data, low) }
+fn _size_of(data []byte, high int, low int) int { return sys.get32(data, high) << 32 | sys.get32(data, low) }
 
 // O que há numa pasta, na ordem do disco. Vazio também quando a pasta não abre.
 fn list(dir str) []Entry { return list_like(dir, "*") }
@@ -55,8 +57,8 @@ fn list_like(dir str, pattern str) []Entry {
 	if h == -1 { return out }
 	while true {
 		if !(data[44] == '.' && data[45] == 0 && (data[46] == 0 || (data[46] == '.' && data[48] == 0))) {
-			attrs := get32(data, 0)
-			link := attrs & _REPARSE != 0 && get32(data, 36) & _NAME_SURROGATE != 0
+			attrs := sys.get32(data, 0)
+			link := attrs & _REPARSE != 0 && sys.get32(data, 36) & _NAME_SURROGATE != 0
 			append(out, Entry{name: narrow_at(data, 44, 260), dir: attrs & _DIR != 0, link: link, size: _size_of(data, 28, 32), mtime: _ms(data, 20)})
 		}
 		if _find_next(h, data) == 0 { break }
@@ -69,14 +71,14 @@ fn list_like(dir str, pattern str) []Entry {
 fn stat(path str) ?Entry {
 	data := make([]byte, 64, 0)
 	if _attributes(wide_path(path), 0, data) == 0 { return none }
-	attrs := get32(data, 0)
+	attrs := sys.get32(data, 0)
 	if attrs & _REPARSE == 0 { return Entry{dir: attrs & _DIR != 0, size: _size_of(data, 28, 32), mtime: _ms(data, 20)} }
 	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
 	if h == -1 { return none }
 	ok := _file_info(h, data)
 	close_handle(h)
 	if ok == 0 { return none }
-	return Entry{dir: get32(data, 0) & _DIR != 0, link: true, size: _size_of(data, 32, 36), mtime: _ms(data, 20)}
+	return Entry{dir: sys.get32(data, 0) & _DIR != 0, link: true, size: _size_of(data, 32, 36), mtime: _ms(data, 20)}
 }
 
 fn exists(path str) bool { return stat(path) != none }
@@ -104,7 +106,7 @@ fn real_path(path str) ?str {
 	}
 	close_handle(h)
 	if n <= 0 || n > 32767 { return none }
-	p := narrow(b, n)
+	p := sys.narrow(b, n)
 	if starts_with(p, "\\\\?\\UNC\\") { return "\\" + p[7..] }
 	if starts_with(p, "\\\\?\\") { return p[4..] }
 	return p
@@ -127,9 +129,9 @@ fn read_at(h int, at int, n int) str {
 	s := repeat("\x00", n)
 	got := make([]byte, 8, 0)
 	ov := make([]byte, 32, 0)
-	put64(ov, 16, at)
+	sys.put64(ov, 16, at)
 	if _read_text(h, s, n, got, ov) == 0 { return "" }
-	done := get32(got, 0)
+	done := sys.get32(got, 0)
 	if done == n { return s }
 	return s[..done]
 }
@@ -137,9 +139,9 @@ fn read_at(h int, at int, n int) str {
 fn read_into(h int, at int, b []byte) int {
 	got := make([]byte, 8, 0)
 	ov := make([]byte, 32, 0)
-	put64(ov, 16, at)
+	sys.put64(ov, 16, at)
 	if _read_at(h, b, len(b), got, ov) == 0 { return 0 }
-	return get32(got, 0)
+	return sys.get32(got, 0)
 }
 
 fn read_all_of(path str) !str {
@@ -163,7 +165,7 @@ fn write_all(h int, data str) ! {
 	while at < len(data) {
 		n := min(len(data) - at, 8388608)
 		if _write_at(h, bytes(data[at..at + n]), n, got, 0) == 0 { fail why(error_code()) }
-		at += get32(got, 0)
+		at += sys.get32(got, 0)
 	}
 }
 
@@ -240,7 +242,7 @@ fn _dress_as(h int, path str) {
 	// datas (nascer, e zero para as que ficam) e atributos
 	basic := make([]byte, 40, 0)
 	for i in 0..8 { basic[i] = old[4 + i] }
-	put32(basic, 32, get32(old, 0))
+	sys.put32(basic, 32, sys.get32(old, 0))
 	_set_info(h, 0, basic, 40)
 	rights := _rights(path)
 	if len(rights) == 0 { return }
@@ -253,7 +255,7 @@ fn _rights(path str) []byte {
 	sd := make([]byte, 65536, 0)
 	n := make([]byte, 4, 0)
 	if _get_rights(wide_path(path), 4, sd, len(sd), n) == 0 { return [] }
-	return sd[..get32(n, 0)]
+	return sd[..sys.get32(n, 0)]
 }
 
 // O mesmo arquivo com mais um nome, sem copiar nada. `false` onde o disco não sabe fazer isso (FAT).
@@ -273,7 +275,7 @@ fn erase(path str) bool {
 fn delete_all(dir str) bool {
 	data := make([]byte, 64, 0)
 	if _attributes(wide_path(dir), 0, data) == 0 { return true }
-	attrs := get32(data, 0)
+	attrs := sys.get32(data, 0)
 	if attrs & _DIR == 0 { return _erase_any(dir) }
 	if attrs & _REPARSE == 0 {
 		for e in list(dir) {
@@ -322,7 +324,7 @@ fn make_one_dir(path str) ! {
 fn unique() str {
 	t := make([]byte, 8, 0)
 	_ticks(t)
-	return "${_process()}-${_thread()}-${get64(t, 0)}"
+	return "${_process()}-${_thread()}-${sys.get64(t, 0)}"
 }
 
 // Grava num arquivo ao lado e troca: quem lê no meio, ou uma queda de energia, encontra o antigo ou o novo inteiro.
@@ -424,7 +426,7 @@ test "trocar um arquivo mantém o que é dele" {
 	after := make([]byte, 64, 0)
 	_attributes(wide_path(f), 0, after)
 	// a marca de "mudou" (32) é do Windows
-	assert read_all_of(f)? == "dois" && _rights(f) == rights && get32(after, 0) & 0x2002 == 0x2002 && after[4..12] == before[4..12] && after[20..28] != before[20..28]
+	assert read_all_of(f)? == "dois" && _rights(f) == rights && sys.get32(after, 0) & 0x2002 == 0x2002 && after[4..12] == before[4..12] && after[20..28] != before[20..28]
 	// por um atalho: quem muda é o arquivo de verdade
 	if run(["cmd", "/c", "mklink", d + "\\atalho.txt", f])?.code == 0 {
 		save(d + "\\atalho.txt", "tres")?

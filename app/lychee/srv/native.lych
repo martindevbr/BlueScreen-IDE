@@ -5,12 +5,12 @@ import "std/json"
 import "std/proc"
 import "std/regex"
 import "std/ws"
+import "github.com/martindevbr/guarana/frame"
 import "../base"
 import "../entry"
 import "../captura"
 import "../hub"
 import "../janela"
-import "../nativo"
 import "../win"
 
 const _LONG = 1000000000000
@@ -18,14 +18,14 @@ const _LONG = 1000000000000
 // A janela guardada em `key` ("janela" ou "janela-bandeja"); 0 quando não há.
 fn window_of(app App, key str) int {
 	h := parse_int(hub.get(app.hub, key) or "0") or 0
-	if h != 0 && nativo.IsWindow(h) == 0 { return 0 }
+	if h != 0 && frame.IsWindow(h) == 0 { return 0 }
 	return h
 }
 
 fn _tell(app App, what int) bool {
 	h := window_of(app, "janela")
 	if h == 0 { h = window_of(app, "janela-bandeja") }
-	return h != 0 && nativo.post(h, what, 0)
+	return h != 0 && frame.post(h, what, 0)
 }
 
 // Este programa tem janela, ou vai ter assim que ela abrir.

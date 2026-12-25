@@ -1,6 +1,7 @@
 // Quem pode mexer numa pasta. Fora da pasta do usuário, o Windows dá a todas as contas do PC o direito de trocar o que
 // há numa pasta nova (é assim em D:\): quem instala um programa ali precisa fechá-la.
 
+import "github.com/martindevbr/guarana/sys"
 import "../win"
 
 extern "advapi32.dll" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text ptr, version int, out ptr, size int) i32
@@ -21,21 +22,21 @@ const _OTHERS = ["S-1-5-11", "S-1-5-32-545", "S-1-1-0"]
 const _CHANGE = 0xd0156
 
 fn _user_sid() str {
-	t := win.cell()
+	t := sys.filled(8, [])
 	if OpenProcessToken(-1, 8, t) == 0 { return "" }
-	p := win.reserve(512)
+	p := sys.reserve(512)
 	s := ""
-	if GetTokenInformation(win.get64(t, 0), 1, p, 512, win.cell()) != 0 { s = _sid_name(win.read64(p)) }
-	win.close_handle(win.get64(t, 0))
-	win.release(p)
+	if GetTokenInformation(sys.get64(t, 0), 1, p, 512, sys.filled(8, [])) != 0 { s = _sid_name(sys.read64(p)) }
+	win.close_handle(sys.get64(t, 0))
+	sys.release(p)
 	return s
 }
 
 fn _sid_name(sid int) str {
-	out := win.cell()
+	out := sys.filled(8, [])
 	if ConvertSidToStringSidW(sid, out) == 0 { return "" }
-	p := win.get64(out, 0)
-	s := text_at(p)
+	p := sys.get64(out, 0)
+	s := sys.text_at(p)
 	LocalFree(p)
 	return s
 }
@@ -44,12 +45,12 @@ fn _sid_name(sid int) str {
 fn close_folder(dir str) ! {
 	me := _user_sid()
 	if me == "" { fail "o Windows não disse quem é o usuário" }
-	out := win.cell()
-	if ConvertStringSecurityDescriptorToSecurityDescriptorW(win.wide("D:P(A;OICI;FA;;;${me})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"), 1, out, 0) == 0 { fail win.why(win.error_code()) }
-	sd := win.get64(out, 0)
-	dacl := win.cell()
-	GetSecurityDescriptorDacl(sd, win.cell(), dacl, win.cell())
-	code := SetNamedSecurityInfoW(win.wide(dir), 1, 0x80000004, 0, 0, win.get64(dacl, 0), 0)
+	out := sys.filled(8, [])
+	if ConvertStringSecurityDescriptorToSecurityDescriptorW(sys.wide("D:P(A;OICI;FA;;;${me})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"), 1, out, 0) == 0 { fail win.why(win.error_code()) }
+	sd := sys.get64(out, 0)
+	dacl := sys.filled(8, [])
+	GetSecurityDescriptorDacl(sd, sys.filled(8, []), dacl, sys.filled(8, []))
+	code := SetNamedSecurityInfoW(sys.wide(dir), 1, 0x80000004, 0, 0, sys.get64(dacl, 0), 0)
 	LocalFree(sd)
 	if code != 0 { fail win.why(code) }
 }
@@ -59,35 +60,35 @@ struct Guard { owner str  others int }
 // O dono e o que as outras contas podem fazer ali (a máscara do Windows). Sem resposta conta como "tudo".
 fn guard_of(path str) Guard {
 	g := Guard{others: 0x1f01ff}
-	owner := win.cell()
-	dacl := win.cell()
-	sd := win.cell()
-	if GetNamedSecurityInfoW(win.wide(path), 1, 5, owner, 0, dacl, 0, sd) != 0 { return g }
-	g.owner = _sid_name(win.get64(owner, 0))
-	if win.get64(dacl, 0) != 0 {
+	owner := sys.filled(8, [])
+	dacl := sys.filled(8, [])
+	sd := sys.filled(8, [])
+	if GetNamedSecurityInfoW(sys.wide(path), 1, 5, owner, 0, dacl, 0, sd) != 0 { return g }
+	g.owner = _sid_name(sys.get64(owner, 0))
+	if sys.get64(dacl, 0) != 0 {
 		g.others = 0
-		for who in _OTHERS { g.others = g.others | _rights(win.get64(dacl, 0), who) }
+		for who in _OTHERS { g.others = g.others | _rights(sys.get64(dacl, 0), who) }
 	}
-	LocalFree(win.get64(sd, 0))
+	LocalFree(sys.get64(sd, 0))
 	return g
 }
 
 fn _rights(acl int, who str) int {
-	out := win.cell()
-	if ConvertStringSidToSidW(win.wide(who), out) == 0 { return 0x1f01ff }
-	sid := win.get64(out, 0)
+	out := sys.filled(8, [])
+	if ConvertStringSidToSidW(sys.wide(who), out) == 0 { return 0x1f01ff }
+	sid := sys.get64(out, 0)
 	// TRUSTEE: nenhum outro, sem encadear, por SID, grupo, e o SID
-	mask := win.cell()
-	code := GetEffectiveRightsFromAclW(acl, win.filled(32, [16, 2, 24, sid]), mask)
+	mask := sys.filled(8, [])
+	code := GetEffectiveRightsFromAclW(acl, sys.filled(32, [16, 2, 24, sid]), mask)
 	LocalFree(sid)
 	if code != 0 { return 0x1f01ff }
-	return win.get32(mask, 0)
+	return sys.get32(mask, 0)
 }
 
 // O disco sabe guardar permissões? Pendrives e cartões (FAT, exFAT) não.
 fn keeps_rights(path str) bool {
-	flags := win.cell()
-	return len(path) > 2 && GetVolumeInformationW(win.wide(path[..2] + "\\"), 0, 0, 0, 0, flags, 0, 0) != 0 && win.get32(flags, 0) & 8 != 0
+	flags := sys.filled(8, [])
+	return len(path) > 2 && GetVolumeInformationW(sys.wide(path[..2] + "\\"), 0, 0, 0, 0, flags, 0, 0) != 0 && sys.get32(flags, 0) & 8 != 0
 }
 
 fn others_change(path str) bool { return guard_of(path).others & _CHANGE != 0 }

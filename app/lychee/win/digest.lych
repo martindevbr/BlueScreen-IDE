@@ -1,5 +1,7 @@
 // Soma de verificação feita aos pedaços, para um arquivo grande não passar inteiro pela memória.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "bcrypt.dll" "BCryptOpenAlgorithmProvider" fn _alg_open(out ptr, name ptr, maker int, flags int) i32
 extern "bcrypt.dll" "BCryptCloseAlgorithmProvider" fn _alg_close(h int, flags int) i32
 extern "bcrypt.dll" "BCryptCreateHash" fn _hash_new(alg int, out ptr, obj int, size int, key int, keysize int, flags int) i32
@@ -14,13 +16,13 @@ fn digest_new(name str) !Digest {
 	d := Digest{size: 32}
 	if name == "SHA512" { d.size = 64 }
 	out := make([]byte, 8, 0)
-	if _alg_open(out, wide(name), 0, 0) != 0 { fail "o Windows não tem ${name}" }
-	d.alg = get64(out, 0)
+	if _alg_open(out, sys.wide(name), 0, 0) != 0 { fail "o Windows não tem ${name}" }
+	d.alg = sys.get64(out, 0)
 	if _hash_new(d.alg, out, 0, 0, 0, 0, 0) != 0 {
 		_alg_close(d.alg, 0)
 		fail "não deu para começar a soma"
 	}
-	d.hash = get64(out, 0)
+	d.hash = sys.get64(out, 0)
 	return d
 }
 

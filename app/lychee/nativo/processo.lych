@@ -1,48 +1,27 @@
-// O programa visto de fora: a saída no terminal de quem o abriu, a caixa de erro quando não há onde escrever, e quem é
-// o programa de um processo.
+// O programa visto de fora: de onde vêm as DLLs dele, a caixa de erro quando não há onde escrever, e quem é o programa de
+// um processo.
 
+import "github.com/martindevbr/guarana/sys"
 import "../win"
 
-extern "kernel32.dll" fn AttachConsole(pid int) i32
-extern "kernel32.dll" fn GetStdHandle(which int) int
-extern "kernel32.dll" fn SetStdHandle(which int, h int) i32
-extern "kernel32.dll" fn GetFileType(h int) i32
-extern "kernel32.dll" fn CreateFileW(path ptr, mode int, share int, sec int, how int, flags int, t int) int
 extern "kernel32.dll" fn SetDefaultDllDirectories(where int) i32
 extern "kernel32.dll" fn OpenProcess(access int, inherit int, pid int) int
 extern "kernel32.dll" fn QueryFullProcessImageNameW(h int, how int, b ptr, n ptr) i32
 extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
-extern "shell32.dll" fn SHGetFolderPathW(owner int, which int, token int, flags int, out ptr) i32
+extern "user32.dll" fn AllowSetForegroundWindow(pid int) i32
 
 // Daqui em diante, uma DLL pedida pelo nome só vem da pasta do Windows. As de antes do início ficam com o manifesto.
 fn system_dlls_only() { SetDefaultDllDirectories(0x800) }
 
-// O programa instalado não tem console. Aberto num terminal, escreve nele; aberto pelo Explorer, escreve no vazio
-// (sem isto, as saídas ficariam sem dono e a primeira escrita falharia).
-fn console() {
-	if GetFileType(GetStdHandle(-11)) != 0 { return }
-	name := "NUL"
-	if AttachConsole(-1) != 0 { name = "CONOUT$" }
-	h := CreateFileW(win.wide(name), 0x40000000, 3, 0, 3, 0, 0)
-	for which in [-11, -12] { SetStdHandle(which, h) }
-}
-
-fn error_box(text str) { MessageBoxW(0, win.wide(text), win.wide("BlueScreen"), 0x10010) }
+fn error_box(text str) { MessageBoxW(0, sys.wide(text), sys.wide("BlueScreen"), 0x10010) }
 
 // O programa de um processo, pelo caminho inteiro; "" quando ele já saiu ou é de outro usuário.
 fn program_of(pid int) str {
 	p := OpenProcess(0x1000, 0, pid)
 	if p == 0 { return "" }
 	b := make([]byte, 65536, 0)
-	ok := QueryFullProcessImageNameW(p, 0, b, win.filled(4, [0, 32000]))
+	ok := QueryFullProcessImageNameW(p, 0, b, sys.filled(4, [0, 32000]))
 	win.close_handle(p)
 	if ok == 0 { return "" }
 	return win.narrow_at(b, 0, 32000)
-}
-
-// As pastas do usuário onde o Windows as pôs (a área de trabalho pode estar no OneDrive): 2 é o menu Iniciar, 16 a mesa.
-fn special_folder(which int) str {
-	b := make([]byte, 1024, 0)
-	if SHGetFolderPathW(0, which, 0, 0, b) != 0 { return "" }
-	return win.narrow_at(b, 0, 500)
 }

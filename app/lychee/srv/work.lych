@@ -2,6 +2,7 @@
 
 import "std/http"
 import "std/json"
+import "github.com/martindevbr/guarana/dialogs"
 import "../base"
 import "../lint"
 import "../plugins"
@@ -121,7 +122,7 @@ fn _query(r Req) work.Query { return work.Query{text: arg(r, "q"), case: flag(r,
 fn _pick(r Req) !str {
 	start := arg(r, "start")
 	if !win.folder(start) { start = r.app.root }
-	return base.json(_Path{path: win.pick_folder(arg_or(r, "title", "Abrir projeto"), start, window_of(r.app, "janela"))?})
+	return base.json(_Path{path: dialogs.open_folder(dialogs.Ask{title: arg_or(r, "title", "Abrir projeto"), folder: start, owner: window_of(r.app, "janela")})?})
 }
 
 struct _About { path str  name str  exists bool  vcs ?str }

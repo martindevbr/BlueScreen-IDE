@@ -3,6 +3,7 @@
 import "std/http"
 import "std/json"
 import "std/proc"
+import "github.com/martindevbr/guarana/shell"
 import "../atualizar"
 import "../base"
 import "../hub"
@@ -35,7 +36,7 @@ fn _switch(r Req) !str {
 fn _reveal(r Req) !str {
 	p := base.absolute(arg(r, "path"), r.app.root)
 	if !win.exists(p) { fail base.oops(400, "Não existe: ${p}") }
-	win.reveal(p)
+	shell.reveal(p)
 	return DONE
 }
 

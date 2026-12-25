@@ -1,6 +1,8 @@
 // O que o Automator pede ao resto da IDE: o Cofre ({{vault:nome}}), os avisos do Windows e a janela em que se digita uma
 // senha. srv/flows.lych traz as funções; sem elas (nos testes de unidade) cada pedido diz que não dá.
 import "std/encoding"
+import "github.com/martindevbr/guarana/clipboard"
+import "github.com/martindevbr/guarana/forms"
 import "../base"
 import "../cofre"
 import "../nativo"
@@ -14,7 +16,7 @@ struct Shell {
 	lan fn(bool) !str
 	notify fn(str, str)
 	boxed fn(fn() !) !
-	look nativo.Look
+	look forms.Look
 }
 
 fn with_shell(d Desk, s Shell) Desk { return Desk{home: d.home, file: d.file, port: d.port, hub: d.hub, keep: d.keep, seed: d.seed, bell: d.bell, secret: d.secret, shell: s} }
@@ -77,8 +79,8 @@ fn _keep_typed(d Desk, name str, label Val, got [][]byte, exists bool) ! {
 		o := _utf8(got[1])
 		part := o.b[..o.n]
 		c := nativo.seal_bytes(part, _PURPOSE)
-		nativo.wipe(part)
-		nativo.wipe(o.b)
+		clipboard.wipe(part)
+		clipboard.wipe(o.b)
 		sealed = base64_encode(c or fail oops(500, "não deu para cifrar"))
 	} else if !exists { fail wrong("nada digitado") }
 	if size > 16384 { fail wrong("valor grande demais") }

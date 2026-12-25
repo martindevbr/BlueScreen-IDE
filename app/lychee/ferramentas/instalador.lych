@@ -7,6 +7,12 @@ import "std/encoding"
 import "std/hash"
 import "std/proc"
 import "std/zip"
+import "github.com/martindevbr/guarana"
+import "github.com/martindevbr/guarana/dialogs"
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/sys"
 import "../atualizar"
 import "../base"
 import "../instalar"
@@ -29,7 +35,7 @@ fn _payload() !Setup {
 	all_ := win.read_all_of(exe_path())?
 	n := len(all_)
 	if n < 100 || all_[n - 16..] != MARK { fail "este instalador está incompleto: baixe de novo" }
-	size := win.get64(bytes(all_[n - 88..n - 80]), 0)
+	size := sys.get64(bytes(all_[n - 88..n - 80]), 0)
 	if size <= 0 || size > n - 88 { fail "este instalador está incompleto: baixe de novo" }
 	data := all_[n - 88 - size..n - 88]
 	if hex_encode(sha256(bytes(data))) != all_[n - 80..n - 16] { fail "este instalador chegou com defeito: baixe de novo" }
@@ -84,63 +90,63 @@ fn _silent(s Setup) {
 
 // As escolhas; none quando se cancela.
 fn _ask(s Setup) ?instalar.Choices {
-	look := nativo.Look{dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}
+	look := forms.Look{dark: true, scale: parse_int(_after("--teste-escala")) or 0, room: parse_int(_after("--teste-altura")) or 0}
 	parts := [
-		nativo.Part{text: "A instalação é só para o seu usuário e não pede administrador."},
-		nativo.Part{kind: nativo.FIELD, id: _FIELD, text: "Pasta", value: instalar.default_dir()},
-		nativo.Part{kind: nativo.BUTTONS, id: _BROWSE, text: "Escolher pasta…|Ler a licença"},
-		nativo.Part{kind: nativo.CHECK, id: _DESKTOP, text: "Atalho na área de trabalho", on: true},
-		nativo.Part{kind: nativo.CHECK, id: _TYPES, text: "Aparecer em \"Abrir com\" para planilhas (csv, xlsx)", on: true},
-		nativo.Part{kind: nativo.CHECK, id: _ACCEPT, text: "Li e aceito a licença"}]
-	d := nativo.dialog_open(nativo.Form{caption: "Instalar o BlueScreen", title: "BlueScreen ${s.version}", parts: parts, yes: "Instalar", no: "Cancelar", tells: true, wide: 520, look: look}) or return none
+		forms.Part{text: "A instalação é só para o seu usuário e não pede administrador."},
+		forms.Part{kind: forms.FIELD, id: _FIELD, text: "Pasta", value: instalar.default_dir()},
+		forms.Part{kind: forms.BUTTONS, id: _BROWSE, text: "Escolher pasta…|Ler a licença"},
+		forms.Part{kind: forms.CHECK, id: _DESKTOP, text: "Atalho na área de trabalho", on: true},
+		forms.Part{kind: forms.CHECK, id: _TYPES, text: "Aparecer em \"Abrir com\" para planilhas (csv, xlsx)", on: true},
+		forms.Part{kind: forms.CHECK, id: _ACCEPT, text: "Li e aceito a licença"}]
+	d := forms.open(forms.Form{caption: "Instalar o BlueScreen", title: "BlueScreen ${s.version}", parts: parts, yes: "Instalar", no: "Cancelar", tells: true, wide: 520, look: look}) or return none
 	field := d.at[_FIELD] or 0
-	nativo.SetFocus(field)
-	while e := nativo.dialog_next(d, nativo.DLG_OK) {
-		if e.a == nativo.DLG_CANCEL { break }
-		dir := trim(win.narrow_at(nativo.field_wide(field), 0, 16384))
+	forms.SetFocus(field)
+	while e := forms.next(d, forms.YES) {
+		if e.a == forms.NO { break }
+		dir := trim(sys.narrow_at(forms.field_wide(field), 0))
 		if e.a == _BROWSE {
 			start := base.parent(dir)
 			if !win.folder(start) { start = env("LOCALAPPDATA") or "C:\\" }
-			if p := win.pick_folder("Onde instalar", start, d.h) or none {
+			if p := dialogs.open_folder(dialogs.Ask{title: "Onde instalar", folder: start, owner: d.h}) or none {
 				// uma pasta que já tem coisas vira a de cima da nossa
 				if instalar.dir_problem(p) != "" && len(p) > 3 { p += "\\${instalar.TITLE}" }
-				nativo.SetWindowTextW(field, win.wide(p))
+				frame.SetWindowTextW(field, sys.wide(p))
 			}
-			nativo.SetFocus(field)
+			forms.SetFocus(field)
 		}
 		if e.a == _LICENSE {
 			at := "${env("TEMP") or "."}\\licenca-bluescreen-${win.unique()}.txt"
 			win.save(at, s.license) catch x { continue }
-			win.open_with_shell(at, "")
+			shell.open(at)
 		}
-		if e.a != nativo.DLG_OK { continue }
-		c := instalar.Choices{dir: base.absolute(dir, "C:\\"), desktop: nativo.is_checked(d, _DESKTOP), open_with: nativo.is_checked(d, _TYPES), version: s.version}
+		if e.a != forms.YES { continue }
+		c := instalar.Choices{dir: base.absolute(dir, "C:\\"), desktop: forms.is_checked(d, _DESKTOP), open_with: forms.is_checked(d, _TYPES), version: s.version}
 		why := instalar.dir_problem(dir)
-		if why == "" && !nativo.is_checked(d, _ACCEPT) { why = "Para instalar, é preciso aceitar a licença." }
+		if why == "" && !forms.is_checked(d, _ACCEPT) { why = "Para instalar, é preciso aceitar a licença." }
 		if why == "" {
-			nativo.dialog_say(d, "Instalando…")
+			forms.say(d, "Instalando…")
 			_install(s, c) catch x { why = x }
 		}
 		if why == "" {
-			nativo.dialog_close(d)
+			forms.dismiss(d)
 			return c
 		}
-		nativo.dialog_say(d, why)
+		forms.say(d, why)
 	}
-	nativo.dialog_close(d)
+	forms.dismiss(d)
 	return none
 }
 
 fn _done(c instalar.Choices) bool {
 	text := c.dir
-	if nativo.view_version("${c.dir}\\WebView2Loader.dll") == "" { text += "\n\nEste Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador." }
-	return nativo.ask(nativo.Form{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", parts: [nativo.Part{text: text}], yes: "Abrir o BlueScreen", no: "Fechar", look: nativo.Look{dark: true}})
+	if guarana.engine() == "" { text += "\n\nEste Windows não tem o Microsoft Edge WebView2: até ele ser instalado, o BlueScreen abre no navegador." }
+	return forms.ask(forms.Form{caption: "Instalar o BlueScreen", title: "BlueScreen instalado", parts: [forms.Part{text: text}], yes: "Abrir o BlueScreen", no: "Fechar", look: forms.Look{dark: true}})
 }
 
 fn main() {
 	nativo.system_dlls_only()
-	nativo.console()
-	nativo.dpi_aware()
+	sys.console()
+	frame.dpi_aware()
 	silent := contains(args(), "--silencioso")
 	s := _payload() catch e {
 		if silent { eprintln(e) } else { nativo.error_box(e) }

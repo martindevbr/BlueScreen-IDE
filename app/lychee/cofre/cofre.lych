@@ -13,14 +13,14 @@
 // outro PC e cópia do arquivo, e não contra um programa malicioso desta conta.
 
 import "std/json"
+import "github.com/martindevbr/guarana/forms"
 import "../base"
 import "../hub"
-import "../nativo"
 
 // `asks`: o que os plugins pedem no plugin.json ("vault").
 struct Plugin { id str  name str  enabled bool  asks Json }
 
-struct Vault { home str  hub hub.Hub  look nativo.Look  plugins []Plugin }
+struct Vault { home str  hub hub.Hub  look forms.Look  plugins []Plugin }
 
 // Desde 1970, como a página e a versão em Rust contam; time_ms() conta desde que o PC ligou.
 fn now_ms() int { return unix_time() * 1000 }
@@ -45,7 +45,7 @@ fn _read(v Vault) !Store { return load(v.home, _file(v)) catch e { fail base.oop
 fn _open_box(v Vault) ! {
 	t := hub.claim(v.hub, "cofre-porta", 2000)
 	busy := hub.get(v.hub, "cofre-aberto") != none
-	if !busy { hub.put(v.hub, "cofre-aberto", "1", 2 * nativo.PATIENCE) }
+	if !busy { hub.put(v.hub, "cofre-aberto", "1", 2 * forms.PATIENCE) }
 	hub.free(v.hub, "cofre-porta", t)
 	if busy { fail base.oops(409, "já há uma janela do cofre aberta") }
 }

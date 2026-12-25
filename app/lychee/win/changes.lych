@@ -1,5 +1,7 @@
 // Avisos do Windows sobre o que muda numa pasta e em tudo abaixo dela (a mesma função que o Explorer usa).
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "kernel32.dll" "ReadDirectoryChangesW" fn _read_changes(h int, buf ptr, n int, below int, filter int, got ptr, ov int, done int) i32
 extern "kernel32.dll" "CancelIoEx" fn _cancel(h int, ov int) i32
 
@@ -19,13 +21,13 @@ fn watch_next(h int) ![]Change {
 	// nomes de arquivos e de pastas, gravações e tamanho
 	if _read_changes(h, buf, len(buf), 1, 0x1B, got, 0, 0) == 0 { fail why(error_code()) }
 	out := make([]Change, 0)
-	n := get32(got, 0)
+	n := sys.get32(got, 0)
 	at := 0
 	while n > 0 && at + 12 <= n {
-		size := get32(buf, at + 8)
-		name := narrow(buf[at + 12..min(n, at + 12 + size)], size / 2)
-		append(out, Change{path: replace(name, "\\", "/"), action: get32(buf, at + 4)})
-		next := get32(buf, at)
+		size := sys.get32(buf, at + 8)
+		name := sys.narrow(buf[at + 12..min(n, at + 12 + size)], size / 2)
+		append(out, Change{path: replace(name, "\\", "/"), action: sys.get32(buf, at + 4)})
+		next := sys.get32(buf, at)
 		if next == 0 { break }
 		at += next
 	}

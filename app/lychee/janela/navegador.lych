@@ -1,40 +1,35 @@
 // Sem o WebView2 a IDE abre no navegador, e o ícone na bandeja é por onde se volta a ela e se sai.
 
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/tray"
 import "../base"
 import "../hub"
-import "../nativo"
-import "../win"
 
 fn _browse(o Options) {
-	if o.quiet { base.note(o.home, "abriria no navegador: ${o.url}") } else { win.open_with_shell(o.url, "") }
+	if o.quiet { base.note(o.home, "abriria no navegador: ${o.url}") } else { shell.open(o.url) }
 }
 
 // `why`: por que não há janela, dito uma vez no aviso. Volta quando a pessoa sai.
 fn run_browser(o Options, why str) {
 	base.note(o.home, "sem janela (${why}); abrindo no navegador")
-	s := nativo.block_new()
-	h := nativo.window_new(s, "BlueScreenBandeja", o.title, nativo.Rect{w: 10, h: 10}, false, true, 0) catch e {
+	l := frame.Loop{}
+	t := tray.add(l, _icon(), n => {
+		if n == 1 { _browse(o) } else { l.over = true }
+	}) catch e {
 		_browse(o)
 		return
 	}
-	hub.put(o.hub, "janela-bandeja", "${h}", 1000000000000)
-	nativo.tray_add(h, TIP)
-	nativo.tray_notify(h, "O BlueScreen abriu no navegador", "Para ter a janela própria, instale o Microsoft Edge WebView2 Runtime. Para sair, use este ícone.")
-	_browse(o)
-	while nativo.pump() {
-		while e := nativo.take_event(s) {
-			wish := 0
-			if e.kind == nativo.EV_TRAY { wish = tray_wish(h, e.b) }
-			if e.kind == nativo.EV_POSTED && e.a == ASK_FRONT {
-				wish = 1
-				hub.bump(o.hub, CAME)
-			}
-			if e.kind == nativo.EV_POSTED && (e.a == ASK_QUIT || e.a == ASK_LEAVE) { wish = 2 }
-			if wish == 1 { _browse(o) }
-			if wish == 2 {
-				nativo.tray_remove(h)
-				return
-			}
+	t.on_post = (what, _n) => {
+		if what == ASK_FRONT {
+			_browse(o)
+			hub.bump(o.hub, CAME)
 		}
+		if what == ASK_QUIT || what == ASK_LEAVE { l.over = true }
 	}
+	hub.put(o.hub, "janela-bandeja", "${t.handle}", 1000000000000)
+	tray.notify(t, "O BlueScreen abriu no navegador", "Para ter a janela própria, instale o Microsoft Edge WebView2 Runtime. Para sair, use este ícone.")
+	_browse(o)
+	frame.loop_run(l)
+	tray.dismiss(t)
 }

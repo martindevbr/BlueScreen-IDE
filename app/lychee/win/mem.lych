@@ -1,45 +1,13 @@
-// Apoio para falar com as DLLs do Windows: textos em UTF-16, números dentro de blocos de bytes e memória fora do
-// heap da linguagem (para estruturas que guardam ponteiros). Só esta pasta e nativo/ usam `extern`.
+// Apoio para falar com as DLLs do Windows além do que o guarana traz (textos em UTF-16, números em blocos de bytes, memória
+// fora do heap da linguagem). Só esta pasta e nativo/ usam `extern`.
 
-import "std/net"
+import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "RtlMoveMemory" fn _copy_out(dst ptr, src int, n int)
-extern "kernel32.dll" "RtlMoveMemory" fn _copy_in(dst int, src ptr, n int)
-extern "kernel32.dll" "GetProcessHeap" fn _heap() int
-extern "kernel32.dll" "HeapAlloc" fn _heap_alloc(h int, flags int, n int) int
-extern "kernel32.dll" "HeapFree" fn _heap_free(h int, flags int, p int) int
-extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
-extern "kernel32.dll" "WideCharToMultiByte" fn _from_wide(page int, flags int, src ptr, n int, dst ptr, size int, other int, used int) i32
-extern "kernel32.dll" "GetLastError" fn _last_error() i32
-extern "kernel32.dll" "FormatMessageW" fn _format(flags int, src int, id int, lang int, buf ptr, n int, args int) i32
 extern "kernel32.dll" "CloseHandle" fn _close(h int) int
+extern "kernel32.dll" "FormatMessageW" fn _format(flags int, src int, id int, lang int, buf ptr, n int, args int) i32
 
-const UTF8 = 65001
-
-// O texto em UTF-16 com o zero do fim, como as funções "W" pedem.
-fn wide(s str) []byte {
-	b := wide_raw(s)
-	append(b, byte(0))
-	append(b, byte(0))
-	return b
-}
-
-fn wide_raw(s str) []byte {
-	b := make([]byte, 2 * len(s), 0)
-	if s == "" { return b }
-	n := _to_wide(UTF8, 0, s, len(s), b, len(s))
-	return b[..2 * n]
-}
-
-// O texto de um bloco em UTF-16: `n` letras.
-fn narrow(b []byte, n int) str {
-	if n <= 0 { return "" }
-	out := make([]byte, 3 * n, 0)
-	got := _from_wide(UTF8, 0, b, n, out, len(out), 0, 0)
-	return str(out[..got])
-}
-
-// O texto em UTF-16 que começa em `at` e termina num zero (ou em `max` letras).
+// O texto em UTF-16 que começa em `at` e termina num zero (ou em `max` letras). Quase todo nome é ASCII, e aqui não custa uma
+// chamada ao Windows: uma pasta grande tem milhares.
 fn narrow_at(b []byte, at int, max int) str {
 	out := make([]byte, 0)
 	i := at
@@ -51,80 +19,20 @@ fn narrow_at(b []byte, at int, max int) str {
 	if i >= end || (b[i] == 0 && b[i + 1] == 0) { return str(out) }
 	from := i
 	while i < end && (b[i] != 0 || b[i + 1] != 0) { i += 2 }
-	return str(out) + narrow(b[from..i], (i - from) / 2)
-}
-
-fn put32(b []byte, at int, v int) {
-	b[at] = byte(v & 255)
-	b[at + 1] = byte(v >> 8 & 255)
-	b[at + 2] = byte(v >> 16 & 255)
-	b[at + 3] = byte(v >> 24 & 255)
-}
-
-fn put64(b []byte, at int, v int) {
-	put32(b, at, v)
-	put32(b, at + 4, v >> 32)
-}
-
-fn get32(b []byte, at int) int { return get_u32_le(b, at) }
-
-fn get64(b []byte, at int) int { return get_u64_le(b, at) }
-
-// Um bloco de `size` bytes com números em lugares certos: [lugar, número, lugar, número...], em ordem. Um número só de 32
-// bits vale do mesmo jeito: o que ele escreve a mais é zero, ou é coberto pelo seguinte.
-fn filled(size int, fields []int) []byte {
-	b := make([]byte, size + 8, 0)
-	for i in 0..len(fields) / 2 { put64(b, fields[2 * i], fields[2 * i + 1]) }
-	return b[..size]
-}
-
-// O lugar de uma resposta de até 64 bits.
-fn cell() []byte { return make([]byte, 8, 0) }
-
-// Memória do Windows, zerada, para o que precisa de um endereço que não muda. Devolver com `release`.
-fn reserve(n int) int { return _heap_alloc(_heap(), 8, n) }
-
-fn release(p int) {
-	if p != 0 { _heap_free(_heap(), 0, p) }
-}
-
-fn peek(p int, n int) []byte {
-	b := make([]byte, n, 0)
-	if n > 0 { _copy_out(b, p, n) }
-	return b
-}
-
-fn poke(p int, b []byte) {
-	if len(b) > 0 { _copy_in(p, b, len(b)) }
-}
-
-fn poke64(p int, v int) { poke(p, filled(8, [0, v])) }
-
-fn read64(p int) int { return get64(peek(p, 8), 0) }
-
-fn signed32(v int) int {
-	n := v & 0xffffffff
-	if n > 0x7fffffff { return n - 0x100000000 }
-	return n
-}
-
-// "Sim" e "não" como o Windows os conta.
-fn bit(on bool) int {
-	if on { return 1 }
-	return 0
+	return str(out) + sys.narrow(b[from..i], (i - from) / 2)
 }
 
 fn close_handle(h int) {
 	if h != 0 && h != -1 { _close(h) }
 }
 
-fn error_code() int { return _last_error() }
+fn error_code() int { return sys.last_error() }
 
 // A explicação do Windows para um código de erro, na língua do sistema, com o número.
 fn why(code int) str {
 	b := make([]byte, 2048, 0)
 	n := _format(0x1200, 0, code & 0xffffffff, 0, b, 1000, 0)
-	text := trim(narrow(b, n))
+	text := trim(sys.narrow(b, n))
 	if text == "" { return "erro ${code} do Windows" }
 	return "${text} (os error ${code})"
 }
@@ -136,17 +44,9 @@ fn native(path str) str {
 	return p
 }
 
-fn wide_path(path str) []byte { return wide(native(path)) }
+fn wide_path(path str) []byte { return sys.wide(native(path)) }
 
-test "UTF-16 ida e volta" {
-	for s in ["", "abc", "ação €", "日本 😀.txt"] {
-		w := wide(s)
-		assert narrow_at(w, 0, 300) == s
-		assert narrow(wide_raw(s), len(wide_raw(s)) / 2) == s
-	}
-	b := make([]byte, 16, 0)
-	put64(b, 8, -2)
-	assert get64(b, 8) == -2
-	put32(b, 0, 4000000000)
-	assert get32(b, 0) == 4000000000
+test "texto até o zero" {
+	for s in ["", "abc", "ação €", "日本 😀.txt"] { assert narrow_at(sys.wide(s), 0, 300) == s }
+	assert narrow_at(sys.wide("abcdef"), 2, 3) == "bcd"
 }

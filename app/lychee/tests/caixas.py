@@ -30,9 +30,9 @@ def one(kind, theme, scale, room, walk=False):
     try:
         h = None; t = time.time()
         while not h and time.time() - t < 8:
-            h = next((x for x in j.children(0) if j.pid_of(x) == p.pid and j.cls(x) == 'BlueScreenDialogo' and j.u.IsWindowVisible(P(x))), None); time.sleep(.02)
+            h = next((x for x in j.children(0) if j.pid_of(x) == p.pid and j.cls(x) == 'GuaranaForm' and j.u.IsWindowVisible(P(x))), None); time.sleep(.02)
         if not h: return [what + ': não abriu']
-        j.u.GetWindowLongPtrW.restype = C.c_ssize_t; time.sleep(.1); box = client(h); kids = [(x, j.cls(x), j.text(x), rect(x), parent(x)) for x in j.children(h)]; panel = next(k for k in kids if k[1] == 'BlueScreenDialogo')
+        j.u.GetWindowLongPtrW.restype = C.c_ssize_t; time.sleep(.1); box = client(h); kids = [(x, j.cls(x), j.text(x), rect(x), parent(x)) for x in j.children(h)]; panel = next(k for k in kids if k[1] == 'GuaranaForm')
         foot = [k for k in kids if k[4] == h and k[1] == 'Button' and k[2]]
         if len(foot) != 2: errs.append(f'{len(foot)} botões')
         # antes de qualquer foto: cada peça que se desenha já se desenhou?

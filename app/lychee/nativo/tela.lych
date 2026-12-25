@@ -1,13 +1,20 @@
 // Fotografar uma tela ou uma janela (GDI) e fazer dela um JPEG (WIC, do próprio Windows). Os pontos ficam em memória do
 // Windows do começo ao fim: nada é copiado para dentro da linguagem além do JPEG pronto.
 
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/sys"
 import "../base"
-import "../win"
 
 extern "user32.dll" fn EnumDisplayMonitors(dc int, clip int, f fn(int, int, int, int) int, l int) i32
-extern "user32.dll" fn FindWindowExW(parent int, after int, class int, title int) int
+extern "user32.dll" fn SetThreadDpiAwarenessContext(c int) int
+extern "user32.dll" fn GetDC(h int) int
+extern "user32.dll" fn ReleaseDC(h int, dc int) i32
+extern "gdi32.dll" fn SelectObject(dc int, o int) int
+extern "kernel32.dll" fn GlobalLock(h int) int
+extern "kernel32.dll" fn GlobalUnlock(h int) i32
+extern "kernel32.dll" fn GlobalSize(h int) int
 extern "user32.dll" fn GetWindow(h int, what int) int
-extern "user32.dll" fn GetWindowThreadProcessId(h int, pid ptr) i32
 extern "user32.dll" fn GetClassNameW(h int, out ptr, n int) i32
 extern "user32.dll" fn PrintWindow(h int, dc int, how int) i32
 extern "user32.dll" fn GetCursorInfo(c ptr) i32
@@ -27,10 +34,10 @@ extern "kernel32.dll" fn GetCurrentProcessId() i32
 extern "ole32.dll" fn CreateStreamOnHGlobal(h int, own int, out ptr) i32
 extern "ole32.dll" fn GetHGlobalFromStream(s int, out ptr) i32
 
-struct Monitor { area Rect  primary bool }
+struct Monitor { area frame.Rect  primary bool }
 
 fn _on_monitor(m int, dc int, r int, s int) int {
-	push_event(s, 0, m, 0, "")
+	frame.push_event(s, 0, m, 0, "")
 	return 1
 }
 
@@ -39,67 +46,61 @@ fn true_sizes() { SetThreadDpiAwarenessContext(-4) }
 
 // A principal primeiro, depois da esquerda para a direita: a ordem do Windows muda a cada ligação de monitor.
 fn monitors() []Monitor {
-	s := block_new()
+	s := frame.block_new()
 	EnumDisplayMonitors(0, 0, _on_monitor, s)
 	out := make([]Monitor, 0)
-	while e := take_event(s) {
-		i := _monitor(e.a)
-		append(out, Monitor{area: _rect_of(i, 4), primary: win.get32(i, 36) & 1 != 0})
+	while e := frame.take_event(s) {
+		i := sys.filled(40, [0, 40])
+		frame.GetMonitorInfoW(e.a, i)
+		append(out, Monitor{area: frame.rect_of(i, 4), primary: sys.get32(i, 36) & 1 != 0})
 	}
-	win.release(s)
-	for key in [(m Monitor) => m.area.y, (m Monitor) => m.area.x, (m Monitor) => 1 - win.bit(m.primary)] { sort_by(out, key) }
+	sys.release(s)
+	for key in [(m Monitor) => m.area.y, (m Monitor) => m.area.x, (m Monitor) => 1 - sys.bit(m.primary)] { sort_by(out, key) }
 	return out
 }
 
 struct Seen { h int  title str  program str  minimized bool }
 
 fn _title_of(h int) str {
-	b := field_wide(h)
-	return win.narrow(b, len(b) / 2 - 1)
+	b := forms.field_wide(h)
+	return sys.narrow(b, len(b) / 2 - 1)
 }
 
 // Sem a borda invisível de esticar que o Windows põe em volta.
-fn visible_rect(h int) Rect {
+fn visible_rect(h int) frame.Rect {
 	b := make([]byte, 16, 0)
-	if DwmGetWindowAttribute(h, 9, b, 16) != 0 { return window_rect(h) }
-	return _rect_of(b, 0)
+	if DwmGetWindowAttribute(h, 9, b, 16) != 0 { return frame.window_rect(h) }
+	return frame.rect_of(b, 0)
 }
 
 // Todas as janelas soltas, da frente para trás.
 fn top_windows() []int {
 	out := make([]int, 0)
-	h := FindWindowExW(0, 0, 0, 0)
+	h := frame.FindWindowExW(0, 0, 0, 0)
 	while h != 0 && len(out) < 20000 {
 		append(out, h)
-		h = FindWindowExW(0, h, 0, 0)
+		h = frame.FindWindowExW(0, h, 0, 0)
 	}
 	return out
-}
-
-// O número do programa dono da janela.
-fn owner_of(h int) int {
-	pid := win.cell()
-	GetWindowThreadProcessId(h, pid)
-	return win.get32(pid, 0)
 }
 
 // As janelas que uma pessoa reconheceria, da frente para trás. As desta IDE ficam de fora.
 fn open_windows() []Seen {
 	out := make([]Seen, 0)
 	for h in top_windows() {
-		if IsWindowVisible(h) == 0 || GetWindow(h, 4) != 0 || GetWindowLongPtrW(h, _EX_STYLE) & 0x80 != 0 { continue }
+		if frame.IsWindowVisible(h) == 0 || GetWindow(h, 4) != 0 || frame.GetWindowLongPtrW(h, frame.EX_STYLE) & 0x80 != 0 { continue }
 		// painéis do próprio Windows (Iniciar, avisos)
 		class := make([]byte, 128, 0)
-		if win.narrow(class, GetClassNameW(h, class, 64)) == "Windows.UI.Core.CoreWindow" { continue }
-		cloaked := win.cell()
+		if sys.narrow(class, GetClassNameW(h, class, 64)) == "Windows.UI.Core.CoreWindow" { continue }
+		cloaked := sys.filled(8, [])
 		DwmGetWindowAttribute(h, 14, cloaked, 4)
-		if win.get32(cloaked, 0) != 0 { continue }
+		if sys.get32(cloaked, 0) != 0 { continue }
 		title := _title_of(h)
 		if trim(title) == "" { continue }
-		small := is_min(h)
+		small := frame.is_min(h)
 		r := visible_rect(h)
 		if !small && (r.w < 80 || r.h < 60) { continue }
-		pid := owner_of(h)
+		pid := frame.owner_of(h)
 		program := base.file_name(program_of(pid))
 		if pid == GetCurrentProcessId() || (lower(program) == "explorer.exe" && title == "Program Manager") { continue }
 		append(out, Seen{h: h, title: title, program: program, minimized: small})
@@ -113,16 +114,16 @@ struct Sheet { dc int  picture int  before int  bits int  w int  h int  whole ?S
 
 fn sheet_new(w int, h int, depth int) ?Sheet {
 	screen := GetDC(0)
-	at := win.cell()
-	picture := CreateDIBSection(screen, win.filled(44, [0, 40, 4, w, 8, -h, 12, depth << 16 | 1]), 0, at, 0, 0)
+	at := sys.filled(8, [])
+	picture := CreateDIBSection(screen, sys.filled(44, [0, 40, 4, w, 8, -h, 12, depth << 16 | 1]), 0, at, 0, 0)
 	dc := CreateCompatibleDC(screen)
 	ReleaseDC(0, screen)
 	if picture == 0 || dc == 0 {
 		DeleteDC(dc)
-		DeleteObject(picture)
+		frame.DeleteObject(picture)
 		return none
 	}
-	s := Sheet{dc: dc, picture: picture, bits: win.get64(at, 0), w: w, h: h}
+	s := Sheet{dc: dc, picture: picture, bits: sys.get64(at, 0), w: w, h: h}
 	s.before = SelectObject(dc, picture)
 	SetStretchBltMode(dc, 4)
 	return s
@@ -141,92 +142,92 @@ fn sheet_free(s Sheet) {
 	if x := s.whole { sheet_free(x) }
 	SelectObject(s.dc, s.before)
 	DeleteDC(s.dc)
-	DeleteObject(s.picture)
+	frame.DeleteObject(s.picture)
 }
 
 // O tamanho que cabe em `mw` por `mh`, sem aumentar, e par: os gravadores de vídeo pedem.
-fn fit(w int, h int, mw int, mh int) Rect {
+fn fit(w int, h int, mw int, mh int) frame.Rect {
 	k := min(1.0, min(float(mw) / float(max(1, w)), float(mh) / float(max(1, h))))
-	return Rect{w: max(2, int(float(w) * k) / 2 * 2), h: max(2, int(float(h) * k) / 2 * 2)}
+	return frame.Rect{w: max(2, int(float(w) * k) / 2 * 2), h: max(2, int(float(h) * k) / 2 * 2)}
 }
 
-fn _paint_from(s Sheet, from int, r Rect, how int) bool {
+fn _paint_from(s Sheet, from int, r frame.Rect, how int) bool {
 	if r.w == s.w && r.h == s.h { return BitBlt(s.dc, 0, 0, s.w, s.h, from, r.x, r.y, how) != 0 }
 	return StretchBlt(s.dc, 0, 0, s.w, s.h, from, r.x, r.y, r.w, r.h, how) != 0
 }
 
 // Desenha na folha a parte `area` da tela ou, com `h`, essa janela: ela se desenha sozinha, mesmo atrás de outras, com a
 // borda invisível, que fica de fora.
-fn shoot(s Sheet, area Rect, h int, cursor bool) bool {
+fn shoot(s Sheet, area frame.Rect, h int, cursor bool) bool {
 	ok := false
 	if h == 0 {
 		screen := GetDC(0)
 		ok = _paint_from(s, screen, area, 0x40cc0020)
 		ReleaseDC(0, screen)
 	} else {
-		r := window_rect(h)
+		r := frame.window_rect(h)
 		s.whole = sheet_sized(s.whole, max(2, r.w), max(2, r.h), 32)
-		if whole := s.whole { ok = PrintWindow(h, whole.dc, 2) != 0 && _paint_from(s, whole.dc, Rect{x: area.x - r.x, y: area.y - r.y, w: area.w, h: area.h}, 0xcc0020) }
+		if whole := s.whole { ok = PrintWindow(h, whole.dc, 2) != 0 && _paint_from(s, whole.dc, frame.Rect{x: area.x - r.x, y: area.y - r.y, w: area.w, h: area.h}, 0xcc0020) }
 	}
 	if ok && cursor { _draw_cursor(s, area, h) }
 	GdiFlush()
 	return ok
 }
 
-fn _draw_cursor(s Sheet, area Rect, only int) {
-	c := win.filled(24, [0, 24])
-	if GetCursorInfo(c) == 0 || win.get32(c, 4) & 1 == 0 { return }
-	x := win.signed32(win.get32(c, 16))
-	y := win.signed32(win.get32(c, 20))
-	if only != 0 && GetAncestor(WindowFromPoint(win.get64(c, 16)), 2) != only { return }
+fn _draw_cursor(s Sheet, area frame.Rect, only int) {
+	c := sys.filled(24, [0, 24])
+	if GetCursorInfo(c) == 0 || sys.get32(c, 4) & 1 == 0 { return }
+	x := sys.signed32(sys.get32(c, 16))
+	y := sys.signed32(sys.get32(c, 20))
+	if only != 0 && GetAncestor(WindowFromPoint(sys.get64(c, 16)), 2) != only { return }
 	i := make([]byte, 32, 0)
-	if GetIconInfo(win.get64(c, 8), i) == 0 { return }
-	for at in [16, 24] { DeleteObject(win.get64(i, at)) }
-	x -= win.get32(i, 4) + area.x
-	y -= win.get32(i, 8) + area.y
+	if GetIconInfo(sys.get64(c, 8), i) == 0 { return }
+	for at in [16, 24] { frame.DeleteObject(sys.get64(i, at)) }
+	x -= sys.get32(i, 4) + area.x
+	y -= sys.get32(i, 8) + area.y
 	size := max(8, 32 * s.w / max(1, area.w))
-	DrawIconEx(s.dc, x * s.w / max(1, area.w), y * s.h / max(1, area.h), win.get64(c, 8), size, size, 0, 0, 3)
+	DrawIconEx(s.dc, x * s.w / max(1, area.w), y * s.h / max(1, area.h), sys.get64(c, 8), size, size, 0, 0, 3)
 }
 
 // Quem faz os JPEGs; um por thread, com com_start antes; 0 quando o Windows não deixa.
 fn jpeg_maker() int {
-	return win.com_create("cacaf262-9370-4615-a13b-9f5539da4c0a", "ec5ec8a9-c395-4314-9c77-54d7a935ff70") or 0
+	return sys.com_create("cacaf262-9370-4615-a13b-9f5539da4c0a", "ec5ec8a9-c395-4314-9c77-54d7a935ff70") or 0
 }
 
 // `quality` são os 32 bits do número com vírgula: 0x3f4ccccd é 0,8 e 0x3f333333 é 0,7.
 fn jpeg(maker int, s Sheet, quality int) ?str {
-	out := win.cell()
+	out := sys.filled(8, [])
 	if CreateStreamOnHGlobal(0, 1, out) != 0 { return none }
-	stream := win.get64(out, 0)
-	encoder := com_ask(maker, 8, "19e4a5aa-5662-4fc5-a0c0-1758028e1057", [0])
-	win.com_call(encoder, 3, [stream, 2])
+	stream := sys.get64(out, 0)
+	encoder := _ask(maker, 8, "19e4a5aa-5662-4fc5-a0c0-1758028e1057", [0])
+	sys.com_call(encoder, 3, [stream, 2])
 	// um quadro e as opções dele
-	pair := win.reserve(16)
-	win.com_call(encoder, 10, [pair, pair + 8])
-	frame := win.read64(pair)
-	bag := win.read64(pair + 8)
-	name := held("ImageQuality")
-	option := held_bytes(win.filled(40, [16, name]))
-	value := held_bytes(win.filled(24, [0, 4, 8, quality]))
-	win.com_call(bag, 4, [1, option, value])
-	bgr := held_bytes(win.guid("6fddc324-4e03-4bfe-b185-3d77768dc90c"))
+	pair := sys.reserve(16)
+	sys.com_call(encoder, 10, [pair, pair + 8])
+	quadro := sys.read64(pair)
+	bag := sys.read64(pair + 8)
+	name := sys.held("ImageQuality")
+	option := sys.held_bytes(sys.filled(40, [16, name]))
+	value := sys.held_bytes(sys.filled(24, [0, 4, 8, quality]))
+	sys.com_call(bag, 4, [1, option, value])
+	bgr := sys.held_bytes(sys.guid("6fddc324-4e03-4bfe-b185-3d77768dc90c"))
 	stride := (s.w * 3 + 3) / 4 * 4
 	// abrir, medida, formato dos pontos, os pontos, e fechar o quadro e o arquivo
-	codes := [win.com_call(frame, 3, [bag]), win.com_call(frame, 4, [s.w, s.h]), win.com_call(frame, 6, [bgr]), win.com_call(frame, 10, [s.h, stride, stride * s.h, s.bits]), win.com_call(frame, 12, []), win.com_call(encoder, 11, [])]
+	codes := [sys.com_call(quadro, 3, [bag]), sys.com_call(quadro, 4, [s.w, s.h]), sys.com_call(quadro, 6, [bgr]), sys.com_call(quadro, 10, [s.h, stride, stride * s.h, s.bits]), sys.com_call(quadro, 12, []), sys.com_call(encoder, 11, [])]
 	data := ""
 	if all(codes, c => c == 0) && GetHGlobalFromStream(stream, out) == 0 {
-		h := win.get64(out, 0)
-		data = str(win.peek(GlobalLock(h), min(win.com_out(stream, 5, [0, 1]), GlobalSize(h))))
+		h := sys.get64(out, 0)
+		data = str(sys.peek(GlobalLock(h), min(sys.com_out(stream, 5, [0, 1]), GlobalSize(h))))
 		GlobalUnlock(h)
 	}
-	for p in [pair, name, option, value, bgr] { win.release(p) }
-	for o in [frame, bag, encoder, stream] { win.com_free(o) }
+	for p in [pair, name, option, value, bgr] { sys.release(p) }
+	for o in [quadro, bag, encoder, stream] { sys.com_free(o) }
 	if data == "" { return none }
 	return data
 }
 
 test "foto da tela em JPEG" {
-	win.com_start()
+	sys.com_start()
 	true_sizes()
 	all_ := monitors()
 	assert len(all_) > 0
@@ -236,5 +237,5 @@ test "foto da tela em JPEG" {
 	j := jpeg(jpeg_maker(), s, 0x3f333333) or ""
 	assert len(j) > 500 && j[0] == 0xff && j[1] == 0xd8 && j[len(j) - 1] == 0xd9
 	sheet_free(s)
-	assert fit(1921, 1081, 1920, 1920) == Rect{w: 1920, h: 1080} && fit(100, 51, 1920, 1920) == Rect{w: 100, h: 50} && fit(0, 0, 10, 10) == Rect{w: 2, h: 2}
+	assert fit(1921, 1081, 1920, 1920) == frame.Rect{w: 1920, h: 1080} && fit(100, 51, 1920, 1920) == frame.Rect{w: 100, h: 50} && fit(0, 0, 10, 10) == frame.Rect{w: 2, h: 2}
 }

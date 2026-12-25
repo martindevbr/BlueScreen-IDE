@@ -3,12 +3,13 @@
 import "std/json"
 import "std/crypto"
 import "std/fs"
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/sys"
 import "../base"
 import "../hub"
-import "../nativo"
 import "../win"
 
-fn _wide_of(s str) []byte { return win.wide(s) }
+fn _wide_of(s str) []byte { return sys.wide(s) }
 
 fn _seal(v str) str {
 	w := _wide_of(v)
@@ -22,7 +23,7 @@ fn _test_vault() !Vault {
 	home := win.temp_dir("cofre")
 	win.make_dirs(home)?
 	asks := json_parse("[{\"key\":\"github\",\"label\":\"GH\",\"hosts\":[\"api.github.com\"]},{\"key\":\"a/b\"}]")?
-	return Vault{home: home, hub: hub.hub_start(), look: nativo.Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
+	return Vault{home: home, hub: hub.hub_start(), look: forms.Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
 }
 
 fn _put(v Vault, name str, value str) ! {

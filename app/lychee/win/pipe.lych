@@ -2,6 +2,7 @@
 // processo de cada ponta. Só de um lado para o outro: quem abre o cano escreve, quem se liga lê.
 
 import "std/proc"
+import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" "CreateNamedPipeW" fn _pipe_new(name ptr, open int, mode int, most int, out int, in_ int, ms int, sec int) int
 extern "kernel32.dll" "ConnectNamedPipe" fn _pipe_wait(h int, ov int) i32
@@ -12,7 +13,7 @@ extern "kernel32.dll" "WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
 extern "kernel32.dll" "CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
 extern "kernel32.dll" "FlushFileBuffers" fn _pipe_read_all(h int) i32
 
-fn _pipe_name(name str) []byte { return wide("\\\\.\\pipe\\${name}") }
+fn _pipe_name(name str) []byte { return sys.wide("\\\\.\\pipe\\${name}") }
 
 // 0 quando o nome já tem dono. Só para programas desta máquina.
 fn named_pipe(name str) int {
@@ -26,7 +27,7 @@ fn pipe_visitor(h int) int {
 	if _pipe_wait(h, 0) == 0 && error_code() != 535 { return 0 }
 	pid := make([]byte, 8, 0)
 	if _pipe_client(h, pid) == 0 { return 0 }
-	return get32(pid, 0)
+	return sys.get32(pid, 0)
 }
 
 // `text` "" só despede o visitante.
@@ -46,7 +47,7 @@ fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
 	if h == -1 { return none }
 	pid := make([]byte, 8, 0)
 	t := Told{}
-	if _pipe_server(h, pid) != 0 { t.pid = get32(pid, 0) }
+	if _pipe_server(h, pid) != 0 { t.pid = sys.get32(pid, 0) }
 	if t.pid != 0 && check(t.pid) {
 		while true {
 			s := pty_read(h)

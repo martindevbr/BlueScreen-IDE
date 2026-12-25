@@ -1,45 +1,31 @@
-// O que toca em segredos no Windows: cifrar para este usuário (DPAPI) e a área de transferência.
+// Cifrar segredos para este usuário do Windows (DPAPI).
 // Um segredo anda em []byte de tamanho fixo, nunca em texto: texto não se apaga, e uma lista que cresce deixa cópias
-// para trás. Quem recebe um destes blocos chama `wipe` quando terminou.
+// para trás. Quem recebe um destes blocos chama clipboard.wipe quando terminou.
 
-import "../win"
+import "github.com/martindevbr/guarana/sys"
 
 extern "crypt32.dll" fn CryptProtectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
 extern "crypt32.dll" fn CryptUnprotectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
 extern "kernel32.dll" fn LocalFree(p int) int
-extern "kernel32.dll" fn RtlFillMemory(b ptr, n int, value int)
-extern "user32.dll" fn OpenClipboard(h int) i32
-extern "user32.dll" fn CloseClipboard() i32
-extern "user32.dll" fn EmptyClipboard() i32
-extern "user32.dll" fn GetClipboardData(kind int) int
-// Muda a cada cópia nova: para só limpar o que se leu, e não o que a pessoa copiou depois.
-extern "user32.dll" fn GetClipboardSequenceNumber() i32
-extern "kernel32.dll" fn GlobalLock(h int) int
-extern "kernel32.dll" fn GlobalUnlock(h int) i32
-extern "kernel32.dll" fn GlobalSize(h int) int
 
-fn wipe(b []byte) {
-	if len(b) > 0 { RtlFillMemory(b, len(b), 0) }
-}
-
-fn _wipe_at(p int, n int) { win.poke(p, make([]byte, n, 0)) }
+fn _wipe_at(p int, n int) { sys.poke(p, make([]byte, n, 0)) }
 
 fn _dpapi(data []byte, salt str, seal bool) ?[]byte {
-	p := held_bytes(data)
-	q := held_bytes(bytes(salt))
-	from := win.filled(16, [0, len(data), 8, p])
-	key := win.filled(16, [0, len(salt), 8, q])
+	p := sys.held_bytes(data)
+	q := sys.held_bytes(bytes(salt))
+	from := sys.filled(16, [0, len(data), 8, p])
+	key := sys.filled(16, [0, len(salt), 8, q])
 	out := make([]byte, 16, 0)
 	done := 0
 	// sem janelas do Windows: quem pergunta é a IDE
 	if seal { done = CryptProtectData(from, 0, key, 0, 0, 1, out) } else { done = CryptUnprotectData(from, 0, key, 0, 0, 1, out) }
 	_wipe_at(p, len(data))
-	win.release(p)
-	win.release(q)
-	at := win.get64(out, 8)
+	sys.release(p)
+	sys.release(q)
+	at := sys.get64(out, 8)
 	if done == 0 || at == 0 { return none }
-	n := win.get32(out, 0)
-	r := win.peek(at, n)
+	n := sys.get32(out, 0)
+	r := sys.peek(at, n)
 	_wipe_at(at, n)
 	LocalFree(at)
 	return r
@@ -50,42 +36,6 @@ fn seal_bytes(data []byte, salt str) ?[]byte { return _dpapi(data, salt, true) }
 
 fn unseal_bytes(data []byte, salt str) ?[]byte { return _dpapi(data, salt, false) }
 
-fn _clip_wait() bool {
-	for i in 0..10 {
-		if OpenClipboard(0) != 0 { return true }
-		sleep(30)
-	}
-	return false
-}
-
-// O texto copiado, em UTF-16 e sem o zero do fim; vazio quando não há texto.
-fn clipboard_wide() []byte {
-	b := make([]byte, 0)
-	if !_clip_wait() { return b }
-	h := GetClipboardData(13)
-	p := GlobalLock(h)
-	if p != 0 {
-		size := min(GlobalSize(h), 2097152) / 2 * 2
-		all_ := win.peek(p, size)
-		n := 0
-		while n < size && (all_[n] != 0 || all_[n + 1] != 0) { n += 2 }
-		b = all_[..n]
-		wipe(all_)
-		// o Windows deixou uma cópia só nossa neste endereço, e ela não some ao fechar
-		_wipe_at(p, size)
-		GlobalUnlock(h)
-	}
-	CloseClipboard()
-	return b
-}
-
-fn clipboard_clear() {
-	if _clip_wait() {
-		EmptyClipboard()
-		CloseClipboard()
-	}
-}
-
 test "cifrar e decifrar" {
 	c := seal_bytes(bytes("segredo ção"), "sal") or []
 	assert len(c) > 20 && find(str(c), "segredo") < 0
@@ -93,7 +43,4 @@ test "cifrar e decifrar" {
 	assert unseal_bytes(c, "outro") == none
 	c[len(c) - 5] = byte(int(c[len(c) - 5]) ^ 1)
 	assert unseal_bytes(c, "sal") == none && unseal_bytes([], "sal") == none
-	b := bytes("abc")
-	wipe(b)
-	assert b == [byte(0), byte(0), byte(0)]
 }
