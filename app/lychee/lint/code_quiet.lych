@@ -1,0 +1,271 @@
+// As regras, com o nome que cada uma tem nos outros verificadores, e os comentários e anotações que as calam. Quem
+// escreveu "# noqa: F401" ou "@SuppressWarnings("unused")" cala só aquilo, no lugar em que aquela ferramenta calaria.
+
+import "../base"
+
+const _RULES = [
+	"syntax|E999 syntax-error parse-error SC1000 CS1002 CS1513",
+	"unreachable|no-unreachable W0101 unreachable_code UnreachableCode CS0162 deadCode.unreachable W511 unreachable-code-loop S1763",
+	"self-assign|no-self-assign W0127 PLW0127 self-assigning-variable self_assignment SA4018 CS1717",
+	"self-compare|no-self-compare R0124 PLR0124 comparison-with-itself eq_op SA4000 misc-redundant-expression BinaryOperatorWithIdenticalOperands CS1718",
+	"duplicate-condition|no-dupe-else-if ifs_same_cond S1862 dupCond DuplicateElsifCondition",
+	"identical-branches|if_same_then_else S3923 S1871 no-all-duplicated-branches no-duplicated-branches bugprone-branch-clone dupBranchBody DuplicateBranch",
+	"constant-condition|no-constant-condition W0125 PLW0125 using-constant-test LiteralAsCondition ConstantConditionIf",
+	"empty-block|no-empty S108 EmptyIfBlock EmptyBlock EmptyConditionalBody EmptyControlStatement",
+	"empty-catch|no-empty S110 BLE001 W0718 broad-exception-caught EmptyCatchBlock bugprone-empty-catch SuppressedException SwallowedException PSAvoidUsingEmptyCatchBlock CA1031 RCS1075",
+	"bare-except|E722 W0702 PLW0702",
+	"duplicate-key|no-dupe-keys F601 W0109 DuplicateHashKey W314",
+	"debugger|no-debugger T100 dbg_macro forgotten-debug-statement W1515",
+	"focused-test|no-focused-tests no-focused-test no-exclusive-tests no-only-tests Focus",
+	"unused-variable|unused no-unused-vars F841 W0612 unused_variables UnusedPrivateProperty UselessAssignment CS0168 CS0219 IDE0059 IDE0051 UnusedLocalVariable unused-local W211 PSUseDeclaredVarsMoreThanAssignments clang-diagnostic-unused-variable ineffassign",
+	"unused-import|unused no-unused-vars F401 W0611 unused_imports IDE0005 CS8019 UnnecessaryImport",
+	"long-function|max-lines-per-function too_many_lines R0915 too-many-statements PLR0915 LongMethod MethodLength funlen readability-function-size ExcessiveMethodLength NcssCount",
+	"too-many-params|max-params R0913 PLR0913 too-many-arguments LongParameterList ParameterLists ExcessiveParameterList ParameterNumber",
+	"complexity|C901 R0912 too-many-branches PLR0912 cognitive_complexity CyclomaticComplexMethod ComplexMethod CyclomaticComplexity gocyclo cyclop gocognit readability-function-cognitive-complexity NPathComplexity",
+	"deep-nesting|max-depth R1702 too-many-nested-blocks PLR1702 NestedBlockDepth nestif BlockNesting AvoidDeeplyNestedIfStmts"
+]
+
+const _CLIPPY = " all pedantic nursery style complexity correctness suspicious perf restriction cargo "
+
+// O que se procura num comentário | até onde vale | a família de quem abre e fecha. O mais longo vem antes do que é o
+// começo dele.
+const _MARKS = [
+	"unilint-disable-next-line|next", "unilint-disable-line|line", "unilint-disable-file|file", "unilint-enable|end|unilint", "unilint-disable|start|unilint",
+	"eslint-disable-next-line|next", "eslint-disable-line|line", "eslint-enable|end|eslint", "eslint-disable|start|eslint",
+	"oxlint-disable-next-line|next", "oxlint-disable-line|line", "oxlint-enable|end|oxlint", "oxlint-disable|start|oxlint",
+	"biome-ignore-all|file", "biome-ignore-start|start|biome", "biome-ignore-end|end|biome", "biome-ignore|next",
+	"NOLINTNEXTLINE|next", "NOLINTBEGIN|start|nolint", "NOLINTEND|end|nolint", "NOLINT|line", "nolint|item",
+	"ruff: noqa|file", "flake8: noqa|file", "noqa|line",
+	"pylint: disable-next=|next", "pylint: disable=|scope|pylint", "pylint: enable=|end|pylint",
+	"rubocop:disable|scope|rubocop", "rubocop:todo|scope|rubocop", "rubocop:enable|end|rubocop", "shellcheck disable=|shell",
+	"phpcs:ignoreFile|file", "phpcs:ignore|here", "phpcs:disable|start|phpcs", "phpcs:enable|end|phpcs",
+	"@phpstan-ignore-next-line|next", "@phpstan-ignore-line|line", "@phpstan-ignore|here", "@psalm-suppress|item",
+	"@diagnostic disable-next-line|next", "@diagnostic disable-line|line", "@diagnostic disable|start|luals", "@diagnostic enable|end|luals", "luacheck: ignore|here",
+	"ReSharper disable once|next", "ReSharper disable|start|resharper", "ReSharper restore|end|resharper",
+	"pragma warning disable|start|pragma", "pragma warning restore|end|pragma", "cppcheck-suppress|here"
+]
+
+// Sem uma destas no arquivo, não há o que procurar.
+const _HINTS = ["disable", "noqa", "NOLINT", "nolint", "ignore", "uppress", "allow(", "expect("]
+
+// As linhas de `from` a `to` em que estas regras se calam; sem nomes, todas.
+struct _Quiet { from int  to int  names []str  family str }
+
+// Tira de `list` o que alguém calou.
+fn hushed(x Code, list []Problem) []Problem {
+	if len(list) == 0 || !any(_HINTS, h => contains(x.s, h)) { return list }
+	q := make([]_Quiet, 0)
+	starts := _line_starts(x.s)
+	fs := functions(x)
+	for n in x.notes { _noticed(q, x, n, starts, fs) }
+	for i, t in x.toks {
+		if t.kind == 'p' && x.g.id == "cs" && contains(t.text, "pragma") { _noticed(q, x, Note{at: t.at, end: t.end}, starts, fs) }
+		if t.kind == 'o' && (t.text == "#" || t.text == "@" || t.text == "[") { _attribute(q, x, i, starts) }
+	}
+	if len(q) == 0 { return list }
+	return filter(list, p => !any(q, k => p.line >= k.from && p.line <= k.to && _silences(k.names, p.rule)))
+}
+
+// Um nome de regra sem o da ferramenta: clippy::eq_op, Lint/Debugger, PMD.EmptyCatchBlock, "IDE0059:Remover".
+fn _bare(name str) str {
+	t := trim(name)
+	if contains(t, "::") { t = t[find_last(t, "::") + 2..] } else if starts_with(t, "checkstyle:") { t = t[11..] } else if contains(t, ":") { t = t[..find(t, ":")] }
+	t = lower(t[find_last(t, "/") + 1..])
+	if starts_with(t, "pmd.") { t = t[4..] }
+	return replace(replace(replace(t, "-", ""), "_", ""), ".", "")
+}
+
+fn _silences(names []str, rule str) bool {
+	if len(names) == 0 { return rule != "syntax" }
+	known := " "
+	for l in _RULES {
+		if starts_with(l, rule + "|") { known = " " + join(map(words(replace(l, "|", " ")), w => _bare(w)), " ") + " " }
+	}
+	if rule == "unreachable" { known += "unused " }
+	return any(names, n => rule != "syntax" && (contains(["all", "warnings", ""], _bare(n)) || (starts_with(n, "clippy::") && _is(_CLIPPY, n[8..]))) || contains(known, " ${_bare(n)} "))
+}
+
+fn _noticed(q []_Quiet, x Code, n Note, starts []int, fs []Func) {
+	s := x.s[n.at..n.end]
+	if !any(_HINTS, h => contains(s, h)) && !contains(s, "enable") && !contains(s, "restore") && !contains(s, "NOLINTEND") && !contains(s, "biome") && !contains(s, "todo") { return }
+	mark := filter(_MARKS, m => contains(s, m[..find(m, "|")]))
+	if len(mark) == 0 { return }
+	p := split(mark[0], "|")
+	names := _named_rules(s[find(s, p[0]) + len(p[0])..])
+	line := _line_at(starts, n.at)
+	end := _line_at(starts, max(n.at, n.end - 1))
+	last := len(starts)
+	alone := trim(x.s[starts[line - 1]..n.at]) == ""
+	how := p[1]
+	family := ""
+	if len(p) > 2 { family = p[2] }
+	if how == "end" {
+		for k in q {
+			if k.family == family && k.to >= line && (len(names) == 0 || len(k.names) == 0 || any(k.names, w => contains(names, w))) {
+				k.to = line
+				k.family = ""
+			}
+		}
+		return
+	}
+	k := _Quiet{from: line, to: end, names: names}
+	next := _token_at(x, n.end)
+	if how == "file" || (how == "shell" && alone && next == 0) {
+		k.from = 1
+		k.to = last
+	} else if how == "next" || (how == "here" && alone) {
+		k.from = end + 1
+		k.to = end + 1
+	} else if alone && (how == "item" || how == "shell") {
+		k.from = end + 1
+		k.to = max(end + 1, _item_line(x, next, starts))
+	} else if how == "start" || (how == "scope" && alone) {
+		k.family = family
+		k.to = last
+		if how == "scope" {
+			for f in fs {
+				if x.toks[f.from].at <= n.at && x.toks[f.to].end > n.at { k.to = _line_at(starts, x.toks[f.to].at) }
+			}
+		}
+	}
+	append(q, k)
+}
+
+// Os nomes até o fim da diretiva: "-- motivo", "// motivo", "*/".
+fn _named_rules(s str) []str {
+	from := 0
+	while from < len(s) && one_of(": =\t(", s[from]) { from += 1 }
+	end := len(s)
+	for m in ["\n", "*/", "-->", " -- ", "//", ")", "#>", "]]"] {
+		at := find_from(s, m, from)
+		if at >= 0 && at < end { end = at }
+	}
+	return filter(map(words(replace(s[from..end], ",", " ")), w => trim_marks(w)), w => w != "" && w != "-" && w != "--")
+}
+
+fn trim_marks(w str) str {
+	a := 0
+	b := len(w)
+	while a < b && one_of("\"'`", w[a]) { a += 1 }
+	while b > a && one_of("\"'`", w[b - 1]) { b -= 1 }
+	return w[a..b]
+}
+
+// O primeiro pedaço que começa em `at` ou depois.
+fn _token_at(x Code, at int) int {
+	a := 0
+	b := len(x.toks)
+	while a < b {
+		m := (a + b) / 2
+		if x.toks[m].at < at { a = m + 1 } else { b = m }
+	}
+	return a
+}
+
+// #[allow(a)], @SuppressWarnings("a"), @Suppress("a"), [SuppressMessage("c", "a")]: valem para o que vem depois.
+fn _attribute(q []_Quiet, x Code, i int, starts []int) {
+	id := x.g.id
+	t := x.toks[i].text
+	end := i
+	inner := false
+	if t == "#" && id == "rs" {
+		inner = _word(x, i + 1) == "!"
+		end = pick(inner, i + 2, i + 1)
+		if _word(x, end) != "[" { return }
+		end = x.toks[end].mate
+	} else if t == "@" && (id == "java" || id == "kt") {
+		inner = _word(x, i + 1) == "file"
+		k := pick(inner, i + 3, i + 1)
+		while _word(x, k + 1) == "." { k += 2 }
+		if !contains(_word(x, k), "uppress") { return }
+		end = pick(_word(x, k + 1) == "(", x.toks[min(k + 1, len(x.toks) - 1)].mate, k)
+	} else if t == "[" && id == "cs" { end = x.toks[i].mate } else { return }
+	if end <= i || (i > 0 && id == "cs" && !contains(["{", "}", ";", "]", "(", ","], _word(x, i - 1))) { return }
+	said := x.s[x.toks[i].at..x.toks[end].end]
+	names := make([]str, 0)
+	if id == "rs" {
+		at := max(find(said, "allow("), find(said, "expect("))
+		if at < 0 { return }
+		open := find_from(said, "(", at)
+		names = map(split(said[open + 1..max(open + 1, find_from(said, ")", open))], ","), w => trim(w))
+	} else {
+		if !contains(said, "uppress") { return }
+		for k, w in split(said, "\"") {
+			if k % 2 == 1 { append(names, w) }
+		}
+		if len(names) == 0 { names = ["all"] }
+	}
+	from := _line_at(starts, x.toks[i].at)
+	k := _Quiet{from: from, to: len(starts), names: names}
+	if inner {
+		if id == "rs" {
+			o := i - 1
+			while o >= 0 && x.toks[o].mate <= i { o -= 1 }
+			if o >= 0 { k.to = _line_at(starts, x.toks[x.toks[o].mate].at) } else { k.from = 1 }
+		} else { k.from = 1 }
+	} else { k.to = max(from, _item_line(x, end + 1, starts)) }
+	append(q, k)
+}
+
+// A última linha do comando ou da declaração que começa no pedaço `i`.
+fn _item_line(x Code, i int, starts []int) int {
+	if i >= len(x.toks) { return len(starts) }
+	return _line_at(starts, x.toks[_item_end(x, i)].end - 1)
+}
+
+const _RUST_ITEMS = " fn impl struct enum trait mod const static type use let extern macro_rules union match if for while loop "
+
+fn _item_end(x Code, i int) int {
+	id := x.g.id
+	if id == "py" {
+		list := logical(x)
+		n := 0
+		while n + 1 < len(list) && (list[n].to <= i || _word(x, list[n].from) == "@") { n += 1 }
+		return _block_end(list, n) - 1
+	}
+	k := i
+	if contains(["lua", "rb", "sh"], id) {
+		while k < len(x.toks) {
+			if to := x.ends[k] { return to }
+			if k + 1 >= len(x.toks) || x.toks[k + 1].nl { return k }
+			k = _next(x, k)
+		}
+		return len(x.toks) - 1
+	}
+	// outras anotações no meio do caminho
+	while k + 1 < len(x.toks) && ((id == "rs" && _word(x, k) == "#") || (id == "cs" && _word(x, k) == "[")) && x.toks[k + pick(id == "rs", 1, 0)].mate > k { k = x.toks[k + pick(id == "rs", 1, 0)].mate + 1 }
+	first := min(k, len(x.toks) - 1)
+	while _word(x, first) == "pub" || _word(x, first) == "unsafe" || _word(x, first) == "async" { first = _next(x, first) }
+	list := id == "rs" && !_is(_RUST_ITEMS, _word(x, first))
+	loose := !contains(_SEMIS, id) || contains(_SCRIPT, id)
+	while k < len(x.toks) {
+		t := x.toks[k]
+		if t.text == ";" || (list && t.text == ",") { return k }
+		if t.kind == 'o' && contains([")", "]", "}"], t.text) { return max(i, k - 1) }
+		if loose && k > i && t.nl && !_goes_on(x.toks[k - 1], t) { return k - 1 }
+		if t.text == "{" && t.mate > k && !contains(["else", "catch", "finally", "while", ")", ",", ".", ";", "?", "=", "||", "&&", "from"], _word(x, t.mate + 1)) { return t.mate }
+		k = _next(x, k)
+	}
+	return len(x.toks) - 1
+}
+
+test "calar uma regra só" {
+	wrong := make([]str, 0)
+	for x in [
+		"a.py|import os  # noqa\n|", "a.py|import os  # noqa: F401\n|", "a.py|import os  # noqa: E501,W0611\n|", "a.py|import os  # noqa: F841\n|unused-import", "a.py|# ruff: noqa: F401\nimport os\nx = {'a': 1, 'a': 2}\n|duplicate-key",
+		"a.py|def f():\n  # pylint: disable=unused-variable\n  a = 1\n  b = 2\ndef g():\n  c = 3\n|unused-variable", "a.py|def f():\n  a = 1  # pylint: disable=W0612\n  b = 2\n|unused-variable", "a.py|x = (1  # noqa: E999\n|",
+		"a.js|// eslint-disable-next-line no-debugger -- por ora\ndebugger;\ndebugger;|debugger", "a.js|/* eslint-disable no-debugger */\ndebugger;\n/* eslint-enable no-debugger */\ndebugger;|debugger", "a.js|debugger; // eslint-disable-line no-empty|debugger",
+		"a.js|// unilint-disable\ndebugger;\n// unilint-enable\ndebugger;|debugger", "a.ts|// eslint-disable-next-line @typescript-eslint/no-unused-vars\nimport { a } from 'x';|",
+		"a.rs|#[allow(unused_variables)]\nfn f() {\n    let a = 1;\n}\nfn g() {\n    let b = 1;\n}|unused-variable", "a.rs|#![allow(clippy::all)]\nfn f() { dbg!(1); }|", "a.rs|#[allow(dead_code)]\nfn f() { dbg!(1); }|debugger",
+		"a.java|class A {\n @SuppressWarnings(\"unused\")\n void f() {\n  int a = 1;\n }\n void g() { int b = 1; }\n}|unused-variable", "a.java|class A { @SuppressWarnings({\"PMD.EmptyCatchBlock\", \"x\"}) void f() { try { a(); } catch (E e) { } } }|",
+		"a.kt|@file:Suppress(\"UNUSED_VARIABLE\")\nfun f() {\n val a = 1\n}|", "a.cs|#pragma warning disable CS0219\nclass A { void F() { int a = 1; } }\n#pragma warning restore CS0219\nclass B { void F() { int a = 1; } }|unused-variable",
+		"a.cs|class A { [SuppressMessage(\"Style\", \"IDE0059:Remover\")] void F() { int a = 1; } }|", "a.c|void f(void) {\n  // NOLINTBEGIN\n  int a = 1;\n  // NOLINTEND\n  int b = 1;\n}|unused-variable",
+		"a.go|package a\n\n//nolint:unusedvariable\nfunc f() {\n\ta := 1\n}\n|", "a.rb|# rubocop:disable Lint/UselessAssignment\ndef a\n  b = 1\n  nil\nend\n# rubocop:enable Lint/UselessAssignment\ndef c\n  d = 1\n  nil\nend|unused-variable", "a.lua|---@diagnostic disable-next-line: duplicate-key\nt = { a = 1, a = 2 }|"
+	] {
+		at := split(x, "|")
+		r := code(at[0], at[1]) or Result{}
+		said := join(map(r.problems, p => p.rule), " ")
+		if said != at[2] { append(wrong, "${x} => ${said}") }
+	}
+	assert join(wrong, "\n") == ""
+}

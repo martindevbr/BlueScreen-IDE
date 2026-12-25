@@ -21,13 +21,18 @@ fn code(name str, text str) ?Result {
 	for t in x.open { append(x.bad, Bad{at: x.toks[t].at, msg: "'${x.toks[t].text}' não fechado"}) }
 	// ramos de #if que abrem e fecham em lugares diferentes: não dá para contar
 	if !x.uneven { _tell(r.problems, x, x.bad) }
-	if len(r.problems) > 0 { return r }
+	if len(r.problems) > 0 { return _told(x, r) }
 	x.bad = []
 	id := g.id
 	if id == "py" { _python_lines(x) } else if id == "lua" || id == "rb" || id == "sh" { _ends(x) } else { _lost_words(x) }
 	if id != "sh" && id != "rb" { _missing_values(x) }
 	_tell(r.problems, x, x.bad)
 	if len(r.problems) == 0 { habits(r.problems, x, name) }
+	return _told(x, r)
+}
+
+fn _told(x Code, r Result) Result {
+	r.problems = hushed(x, r.problems)
 	return r
 }
 
@@ -170,7 +175,7 @@ fn _has_colon(x Code, l Line) bool {
 	return false
 }
 
-struct _Opened { word str  at int }
+struct _Opened { word str  at int  i int }
 
 // Lua, Ruby e shell: o que abre com uma palavra fecha com outra.
 fn _ends(x Code) {
@@ -194,7 +199,7 @@ fn _ends(x Code) {
 			starts = contains(["if", "case", "do", "{"], w)
 		}
 		if starts {
-			append(open, _Opened{word: w, at: t.at})
+			append(open, _Opened{word: w, at: t.at, i: i})
 			continue
 		}
 		want := _closed_by(id, w)
@@ -206,7 +211,7 @@ fn _ends(x Code) {
 			}
 			return
 		}
-		pop(open)
+		x.ends[pop(open).i] = i
 	}
 	for o in open { append(x.bad, Bad{at: o.at, msg: "'${o.word}' sem o fim dele"}) }
 }

@@ -24,8 +24,12 @@ fn _in_script(x Code, i int) int {
 		if e > 0 { return _add(x, 's', i, e) }
 	}
 	if c == '<' && !x.g.plain && x.g.id != "ts" && i + 1 < len(s) && (is_letter(s[i + 1]) || s[i + 1] == '>' || s[i + 1] == '_') && !_after_value(x) && !_type_args(s, i + 1) {
+		holes := len(x.holes)
+		notes := len(x.notes)
 		e := _element(x, i)
 		if e > 0 { return _add(x, 's', i, e) }
+		x.holes = x.holes[..holes]
+		x.notes = x.notes[..notes]
 		x.g.plain = true
 		if x.g.id == "tsx" { return _broken(x, i, "<${s[i + 1..word_end(s, i + 1, ".-:")]}> não fechado") }
 	}
@@ -309,7 +313,7 @@ fn _in_ruby(x Code, i int) int {
 	if start && has_at(s, i, "=begin") {
 		e := find_from(s, "\n=end", i)
 		if e < 0 { return _broken(x, i, "Comentário =begin não fechado") }
-		return _line_end(s, e + 1)
+		return _noted(x, i, _line_end(s, e + 1))
 	}
 	if start && has_at(s, i, "__END__") { return len(s) }
 	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
@@ -351,7 +355,7 @@ fn _long(x Code, i int) int {
 	close := "]${s[from..k]}]"
 	e := find_from(s, close, k)
 	if e < 0 { return _broken(x, i, pick(note, "Comentário --[[ não fechado", "Texto [[ não fechado")) }
-	if note { return e + len(close) }
+	if note { return _noted(x, i, e + len(close)) }
 	return _add(x, 's', i, e + len(close))
 }
 
