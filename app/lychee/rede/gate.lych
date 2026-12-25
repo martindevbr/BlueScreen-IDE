@@ -7,6 +7,7 @@ import "std/http"
 import "std/json"
 import "std/ws"
 import "../base"
+import "../guard"
 import "../win"
 
 const FLAG = "--rede"
@@ -107,24 +108,33 @@ fn _both(ws Ws, core Ws) ! {
 // Anuncia este PC de dois em dois segundos e sai quando o núcleo some. No começo ele ainda pode não conhecer o segredo.
 fn _beat(s Setup) {
 	out := win.udp_new("", 0)
-	missed := 0
+	missed := [0]
 	while true {
-		http_timeout(5000)
-		r := http_fetch("GET", "http://127.0.0.1:${s.core}/api/network/beacon", {H_LAN: s.secret}, "") or Response{status: 0}
-		if r.status == 200 {
-			missed = 0
-			t := split(r.body, "\n")
-			for ip in split(t[0], " ") {
-				if len(t) > 1 && s.beacon > 0 { win.udp_say(out, ip, s.beacon, join(t[1..], "\n")) }
-			}
-		} else { missed += 1 }
-		if missed >= 3 { exit(0) }
+		// um erro conta como falta: três seguidas e este programa sai
+		if !guard.safe("o anúncio na rede", () => _beat_once(s, out, missed)) { missed[0] += 1 }
+		if missed[0] >= 3 { exit(0) }
 		sleep(2000)
 	}
 }
 
+fn _beat_once(s Setup, out int, missed []int) {
+	http_timeout(5000)
+	r := http_fetch("GET", "http://127.0.0.1:${s.core}/api/network/beacon", {H_LAN: s.secret}, "") or Response{status: 0}
+	if r.status == 200 {
+		missed[0] = 0
+		t := split(r.body, "\n")
+		for ip in split(t[0], " ") {
+			if len(t) > 1 && s.beacon > 0 { win.udp_say(out, ip, s.beacon, join(t[1..], "\n")) }
+		}
+	} else { missed[0] += 1 }
+}
+
 // O núcleo espera uma linha: "pronto", ou o motivo de não ter dado.
 fn _tell_ready(port int) {
+	guard.safe("o porteiro da rede", () => _tell_ready_now(port))
+}
+
+fn _tell_ready_now(port int) {
 	for i in 0..100 {
 		s := win.local_connect(port)
 		if s != 0 {

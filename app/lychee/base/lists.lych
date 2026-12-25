@@ -1,6 +1,7 @@
 // O que a biblioteca da linguagem ainda não tem para listas, expressões e threads.
 
 import "std/regex"
+import "../guard"
 
 // Põe `more` no fim de `list`.
 fn add[T](list []T, more []T) {
@@ -34,7 +35,7 @@ fn literal(s str) str { return regex_replace(re("[^\\w\\u{80}-\\u{10ffff}]"), s,
 // O primeiro grupo de cada ocorrência.
 fn all_of(pattern str, text str) []str { return map(regex_find_all(re(pattern), text), m => m.groups[0]) }
 
-struct _Part[T] { at int  list []T }
+struct _Part[T] { at int  list []T  broken bool }
 
 // `f` de cada um, até `most` ao mesmo tempo; as respostas na ordem dos pedidos. Uma função que usa variáveis de fora não
 // passa para outra thread: o que ela precisa vai em `with`.
@@ -42,7 +43,14 @@ fn together[W, A, B](with W, xs []A, most int, f fn(W, A) B) []B {
 	jobs := make(chan _Part[A])
 	done := make(chan _Part[B])
 	work := fn(with W, jobs chan _Part[A], done chan _Part[B], f fn(W, A) B) {
-		for j in jobs { send(done, _Part[B]{at: j.at, list: map(j.list, x => f(with, x))}) }
+		for j in jobs {
+			got := attempt(() => map(j.list, x => f(with, x))) catch e {
+				guard.slip("um trabalho em partes", e)
+				send(done, _Part[B]{at: j.at, broken: true})
+				continue
+			}
+			send(done, _Part[B]{at: j.at, list: got})
+		}
 	}
 	for i in 0..min(most, len(xs)) { spawn(work, with, jobs, done, f) }
 	// vários de cada vez: passar um por um custaria mais que o trabalho pequeno
@@ -52,6 +60,8 @@ fn together[W, A, B](with W, xs []A, most int, f fn(W, A) B) []B {
 	close(jobs)
 	got := []
 	while len(got) < parts { append(got, recv(done) or break) }
+	// o erro segue em quem pediu, como se ele mesmo tivesse feito aquela parte
+	assert !any(got, x => x.broken)
 	sort_by(got, x => x.at)
 	out := []
 	for p in got { add(out, p.list) }
@@ -59,6 +69,7 @@ fn together[W, A, B](with W, xs []A, most int, f fn(W, A) B) []B {
 }
 
 test "listas" {
+	assert contains(error_of(attempt(() => together(10, [3, 0, 2], 2, (k, x) => k / x))) or "", "trap")
 	assert together(10, [3, 1, 2], 2, (k, x) => "v${x * k}") == ["v30", "v10", "v20"]
 	assert all_of("<b>(.*?)</b>", "<b>1</b> <b></b>") == ["1", ""] && literal("a.b$é") == "a\\.b\\$é"
 }

@@ -5,6 +5,7 @@
 import "std/json"
 import "std/ws"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -42,35 +43,56 @@ fn _count(peers []_Peer) {
 
 // Um aparelho lento não prende os outros: quem tem 4 MB esperando é desligado pela biblioteca.
 fn _host(inbox chan _Said) {
-	peers := []
-	for m in inbox {
-		match m {
-			In(id, ws, g) {
-				// a sessão pode ter acabado enquanto ele chegava
-				if _may_stay(g) {
-					append(peers, _Peer{id: id, ws: ws, g: g})
-					_count(peers)
-				} else { ws_close(ws, 1008, "") }
-			}
-			Out(id) {
-				peers = filter(peers, p => p.id != id)
+	peers := make([]_Peer, 0)
+	for m in inbox { peers = _after(peers, m) }
+}
+
+// Quem fica no espelho depois de `m`. Num erro não há certeza de quem ainda pode ouvir, então ninguém ouve: cada janela
+// entra de novo.
+fn _after(peers []_Peer, m _Said) []_Peer {
+	return attempt(() => _handle(peers, m)) catch e {
+		guard.slip("o espelho", e)
+		for p in peers { ws_close(p.ws, 1011, "") }
+		if done := _expelled(m) { close(done) }
+		return []
+	}
+}
+
+fn _handle(peers []_Peer, m _Said) []_Peer {
+	match m {
+		In(id, ws, g) {
+			// a sessão pode ter acabado enquanto ele chegava
+			if _may_stay(g) {
+				append(peers, _Peer{id: id, ws: ws, g: g})
 				_count(peers)
+			} else { ws_close(ws, 1008, "") }
+		}
+		Out(id) {
+			peers = filter(peers, p => p.id != id)
+			_count(peers)
+		}
+		Expel(sids, done) {
+			for p in peers {
+				if contains(sids, p.g.sid) { ws_close(p.ws, 1008, "") }
 			}
-			Expel(sids, done) {
-				for p in peers {
-					if contains(sids, p.g.sid) { ws_close(p.ws, 1008, "") }
-				}
-				peers = filter(peers, p => !contains(sids, p.g.sid))
-				send(done, true)
-				_count(peers)
-			}
-			Say(id, text, near_only) {
-				for p in peers {
-					if p.id == id || (near_only && p.g.sid != "") { continue }
-					if _may_stay(p.g) { ws_send(p.ws, text) catch e { } } else { ws_close(p.ws, 1008, "") }
-				}
+			peers = filter(peers, p => !contains(sids, p.g.sid))
+			send(done, true)
+			_count(peers)
+		}
+		Say(id, text, near_only) {
+			for p in peers {
+				if p.id == id || (near_only && p.g.sid != "") { continue }
+				if _may_stay(p.g) { ws_send(p.ws, text) catch e { } } else { ws_close(p.ws, 1008, "") }
 			}
 		}
+	}
+	return peers
+}
+
+fn _expelled(m _Said) ?chan bool {
+	match m {
+		Expel(_sids, done) { return done }
+		else { return none }
 	}
 }
 

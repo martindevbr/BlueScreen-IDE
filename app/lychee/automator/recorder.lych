@@ -1,6 +1,7 @@
 // Gravar passos: a pessoa usa o site, e cada clique vira um passo do nó. A gravação vive no núcleo, numa thread só dela,
 // uma por vez; a página pergunta de tempos em tempos o que chegou. O gravador é o nosso (nó Navegador, scripts/gravador.js
 // dentro da página) ou o programa que um plugin traz (`record` no automator.json dele).
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -67,6 +68,14 @@ fn _record_start(d Desk, v Val, x Specs) !str {
 // O programa de um plugin manda um JSON por linha. Fechar a entrada dele é o aviso para sair; se não sair em 4 segundos,
 // é encerrado.
 fn _record_program(c win.Child, r Recording, first str) {
+	if !guard.safe("a gravação", () => _record_program_now(c, r, first)) {
+		win.child_stop(c)
+		win.child_free(c, false)
+		_record_over(r, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
+	}
+}
+
+fn _record_program_now(c win.Child, r Recording, first str) {
 	err := make(chan str)
 	spawn(_drain, c.errors, err)
 	win.child_write(c, first)
@@ -85,7 +94,13 @@ fn _record_program(c win.Child, r Recording, first str) {
 
 // ---------- o do nó Navegador ----------
 
-fn _record_site(file str, r Recording, url str) { _record_over(r, reason(error_of(_follow(file, r, url)) or "")) }
+fn _record_site(file str, r Recording, url str) {
+	if !guard.safe("a gravação", () => _record_site_now(file, r, url)) {
+		_record_over(r, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
+	}
+}
+
+fn _record_site_now(file str, r Recording, url str) { _record_over(r, reason(error_of(_follow(file, r, url)) or "")) }
 
 fn _follow(file str, r Recording, url str) ! {
 	port := open_profile(browser_dir(file) + "\\perfil", false, device(""), v => open_browser(file, v)?)?

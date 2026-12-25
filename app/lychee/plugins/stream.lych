@@ -6,6 +6,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/http"
 import "std/net"
+import "../guard"
 import "../hub"
 
 const _DOOR = "plugins-corrente"
@@ -34,6 +35,12 @@ fn _wait_visits(s Site, l NetListener) {
 }
 
 fn _visit(s Site, c NetConn) {
+	if !guard.safe("a corrente de um plugin", () => _visit_now(s, c)) {
+		net_close(c)
+	}
+}
+
+fn _visit_now(s Site, c NetConn) {
 	_serve(s, c) catch e { }
 	net_close(c)
 }

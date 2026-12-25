@@ -4,6 +4,7 @@
 
 import "std/regex"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -43,13 +44,20 @@ fn watch_start() Watcher {
 
 // A resposta em JSON. `since` -1: só o número de partida, na hora.
 fn poll(w Watcher, root str, since int) str {
-	if hub.sprout(w.seed) { spawn(_run, w.inbox) }
+	if hub.sprout(w.seed) { spawn(_run, w.inbox, 0) }
 	reply := make(chan str)
 	send(w.inbox, Ask(root, since, reply))
-	return recv(reply) or base.json(_Answer{})
+	return recv(reply) or base.json(_Answer{seq: max(0, since), native: true})
 }
 
 fn _listen(id int, h int, inbox chan Msg) {
+	if !guard.safe("a escuta do projeto", () => _listen_now(id, h, inbox)) {
+		win.close_handle(h)
+		send(inbox, Gone(id))
+	}
+}
+
+fn _listen_now(id int, h int, inbox chan Msg) {
 	send(inbox, Ready(id))
 	while true {
 		list := win.watch_next(h) catch e { break }
@@ -68,29 +76,59 @@ fn classify(path str) str {
 	return "change"
 }
 
-fn _run(inbox chan Msg) {
-	s := _State{inbox: inbox}
+fn _run(inbox chan Msg, seq int) {
+	s := _State{inbox: inbox, seq: seq}
 	while true {
 		m := recv(inbox, _next_wait(s)) catch e {
 			if e != "timeout" { return }
-			_tick(s)
+			_check(s)
 			continue
 		}
-		match m {
-			Ask(root, since, reply) { _ask(s, root, since, reply) }
-			News(id, list) { _news(s, id, list) }
-			Ready(id) {
-				for k, w in s.watches {
-					if w.id == id { w.ready = time_ms() }
-				}
-			}
-			Gone(id) {
-				for k, w in s.watches {
-					if w.id == id { w.dead = true }
-				}
+		if !guard.safe("a vigia do projeto", () => _handle(s, m)) {
+			_start_over(s)
+			if x := _asker(m) { close(x) }
+		}
+		_check(s)
+	}
+}
+
+fn _handle(s _State, m Msg) {
+	match m {
+		Ask(root, since, reply) { _ask(s, root, since, reply) }
+		News(id, list) { _news(s, id, list) }
+		Ready(id) {
+			for k, w in s.watches {
+				if w.id == id { w.ready = time_ms() }
 			}
 		}
-		_tick(s)
+		Gone(id) {
+			for k, w in s.watches {
+				if w.id == id { w.dead = true }
+			}
+		}
+	}
+}
+
+fn _check(s _State) {
+	if !guard.safe("a vigia do projeto", () => _tick(s)) { _start_over(s) }
+}
+
+fn _asker(m Msg) ?chan str {
+	match m {
+		Ask(_root, _since, reply) { return reply }
+		else { return none }
+	}
+}
+
+// O que ela sabia pode estar pela metade: larga tudo. O número novo é maior que qualquer outro já dado, então cada
+// página que voltar confere tudo de uma vez, e a vigia dela nasce de novo.
+fn _start_over(s _State) {
+	old := s.watches
+	s.watches = {}
+	s.seq = time_ms()
+	for _k, w in old {
+		if w.handle != 0 && !w.dead { win.watch_cancel(w.handle) }
+		for p in w.polls { close(p.reply) }
 	}
 }
 
@@ -205,6 +243,22 @@ test "o que interessa" {
 	assert classify(".git/objects/ab/cdef") == "" && classify(".git") == "" && classify(".git/index.lock") == ""
 	assert classify("web/node_modules/x/index.js") == "" && classify("target/debug/app.exe") == ""
 	assert classify("src/.a.txt.bs-12ab34cd.tmp") == "" && classify("a.tmp") == "change"
+}
+
+test "um erro na vigia não a encerra" {
+	d := win.temp_dir("watch-erro")
+	w := Watcher{inbox: make(chan Msg), seed: hub.seed()}
+	assert hub.sprout(w.seed)
+	// a próxima novidade estoura a conta
+	spawn(_run, w.inbox, 9223372036854775807)
+	assert contains(poll(w, d, -1), "\"native\":true")
+	write_file(d + "\\a.txt", "1")?
+	sleep(200)
+	// a página volta com o número que tinha e ouve que deve conferir tudo
+	a := poll(w, d, 9223372036854775807)
+	if !contains(a, "\"all\":true") { a = poll(w, d, 9223372036854775807) }
+	assert contains(a, "\"all\":true") && contains(a, "\"native\":true")
+	win.delete_all(d)
 }
 
 test "vigia uma pasta" {

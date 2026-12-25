@@ -1,0 +1,45 @@
+// Um erro de programa (índice fora da lista, chave que não existe, estouro) numa thread solta encerraria a IDE inteira,
+// com o que estivesse sem salvar. `safe` o segura ali: fica no registro, e a thread segue ou avisa quem espera por ela.
+// O que o trabalho estava mudando fica pela metade, e quem esperava uma resposta continua esperando: isso é de quem chama.
+
+import "std/fs"
+import "std/regex"
+import "std/time"
+
+// Onde fica o que é da pessoa: BLUESCREEN_HOME ou, sem ela, ~/.bluescreen-lychee.
+fn data_home() str {
+	h := env("BLUESCREEN_HOME") or ""
+	if h != "" { return h }
+	return "${env("USERPROFILE") or "."}\\.bluescreen-lychee"
+}
+
+// Verdade quando `work` foi até o fim.
+fn safe(what str, work fn()) bool {
+	attempt(() => work()) catch e {
+		slip(what, e)
+		return false
+	}
+	return true
+}
+
+fn slip(what str, e str) {
+	text := "erro em ${what}: ${plain(e)}"
+	eprintln(text)
+	append_file("${data_home()}\\bluescreen.log", "${date_format(zone_date(zone_local() or zone_fixed(0), unix_time()), "%Y-%m-%d %H:%M:%S")} ${text}\n") catch _e { }
+}
+
+// O erro sem os valores: uma chave ou um texto do momento pode ser um segredo. Ficam o tipo e os lugares.
+fn plain(e str) str {
+	hidden := regex_replace(regex_compile("\"(?:[^\"\\\\\\n]|\\\\.)*\"") or return "sem detalhe", e, "\"…\"")
+	return join(filter(map(lines(hidden), l => trim(l)), l => l != ""), " | ")
+}
+
+fn _bad(xs []int, i int) int { return xs[i] }
+
+test "um erro numa thread fica nela" {
+	assert safe("teste", () => { _bad([1], 0) }) && !safe("teste", () => { _bad([1], 7) })
+	m := {"a": 1}
+	k := "senha-secreta"
+	e := error_of(attempt(() => m[k])) or ""
+	assert e != "" && !contains(plain(e), "senha-secreta")
+}

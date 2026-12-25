@@ -3,6 +3,7 @@
 
 import "std/json"
 import "../base"
+import "../guard"
 import "../hub"
 import "../win"
 
@@ -13,6 +14,12 @@ struct _Seen { ip str  text str  at int }
 
 // Guarda o último recado de cada endereço. Escuta enquanto alguém pergunta; a tomada fecha quando ninguém mais quer.
 fn _listen(h hub.Hub, host str, port int) {
+	if !guard.safe("a procura na rede", () => _listen_now(h, host, port)) {
+		hub.put(h, _LISTENING, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log", 5000)
+	}
+}
+
+fn _listen_now(h hub.Hub, host str, port int) {
 	s := win.udp_new(host, port)
 	if s == 0 {
 		hub.put(h, _LISTENING, "não deu para escutar a porta UDP ${port}", 5000)

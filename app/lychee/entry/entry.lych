@@ -13,6 +13,7 @@ import "std/hash"
 import "std/json"
 import "std/proc"
 import "../base"
+import "../guard"
 import "../hub"
 import "../nativo"
 import "../win"
@@ -87,11 +88,15 @@ fn _ours(pid int) bool {
 	return other != "" && lower(base.file_name(other)) == lower(base.file_name(mine)) && base.within(base.parent(mine), other)
 }
 
+fn _answer_one(pipe int, text str) {
+	pid := win.pipe_visitor(pipe)
+	if pid == 0 { sleep(200) }
+	if pid != 0 && _ours(pid) { win.pipe_answer(pipe, text) } else { win.pipe_answer(pipe, "") }
+}
+
 fn _answer_twins(pipe int, text str) {
 	while true {
-		pid := win.pipe_visitor(pipe)
-		if pid == 0 { sleep(200) }
-		if pid != 0 && _ours(pid) { win.pipe_answer(pipe, text) } else { win.pipe_answer(pipe, "") }
+		if !guard.safe("a porta dos outros BlueScreen", () => _answer_one(pipe, text)) { sleep(200) }
 	}
 }
 

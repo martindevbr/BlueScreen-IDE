@@ -6,6 +6,7 @@ import "std/json"
 import "../atualizar"
 import "../base"
 import "../entry"
+import "../guard"
 import "../hub"
 import "../janela"
 import "../win"
@@ -81,6 +82,10 @@ fn _apply(app App) !str {
 }
 
 fn _work(port int, token str) {
+	guard.safe("a atualização", () => _work_now(port, token))
+}
+
+fn _work_now(port int, token str) {
 	http_timeout(3600000)
 	http_fetch("POST", "http://127.0.0.1:${port}/api/update/run", {H_TOKEN: token}, "") catch e { }
 }

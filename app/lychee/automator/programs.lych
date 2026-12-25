@@ -3,6 +3,7 @@
 import "std/fs"
 import "std/proc"
 import "../base"
+import "../guard"
 import "../win"
 
 // `raw` são os bytes da saída, como vieram.
@@ -12,11 +13,22 @@ struct Ran { code int  out str  raw str  err str  late bool  stopped bool }
 struct Exec { dir str  vars map[str]str  input str  ms int  stop ?fn() bool }
 
 fn _feed(c win.Child, text str) {
+	guard.safe("a entrada de um programa", () => _feed_now(c, text))
+}
+
+fn _feed_now(c win.Child, text str) {
 	win.child_write(c, text)
 	win.child_close_input(c)
 }
 
 fn _drain(pipe int, into chan str) {
+	if !guard.safe("a saída de um programa", () => _drain_now(pipe, into)) {
+		win.close_handle(pipe)
+		close(into)
+	}
+}
+
+fn _drain_now(pipe int, into chan str) {
 	b := []
 	while true {
 		s := win.child_read(pipe)
