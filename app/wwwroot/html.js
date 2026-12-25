@@ -3,7 +3,7 @@
        ("/x" procura a partir da raiz web, a pasta com WEB-INF; "#id" vai ao id="..." do próprio arquivo)
      - completar caminhos de arquivo dentro desses atributos
      - em .jsp/.jspf/.tag: diretivas, scriptlets, ações jsp:* e as tags mais usadas da JSTL (c:, fmt:)
-   Os erros vêm do lint ao vivo do núcleo (app/lychee/lint, regras html/jsp), ligado em app.js. Com o servidor de linguagem
+   Os erros vêm do lint ao vivo do núcleo (app/lychee/lint, regras html/jsp), ligado em lint.js. Com o servidor de linguagem
    de HTML instalado, os dois somam. */
 (function (bs) {
 const { S } = bs;
@@ -21,17 +21,16 @@ async function fileSet() {
   }
   return files;
 }
-const tabOf = (model) => model._tab || (S.active && S.active.model === model ? S.active : null);
+const tabOf = (model) => model._tab || (S.active?.model === model ? S.active : null);
 function norm(p) {
   const out = [];
   for (const s of p.split('/')) { if (!s || s === '.') continue; if (s === '..') out.pop(); else out.push(s); }
   return out.join('/');
 }
-const dirOf = (rel) => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 // pastas candidatas para um caminho absoluto ("/css/a.css"): a raiz web (pasta com WEB-INF) e cada pasta acima do arquivo
 function roots(rel) {
-  const out = []; let d = dirOf(rel);
-  for (;;) { if (webRoots.has(d)) out.unshift(d); out.push(d); if (!d) break; d = dirOf(d); }
+  const out = []; let d = dirName(rel);
+  for (;;) { if (webRoots.has(d)) out.unshift(d); out.push(d); if (!d) break; d = dirName(d); }
   return [...new Set(out)];
 }
 // caminho escrito no atributo -> arquivo do projeto (ou null)
@@ -39,7 +38,7 @@ function resolve(rel, value, set) {
   const v = value.split(/[?#]/)[0].trim(); if (!v || DYNAMIC.test(value.trim())) return null;
   const tries = v.startsWith('/')
     ? roots(rel).flatMap(r => [norm(r + v), norm(r + v.replace(/^\/[^/]+/, ''))]) // com e sem o contexto da aplicação (/app/x)
-    : [norm(dirOf(rel) + '/' + v)];
+    : [norm(dirName(rel) + '/' + v)];
   for (const t of tries) if (set.has(t)) return t;
   // último recurso: um único arquivo do projeto que termina com esse caminho
   const tail = '/' + norm(v.replace(/^(\.\.\/)+/, ''));
@@ -66,7 +65,7 @@ async function modelOf(tab, rel) {
 }
 function register() {
   const L = monaco.languages;
-  // JSP tem gramática própria (app.js); tags, atributos e o resto do HTML vêm do mesmo serviço de linguagem do HTML
+  // JSP tem gramática própria (grammars.js); tags, atributos e o resto do HTML vêm do mesmo serviço de linguagem do HTML
   try { L.html.registerHTMLLanguageService('jsp', { format: L.html.htmlDefaults.options.format, suggest: { html5: true } }, { completionItems: true, hovers: true, documentHighlights: true, links: true, documentSymbols: true, foldingRanges: true, selectionRanges: true, linkedEditing: true }); } catch (e) { console.warn('jsp: serviço de HTML', e); }
   L.registerDefinitionProvider(['html', 'jsp'], { provideDefinition: async (model, pos) => {
     const a = attrAt(model, pos); const tab = tabOf(model); if (!a || !tab) return null;
@@ -83,7 +82,7 @@ function register() {
     const a = attrAt(model, pos); const tab = tabOf(model);
     if (!a || !tab || (a.before && DYNAMIC.test(a.before))) return { suggestions: [] };
     const set = await fileSet(); const typed = a.before; const dirTyped = typed.slice(0, typed.lastIndexOf('/') + 1);
-    const bases = dirTyped.startsWith('/') ? roots(tab.path).flatMap(r => [norm(r + dirTyped), ...(dirTyped.lastIndexOf('/') > 0 ? [norm(r + dirTyped.replace(/^\/[^/]+/, ''))] : [])]) : [norm(dirOf(tab.path) + '/' + dirTyped)];
+    const bases = dirTyped.startsWith('/') ? roots(tab.path).flatMap(r => [norm(r + dirTyped), ...(dirTyped.lastIndexOf('/') > 0 ? [norm(r + dirTyped.replace(/^\/[^/]+/, ''))] : [])]) : [norm(dirName(tab.path) + '/' + dirTyped)];
     const seen = new Map(); const K = L.CompletionItemKind;
     for (const b of bases) {
       const pre = b ? b + '/' : '';
@@ -123,5 +122,5 @@ function register() {
     return { suggestions: JSP.map(([label, snip, doc]) => ({ label, kind: label.startsWith('<%') ? K.Keyword : K.Snippet, detail: doc || 'JSP', insertText: snip.startsWith('<') ? snip : '<' + snip, insertTextRules: S_, range, filterText: label.startsWith('<') ? label : '<' + label, sortText: '0' + label })) };
   } });
 }
-const boot = setInterval(() => { if (!window.monaco || !monaco.languages || !bs.lsp) return; clearInterval(boot); register(); }, 100);
+const boot = setInterval(() => { if (!monaco || !monaco.languages || !bs.lsp) return; clearInterval(boot); register(); }, 100);
 })(window.BS);

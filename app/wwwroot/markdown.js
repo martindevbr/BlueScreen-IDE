@@ -5,7 +5,6 @@
 // cursor) e desfaz o que já estava aplicado: negrito em cima de **texto** tira o negrito. Enter numa lista continua
 // a lista; Enter num item vazio sai dela. Os atalhos só valem em arquivos Markdown.
 (function mdInit() {
-const svg = (d) => `<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
 const IC = {
   h: svg('<path d="M5 5v14M13 5v14M5 12h8"/><path d="M17 11l3-2v10"/>'),
   bold: svg('<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.1"/>'),
@@ -40,7 +39,7 @@ $('#mon').appendChild(bar);
 bar.addEventListener('mousedown', (e) => e.preventDefault());
 bar.addEventListener('click', (e) => {
   const b = e.target.closest('[data-t]'); if (!b) return;
-  if (b.dataset.t === 'heading') { const r = b.getBoundingClientRect(); return showMenu({ clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} }, HEADS.map(([n, l, k]) => ({ label: l, k, action: () => run('h' + n) }))); }
+  if (b.dataset.t === 'heading') return showMenu(menuBelow(b), HEADS.map(([n, l, k]) => ({ label: l, k, action: () => run('h' + n) })));
   run(b.dataset.t);
 });
 
@@ -86,10 +85,14 @@ function wrap(mark, close = mark) {
 }
 function apply(edits, sels) { const e = ed(); e.pushUndoStop(); e.executeEdits('markdown', edits, sels); e.pushUndoStop(); e.focus(); }
 const PREFIX = /^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)?/;
+// linhas da seleção; a que só tem o cursor no começo não conta
+const lineSpan = (s) => { const from = s.startLineNumber; return [from, s.endColumn === 1 && s.endLineNumber > from ? s.endLineNumber - 1 : s.endLineNumber]; };
+// onde entra um bloco: no lugar da linha vazia, ou depois da linha com texto
+const blockAt = (m, n, empty) => new monaco.Range(n, empty ? 1 : m.getLineMaxColumn(n), n, m.getLineMaxColumn(n));
 /** Troca o começo das linhas da seleção: kind = 'ul' | 'ol' | 'task' | 'quote' | 'h1'..'h6' | 'h0' (texto normal). Repetir tira. */
 function lines(kind) {
   const e = ed(), m = e.getModel(), s = e.getSelection();
-  const from = s.startLineNumber, to = s.endColumn === 1 && s.endLineNumber > from ? s.endLineNumber - 1 : s.endLineNumber;
+  const [from, to] = lineSpan(s);
   const want = (i) => kind === 'ul' ? '- ' : kind === 'ol' ? `${i + 1}. ` : kind === 'task' ? '- [ ] ' : kind === 'quote' ? '> ' : kind === 'h0' ? '' : '#'.repeat(+kind.slice(1)) + ' ';
   const is = (p) => !p ? kind === 'h0' : kind === 'ul' ? /^[-*+]\s+$/.test(p) : kind === 'ol' ? /^\d+[.)]\s+$/.test(p) : kind === 'task' ? /^[-*+]\s+\[/.test(p) : kind === 'quote' ? p[0] === '>' : p.trim() === want(0).trim();
   const rows = []; for (let n = from; n <= to; n++) { const t = m.getLineContent(n), x = PREFIX.exec(t); rows.push({ n, t, ind: x[1], pre: x[2] || '' }); }
@@ -120,11 +123,11 @@ function block() {
   if (s.isEmpty()) {
     const n = s.startLineNumber, empty = !m.getLineContent(n).trim();
     const text = (empty ? '' : '\n') + '```\n\n```' + (n < m.getLineCount() && !m.getLineContent(n + 1).trim() ? '' : '\n');
-    const at = empty ? new monaco.Range(n, 1, n, m.getLineMaxColumn(n)) : new monaco.Range(n, m.getLineMaxColumn(n), n, m.getLineMaxColumn(n));
+    const at = blockAt(m, n, empty);
     const fence = empty ? n : n + 1;
     return apply([{ range: at, text }], [new monaco.Selection(fence, 4, fence, 4)]); // cursor depois das crases: digite a linguagem
   }
-  const from = s.startLineNumber, to = s.endColumn === 1 && s.endLineNumber > from ? s.endLineNumber - 1 : s.endLineNumber;
+  const [from, to] = lineSpan(s);
   const open = from > 1 && /^\s*```/.test(m.getLineContent(from - 1)), shut = to < m.getLineCount() && /^\s*```\s*$/.test(m.getLineContent(to + 1));
   if (open && shut) return apply([{ range: new monaco.Range(to, m.getLineMaxColumn(to), to + 1, m.getLineMaxColumn(to + 1)), text: '' }, { range: new monaco.Range(from - 1, 1, from, 1), text: '' }], null);
   const body = m.getValueInRange(new monaco.Range(from, 1, to, m.getLineMaxColumn(to)));
@@ -135,7 +138,7 @@ function insertBlock(text, pick) {
   const e = ed(), m = e.getModel(), n = e.getSelection().endLineNumber, cur = m.getLineContent(n);
   const empty = !cur.trim(), blankBefore = empty ? (n === 1 || !m.getLineContent(n - 1).trim()) : false;
   const lead = empty ? (blankBefore ? '' : '\n') : '\n\n', first = n + (empty ? (blankBefore ? 0 : 1) : 2);
-  const at = empty ? new monaco.Range(n, 1, n, m.getLineMaxColumn(n)) : new monaco.Range(n, m.getLineMaxColumn(n), n, m.getLineMaxColumn(n));
+  const at = blockAt(m, n, empty);
   apply([{ range: at, text: lead + text + '\n' }], [pick ? new monaco.Selection(first, pick[0], first, pick[1]) : new monaco.Selection(first + text.split('\n').length, 1, first + text.split('\n').length, 1)]);
 }
 const ACTIONS = {

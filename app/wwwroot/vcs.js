@@ -64,7 +64,7 @@ function vcPrefetch() {
 // cada diff aberto fica marcado como visto, as pastas recolhem e um filtro corta a lista. Vale para Git e SVN.
 const commitIx = () => S.rev ? S.log.findIndex(l => l.id === S.rev) : 0;
 // commit aberto que não está no histórico carregado (veio do "quem mudou esta linha"): S.revInfo
-const curCommit = () => { const ix = commitIx(); return (ix >= 0 ? S.log[ix] : null) || S.revInfo || (!S.rev && S.summary && S.summary.last) || null; };
+const curCommit = () => { const ix = commitIx(); return (ix >= 0 ? S.log[ix] : null) || S.revInfo || (!S.rev && S.summary?.last) || null; };
 async function moreLog(n = 50) {
   const more = await api('log', { project: S.project.path, n: S.log.length + n }).catch(() => null);
   if (!more || more.length <= S.log.length) return false;
@@ -81,30 +81,33 @@ async function loadChanges() {
   renderTool(); vcPrefetch();
 }
 function setMode(mode, rev = null, base) {
-  S.changeMode = mode; store.set('changeMode', mode); S.rev = rev; S.chgPick = false;
+  S.changeMode = mode; store.set('changeMode', mode); S.rev = rev;
   if (base !== undefined) S.base = base;
   if (mode !== 'last') S.revInfo = null;
+}
+// troca o modo de fora do painel e recarrega
+async function switchMode(mode) { setMode(mode); await refreshProject(); }
+async function loadCommit(c, ix) {
+  // os diffs de commit são só leitura: as abas de prévia do commit anterior saem para não acumular
+  S.tabs.filter(t => t.preview && t.mode === 'diff' && t.changeMode === 'last' && !t.dirty).forEach(closeTab);
+  setMode('last', ix === 0 ? null : c.id); S.revInfo = ix < 0 ? c : null; VC.hist.fold = false;
+  await loadChanges();
 }
 async function goCommit(ix) {
   if (!S.project || !S.project.vcs) return;
   if (ix < 0) return toast('Este já é o commit mais recente');
   if (ix >= S.log.length && !(await moreLog())) return toast('Não há commits mais antigos');
   const c = S.log[ix]; if (!c) return;
-  const reviewing = S.active && S.active.preview && S.active.mode === 'diff';
-  // os diffs de commit são só leitura: as abas de prévia do commit anterior saem para não acumular
-  S.tabs.filter(t => t.preview && t.mode === 'diff' && t.changeMode === 'last' && !t.dirty).forEach(closeTab);
-  setMode('last', ix === 0 ? null : c.id); S.revInfo = null; VC.hist.fold = false;
-  await loadChanges();
-  if (S.tool !== 'changes' || $('#app').classList.contains('no-tool')) openTool('changes');
+  const reviewing = S.active?.preview && S.active.mode === 'diff';
+  await loadCommit(c, ix);
+  showTool('changes');
   if (reviewing) stepFile(1); // estava revisando: já abre o primeiro arquivo do commit novo
 }
 // um commit qualquer (do histórico de um arquivo, do blame), e opcionalmente um arquivo dele na linha
 async function openAtCommit(c, path, line) {
   if (!S.project || !S.project.vcs || !c) return;
   const ix = S.log.findIndex(l => l.id === c.id);
-  S.tabs.filter(t => t.preview && t.mode === 'diff' && t.changeMode === 'last' && !t.dirty).forEach(closeTab);
-  setMode('last', ix === 0 ? null : c.id); S.revInfo = ix < 0 ? c : null; VC.hist.fold = false;
-  await loadChanges();
+  await loadCommit(c, ix);
   if (path) await openFile(path, 'diff', line, true);
 }
 // Comparar: base × target (sem target, a cópia local)
@@ -113,7 +116,7 @@ async function compare(base, target = null, path) {
   if (!base) return toast('Escolha a versão base');
   setMode('range', target || null, base);
   await loadChanges();
-  if (S.tool !== 'changes' || $('#app').classList.contains('no-tool')) openTool('changes');
+  showTool('changes');
   if (path) await openFile(path, 'diff', undefined, true);
 }
 // arquivos na mesma ordem da lista (pasta, depois nome), já com o filtro
@@ -150,8 +153,6 @@ async function stepFile(dir, unseen) {
   $('#toolBody .row.chg.sel')?.scrollIntoView({ block: 'nearest' });
   vcPrefetch();
 }
-
-const chev = (d) => `<svg class="i" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 // rótulo curto de uma versão: o hash e o assunto se for um commit do histórico carregado
 const refInfo = (r) => r ? S.log.find(l => l.id === r || l.hash === r) : null;
 const refShort = (r) => { const c = refInfo(r); return c ? c.hash : (r || ''); };
@@ -166,8 +167,8 @@ const refResolve = (v) => { v = (v || '').trim(); const c = v && S.log.find(l =>
 // locais de cada um (renderRepos); a tela grande (changes.js) junta o histórico de todos.
 const avatar = (name) => `<span class="av" style="background:${welColor(name || '?')}" title="${esc(name || '')}">${esc(welInitials(name || '?'))}</span>`;
 // proporção de linhas somadas e removidas em cinco blocos
-const statBar = (x) => { const a = (x && x.add) || 0, d = (x && x.del) || 0, t = a + d; if (!t) return ''; const g = !d ? 5 : !a ? 0 : Math.max(1, Math.min(4, Math.round(a * 5 / t))); return `<span class="sbar" aria-hidden="true">${'<i class="a"></i>'.repeat(g)}${'<i class="d"></i>'.repeat(5 - g)}</span>`; };
-const chgRow = (x, o = {}) => `<div class="row chg ${o.sel ? 'sel' : ''} ${o.unsaved ? 'unsaved' : ''} ${o.seen ? 'seen' : ''} ${o.pick === false ? 'out' : ''}" data-p="${esc(x.path)}" title="${esc(x.path)}">${o.pick === undefined ? '' : `<input type="checkbox" class="pick" ${o.pick ? 'checked' : ''} title="Entra no commit" aria-label="${esc(x.path)} entra no commit">`}<span class="st ${esc(x.code)}">${esc(x.code)}</span><span class="name c-${esc(x.code.replace('?', '\\?'))}">${esc(x.path.split('/').pop())}</span>${o.dir ? `<span class="dir">${esc(x.path.includes('/') ? x.path.slice(0, x.path.lastIndexOf('/')) : '')}</span>` : ''}<span class="meta">${statHtml(x)}${statBar(x)}${o.check ? `<span class="ck" title="${o.seen ? 'Visto (clique para desmarcar)' : 'Marcar como visto'}">${I.lint}</span>` : ''}</span></div>`;
+const statBar = (x) => { const a = (x?.add) || 0, d = (x?.del) || 0, t = a + d; if (!t) return ''; const g = !d ? 5 : !a ? 0 : Math.max(1, Math.min(4, Math.round(a * 5 / t))); return `<span class="sbar" aria-hidden="true">${'<i class="a"></i>'.repeat(g)}${'<i class="d"></i>'.repeat(5 - g)}</span>`; };
+const chgRow = (x, o = {}) => `<div class="row chg ${o.sel ? 'sel' : ''} ${o.unsaved ? 'unsaved' : ''} ${o.seen ? 'seen' : ''} ${o.pick === false ? 'out' : ''}" data-p="${esc(x.path)}" title="${esc(x.path)}">${o.pick === undefined ? '' : `<input type="checkbox" class="pick" ${o.pick ? 'checked' : ''} title="Entra no commit" aria-label="${esc(x.path)} entra no commit">`}<span class="st ${esc(x.code)}">${esc(x.code)}</span><span class="name c-${esc(x.code.replace('?', '\\?'))}">${esc(fileName(x.path))}</span>${o.dir ? `<span class="dir">${esc(dirName(x.path))}</span>` : ''}<span class="meta">${statHtml(x)}${statBar(x)}${o.check ? `<span class="ck" title="${o.seen ? 'Visto (clique para desmarcar)' : 'Marcar como visto'}">${I.lint}</span>` : ''}</span></div>`;
 // a lista de arquivos do modo atual (S.changes): ferramentas (filtro, vistos, anterior/próximo, pastas) e as linhas
 function chgListHtml() {
   const isLast = S.changeMode === 'last';
@@ -176,15 +177,15 @@ function chgListHtml() {
   const fold = S.chgFold || (S.chgFold = new Set()), dirty = unsavedPaths(), inList = tabInList(), pick = canCommit();
   const rows = groups.map(([d, list]) => {
     const closed = fold.has(d) && !S.chgFilter;
-    return `${d ? `<div class="section dir ${closed ? 'closed' : ''}" data-d="${esc(d)}" title="${esc(d)}">${chev(closed ? 'M9 6l6 6-6 6' : 'M6 9l6 6 6-6')}<span class="dn">${esc(d)}</span><span class="meta">${list.length}</span></div>` : ''}${closed ? '' : list.map(x => chgRow(x, { sel: inList && S.active.path === x.path, unsaved: dirty.has(x.path), seen: seen.has(x.path), check: isLast, pick: pick ? !VC.commit.off.has(x.path) : undefined })).join('')}`;
+    return `${d ? `<div class="section dir ${closed ? 'closed' : ''}" data-d="${esc(d)}" title="${esc(d)}">${svg(closed ? 'M9 6l6 6-6 6' : 'M6 9l6 6 6-6')}<span class="dn">${esc(d)}</span><span class="meta">${list.length}</span></div>` : ''}${closed ? '' : list.map(x => chgRow(x, { sel: inList && S.active.path === x.path, unsaved: dirty.has(x.path), seen: seen.has(x.path), check: isLast, pick: pick ? !VC.commit.off.has(x.path) : undefined })).join('')}`;
   }).join('');
   const many = S.changes.length > 12;
   const tools = S.changes.length ? `<div class="ctools">
       ${many || S.chgFilter ? `<input id="chgFilter" placeholder="Filtrar arquivos…" value="${esc(S.chgFilter || '')}" spellcheck="false">` : '<span style="flex:1"></span>'}
       ${isLast ? `<span class="prog" title="Arquivos vistos neste commit"><i style="width:${Math.round(nSeen * 100 / S.changes.length)}%"></i></span><span class="pn" title="Arquivos vistos neste commit">${nSeen}/${S.changes.length}</span>` : ''}
-      <button class="icon-btn" id="chgPrev" title="Arquivo anterior (Alt+←)">${chev('M15 6l-6 6 6 6')}</button>
-      <button class="icon-btn" id="chgNext" title="${isLast ? 'Próximo arquivo não visto' : 'Próximo arquivo'} (Alt+→)">${chev('M9 6l6 6-6 6')}</button>
-      ${groups.length > 1 ? `<button class="icon-btn" id="chgFold" title="${fold.size ? 'Expandir pastas' : 'Recolher pastas'}">${fold.size ? chev('M7 9l5-5 5 5M7 15l5 5 5-5') : TI.collapse}</button>` : ''}
+      <button class="icon-btn" id="chgPrev" title="Arquivo anterior (Alt+←)">${I.chevLeft}</button>
+      <button class="icon-btn" id="chgNext" title="${isLast ? 'Próximo arquivo não visto' : 'Próximo arquivo'} (Alt+→)">${I.chevRight}</button>
+      ${groups.length > 1 ? `<button class="icon-btn" id="chgFold" title="${fold.size ? 'Expandir pastas' : 'Recolher pastas'}">${fold.size ? svg('M7 9l5-5 5 5M7 15l5 5 5-5') : TI.collapse}</button>` : ''}
     </div>` : '';
   const tot = S.changes.reduce((a, x) => ({ add: a.add + (x.add || 0), del: a.del + (x.del || 0) }), { add: 0, del: 0 });
   return { tools, rows, tot, shown, groups, fold };
@@ -199,7 +200,7 @@ function chgBind(body, L) {
   }
   if ($('#chgPrev')) { $('#chgPrev').onclick = (e) => { e.stopPropagation(); stepFile(-1); }; $('#chgNext').onclick = (e) => { e.stopPropagation(); stepFile(1, isLast); }; }
   if ($('#chgFold')) $('#chgFold').onclick = (e) => { e.stopPropagation(); if (L.fold.size) L.fold.clear(); else L.groups.forEach(([d]) => d && L.fold.add(d)); renderChanges(); };
-  body.querySelectorAll('.section.dir[data-d]').forEach(el => el.onclick = (e) => { e.stopPropagation(); const d = el.dataset.d; L.fold.has(d) ? L.fold.delete(d) : L.fold.add(d); renderChanges(); });
+  onClick(body, '.section.dir[data-d]', (el, e) => { e.stopPropagation(); const d = el.dataset.d; L.fold.has(d) ? L.fold.delete(d) : L.fold.add(d); renderChanges(); });
   body.querySelectorAll('.row.chg').forEach(r => {
     r.onclick = (e) => { e.stopPropagation(); if (e.target.closest('.ck')) { markSeen(r.dataset.p, S.rev, !r.classList.contains('seen')); renderChanges(); return; } openFile(r.dataset.p, 'diff', undefined, true); };
     r.oncontextmenu = (e) => { e.stopPropagation(); fileMenu(e, r.dataset.p, false); };
@@ -217,7 +218,7 @@ function renderChanges() {
   if (!S.project.vcs) return renderRepos(body);
   const mode = S.changeMode, isLast = mode === 'last', isCmp = mode === 'range';
   $('#toolActions').innerHTML = `<div class="seg tight"><button data-m="working" class="${mode === 'working' ? 'on' : ''}" title="O que ainda não foi commitado">Local</button><button data-m="last" class="${isLast ? 'on' : ''}" title="Os commits, com os arquivos de cada um (Alt+3)">Histórico</button><button data-m="range" class="${isCmp ? 'on' : ''}" title="Comparar duas versões quaisquer (ou uma versão com o disco)">Comparar</button></div>`;
-  $('#toolActions').querySelectorAll('button[data-m]').forEach(b => b.onclick = async () => {
+  onClick($('#toolActions'), 'button[data-m]', async (b) => {
     const m = b.dataset.m; if (m === mode) return;
     if (m === 'range') setMode('range', null, S.base || VC.base || (curCommit() && curCommit().id) || (S.log[0] && S.log[0].id) || 'HEAD');
     else setMode(m);
@@ -252,30 +253,30 @@ function renderChanges() {
 // commita. No Git, a linha de cima mostra a branch (clique: trocar ou criar), o que falta trazer e enviar, e os botões
 // de pull e push; o botão ao lado do Commit faz "commit e enviar". No SVN, o commit já vai para o servidor.
 VC.commit = { msg: '', off: new Set(), amend: false, busy: '', br: null, brFor: '', brAt: 0 };
-const BR_ICO = '<svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-6 7"/></svg>';
-const PULL_ICO = '<svg class="i" viewBox="0 0 24 24"><path d="M12 4v13M6 12l6 6 6-6"/></svg>', PUSH_ICO = '<svg class="i" viewBox="0 0 24 24"><path d="M12 20V7M6 12l6-6 6 6"/></svg>';
-const canCommit = () => !!(S.project && S.project.vcs) && !S.remote && S.changeMode === 'working';
-const vcPost = (route, body) => api(route, { project: S.project.path }, { method: 'POST', body: JSON.stringify(body || {}) });
+const BR_ICO = svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-6 7"/>');
+const PULL_ICO = svg('M12 4v13M6 12l6 6 6-6'), PUSH_ICO = svg('M12 20V7M6 12l6-6 6 6');
+const canCommit = () => !!(S.project?.vcs) && !S.remote && S.changeMode === 'working';
+const vcPost = (route, body) => apiPost(route, body || {}, { project: S.project.path });
 const commitFiles = () => S.changes.filter(c => !VC.commit.off.has(c.path));
 async function loadBranches(force) {
   if (!S.project || S.project.vcs !== 'git') return null;
   const C = VC.commit, proj = S.project.path;
   if (!force && C.br && C.brFor === proj && Date.now() - C.brAt < 15000) return C.br;
-  try { const b = await api('vcs/branches', { project: proj }, { quiet: true }); if (S.project && S.project.path === proj) { C.br = b; C.brFor = proj; C.brAt = Date.now(); } } catch { /* fica com o que tinha */ }
+  try { const b = await api('vcs/branches', { project: proj }, { quiet: true }); if (S.project?.path === proj) { C.br = b; C.brFor = proj; C.brAt = Date.now(); } } catch { /* fica com o que tinha */ }
   return C.br;
 }
 function commitBoxHtml() {
   if (!canCommit()) return '';
   const C = VC.commit, git = S.project.vcs === 'git', n = commitFiles().length, cur = git && C.br && C.brFor === S.project.path ? C.br : null;
-  const me = cur && cur.local.find(b => b.current), name = cur ? (cur.current || cur.detached) : (S.project.branch || '');
-  const sync = me && me.upstream ? `${me.behind ? `<span class="dn" title="${me.behind} commit(s) do remoto que você ainda não tem">↓${me.behind}</span>` : ''}${me.ahead ? `<span class="up" title="${me.ahead} commit(s) seus que ainda não foram enviados">↑${me.ahead}</span>` : ''}` : me ? '<span class="new" title="Esta branch ainda não existe no remoto: Enviar cria ela lá">só aqui</span>' : '';
+  const me = cur?.local.find(b => b.current), name = cur ? (cur.current || cur.detached) : (S.project.branch || '');
+  const sync = me?.upstream ? `${me.behind ? `<span class="dn" title="${me.behind} commit(s) do remoto que você ainda não tem">↓${me.behind}</span>` : ''}${me.ahead ? `<span class="up" title="${me.ahead} commit(s) seus que ainda não foram enviados">↑${me.ahead}</span>` : ''}` : me ? '<span class="new" title="Esta branch ainda não existe no remoto: Enviar cria ela lá">só aqui</span>' : '';
   const busy = C.busy;
   return `<div class="cbox${busy ? ' busy' : ''}" id="cbox">
-    ${git ? `<div class="cb-br"><button type="button" class="chip cb-branch" id="cbBranch" title="Trocar de branch ou criar uma">${BR_ICO}<b>${esc(name || 'sem branch')}</b>${chev('M6 9l6 6 6-6')}</button><span class="cb-sync">${sync}</span><span class="spacer"></span>
+    ${git ? `<div class="cb-br"><button type="button" class="chip cb-branch" id="cbBranch" title="Trocar de branch ou criar uma">${BR_ICO}<b>${esc(name || 'sem branch')}</b>${I.chevDown}</button><span class="cb-sync">${sync}</span><span class="spacer"></span>
       <button type="button" class="icon-btn" id="cbPull" title="Trazer do remoto (pull)" ${busy ? 'disabled' : ''}>${busy === 'pull' ? '<span class="spin"></span>' : PULL_ICO}</button><button type="button" class="icon-btn" id="cbPush" title="Enviar para o remoto (push)" ${busy ? 'disabled' : ''}>${busy === 'push' ? '<span class="spin"></span>' : PUSH_ICO}</button></div>` : ''}
     <textarea id="cbMsg" rows="3" spellcheck="true" placeholder="${C.amend ? 'Mensagem nova (vazia: mantém a do último commit)' : 'Mensagem do commit'}" aria-label="Mensagem do commit">${esc(C.msg)}</textarea>
     <div class="cb-act">${git ? `<label class="cb-amend" title="Junta estes arquivos ao último commit em vez de criar outro. Não use em commit que já foi enviado."><input type="checkbox" id="cbAmend" ${C.amend ? 'checked' : ''}>Emendar o último</label>` : `<span class="cb-note" title="No SVN, o commit já envia para o servidor">envia para o servidor</span>`}<span class="spacer"></span>
-      <div class="split cb-go"><button type="button" class="chip primary" id="cbGo" ${busy ? 'disabled' : ''} title="Commit dos arquivos marcados (Ctrl+Enter)">${busy === 'commit' ? '<span class="spin"></span>' : ''}Commit${n && n !== S.changes.length ? ` (${n})` : ''}</button>${git ? `<button type="button" class="chip primary caret" id="cbMore" ${busy ? 'disabled' : ''} title="Commit e enviar" aria-haspopup="menu">${chev('M6 9l6 6 6-6')}</button>` : ''}</div></div>
+      <div class="split cb-go"><button type="button" class="chip primary" id="cbGo" ${busy ? 'disabled' : ''} title="Commit dos arquivos marcados (Ctrl+Enter)">${busy === 'commit' ? '<span class="spin"></span>' : ''}Commit${n && n !== S.changes.length ? ` (${n})` : ''}</button>${git ? `<button type="button" class="chip primary caret" id="cbMore" ${busy ? 'disabled' : ''} title="Commit e enviar" aria-haspopup="menu">${I.chevDown}</button>` : ''}</div></div>
   </div>`;
 }
 function commitBind(body) {
@@ -286,7 +287,7 @@ function commitBind(body) {
   ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(e.shiftKey); } };
   box.onclick = (e) => e.stopPropagation();
   $('#cbGo').onclick = () => doCommit(false);
-  if ($('#cbMore')) $('#cbMore').onclick = (e) => { const r = $('#cbMore').getBoundingClientRect(); showMenu({ clientX: r.left, clientY: r.top - 78, preventDefault() {}, stopPropagation() {} }, [{ label: 'Commit e enviar (push)', icon: PUSH_ICO, k: 'Ctrl+Shift+Enter', action: () => doCommit(true) }, { label: 'Só o commit', icon: I.commit, k: 'Ctrl+Enter', action: () => doCommit(false) }]); };
+  if ($('#cbMore')) $('#cbMore').onclick = (e) => { const r = $('#cbMore').getBoundingClientRect(); showMenu({ clientX: r.left, clientY: r.top - 78 }, [{ label: 'Commit e enviar (push)', icon: PUSH_ICO, k: 'Ctrl+Shift+Enter', action: () => doCommit(true) }, { label: 'Só o commit', icon: I.commit, k: 'Ctrl+Enter', action: () => doCommit(false) }]); };
   if ($('#cbAmend')) $('#cbAmend').onchange = () => { C.amend = $('#cbAmend').checked; if (C.amend && !C.msg && S.log[0]) C.msg = S.log[0].subject; renderChanges(); };
   if ($('#cbBranch')) { $('#cbBranch').onclick = () => branchDialog(); $('#cbPull').onclick = () => vcSync('pull'); $('#cbPush').onclick = () => vcSync('push'); }
   body.querySelectorAll('.row.chg .pick').forEach(c => { c.onclick = (e) => e.stopPropagation(); c.onchange = () => { const p = c.closest('.row').dataset.p; c.checked ? C.off.delete(p) : C.off.add(p); renderChanges(); }; });
@@ -322,7 +323,7 @@ async function branchDialog() {
   if (!S.project || S.project.vcs !== 'git') return toast('Branches só existem em projetos Git');
   const info = await loadBranches(true); if (!info) return toast('Não deu para ler as branches', 'err');
   const when = (ts) => ts ? ago(ts * 1000) : '';
-  dialog('brDlg', `<div class="dlg-hd"><span class="dlg-ic">${BR_ICO}</span><div><h3>Branches</h3><p>${info.current ? `Você está em <b>${esc(info.current)}</b>.` : `Você está fora de uma branch (em ${esc(info.detached)}).`} As alterações locais vão junto na troca.</p></div></div>
+  dialog('brDlg', `${dlgHead(BR_ICO, 'Branches', `${info.current ? `Você está em <b>${esc(info.current)}</b>.` : `Você está fora de uma branch (em ${esc(info.detached)}).`} As alterações locais vão junto na troca.`)}
     <input id="brQ" placeholder="Buscar, ou digitar o nome de uma branch nova" spellcheck="false" autocomplete="off" aria-label="Buscar ou criar branch">
     <div class="br-list" id="brList" role="listbox"></div><p class="err" id="brErr"></p>
     <div class="actions"><button class="chip" id="brFetch" title="Busca no remoto as branches que os outros criaram">${I.refresh}Atualizar do remoto</button><span class="spacer"></span><button class="chip" data-close>Fechar</button></div>`, (box) => {
@@ -340,8 +341,8 @@ async function branchDialog() {
       const locals = data.local.filter(hit), names = new Set(data.local.map(b => b.name));
       const remotes = data.remote.filter(b => hit(b) && !names.has(b.name.slice(b.name.indexOf('/') + 1)));
       const exists = data.local.some(b => b.name === want) || data.remote.some(b => b.name === want);
-      const row = (b, remote) => `<div class="br-row${b.current ? ' cur' : ''}" role="option" tabindex="0" data-n="${esc(b.name)}" title="${esc(b.subject || '')}">${remote ? '<span class="br-tag">remota</span>' : b.current ? `<span class="br-ok">${chev('M5 12.5l4.5 4.5L19 7.5')}</span>` : '<span class="br-ok"></span>'}<b>${esc(b.name)}</b>${!remote && (b.ahead || b.behind) ? `<span class="br-ab">${b.behind ? '↓' + b.behind : ''}${b.ahead ? ' ↑' + b.ahead : ''}</span>` : ''}${!remote && !b.upstream ? '<span class="br-tag dim">só aqui</span>' : ''}<small>${esc(when(b.ts))}</small></div>`;
-      list.innerHTML = (want && !exists ? `<div class="br-row new" role="option" tabindex="0" data-new="${esc(want)}">${chev('M12 5v14M5 12h14')}<b>Criar a branch ${esc(want)}</b><small>a partir de ${esc(data.current || data.detached)}</small></div>` : '')
+      const row = (b, remote) => `<div class="br-row${b.current ? ' cur' : ''}" role="option" tabindex="0" data-n="${esc(b.name)}" title="${esc(b.subject || '')}">${remote ? '<span class="br-tag">remota</span>' : b.current ? `<span class="br-ok">${svg('M5 12.5l4.5 4.5L19 7.5')}</span>` : '<span class="br-ok"></span>'}<b>${esc(b.name)}</b>${!remote && (b.ahead || b.behind) ? `<span class="br-ab">${b.behind ? '↓' + b.behind : ''}${b.ahead ? ' ↑' + b.ahead : ''}</span>` : ''}${!remote && !b.upstream ? '<span class="br-tag dim">só aqui</span>' : ''}<small>${esc(when(b.ts))}</small></div>`;
+      list.innerHTML = (want && !exists ? `<div class="br-row new" role="option" tabindex="0" data-new="${esc(want)}">${I.plus}<b>Criar a branch ${esc(want)}</b><small>a partir de ${esc(data.current || data.detached)}</small></div>` : '')
         + (locals.length ? `<h5>Locais</h5>${locals.map(b => row(b)).join('')}` : '') + (remotes.length ? `<h5>No remoto</h5>${remotes.slice(0, 200).map(b => row(b, true)).join('')}` : '')
         || '<p class="br-none">Nenhuma branch com esse nome.</p>';
       list.querySelectorAll('.br-row').forEach(r => { const act = () => r.dataset.new ? go(r.dataset.new, true) : r.classList.contains('cur') ? (box.hidden = true) : go(r.dataset.n, false); r.onclick = act; r.onkeydown = (e) => { if (e.key === 'Enter') act(); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); (e.key === 'ArrowDown' ? r.nextElementSibling?.closest('.br-row') || [...list.querySelectorAll('.br-row')].find(x => x.compareDocumentPosition(r) & 2) : [...list.querySelectorAll('.br-row')].reverse().find(x => x.compareDocumentPosition(r) & 4) || q)?.focus(); } }; });
@@ -382,11 +383,11 @@ async function fileHistory(path) {
   if (!p) return toast('Abra um arquivo para ver o histórico dele');
   await histLoadFile(p);
   if (S.changeMode !== 'last') { setMode('last'); await loadChanges(); }
-  if (S.tool !== 'changes' || $('#app').classList.contains('no-tool')) openTool('changes'); else renderTool();
+  if (!showTool('changes')) renderTool();
 }
 function renderHist(body) {
   const H = VC.hist, f = H.file;
-  const all = histLog(), cur = curCommit(), curId = cur && cur.id;
+  const all = histLog(), cur = curCommit(), curId = cur?.id;
   let list = H.q ? all.filter(histMatch(H.q)) : all.slice();
   // o commit aberto não está na lista carregada (veio do "quem mudou esta linha"): entra no topo
   if (cur && curId && !H.q && !all.some(c => c.id === curId)) list.unshift(cur);
@@ -398,12 +399,12 @@ function renderHist(body) {
     html += `<div class="commit hc ${sel ? 'sel' : ''} ${open ? 'open' : ''} ${base ? 'base' : ''}" data-id="${esc(c.id)}">
       <div class="ch">${avatar(c.author)}<div class="ct">
         <div class="subj" title="${esc(c.subject)}">${esc(c.subject)}</div>
-        <div class="m"><code>${esc(c.hash)}</code><span>${esc(c.author)}</span><span>${esc(c.when)}</span>${base ? '<span class="tag">base</span>' : ''}${f && c.path && c.path !== f ? `<span class="ren" title="Nome do arquivo neste commit">${esc(c.path.split('/').pop())}</span>` : ''}</div>
-      </div><span class="hact"><button data-a="local" title="Comparar este commit com o local (o que mudou desde ele)">⇄ local</button>${VC.base && !base ? '<button data-a="cmp" title="Comparar a base marcada com este commit">⇄ base</button>' : `<button data-a="base" title="${base ? 'Desmarcar a base' : 'Marcar como base para comparar com outro commit'}">${base ? '× base' : '◎ base'}</button>`}</span>${chev(open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6')}</div>
+        <div class="m"><code>${esc(c.hash)}</code><span>${esc(c.author)}</span><span>${esc(c.when)}</span>${base ? '<span class="tag">base</span>' : ''}${f && c.path && c.path !== f ? `<span class="ren" title="Nome do arquivo neste commit">${esc(fileName(c.path))}</span>` : ''}</div>
+      </div><span class="hact"><button data-a="local" title="Comparar este commit com o local (o que mudou desde ele)">⇄ local</button>${VC.base && !base ? '<button data-a="cmp" title="Comparar a base marcada com este commit">⇄ base</button>' : `<button data-a="base" title="${base ? 'Desmarcar a base' : 'Marcar como base para comparar com outro commit'}">${base ? '× base' : '◎ base'}</button>`}</span>${svg(open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6')}</div>
       ${open ? `<div class="hfiles">${L.tools}${L.rows || `<div class="empty">${S.chgFilter ? 'Nenhum arquivo com esse nome.' : 'Sem arquivos nesta pasta.'}</div>`}</div>` : ''}
     </div>`;
   }
-  const fname = f ? f.split('/').pop() : '';
+  const fname = f ? fileName(f) : '';
   const tools = `<div class="ctools hq"><input id="histQ" placeholder="${f ? 'Buscar nos commits de ' + esc(fname) : 'Buscar por mensagem, autor ou hash'}…" value="${esc(H.q)}" spellcheck="false"><button class="chip hfile ${f ? 'on' : ''}" id="histFile" title="${f ? 'Voltar a todos os commits do projeto' : 'Só os commits que mexeram no arquivo aberto'}">${f ? esc(fname) + ' ×' : 'Arquivo'}</button></div>`;
   const moreBtn = histMore() ? `<div class="row more" id="histMore"><span class="name">${H.q ? 'Buscar em mais commits (+500)' : 'Carregar mais antigos…'}</span></div>` : '';
   body.innerHTML = tools + (html || `<div class="empty">${H.q ? 'Nenhum commit com isso.' : 'Sem commits.'}</div>`) + moreBtn;
@@ -437,7 +438,7 @@ function renderHist(body) {
 // ----- pasta com vários repositórios: as alterações locais de cada um -----
 const VREPO = { for: null, repos: null, open: null, files: new Map(), loading: false, at: 0, remote: null };
 const IR = {
-  down: '<svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 9.5"/><path d="M12 11v9M8.5 16.5 12 20l3.5-3.5"/></svg>',
+  down: I.fetch,
 };
 // nome comprido: corta no meio e o fim sempre aparece (bspn-bff-estr…ural-suporte), que é onde os nomes costumam diferir
 function midName(s) {
@@ -457,7 +458,7 @@ function syncHtml(r, long) {
 }
 // consulta o remoto de verdade (fetch no Git; no SVN, o servidor) e atualiza o resumo do repositório
 async function remoteCheck(r) {
-  try { Object.assign(r, { ahead: 0, behind: 0, remote_last: null }, await api('vcs/remote', { project: r.path }, { method: 'POST', quiet: true })); r.remoteErr = null; }
+  try { Object.assign(r, { ahead: 0, behind: 0, remote_last: null }, await apiPost('vcs/remote', null, { project: r.path }, { quiet: true })); r.remoteErr = null; }
   catch (e) { r.remoteErr = e.message || 'não respondeu'; }
   return r;
 }
@@ -467,8 +468,8 @@ async function remoteAll(repos, step) {
   let done = 0, i = 0; const list = repos.filter(r => r.upstream || r.vcs === 'svn');
   if (!list.length) { toast('Nenhum repositório com remota (origin) acompanhada'); return []; }
   VREPO.remote = (async () => {
-    step && step(0, list.length);
-    await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => { while (i < list.length) { await remoteCheck(list[i++]); step && step(++done, list.length); } }));
+    step?.(0, list.length);
+    await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => { while (i < list.length) { await remoteCheck(list[i++]); step?.(++done, list.length); } }));
     VREPO.remote = null;
     const bad = list.filter(r => r.remoteErr);
     if (bad.length) toast(`${bad.length === list.length ? 'Nenhum' : bad.length} repositório${bad.length === 1 ? '' : 's'} não respondeu: ${bad.slice(0, 3).map(r => r.name + ' (' + r.remoteErr + ')').join('; ')}`);
@@ -519,7 +520,7 @@ async function repoDiff(repo, path, q = { mode: 'working' }, line) {
     tab.original = monaco.editor.createModel(d.original, lang); tab.model = monaco.editor.createModel(d.modified, lang);
     tab.saved = tab.model.getValue(); tab.model._tab = tab;
     S.tabs.filter(t => t.repo && t.preview && t !== S.active).forEach(closeTab);
-    const old = S.active && S.active.repo && S.active.preview ? S.active : null;
+    const old = S.active?.repo && S.active.preview ? S.active : null;
     S.tabs.push(tab); BS.hooks.run('tab:open', tab);
     activate(tab); if (old) closeTab(old);
   } else activate(tab);
@@ -527,7 +528,7 @@ async function repoDiff(repo, path, q = { mode: 'working' }, line) {
 }
 const repoAbs = (r, file) => r.path + (file ? '\\' + file.replace(/\//g, '\\') : '');
 // o arquivo está dentro do projeto aberto? então dá para abrir no editor (e editar)
-const repoRel = (r, file) => { const root = S.project && S.project.path.replace(/[\\/]+$/, '').toLowerCase(), p = r.path.toLowerCase(); if (!root || !(p === root || p.startsWith(root + '\\') || p.startsWith(root + '/'))) return null; const rel = r.path.slice(root.length).replace(/^[\\/]+/, '').replace(/\\/g, '/'); return (rel ? rel + '/' : '') + file; };
+const repoRel = (r, file) => { const root = S.project?.path.replace(/[\\/]+$/, '').toLowerCase(), p = r.path.toLowerCase(); if (!root || !(p === root || p.startsWith(root + '\\') || p.startsWith(root + '/'))) return null; const rel = r.path.slice(root.length).replace(/^[\\/]+/, '').replace(/\\/g, '/'); return (rel ? rel + '/' : '') + file; };
 function repoMenu(e, r) {
   showMenu(e, BS.hooks.apply('menu:repo', [
     { label: 'Abrir como projeto', icon: I.open, action: () => openProject(r.path) },
@@ -560,18 +561,18 @@ function renderRepos(body) {
   const repos = VREPO.repos;
   if (!repos.length) { body.innerHTML = '<div class="empty">Esta pasta não tem Git nem SVN, nem repositórios dentro dela.</div>'; return; }
   const dirty = repos.filter(r => r.dirty), clean = repos.length - dirty.length;
-  $('#toolSub').textContent = `${repos.length} repositório${repos.length === 1 ? '' : 's'}`;
+  $('#toolSub').textContent = plural(repos.length, 'repositório');
   // cada repositório em duas linhas: o nome (cortado no meio) e, embaixo, branch, à frente/atrás e o último commit
   const sec = (r) => {
     const open = VREPO.open.has(r.path), files = VREPO.files.get(r.path), l = r.last;
-    return `<div class="section dir repo ${open ? '' : 'closed'}" data-r="${esc(r.path)}" title="${esc(r.path + (l ? `\nÚltimo commit: ${l.hash} ${l.subject} (${l.author}, ${l.when})` : ''))}">${chev(open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6')}
-      <div class="rp"><div class="rp1">${midName(r.name)}<span class="pill ${r.vcs}">${r.vcs}</span><span class="meta">${r.dirty ? `<b class="n" title="${r.dirty} alteraç${r.dirty === 1 ? 'ão local' : 'ões locais'}">${r.dirty}</b>` : '<span class="okc">limpo</span>'}</span></div>
+    return `<div class="section dir repo ${open ? '' : 'closed'}" data-r="${esc(r.path)}" title="${esc(r.path + (l ? `\nÚltimo commit: ${l.hash} ${l.subject} (${l.author}, ${l.when})` : ''))}">${svg(open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6')}
+      <div class="rp"><div class="rp1">${midName(r.name)}<span class="pill ${r.vcs}">${r.vcs}</span><span class="meta">${r.dirty ? `<b class="n" title="${plural(r.dirty, 'alteração local', 'alterações locais')}">${r.dirty}</b>` : '<span class="okc">limpo</span>'}</span></div>
       <div class="rp2">${r.branch ? `<span class="br">${esc(r.branch)}</span>` : ''}${syncHtml(r)}${l ? `<span class="lc"><code>${esc(l.hash)}</code>${esc(l.subject)}</span><time>${esc(l.when)}</time>` : '<span class="lc">sem commits</span>'}</div></div></div>`
       + (open ? `<div class="mr-files" data-rf="${esc(r.path)}">${files ? (files.map(x => chgRow(x, { dir: true })).join('') || '<div class="empty">Nada alterado.</div>') : '<div class="empty"><span class="spin"></span></div>'}</div>` : '');
   };
   const order = (list) => [...list.filter(r => r.dirty), ...list.filter(r => !r.dirty)];
   const groups = repoGroups(repos);
-  body.innerHTML = `<div class="section">Alterações locais <span class="meta">${dirty.length} com alteração${clean ? ` · ${clean} limpo${clean === 1 ? '' : 's'}` : ''}</span></div>`
+  body.innerHTML = `<div class="section">Alterações locais <span class="meta">${dirty.length} com alteração${clean ? ` · ${plural(clean, 'limpo')}` : ''}</span></div>`
     + (groups.length > 1 || groups[0][0] ? groups.map(([g, list]) => `<div class="mr-grp" title="${esc(g || 'na raiz')}">${esc(g || 'Na raiz')}<span>${list.length}</span></div>` + order(list).map(sec).join('')).join('') : order(repos).map(sec).join(''));
   const byPath = (p) => repos.find(r => r.path === p);
   body.querySelectorAll('.section.repo').forEach(el => {
@@ -597,7 +598,7 @@ function commitMenu(e, c) {
   const f = VC.hist.file;
   showMenu(e, BS.hooks.apply('menu:commit', [
     { label: 'Ver arquivos do commit', icon: I.commit, action: () => openAtCommit(c).then(() => openTool('changes')) },
-    ...(f ? [{ label: 'Diff de ' + f.split('/').pop() + ' neste commit', icon: I.diff, action: () => openAtCommit(c, c.path || f) }, { label: 'Comparar ' + f.split('/').pop() + ' deste commit com o local', icon: I.diff, action: () => compare(c.id, null, f) }] : []),
+    ...(f ? [{ label: 'Diff de ' + fileName(f) + ' neste commit', icon: I.diff, action: () => openAtCommit(c, c.path || f) }, { label: 'Comparar ' + fileName(f) + ' deste commit com o local', icon: I.diff, action: () => compare(c.id, null, f) }] : []),
     { label: 'Comparar com o local', icon: I.diff, action: () => compare(c.id, null) },
     VC.base && VC.base !== c.id ? { label: 'Comparar com a base marcada (' + refShort(VC.base) + ')', icon: I.diff, action: () => histAct('cmp', c) } : { label: VC.base === c.id ? 'Desmarcar como base' : 'Marcar como base para comparar', icon: I.diff, action: () => histAct('base', c) },
     '-',
@@ -615,14 +616,14 @@ async function blameAt(t, line) {
   vcPut(VC.blame.cache, 400, k, b);
   return b;
 }
-const blameTab = () => { const t = S.active; return t && t.mode === 'editor' && !t.virtual && t.model && S.project && S.project.vcs && t.project === S.project.path ? t : null; };
+const blameTab = () => { const t = S.active; return t?.mode === 'editor' && !t.virtual && t.model && S.project?.vcs && t.project === S.project.path ? t : null; };
 async function blameMenu() {
   const t = blameTab(); if (!t) return toast('Abra um arquivo de um projeto com Git ou SVN');
   const pos = editor.getPosition();
   let b; try { b = await blameAt(t, pos.lineNumber); } catch (e) { return toast(e.message); }
   if (!b.commit) return toast('Esta linha ainda não foi commitada');
   const c = b.commit, sp = editor.getScrolledVisiblePosition(pos), r = editor.getDomNode().getBoundingClientRect();
-  const ev = { clientX: r.left + (sp ? sp.left : 40), clientY: r.top + (sp ? sp.top + sp.height : 40), preventDefault() {}, stopPropagation() {} };
+  const ev = { clientX: r.left + (sp ? sp.left : 40), clientY: r.top + (sp ? sp.top + sp.height : 40) };
   showMenu(ev, [
     { label: 'Ver esta mudança (diff no commit, nesta linha)', icon: I.diff, action: () => openAtCommit(c, t.path, b.line) },
     { label: 'Ver todos os arquivos do commit', icon: I.commit, action: () => openAtCommit(c).then(() => openTool('changes')) },
@@ -662,7 +663,7 @@ async function compareWith(rightPath, leftText, leftName, key) {
   const k = rightPath + '::cmp:' + key;
   const old = S.tabs.find(t => t.key === k); if (old) closeTab(old);
   const x = { key: k, path: rightPath, mode: 'diff', owner: tab, project: tab.project, lang: tab.lang, changeMode: 'cmp', cmpLabel: 'COMPARAR', editable: true, model: tab.model, original: monaco.editor.createModel(leftText, tab.lang),
-    cmpNote: `Esquerda: <b>${esc(leftName)}</b> (só leitura) · direita: <b>${esc(rightPath.split('/').pop())}</b>, editável. As setas do meio trazem cada trecho da esquerda.` };
+    cmpNote: `Esquerda: <b>${esc(leftName)}</b> (só leitura) · direita: <b>${esc(fileName(rightPath))}</b>, editável. As setas do meio trazem cada trecho da esquerda.` };
   Object.defineProperty(x, 'problems', { get: () => tab.problems });
   Object.defineProperty(x, 'dirty', { get: () => tab.dirty, set() {} });
   S.tabs.splice(S.tabs.indexOf(tab) + 1, 0, x);
@@ -681,10 +682,10 @@ async function compareClipboard(path) {
 }
 const cmpItems = (path) => {
   if (!S.project) return [];
-  const m = VC.mark && VC.mark.project === S.project.path && VC.mark.path !== path ? VC.mark.path : null;
+  const m = VC.mark?.project === S.project.path && VC.mark.path !== path ? VC.mark.path : null;
   return [{ label: 'Comparar com…', icon: I.diff, sub: [
-    ...(m ? [{ label: 'Com ' + m.split('/').pop() + ' (marcado)', icon: I.diff, action: () => compareFiles(m, path) }] : []),
-    { label: 'Marcar para comparar', icon: I.diff, action: () => { VC.mark = { project: S.project.path, path }; toast(path.split('/').pop() + ' marcado. Botão direito em outro arquivo: Comparar com… › ' + path.split('/').pop()); } },
+    ...(m ? [{ label: 'Com ' + fileName(m) + ' (marcado)', icon: I.diff, action: () => compareFiles(m, path) }] : []),
+    { label: 'Marcar para comparar', icon: I.diff, action: () => { VC.mark = { project: S.project.path, path }; toast(fileName(path) + ' marcado. Botão direito em outro arquivo: Comparar com… › ' + fileName(path)); } },
     { label: 'Com a área de transferência', icon: I.copy, action: () => compareClipboard(path) },
     ...(S.project.vcs ? [
       { label: 'Com uma versão do histórico…', icon: I.hist, action: () => fileHistory(path) },

@@ -1,7 +1,7 @@
 /* BlueScreen: coloração pelo significado sem servidor de linguagem. A gramática do Monaco só sabe "identificador";
    aqui os identificadores ganham papel olhando os vizinhos: declaração e chamada de função/método, campo, campo
    estático (Classe.campo), constante (MAIUSCULAS), classe e macro. Sai como tokens semânticos com os mesmos nomes do
-   servidor de linguagem ("s-..."; ver semRules em app.js), então as cores são as mesmas com ou sem servidor. Quando o
+   servidor de linguagem ("s-..."; ver semRules em editor.js), então as cores são as mesmas com ou sem servidor. Quando o
    servidor da linguagem está ligado, o provedor dele (registrado depois, ver lsp.js) tem prioridade. */
 (function () {
 'use strict';
@@ -66,10 +66,10 @@ function classify(L, lang) {
     if (!L[i - 1] || L[i - 1].ln !== x.ln) skipLine = isKw(x) && /^(import|package|using|use|from|namespace|module|require|include)$/.test(x.w);
     if (skipLine || !isId(x)) continue;
     const w = x.w, p = L[i - 1], pp = L[i - 2];
-    const pw = p ? p.w : '', member = pw === '.' || pw === '->' || (pw === ':' && pp && pp.w === ':') || (pw === '.' && pp && pp.w === '?');
-    const owner = member ? (pw === ':' ? L[i - 3] : pp && pp.w === '?' ? L[i - 3] : pp) : null;
-    const n = afterGeneric(L, i), nx = L[n], call = nx && nx.w === '(' && nx.ln === x.ln;
-    if (lang === 'rust' && nx && nx.w === '!' && L[n + 1] && /^[(\[{]$/.test(L[n + 1].w)) { put(x, 'macro'); continue; }
+    const pw = p ? p.w : '', member = pw === '.' || pw === '->' || (pw === ':' && pp?.w === ':') || (pw === '.' && pp?.w === '?');
+    const owner = member ? (pw === ':' ? L[i - 3] : pp?.w === '?' ? L[i - 3] : pp) : null;
+    const n = afterGeneric(L, i), nx = L[n], call = nx?.w === '(' && nx.ln === x.ln;
+    if (lang === 'rust' && nx?.w === '!' && L[n + 1] && /^[(\[{]$/.test(L[n + 1].w)) { put(x, 'macro'); continue; }
     if (p && isKw(p) && TYPE_KW.has(p.w) && !call) { const decl = !USE_KW.has(p.w); if (isCap(w) || decl) put(x, 'class', decl ? M.declaration : 0); continue; }
     if (call) {
       if (p && isKw(p) && DECL_KW.has(p.w)) { put(x, member ? 'method' : 'function', M.declaration); continue; }
@@ -87,7 +87,7 @@ function classify(L, lang) {
     }
     if (isConst(w)) { put(x, 'variable', M.constant); continue; }
     if (member) {
-      if (pw === ':' && nx && nx.w === ':' && !isCap(w)) continue; // caminho de módulo: std::fs::...
+      if (pw === ':' && nx?.w === ':' && !isCap(w)) continue; // caminho de módulo: std::fs::...
       if (isCap(w) && owner && isCap(owner.w)) { put(x, 'class'); continue; }
       put(x, 'property', owner && isId(owner) && (isCap(owner.w) || isConst(owner.w)) ? M.static : 0); continue;
     }
@@ -116,7 +116,7 @@ const provider = {
     if (SKIP.has(lang) || model.getLineCount() > MAX_LINES || model.getValueLength() > MAX_CHARS) return null;
     if (!ready(model, lang)) {
       const n = (tries.get(model) || 0) + 1; tries.set(model, n);
-      if (n <= 40 && !timer) timer = setTimeout(() => { timer = 0; changed && changed.fire(); }, 250);
+      if (n <= 40 && !timer) timer = setTimeout(() => { timer = 0; changed?.fire(); }, 250);
       return null;
     }
     try { return { data: encode(classify(lexemes(model, lang), lang)) }; } catch { return null; }

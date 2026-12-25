@@ -26,7 +26,7 @@ Para não mexer num BlueScreen aberto, use outra porta e outra pasta: `BLUESCREE
 | servidores de linguagem e depuradores conhecidos | `app/lychee/lang` |
 | análise e refatoração no editor | `app/wwwroot/lsp.js` |
 | depurador | `app/wwwroot/debug.js` |
-| janela, tela de boas-vindas | `app/lychee/janela` e `app/wwwroot/app.js` |
+| janela, tela de boas-vindas | `app/lychee/janela`, `app/wwwroot/window.js` e `app/wwwroot/welcome.js` |
 | build | `app/lychee/tasks` e `app/wwwroot/build.js` |
 | automações | `app/lychee/automator` e `app/plugins/automator` |
 

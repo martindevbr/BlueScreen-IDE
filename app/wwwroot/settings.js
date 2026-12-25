@@ -6,17 +6,16 @@
      bs.settings.close()        bs.settings.section({ id, title, icon, order, render(el), show?(), hide?() })  (plugins) */
 (function (bs) {
 const { $, esc, store, toast } = bs;
-const svg = (d) => `<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
 const IC = {
-  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+  gear: I.cog,
   general: svg('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
   editor: svg('<path d="M8 6l-5 6 5 6M16 6l5 6-5 6M13.5 4l-3 16"/>'),
   look: svg('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10.5" cy="7.5" r="1.1"/><circle cx="15" cy="7.5" r="1.1"/>'),
   keys: svg('<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10"/>'),
   net: svg('<path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/>'),
-  term: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>'),
+  term: I.terminal,
   about: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
-  search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
+  search: I.search,
   undo: svg('<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/>'),
   folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
 };
@@ -36,45 +35,45 @@ $('#cfgClose').onclick = () => close();
 function section(def) {
   if (!def || !def.id || !def.title) throw new Error('seção precisa de id e title');
   if (bs.plugins.current && !def.plugin) def.plugin = bs.plugins.current;
-  C.secs = C.secs.filter(s => s.id !== def.id); C.secs.push(def); C.secs.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+  C.secs = C.secs.filter(s => s.id !== def.id); C.secs.push(def); C.secs.sort(byOrder);
   if (C.open) paintNav();
   return def;
 }
 function paneOf(s) {
   if (s.el) return s.el;
   s.el = document.createElement('div'); s.el.className = 'cfg-pane'; s.el.dataset.sec = s.id; s.el.hidden = true; panes.appendChild(s.el);
-  try { s.render && s.render(s.el); } catch (e) { console.error('configurações ' + s.id, e); s.el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+  try { s.render?.(s.el); } catch (e) { console.error('configurações ' + s.id, e); s.el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
   return s.el;
 }
 function paintNav() {
   const nav = box.querySelector('.cfg-items');
   nav.innerHTML = C.secs.map(s => `<button type="button" role="tab" data-sec="${esc(s.id)}" class="${s.id === C.sec ? 'on' : ''}" aria-selected="${s.id === C.sec}">${s.icon || IC.gear}<span>${esc(s.title)}</span></button>`).join('');
-  nav.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.sec));
+  onClick(nav, 'button', (b) => show(b.dataset.sec));
 }
 function show(id) {
   const cur = C.secs.find(s => s.id === id) || C.secs[0]; if (!cur) return;
   const old = C.secs.find(s => s.id === C.shown && s !== cur);
-  if (old && old.el) { old.el.hidden = true; try { old.hide && old.hide(); } catch (e) { console.error(e); } }
+  if (old?.el) { old.el.hidden = true; try { old.hide?.(); } catch (e) { console.error(e); } }
   C.sec = C.shown = cur.id; store.set('cfgSec', cur.id);
   paintNav();
   $('#cfgTitle').textContent = cur.title; $('#cfgSub').textContent = cur.sub || '';
   box.dataset.sec = cur.id;
   paneOf(cur).hidden = false; panes.scrollTop = 0;
-  try { cur.show && cur.show(); } catch (e) { console.error(e); }
+  try { cur.show?.(); } catch (e) { console.error(e); }
   box.querySelector('.cfg-items .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function open(id) {
   C.open = true; back.hidden = false;
   show(id || C.sec);
-  btn && btn.classList.add('on');
+  btn?.classList.add('on');
 }
 function close() {
   if (!C.open) return;
   stopCapture();
   const cur = C.secs.find(s => s.id === C.shown);
-  if (cur && cur.el) { cur.el.hidden = true; try { cur.hide && cur.hide(); } catch (e) { console.error(e); } }
+  if (cur?.el) { cur.el.hidden = true; try { cur.hide?.(); } catch (e) { console.error(e); } }
   C.shown = null; C.open = false; back.hidden = true;
-  btn && btn.classList.remove('on');
+  btn?.classList.remove('on');
 }
 if (btn) btn.onclick = () => (C.open ? close() : open());
 
@@ -87,9 +86,9 @@ const sel = (key, val, opts) => `<select data-sel="${esc(key)}">${opts.map(([v, 
 const group = (title, rows) => `<section class="cfg-grp"><h4>${esc(title)}</h4><div class="cfg-card">${rows.join('')}</div></section>`;
 /** Liga os controles de um painel: handlers = { chave: (valor) => ... }; depois de cada mudança o painel é redesenhado. */
 function bind(el, handlers, repaint) {
-  const run = (k, v) => { try { handlers[k] && handlers[k](v); } catch (e) { toast(e.message, 'err'); } repaint && repaint(); };
-  el.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => run(b.dataset.sw, !b.classList.contains('on')));
-  el.querySelectorAll('[data-seg] button').forEach(b => b.onclick = () => run(b.parentElement.dataset.seg, b.dataset.v));
+  const run = (k, v) => { try { handlers[k] && handlers[k](v); } catch (e) { toast(e.message, 'err'); } repaint?.(); };
+  onClick(el, '[data-sw]', (b) => run(b.dataset.sw, !b.classList.contains('on')));
+  onClick(el, '[data-seg] button', (b) => run(b.parentElement.dataset.seg, b.dataset.v));
   el.querySelectorAll('[data-sel]').forEach(s => s.onchange = () => run(s.dataset.sel, s.value));
 }
 
@@ -121,7 +120,7 @@ section({ id: 'geral', title: 'Geral', icon: IC.general, order: 10, sub: 'Arquiv
       drafts: (v) => draftSet(this, { off: !v, secret: this.dr.secret }),
       autoSave: (v) => setAutoSave(v),
       lite: (v) => bs.lite.set(v),
-      logWarn: (v) => bs.logWatch && bs.logWatch.set(v),
+      logWarn: (v) => bs.logWatch?.set(v),
       extRule: (v) => { XS.rule = v; store.set('extRule', v); },
       unmin: (v) => { UM.auto = v; store.set('unminAuto', v); },
       single: (v) => { S.singleClick = v; store.set('singleClick', v); },
@@ -180,8 +179,8 @@ section({ id: 'editor', title: 'Editor', icon: IC.editor, order: 20, sub: 'Como 
 // ---------- Aparência: o painel é do theme.js, que desenha em #apr ----------
 section({ id: 'aparencia', title: 'Aparência', icon: IC.look, order: 30, sub: 'Temas, cores, fontes e forma',
   render(el) { el.classList.add('cfg-flush'); el.innerHTML = '<div id="apr"></div>'; },
-  show() { bs.appearance && bs.appearance.mounted(true); },
-  hide() { bs.appearance && bs.appearance.mounted(false); },
+  show() { bs.appearance?.mounted(true); },
+  hide() { bs.appearance?.mounted(false); },
 });
 
 // ---------- Atalhos ----------
@@ -214,12 +213,12 @@ section({ id: 'atalhos', title: 'Teclas de atalho', icon: IC.keys, order: 40, su
       el.querySelector('[data-all]').hidden = !Object.keys(custom).length;
       const groups = keyGroups().map(([t, list]) => [t, list.filter(k => { const cur = pretty(custom[k.base] || k.base); return words.every(w => (k.label + ' ' + cur).toLowerCase().includes(w)); })]).filter(g => g[1].length);
       el.querySelector('.cfg-keys').innerHTML = groups.map(([t, list]) => `<section class="cfg-grp"><h4>${esc(t)}</h4><div class="cfg-card">${list.map(k => {
-        const cur = custom[k.base] || k.base, changed = !!custom[k.base], cap = C.capture && C.capture.base === k.base;
+        const cur = custom[k.base] || k.base, changed = !!custom[k.base], cap = C.capture?.base === k.base;
         return `<div class="cfg-row cfg-key${changed ? ' changed' : ''}"><div class="cfg-tx"><b>${esc(k.label)}</b></div><div class="cfg-ct">${changed ? `<button type="button" class="icon-btn" data-undo="${esc(k.base)}" title="Voltar ao padrão (${esc(pretty(k.base))})">${IC.undo}</button>` : ''}`
           + (k.fixed ? `<span class="cfg-kb fixed" title="Este atalho é fixo">${kbd(pretty(cur))}</span>` : `<button type="button" class="cfg-kb${cap ? ' cap' : ''}" data-key="${esc(k.base)}" title="Trocar a tecla">${cap ? 'Aperte a nova combinação…' : kbd(pretty(cur))}</button>`) + '</div></div>';
       }).join('')}</div></section>`).join('') || `<p class="cfg-none">Nenhum atalho com "${esc(C.q)}".</p>`;
-      el.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => { bs.keys.rebind(b.dataset.undo, null); this.paint(); });
-      el.querySelectorAll('[data-key]').forEach(b => b.onclick = () => this.capture(b.dataset.key));
+      onClick(el, '[data-undo]', (b) => { bs.keys.rebind(b.dataset.undo, null); this.paint(); });
+      onClick(el, '[data-key]', (b) => this.capture(b.dataset.key));
     };
     // espera a próxima combinação: Esc desiste; precisa de Ctrl ou Alt (ou ser uma tecla de função)
     this.capture = (base) => {
@@ -259,7 +258,7 @@ section({ id: 'terminal', title: 'Terminal', icon: IC.term, order: 60, sub: 'She
       row('Tamanho da letra', 'Parte do tamanho do código. Ctrl + roda do mouse sobre o terminal faz o mesmo.', `<span class="cfg-step"><button type="button" class="icon-btn" data-z="-1" title="Diminuir">${svg('<path d="M5 12h14"/>')}</button><b>${t.prefs.font()}px</b><button type="button" class="icon-btn" data-z="1" title="Aumentar">${svg('<path d="M12 5v14M5 12h14"/>')}</button></span>`),
     ]);
     bind(el, { shell: (v) => t.prefs.setShell(v) }, null);
-    el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { t.prefs.zoom(+b.dataset.z); el.querySelector('.cfg-step b').textContent = t.prefs.font() + 'px'; });
+    onClick(el, '[data-z]', (b) => { t.prefs.zoom(+b.dataset.z); el.querySelector('.cfg-step b').textContent = t.prefs.font() + 'px'; });
   }; },
   show() { this.paint(); },
 });
@@ -271,20 +270,20 @@ section({ id: 'sobre', title: 'Sobre', icon: IC.about, order: 90,
     const on = bs.plugins.list.filter(p => p.enabled).length;
     el.innerHTML = `<div class="cfg-about"><img src="icon.svg" alt=""><div><b>BlueScreen</b><small>Versão ${esc(bs.version || '?')}</small></div>${bs.update ? `<button type="button" class="chip" data-upd>${bs.I.refresh}Procurar atualização</button>` : ''}</div>`
       + group('Esta instalação', [
-        row('Plugins', `${on} ligado${on === 1 ? '' : 's'} de ${bs.plugins.list.length}`, '<button type="button" class="chip" data-plug>Abrir a loja</button>'),
+        row('Plugins', `${plural(on, 'ligado')} de ${bs.plugins.list.length}`, '<button type="button" class="chip" data-plug>Abrir a loja</button>'),
         ...(data ? [row('Pasta de dados', data, `<button type="button" class="chip" data-data>${IC.folder}Mostrar</button>`), row('Registro', 'O que o BlueScreen anotou enquanto rodava (erros de plugins, atualizações).', '<button type="button" class="chip" data-log>Abrir</button>')] : []),
       ]);
     const on1 = (s, fn) => { const b = el.querySelector(s); if (b) b.onclick = fn; };
     on1('[data-upd]', () => bs.update.check(true, false));
     on1('[data-plug]', () => { close(); bs.openTool('plugins'); });
     on1('[data-data]', () => bs.reveal(data));
-    on1('[data-log]', () => { close(); Promise.resolve(bs.openOutside(data, 'bluescreen.log')).catch((e) => toast(e.message)); });
+    on1('[data-log]', () => { close(); Promise.resolve(bs.openOutside(data, 'bluescreen.log')).catch(toastError); });
   }; },
   show() { this.paint(); },
 });
 
 // ---------- registro ----------
-bs.settings = { open, close, section, get isOpen() { return C.open; }, dropPlugin(id) { C.secs.filter(s => s.plugin === id).forEach(s => bs.settings.remove(s.id)); }, remove(id) { const s = C.secs.find(x => x.id === id); if (s && s.el) s.el.remove(); C.secs = C.secs.filter(x => x.id !== id); if (C.open) show(C.sec); } };
+bs.settings = { open, close, section, get isOpen() { return C.open; }, dropPlugin(id) { C.secs.filter(s => s.plugin === id).forEach(s => bs.settings.remove(s.id)); }, remove(id) { const s = C.secs.find(x => x.id === id); if (s?.el) s.el.remove(); C.secs = C.secs.filter(x => x.id !== id); if (C.open) show(C.sec); } };
 bs.keys.add('Ctrl+,', () => (C.open ? close() : open()));
 bs.keys.add('F1', () => open('atalhos'));
 bs.hooks.on('escape', () => { if (C.open && !C.capture) close(); });

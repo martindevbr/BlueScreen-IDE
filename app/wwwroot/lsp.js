@@ -53,24 +53,24 @@ class RpcClient {
       const ws = this.ws = new WebSocket(u); let opened = false;
       ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.bs) { if (m.bs === 'ready') { opened = true; this.alive = true; ok(m); } else if (m.bs === 'error') { fail(new Error(m.message)); } else if (m.bs === 'exit') { this.alive = false; this.onexit && this.onexit(m.code); } return; }
+        if (m.bs) { if (m.bs === 'ready') { opened = true; this.alive = true; ok(m); } else if (m.bs === 'error') { fail(new Error(m.message)); } else if (m.bs === 'exit') { this.alive = false; this.onexit?.(m.code); } return; }
         this.receive(m);
       };
-      ws.onclose = () => { this.alive = false; for (const p of this.pending.values()) p.fail(new Error('conexão fechada')); this.pending.clear(); if (!opened) fail(new Error('não foi possível iniciar ' + this.tool.name)); this.onclose && this.onclose(); };
+      ws.onclose = () => { this.alive = false; for (const p of this.pending.values()) p.fail(new Error('conexão fechada')); this.pending.clear(); if (!opened) fail(new Error('não foi possível iniciar ' + this.tool.name)); this.onclose?.(); };
     });
   }
-  send(msg) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg)); }
+  send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg)); }
   close() { try { this.ws.close(); } catch {} }
 }
 class LspClient extends RpcClient {
   // token: cancelamento do Monaco (você continuou digitando, o pedido ficou velho): avisa o servidor ($/cancelRequest)
   // para ele largar o trabalho em vez de calcular uma resposta que ninguém vai usar
   request(method, params, ms = 30000, token) {
-    if (token && token.isCancellationRequested) return Promise.reject(new Error('Canceled'));
+    if (token?.isCancellationRequested) return Promise.reject(new Error('Canceled'));
     const id = ++this.id; this.send({ jsonrpc: '2.0', id, method, params });
     return new Promise((ok, fail) => {
       let sub = null;
-      const end = () => { clearTimeout(t); sub && sub.dispose(); };
+      const end = () => { clearTimeout(t); sub?.dispose(); };
       const t = setTimeout(() => { this.pending.delete(id); end(); fail(new Error(method + ': sem resposta')); }, ms);
       this.pending.set(id, { ok: (v) => { end(); ok(v); }, fail: (e) => { end(); fail(e); } });
       if (token) sub = token.onCancellationRequested(() => { if (!this.pending.delete(id)) return; this.notify('$/cancelRequest', { id }); end(); fail(new Error('Canceled')); });
@@ -85,14 +85,14 @@ class LspClient extends RpcClient {
   async serverRequest(method, p) {
     switch (method) {
       case 'workspace/configuration': return (p.items || []).map(it => cfgSection(this.tool.id, it.section));
-      case 'workspace/workspaceFolders': return [{ uri: pathToUri(this.root), name: this.root.split(/[\\/]/).pop() }];
+      case 'workspace/workspaceFolders': return [{ uri: pathToUri(this.root), name: fileName(this.root) }];
       case 'workspace/applyEdit': { const n = await applyWorkspaceEdit(p.edit, this); return { applied: n >= 0 }; }
       case 'window/showMessageRequest': toast(p.message); return null;
       case 'window/showDocument': if (p.uri) goTo(p.uri, p.selection, this); return { success: true };
       case 'client/registerCapability': case 'client/unregisterCapability': case 'window/workDoneProgress/create': return null;
       // o servidor terminou de analisar o projeto (ou mudou algo): pede para o editor pedir de novo
-      case 'workspace/inlayHint/refresh': LS.ev.hints && LS.ev.hints.fire(); return null;
-      case 'workspace/semanticTokens/refresh': LS.ev.tokens && LS.ev.tokens.fire(); return null;
+      case 'workspace/inlayHint/refresh': LS.ev.hints?.fire(); return null;
+      case 'workspace/semanticTokens/refresh': LS.ev.tokens?.fire(); return null;
       case 'workspace/codeLens/refresh': case 'workspace/diagnostic/refresh': case 'workspace/foldingRange/refresh': return null;
       default: throw new Error('não suportado: ' + method);
     }
@@ -104,7 +104,7 @@ class LspClient extends RpcClient {
       if (p.value.kind === 'end') {
         LS.progress.delete(this.tool.id + p.token);
         // terminou uma etapa (carregar o projeto, indexar): dicas e cores pedidas antes podem ter vindo vazias
-        if (![...LS.progress.keys()].some(k => k.startsWith(this.tool.id))) { LS.ev.hints && LS.ev.hints.fire(); LS.ev.tokens && LS.ev.tokens.fire(); }
+        if (![...LS.progress.keys()].some(k => k.startsWith(this.tool.id))) { LS.ev.hints?.fire(); LS.ev.tokens?.fire(); }
       } else LS.progress.set(this.tool.id + p.token, p.value.title || p.value.message || '');
       lsStatus();
     }
@@ -149,7 +149,7 @@ async function clientFor(tool, root) {
     const init = await c.request('initialize', {
       ...(tool.id === 'jdtls' ? { initializationOptions: { bundles: c.bundles, extendedClientCapabilities: { classFileContentsSupport: true } } } : INIT_OPTS[tool.id] ? { initializationOptions: INIT_OPTS[tool.id]() } : {}),
       processId: null, clientInfo: { name: 'BlueScreen', version: BS.version || '' }, locale: 'pt-br',
-      rootUri: pathToUri(root), rootPath: root, workspaceFolders: [{ uri: pathToUri(root), name: root.split(/[\\/]/).pop() }],
+      rootUri: pathToUri(root), rootPath: root, workspaceFolders: [{ uri: pathToUri(root), name: fileName(root) }],
       capabilities: {
         general: { positionEncodings: ['utf-16'] },
         window: { workDoneProgress: true, showMessage: {}, showDocument: { support: true } },
@@ -232,7 +232,7 @@ function flush(d) {
 }
 function closeDoc(tab) {
   const d = tab.model && LS.docs.get(tab.model.id); if (!d) return;
-  flush(d); d.sub && d.sub.dispose(); LS.docs.delete(tab.model.id);
+  flush(d); d.sub?.dispose(); LS.docs.delete(tab.model.id);
   if (d.client.alive) d.client.notify('textDocument/didClose', { textDocument: { uri: d.uri } });
 }
 // documento do modelo, com as últimas edições já enviadas (antes de qualquer pergunta ao servidor)
@@ -282,7 +282,7 @@ async function locations(res, client) {
 // descompilado pelo ILSpy). Abre numa aba só de leitura ligada ao mesmo servidor: lá dentro o Ctrl+clique continua.
 const LIB_TEXT = {
   jdt: (c, uri) => c.request('java/classFileContents', { uri }, 30000),
-  csharp: async (c, uri) => { const r = await c.request('csharp/metadata', { textDocument: { uri } }, 30000); return r && r.source; },
+  csharp: async (c, uri) => { const r = await c.request('csharp/metadata', { textDocument: { uri } }, 30000); return r?.source; },
   kls: (c, uri) => c.request('kotlin/jarClassContents', { textDocument: { uri } }, 30000),
 };
 async function libModel(uri, client, abs) {
@@ -291,7 +291,7 @@ async function libModel(uri, client, abs) {
   let text = null;
   try {
     if (abs) { const dir = abs.replace(/[\\/][^\\/]*$/, ''); const f = await api('file', { project: dir, file: abs.slice(dir.length + 1) }); if (!f.binary && !f.tooBig) text = f.content; }
-    else { const get = LIB_TEXT[uri.split(':')[0].toLowerCase()]; if (get && client && client.alive) text = await get(client, uri); }
+    else { const get = LIB_TEXT[uri.split(':')[0].toLowerCase()]; if (get && client?.alive) text = await get(client, uri); }
   } catch {}
   if (typeof text !== 'string' || !text) return null;
   // headers sem extensão (<vector>, <iostream>) e endereços do servidor: a linguagem é a do servidor
@@ -320,7 +320,7 @@ function openLibrary(m, line, col) {
     m._tab = tab; S.tabs.push(tab);
     // o servidor passa a conhecer o documento: hover, Ctrl+clique e usos funcionam dentro da biblioteca também
     const c = L.client;
-    if (c && c.alive && !LS.docs.has(m.id)) {
+    if (c?.alive && !LS.docs.has(m.id)) {
       LS.docs.set(m.id, { client: c, uri: L.uri, version: 1, tab, timer: null, kind: 0, changes: [], full: false });
       c.notify('textDocument/didOpen', { textDocument: { uri: L.uri, languageId: ext(tab.lang), version: 1, text: m.getValue() } });
     }
@@ -334,17 +334,17 @@ function openLibrary(m, line, col) {
 const CIK = () => { const K = monaco.languages.CompletionItemKind; return [K.Text, K.Text, K.Method, K.Function, K.Constructor, K.Field, K.Variable, K.Class, K.Interface, K.Module, K.Property, K.Unit, K.Value, K.Enum, K.Keyword, K.Snippet, K.Color, K.File, K.Reference, K.Folder, K.EnumMember, K.Constant, K.Struct, K.Event, K.Operator, K.TypeParameter]; };
 const SK = () => { const K = monaco.languages.SymbolKind; return [K.File, K.File, K.Module, K.Namespace, K.Package, K.Class, K.Method, K.Property, K.Field, K.Constructor, K.Enum, K.Interface, K.Function, K.Variable, K.Constant, K.String, K.Number, K.Boolean, K.Array, K.Object, K.Key, K.Null, K.EnumMember, K.Struct, K.Event, K.Operator, K.TypeParameter]; };
 function registerProviders(lang) {
-  if (LS.registered.has(lang) || !window.monaco) return; LS.registered.add(lang);
+  if (LS.registered.has(lang) || !monaco) return; LS.registered.add(lang);
   const L = monaco.languages;
   // -32801 (o conteúdo mudou) e -32802 (o servidor cancelou, ocupado analisando): o protocolo pede para tentar de novo
   const ask = async (model, method, params, cap, token) => {
     for (let n = 0; ; n++) {
       const d = docOf(model); if (!d || (cap && !d.client.caps[cap])) return undefined;
       try { return await d.client.request(method, { textDocument: { uri: d.uri }, ...params }, 30000, token); }
-      catch (e) { if (n >= 4 || (e.code !== -32801 && e.code !== -32802) || (token && token.isCancellationRequested)) return undefined; await new Promise(r => setTimeout(r, 300 * (n + 1))); }
+      catch (e) { if (n >= 4 || (e.code !== -32801 && e.code !== -32802) || (token?.isCancellationRequested)) return undefined; await new Promise(r => setTimeout(r, 300 * (n + 1))); }
     }
   };
-  L.registerHoverProvider(lang, { provideHover: async (model, pos, token) => { const r = await ask(model, 'textDocument/hover', { position: P(pos) }, 'hoverProvider', token); return r && r.contents ? { contents: md(r.contents), range: r.range ? R(r.range) : undefined } : null; } });
+  L.registerHoverProvider(lang, { provideHover: async (model, pos, token) => { const r = await ask(model, 'textDocument/hover', { position: P(pos) }, 'hoverProvider', token); return r?.contents ? { contents: md(r.contents), range: r.range ? R(r.range) : undefined } : null; } });
   for (const [prov, method, cap] of [['registerDefinitionProvider', 'textDocument/definition', 'definitionProvider'], ['registerDeclarationProvider', 'textDocument/declaration', 'declarationProvider'], ['registerTypeDefinitionProvider', 'textDocument/typeDefinition', 'typeDefinitionProvider'], ['registerImplementationProvider', 'textDocument/implementation', 'implementationProvider']]) {
     L[prov](lang, { [prov.replace('register', 'provide').replace('Provider', '')]: async (model, pos, token) => locations(await ask(model, method, { position: P(pos) }, cap, token), docOf(model)?.client) });
   }
@@ -370,7 +370,7 @@ function registerProviders(lang) {
       }) };
     },
     resolveCompletionItem: async (item) => {
-      const d = [...LS.docs.values()].find(x => x.client.caps.completionProvider && x.client.caps.completionProvider.resolveProvider); if (!d || !item._lsp) return item;
+      const d = [...LS.docs.values()].find(x => x.client.caps.completionProvider?.resolveProvider); if (!d || !item._lsp) return item;
       try { const r = await d.client.request('completionItem/resolve', item._lsp, 4000); if (r) { item.documentation = docText(r.documentation) || item.documentation; item.detail = r.detail || item.detail; if (r.additionalTextEdits) item.additionalTextEdits = r.additionalTextEdits.map(e => ({ range: R(e.range), text: e.newText })); } } catch {}
       return item;
     },
@@ -406,7 +406,7 @@ function registerProviders(lang) {
     resolveRenameLocation: async (model, pos) => {
       const d = docOf(model); if (!d) return { range: new monaco.Range(pos.lineNumber, 1, pos.lineNumber, 1), text: '', rejectReason: 'Sem servidor de linguagem para renomear aqui' };
       const pr = d.client.caps.renameProvider;
-      if (pr && pr.prepareProvider) {
+      if (pr?.prepareProvider) {
         try { const r = await d.client.request('textDocument/prepareRename', { textDocument: { uri: d.uri }, position: P(pos) }); if (!r) return { range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text: '', rejectReason: 'Isto não pode ser renomeado' }; if (r.range) return { range: R(r.range), text: r.placeholder || model.getValueInRange(R(r.range)) }; if (r.start) return { range: R(r), text: model.getValueInRange(R(r)) }; } catch (e) { return { range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text: '', rejectReason: e.message }; }
       }
       const w = model.getWordAtPosition(pos); if (!w) return { range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text: '', rejectReason: 'Nada para renomear aqui' };
@@ -428,7 +428,7 @@ function registerProviders(lang) {
       const d = docOf(model); if (!d || !d.client.caps.codeActionProvider) return { actions: [], dispose() {} };
       const diags = (d.diags || []).filter(x => ctx.markers.some(m => m.startLineNumber === x.range.start.line + 1 && m.message === x.message));
       let r; try { r = await d.client.request('textDocument/codeAction', { textDocument: { uri: d.uri }, range: RL(range), context: { diagnostics: diags, only: ctx.only ? [ctx.only] : undefined, triggerKind: ctx.trigger === 1 ? 1 : 2 } }); } catch { r = null; }
-      const actions = (r || []).map(a => ({ title: a.title, kind: a.kind || (a.command && !a.edit ? 'quickfix' : 'refactor'), isPreferred: a.isPreferred, diagnostics: a.diagnostics ? ctx.markers.filter(m => a.diagnostics.some(x => x.message === m.message)) : undefined, disabled: a.disabled && a.disabled.reason, command: { id: 'bs.lsp.codeAction', title: a.title, arguments: [d, a] } }));
+      const actions = (r || []).map(a => ({ title: a.title, kind: a.kind || (a.command && !a.edit ? 'quickfix' : 'refactor'), isPreferred: a.isPreferred, diagnostics: a.diagnostics ? ctx.markers.filter(m => a.diagnostics.some(x => x.message === m.message)) : undefined, disabled: a.disabled?.reason, command: { id: 'bs.lsp.codeAction', title: a.title, arguments: [d, a] } }));
       return { actions, dispose() {} };
     },
   }, { providedCodeActionKinds: ['quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports'] });
@@ -441,7 +441,7 @@ function lateProviders(c) {
   // cores pelo significado (função, tipo, macro, parâmetro, variável mutável...). A legenda vai com prefixo "s-" para
   // as regras do tema não se confundirem com os tokens da coloração por sintaxe; o que o tema não colore fica como estava
   const legend = { tokenTypes: st.legend.tokenTypes.map(x => 's-' + x), tokenModifiers: st.legend.tokenModifiers };
-  const delta = !!(st.full && st.full.delta);
+  const delta = !!(st.full?.delta);
   for (const lang of c.tool.langs) {
     if (LS.semReg.has(lang)) continue; LS.semReg.add(lang);
     monaco.languages.registerDocumentSemanticTokensProvider(lang, {
@@ -466,7 +466,7 @@ function lateProviders(c) {
 async function runCodeAction(d, a) {
   try {
     if (a.command && typeof a.command === 'string') return void await d.client.request('workspace/executeCommand', { command: a.command, arguments: a.arguments });
-    if (!a.edit && !a.command && d.client.caps.codeActionProvider && d.client.caps.codeActionProvider.resolveProvider) a = await d.client.request('codeAction/resolve', a);
+    if (!a.edit && !a.command && d.client.caps.codeActionProvider?.resolveProvider) a = await d.client.request('codeAction/resolve', a);
     if (a.edit) await applyWorkspaceEdit(a.edit, d.client);
     if (a.command) await d.client.request('workspace/executeCommand', { command: a.command.command, arguments: a.command.arguments });
   } catch (e) { toast(a.title + ': ' + e.message, 'err'); }
@@ -497,7 +497,7 @@ async function applyWorkspaceEdit(we, client, skipModel) {
       disk.push({ uri: x.uri, type: 2 }); n++;
     } catch (e) { toast('Não foi possível alterar ' + rel + ': ' + e.message, 'err'); }
   }
-  if (disk.length) { client && client.notify('workspace/didChangeWatchedFiles', { changes: disk }); refreshProject(); }
+  if (disk.length) { client?.notify('workspace/didChangeWatchedFiles', { changes: disk }); refreshProject(); }
   return n;
 }
 
@@ -519,7 +519,7 @@ async function goTo(uri, range, client) {
   const rel = /^file:/i.test(uri) && S.project ? relOf(uriToPath(uri), S.project.path) : null;
   if (rel != null) return openFile(rel, 'editor', line);
   const m = await modelFor(uri, client);
-  if (m && m._lib) openLibrary(m, line, col); else toast('Não foi possível abrir ' + decodeURIComponent(uri));
+  if (m?._lib) openLibrary(m, line, col); else toast('Não foi possível abrir ' + decodeURIComponent(uri));
 }
 
 // ----- status bar: servidor do arquivo aberto -----
@@ -528,7 +528,7 @@ let stEl = null;
 const BUILTIN = { html: 'HTML/JSP embutido' };
 function lsStatus() {
   if (!stEl) return;
-  const t = S.active; const lang = t && t.mode === 'editor' ? t.lang : null;
+  const t = S.active; const lang = t?.mode === 'editor' ? t.lang : null;
   const known = lang ? knownFor(lang) : [];
   if (!lang || !known.length || (BS.trust && !BS.trust.ok())) { stEl.hidden = true; return; } // só edição: nenhum roda
   stEl.hidden = false;
@@ -581,13 +581,13 @@ const LS_MAIN = { typescript: 'TypeScript', javascript: 'JavaScript', rust: 'Rus
 const LS_BUILTIN = new Set(['python', 'javascript', 'typescript', 'java', 'rust', 'go', 'c', 'cpp', 'csharp', 'kotlin', 'php', 'ruby', 'lua']);
 const LS_MARKERS = { 'tsconfig.json': 'typescript', 'jsconfig.json': 'javascript', 'cargo.toml': 'rust', 'go.mod': 'go', 'pyproject.toml': 'python', 'requirements.txt': 'python', 'setup.py': 'python', 'pom.xml': 'java', 'build.gradle': 'java', 'build.gradle.kts': 'kotlin', 'composer.json': 'php', 'gemfile': 'ruby', 'build.zig': 'zig', 'pubspec.yaml': 'dart', 'cmakelists.txt': 'cpp' };
 async function lsCheckProject() {
-  const proj = S.project && S.project.path; if (!proj) return;
+  const proj = S.project?.path; if (!proj) return;
   if (LS.asked.has(proj) || store.get('lspAsk:' + proj, true) === false) return;
   const [idx] = await Promise.all([typeof seIndex === 'function' ? seIndex() : [], lsTools()]);
   if (!S.project || S.project.path !== proj || !Array.isArray(idx)) return;
   const count = {};
   for (const f of idx) {
-    const name = f.p.split('/').pop().toLowerCase();
+    const name = fileName(f.p).toLowerCase();
     if (LS_MARKERS[name] && !f.p.includes('/')) count[LS_MARKERS[name]] = (count[LS_MARKERS[name]] || 0) + 100;
     const l = langOf(f.p); if (LS_MAIN[l]) count[l] = (count[l] || 0) + 1;
   }
@@ -612,7 +612,7 @@ function lsNotify(items, o = {}) {
   if (!host) {
     host = document.createElement('div'); host.id = 'bsNotifs'; host.className = 'scrim'; document.body.appendChild(host);
     const busy = () => !!host.querySelector('.nt-row[data-st="running"]');
-    const dismiss = () => { if (!busy()) host.querySelectorAll('.bs-notif').forEach(n => n._close && n._close()); };
+    const dismiss = () => { if (!busy()) host.querySelectorAll('.bs-notif').forEach(n => n._close?.()); };
     host.addEventListener('mousedown', (e) => { if (e.target === host) dismiss(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && host.isConnected && host.children.length) { e.stopPropagation(); dismiss(); } }, true);
   }
@@ -650,7 +650,7 @@ function lsNotify(items, o = {}) {
     r.querySelector('[data-a="recheck"]')?.addEventListener('click', async () => {
       await lsTools(true);
       const t = LS.tools.find(t => t.id === items[i].tool.id);
-      if (t && t.installed) { r.dataset.st = 'done'; S.tabs.filter(x => x.mode === 'editor').forEach(openDoc); lsStatus(); toast(`${t.name} encontrado: análise ligada`, 'ok'); if (items.every((x, k) => rows[k].dataset.st === 'done')) close(); return; }
+      if (t?.installed) { r.dataset.st = 'done'; S.tabs.filter(x => x.mode === 'editor').forEach(openDoc); lsStatus(); toast(`${t.name} encontrado: análise ligada`, 'ok'); if (items.every((x, k) => rows[k].dataset.st === 'done')) close(); return; }
       // ainda não: mostra o motivo (ex.: falta o Java 21) e, se agora der, o botão de instalar
       if (t) items[i].tool = t;
       r.querySelector('.nt-nm small').textContent = t ? (t.needs || 'ainda não encontrado no PATH') : 'ainda não encontrado';
@@ -678,30 +678,30 @@ async function lsInstallRow(tool, row, after, onTool) {
   if (btn) btn.hidden = true; prog.hidden = false; row.classList.remove('err');
   const sdk = lsSdk(tool);
   if (sdk) {
-    const show = (j) => { bar.classList.toggle('indet', j.progress == null); fill.style.width = j.progress == null ? '' : Math.round(j.progress * 100) + '%'; if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
+    const show = (j) => { setBar(bar, j.progress); if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
     try { await bs.sdk.quick(sdk, { min: tool.sdk_min, onStep: show }); }
-    catch (e) { row.dataset.st = ''; row.classList.add('err'); bar.classList.remove('indet'); step.textContent = e.message; if (e.log) log.textContent = e.log.join('\n'); if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; } after && after(); return; }
+    catch (e) { row.dataset.st = ''; row.classList.add('err'); bar.classList.remove('indet'); step.textContent = e.message; if (e.log) log.textContent = e.log.join('\n'); if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; } after?.(); return; }
     step.textContent = bs.sdk.name(sdk) + ' instalado. Procurando de novo…';
     await lsTools(true);
-    const t = LS.tools.find(x => x.id === tool.id) || tool; onTool && onTool(t); tool = t;
+    const t = LS.tools.find(x => x.id === tool.id) || tool; onTool?.(t); tool = t;
     if (t.installed) return lsInstallDone(t, row, bar, fill, step, after);
-    if (!t.auto) { row.dataset.st = ''; row.classList.add('err'); step.textContent = t.needs || 'o SDK foi instalado, mas ainda falta algo para esta ferramenta'; after && after(); return; }
+    if (!t.auto) { row.dataset.st = ''; row.classList.add('err'); step.textContent = t.needs || 'o SDK foi instalado, mas ainda falta algo para esta ferramenta'; after?.(); return; }
     fill.style.width = '0';
   }
   let j;
-  try { j = await api('rpc/install', { tool: tool.id }, { method: 'POST' }); } catch (e) { j = { state: 'error', error: e.message, log: [] }; }
-  while (j && j.state === 'running') {
-    bar.classList.toggle('indet', j.progress == null); fill.style.width = j.progress == null ? '' : Math.round(j.progress * 100) + '%';
+  try { j = await apiPost('rpc/install', null, { tool: tool.id }); } catch (e) { j = { state: 'error', error: e.message, log: [] }; }
+  while (j?.state === 'running') {
+    setBar(bar, j.progress);
     step.textContent = j.step || ''; log.textContent = (j.log || []).join('\n');
     await new Promise(r => setTimeout(r, 400));
     try { j = await api('rpc/install', { tool: tool.id }); } catch (e) { j = { state: 'error', error: e.message, log: [] }; }
   }
-  log.textContent = (j && j.log || []).join('\n');
+  log.textContent = (j?.log || []).join('\n');
   bar.classList.remove('indet');
-  if (j && j.state === 'done') return lsInstallDone(tool, row, bar, fill, step, after);
+  if (j?.state === 'done') return lsInstallDone(tool, row, bar, fill, step, after);
   row.dataset.st = ''; row.classList.add('err');
-  step.textContent = (j && j.error) || 'Falhou'; if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; }
-  after && after();
+  step.textContent = (j?.error) || 'Falhou'; if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; }
+  after?.();
 }
 
 async function lsInstallDone(tool, row, bar, fill, step, after) {
@@ -709,7 +709,7 @@ async function lsInstallDone(tool, row, bar, fill, step, after) {
   await lsRefresh();
   step.textContent = 'Instalado · análise ligada';
   toast(`${tool.name} instalado: análise de ${tool.langs.map(l => LS_MAIN[l] || l).join(', ')} ligada`, 'ok');
-  after && after();
+  after?.();
 }
 
 // ----- símbolos do projeto inteiro (busca geral: Shift Shift / Ctrl+N) -----
@@ -731,17 +731,17 @@ function libWhere(uri) {
 async function openSymbol(s) {
   let loc = s.loc;
   // LSP 3.17: o servidor pode mandar só a URI e completar o lugar depois (workspaceSymbol/resolve)
-  if (!loc.range && s.client.alive && s.client.caps.workspaceSymbolProvider && s.client.caps.workspaceSymbolProvider.resolveProvider) {
-    try { const r = await s.client.request('workspaceSymbol/resolve', s.raw, 10000); if (r && r.location) loc = r.location; } catch {}
+  if (!loc.range && s.client.alive && s.client.caps.workspaceSymbolProvider?.resolveProvider) {
+    try { const r = await s.client.request('workspaceSymbol/resolve', s.raw, 10000); if (r?.location) loc = r.location; } catch {}
   }
   return goTo(loc.uri, loc.range, s.client);
 }
 let symAbort = null;
 async function workspaceSymbols(q) {
   if (symAbort) symAbort.cancel();
-  const proj = S.project && S.project.path; if (!proj || !q.trim() || !window.monaco) return [];
+  const proj = S.project?.path; if (!proj || !q.trim() || !monaco) return [];
   const src = new monaco.CancellationTokenSource(); symAbort = src;
-  const clients = [...LS.clients.values()].filter(c => c.alive && c.caps && c.caps.workspaceSymbolProvider && keyOf(c.root) === keyOf(proj));
+  const clients = [...LS.clients.values()].filter(c => c.alive && c.caps?.workspaceSymbolProvider && keyOf(c.root) === keyOf(proj));
   const res = await Promise.all(clients.map(c => c.request('workspace/symbol', { query: q }, 8000, src.token).catch(() => null)));
   if (src.token.isCancellationRequested) return null;
   const out = [], ext = [], seen = new Set();
@@ -767,7 +767,7 @@ async function restart(tool, root) {
   const key = tool.id + '|' + keyOf(root); const c = LS.clients.get(key);
   LS.failed.delete(key);
   if (c) { try { await c.request('shutdown', null, 3000); c.notify('exit', null); } catch {} c.close(); LS.clients.delete(key); }
-  for (const [id, d] of [...LS.docs]) if (d.client === c) { d.sub && d.sub.dispose(); LS.docs.delete(id); }
+  for (const [id, d] of [...LS.docs]) if (d.client === c) { d.sub?.dispose(); LS.docs.delete(id); }
   S.tabs.filter(x => x.mode === 'editor' && x.project === root).forEach(openDoc);
 }
 
@@ -794,15 +794,15 @@ bs.hooks.on('tab:save', (t) => { const d = t.model && LS.docs.get(t.model.id); i
 bs.hooks.on('project:select', (p) => { lsStatus(); if (p) setTimeout(lsCheckProject, 1500); });
 bs.hooks.on('files:changed', watchedFiles);
 const boot = setInterval(() => {
-  if (!window.monaco) return; clearInterval(boot);
+  if (!monaco) return; clearInterval(boot);
   monaco.editor.registerCommand('bs.lsp.codeAction', (_, d, a) => runCodeAction(d, a));
   // Monaco abrindo outro arquivo (definição, referência, espiada): vira uma aba do BlueScreen
   // código de biblioteca (bs-lib:): abre a aba só de leitura dela
   monaco.editor.registerEditorOpener({ openCodeEditor(src, resource, sel) {
-    const m = monaco.editor.getModel(resource); const tab = m && m._tab;
+    const m = monaco.editor.getModel(resource); const tab = m?._tab;
     const line = sel ? sel.startLineNumber || sel.lineNumber || 1 : 0, col = sel ? sel.startColumn || sel.column || 1 : 1;
     if (tab && S.tabs.includes(tab)) { activate(tab); if (line) revealAt(editor, line, col); return true; }
-    if (m && m._lib) { openLibrary(m, line, col); return true; }
+    if (m?._lib) { openLibrary(m, line, col); return true; }
     if (resource.scheme === 'file') { goTo(resource.toString(), sel); return true; }
     return false;
   } });
@@ -811,13 +811,13 @@ const boot = setInterval(() => {
 }, 100);
 setInterval(lsStatus, 2000);
 bs.actions.add([
-  { label: 'Renomear símbolo', k: 'Shift+F6', run: () => editor && editor.trigger('bs', 'editor.action.rename') },
-  { label: 'Ações rápidas e refatorações', k: 'Alt+Enter', run: () => editor && editor.trigger('bs', 'editor.action.quickFix') },
-  { label: 'Ir para a definição', k: 'Ctrl+B', run: () => editor && editor.trigger('bs', 'editor.action.revealDefinition') },
-  { label: 'Encontrar usos', k: 'Alt+F7', run: () => editor && editor.trigger('bs', 'editor.action.goToReferences') },
-  { label: 'Estrutura do arquivo', k: 'Ctrl+F12', run: () => editor && editor.trigger('bs', 'editor.action.quickOutline') },
-  { label: 'Formatar arquivo', k: 'Shift+Alt+F', run: () => editor && editor.trigger('bs', 'editor.action.formatDocument') },
-  { label: 'Organizar imports', k: 'Ctrl+Alt+O', run: () => editor && editor.trigger('bs', 'editor.action.organizeImports') },
+  { label: 'Renomear símbolo', k: 'Shift+F6', run: () => editor?.trigger('bs', 'editor.action.rename') },
+  { label: 'Ações rápidas e refatorações', k: 'Alt+Enter', run: () => editor?.trigger('bs', 'editor.action.quickFix') },
+  { label: 'Ir para a definição', k: 'Ctrl+B', run: () => editor?.trigger('bs', 'editor.action.revealDefinition') },
+  { label: 'Encontrar usos', k: 'Alt+F7', run: () => editor?.trigger('bs', 'editor.action.goToReferences') },
+  { label: 'Estrutura do arquivo', k: 'Ctrl+F12', run: () => editor?.trigger('bs', 'editor.action.quickOutline') },
+  { label: 'Formatar arquivo', k: 'Shift+Alt+F', run: () => editor?.trigger('bs', 'editor.action.formatDocument') },
+  { label: 'Organizar imports', k: 'Ctrl+Alt+O', run: () => editor?.trigger('bs', 'editor.action.organizeImports') },
   { label: 'Servidores de linguagem: procurar de novo', run: async () => { await lsTools(true); toast(LS.tools.filter(x => x.kind === 'lsp' && x.installed).length + ' servidores de linguagem'); } },
 ]);
 window.addEventListener('beforeunload', () => LS.clients.forEach(c => c.close()));

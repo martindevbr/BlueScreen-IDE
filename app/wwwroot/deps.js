@@ -6,15 +6,15 @@
    Erros típicos de pacote faltando no editor ("Cannot find module", "Type annotations can only be used in TypeScript
    files.", "No module named"...) fazem o aviso voltar mesmo depois de "Depois". */
 (function (bs) {
-const { $, esc, store, api, toast } = bs;
+const { esc, store, api, toast } = bs;
 
 const DEP_RX = /cannot find module|could not find a declaration file|type annotations can only be used in typescript|cannot find name '(?:require|process|module|describe|it|expect)'|no module named|import ".*" could not be resolved|unresolved import|is not resolved|package .* is not in (?:goroot|std)|could not import|class ".*" not found|the type or namespace name .* could not be found/i;
 const ICO = {
-  box: '<svg class="i" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
-  play: '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>',
-  ok: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
-  x: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  term: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>',
+  box: svg('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
+  play: I.play,
+  ok: I.lint,
+  x: I.x,
+  term: I.terminal,
 };
 const KIND_COLOR = { node: '#7CC36E', python: '#F2C94C', php: '#8E9BFF', dotnet: '#A97BFF', dart: '#4FC3F7', ruby: '#F0606E', go: '#4DD0E1' };
 
@@ -59,7 +59,7 @@ function render(before) {
     const color = KIND_COLOR[it.kind] || 'var(--accent-2)';
     return `<div class="dp-row ${st === 'run' ? 'run' : ''} ${before && !before.has(k) ? 'new' : ''}" data-k="${esc(k)}" style="--i:${i};--kc:${color}">
       <div class="dp-row-top"><span class="dp-kind">${esc(it.label)}</span><span class="dp-dir" title="${esc(it.dir || '/')}">${esc(nm(it))}</span>${st === 'run' ? '' : `<button class="dp-link dp-ign" data-dir="${esc(it.dir)}" title="Não avisar mais sobre ${esc(it.dir ? 'esta pasta' : 'a raiz do projeto')} (vale para todas as janelas)">Ignorar</button>`}</div>
-      <div class="dp-reason">${esc(it.reason)}${it.sample && it.sample.length ? `<span class="dp-sample">${it.sample.map(esc).join(', ')}${it.missing > it.sample.length ? '…' : ''}</span>` : ''}</div>
+      <div class="dp-reason">${esc(it.reason)}${it.sample?.length ? `<span class="dp-sample">${it.sample.map(esc).join(', ')}${it.missing > it.sample.length ? '…' : ''}</span>` : ''}</div>
       <div class="dp-cmd"><code>${it.commands.map(esc).join('<br>')}</code>
         ${st === 'run' ? '<span class="dp-spin"></span>' : `<button class="dp-go" data-k="${esc(k)}" ${it.tool_ok ? '' : 'disabled'} title="${it.tool_ok ? 'Rodar no terminal, nesta pasta' : esc(it.tool) + ' não está no PATH'}">${ICO.play}<span>Instalar</span></button>`}</div>
       ${it.tool_ok ? '' : `<div class="dp-warn">${esc(it.tool)} não foi encontrado no PATH. Instale-o e clique em verificar de novo.</div>`}
@@ -76,11 +76,11 @@ function render(before) {
       <button class="chip dp-later">Depois</button>
       ${runnable.length ? `<button class="chip primary dp-all">${ICO.term}<span>${runnable.length > 1 ? 'Instalar tudo' : 'Instalar'}</span></button>` : ''}</footer>`;
   show();
-  el.querySelectorAll('.dp-go').forEach(b => b.onclick = () => install([D.items.find(it => sig(it) === b.dataset.k)]));
+  onClick(el, '.dp-go', (b) => install([D.items.find(it => sig(it) === b.dataset.k)]));
   el.querySelector('.dp-all')?.addEventListener('click', () => install(runnable));
   // ignorar a pasta: guardado no núcleo (~/.bluescreen-lychee/deps-ignore.json), some daqui e das outras janelas
-  el.querySelectorAll('.dp-ign').forEach(b => b.onclick = async () => {
-    try { await api('deps/ignore', { project: D.project }, { method: 'POST', body: JSON.stringify({ dir: b.dataset.dir, ignore: true }) }); }
+  onClick(el, '.dp-ign', async (b) => {
+    try { await apiPost('deps/ignore', { dir: b.dataset.dir, ignore: true }, { project: D.project }); }
     catch (e) { toast('Dependências: ' + e.message); return; }
     const d = b.dataset.dir; D.items = D.items.filter(it => !(it.dir === d || (d && it.dir.startsWith(d + '/')))); render();
     toast(`Não vou mais avisar sobre ${b.dataset.dir || 'a raiz do projeto'}. "Verificar dependências do projeto" volta a conferir.`);
@@ -112,7 +112,7 @@ function restartLsp() {
   if (!bs.lsp) return;
   const seen = new Set();
   for (const t of bs.S.tabs || []) {
-    try { const c = bs.lsp.clientFor(t); if (c && c.tool && !seen.has(c.tool.id)) { seen.add(c.tool.id); bs.lsp.restart(c.tool, t.project); } } catch {}
+    try { const c = bs.lsp.clientFor(t); if (c?.tool && !seen.has(c.tool.id)) { seen.add(c.tool.id); bs.lsp.restart(c.tool, t.project); } } catch {}
   }
 }
 
@@ -159,7 +159,7 @@ bs.hooks.on('editor:ready', () => {
 bs.actions.add({ label: 'Verificar dependências do projeto', icon: ICO.box, run: async () => {
   const nv = never(); [...nv].filter(k => k.startsWith(D.project + '|')).forEach(k => nv.delete(k)); store.set('depsNever', [...nv]); D.snoozed.clear();
   // as pastas ignoradas voltam a ser conferidas
-  if (bs.S.project) try { await api('deps/ignore', { project: bs.S.project.path }, { method: 'POST', body: JSON.stringify({ clear: true }) }); } catch {}
+  if (bs.S.project) try { await apiPost('deps/ignore', { clear: true }, { project: bs.S.project.path }); } catch {}
   check(true).then(() => { if (!visibleItems().length) toast('Todas as dependências estão instaladas.'); });
 } });
 // projeto restaurado ao abrir a IDE: os ganchos de seleção podem ter rodado antes deste arquivo carregar

@@ -15,7 +15,7 @@
 const XS = { seq: null, for: null, native: false, ctl: null, busy: new Map(), refreshT: null, vcs: false, treeT: null, treeDirs: new Set(), rule: store.get('extRule', 'diff') };
 const XS_RULES = { diff: 'mesclar e abrir o diff nos conflitos', merge: 'mesclar e só avisar os conflitos', ask: 'não mesclar, sempre abrir o diff' };
 const xsSleep = (ms) => new Promise(r => setTimeout(r, ms));
-const xsName = (t) => t.path.split('/').pop();
+const xsName = (t) => fileName(t.path);
 const xsStamp = (st) => st ? st.mtime + ':' + st.size : null;
 // o Monaco guarda o texto com o fim de linha do modelo; o disco pode vir com outro
 const xsNorm = (s, model) => s.replace(/\r\n|\r|\n/g, model.getEOL());
@@ -28,8 +28,7 @@ function xsHunks(a, b) {
   const A = a.slice(p, a.length - q), B = b.slice(p, b.length - q), n = A.length, m = B.length;
   if (!n && !m) return [];
   if (n * m > 4e6) return [{ s: p, e: p + n, lines: B }]; // grande demais: um trecho só
-  const W = m + 1, dp = new Uint16Array((n + 1) * W);
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i * W + j] = A[i] === B[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+  const W = m + 1, dp = lcsTable(A, B);
   const out = []; let cur = null, i = 0, j = 0;
   const open = () => cur || (cur = { s: p + i, e: p + i, lines: [] });
   while (i < n || j < m) {
@@ -135,12 +134,12 @@ function xsBar() {
     bar.innerHTML = `<span class="xi">!</span><div class="xt"><b>${esc(xsName(t))}</b> foi apagado ou movido fora da IDE. O texto continua aqui; salve para recriar o arquivo.</div><button class="chip" data-a="close">Fechar aba</button>`;
   } else {
     const c = t.conflict;
-    const what = c.n ? `${c.n} ${c.n === 1 ? 'trecho em conflito ficou' : 'trechos em conflito ficaram'} com a sua versão.` : 'Suas alterações em andamento foram mantidas.';
+    const what = c.n ? `${plural(c.n, 'trecho em conflito ficou', 'trechos em conflito ficaram')} com a sua versão.` : 'Suas alterações em andamento foram mantidas.';
     bar.innerHTML = `<span class="xi">!</span><div class="xt"><b>${esc(xsName(t))}</b> mudou fora da IDE enquanto você editava. ${what}${inExt ? '<span class="xs">Esquerda: disco · direita: o seu editor. As setas do meio trazem cada trecho do disco.</span>' : ''}</div>`
       + (inExt ? '<button class="chip" data-a="edit">Voltar ao editor</button>' : '<button class="chip primary" data-a="diff">Ver diff</button>')
       + '<button class="chip" data-a="disk" title="Descarta as suas alterações em andamento">Usar a do disco</button><button class="chip" data-a="mine" title="Fica com o editor; salvar grava por cima do disco">Manter a minha</button>';
   }
-  bar.querySelectorAll('[data-a]').forEach(b => b.onclick = () => xsAct(t, b.dataset.a));
+  onClick(bar, '[data-a]', (b) => xsAct(t, b.dataset.a));
 }
 function xsAct(t, a) {
   if (a === 'diff') return xsOpenExt(t);
@@ -163,7 +162,7 @@ async function xsCheck(tab, st) {
 async function xsCheckNow(tab, st) {
   if (!tab.editable || tab.owner || tab.model.isDisposed()) return;
   try {
-    if (st === undefined) st = (await api('file/stat', { project: tab.project }, { method: 'POST', body: JSON.stringify({ files: [tab.path] }) })).files[tab.path];
+    if (st === undefined) st = (await apiPost('file/stat', { files: [tab.path] }, { project: tab.project })).files[tab.path];
     if (!st) { xsGone(tab); return; }
     if (tab.stamp && xsStamp(st) === tab.stamp && !tab.gone) return;
     const f = await api('file', { project: tab.project, file: tab.path });
@@ -194,7 +193,7 @@ function xsResolve(tab, disk) {
   if (XS.rule === 'ask') { markDirty(tab.model); xsSetConflict(tab, disk, null); xsAfter(tab); return; }
   const m = xsMerge3(base, mine, disk);
   xsFlash(tab.model, xsApply(tab.model, m.text)); markDirty(tab.model);
-  if (m.conflicts.length) { xsSetConflict(tab, disk, m.conflicts); toast(`${name}: ${m.conflicts.length} ${m.conflicts.length === 1 ? 'conflito' : 'conflitos'} com a versão do disco`, 'err', 'ext:' + tab.key); }
+  if (m.conflicts.length) { xsSetConflict(tab, disk, m.conflicts); toast(`${name}: ${plural(m.conflicts.length, 'conflito')} com a versão do disco`, 'err', 'ext:' + tab.key); }
   else { xsClearConflict(tab); toast(`${name}: alterações de fora mescladas com as suas`, 'ok', 'ext:' + tab.key); }
   xsAfter(tab);
 }
@@ -206,9 +205,9 @@ function xsAfter(tab) {
 }
 // antes de salvar: se o disco mudou desde a última leitura, mescla primeiro e só grava se não sobrou conflito novo
 async function xsBeforeSave(tab) {
-  let st; try { st = (await api('file/stat', { project: tab.project }, { method: 'POST', body: JSON.stringify({ files: [tab.path] }) })).files[tab.path]; } catch { return true; }
+  let st; try { st = (await apiPost('file/stat', { files: [tab.path] }, { project: tab.project })).files[tab.path]; } catch { return true; }
   if (st && tab.stamp && xsStamp(st) !== tab.stamp) {
-    const had = tab.conflict && tab.conflict.at;
+    const had = tab.conflict?.at;
     await xsCheck(tab, st);
     if (tab.conflict && tab.conflict.at !== had) { toast(`${xsName(tab)} mudou fora da IDE: confira o diff antes de salvar`, 'err', 'ext:' + tab.key); return false; }
   }
@@ -225,7 +224,7 @@ function xsTree(paths) {
   else paths.forEach(p => { const segs = p.split('/'); for (let i = segs.length - 1; i >= 0; i--) XS.treeDirs.add(segs.slice(0, i).join('/')); });
   clearTimeout(XS.treeT);
   XS.treeT = setTimeout(async () => {
-    const proj = S.project && S.project.path; if (!proj) return;
+    const proj = S.project?.path; if (!proj) return;
     const all = XS.treeDirs.has('*');
     const dirs = Object.keys(S.tree).filter(k => all || XS.treeDirs.has(k)); XS.treeDirs.clear();
     SE.index = null; SE.indexFor = null; // Buscar em tudo relê a lista de arquivos
@@ -240,7 +239,7 @@ function xsRefresh(vcs) {
   XS.vcs = XS.vcs || vcs;
   clearTimeout(XS.refreshT);
   XS.refreshT = setTimeout(async () => {
-    const proj = S.project && S.project.path, all = XS.vcs; XS.vcs = false; if (!proj) return;
+    const proj = S.project?.path, all = XS.vcs; XS.vcs = false; if (!proj) return;
     await refreshProject();
     if (!S.project || S.project.path !== proj || !S.project.vcs) return;
     // marcas da margem: base nova depois de commit, checkout, stash...
@@ -267,16 +266,16 @@ function xsEvents(proj, r) {
 }
 // confere de uma vez todas as abas do projeto (sem vigia, ou ao voltar para a janela)
 async function xsCheckAll() {
-  const proj = S.project && S.project.path; if (!proj) return;
+  const proj = S.project?.path; if (!proj) return;
   const tabs = S.tabs.filter(t => t.project === proj && t.editable && !t.owner); if (!tabs.length) return;
-  let st; try { st = (await api('file/stat', { project: proj }, { method: 'POST', body: JSON.stringify({ files: [...new Set(tabs.map(t => t.path))] }) })).files; } catch { return; }
+  let st; try { st = (await apiPost('file/stat', { files: [...new Set(tabs.map(t => t.path))] }, { project: proj })).files; } catch { return; }
   tabs.forEach(t => { const s = st[t.path]; if (!s || !t.stamp || xsStamp(s) !== t.stamp || t.gone) xsCheck(t, s); });
 }
 
 // laço do vigia: long-poll em /api/watch; sem fetch de api() para não acender a barra de "carregando"
 async function xsLoop() {
   for (;;) {
-    const proj = S.project && S.project.path;
+    const proj = S.project?.path;
     if (!proj) { XS.seq = null; await xsSleep(800); continue; }
     if (XS.for !== proj) XS.seq = null;
     XS.ctl = new AbortController();
@@ -286,7 +285,7 @@ async function xsLoop() {
       if (XS.seq != null) u.searchParams.set('since', XS.seq);
       const res = await fetch(u, { signal: XS.ctl.signal });
       if (res.status === 401) { await xsSleep(5000); continue; }
-      r = await res.json(); if (!r || r.error) throw new Error(r && r.error);
+      r = await res.json(); if (!r || r.error) throw new Error(r?.error);
     } catch (e) { if (e.name !== 'AbortError') await xsSleep(3000); continue; }
     if (!S.project || S.project.path !== proj) continue;
     const first = XS.seq == null; XS.seq = r.seq; XS.for = proj; XS.native = !!r.native;
@@ -303,7 +302,7 @@ async function xsLoop() {
   BS.hooks.on('tab:activate', () => xsBar());
   BS.hooks.on('tab:close', () => setTimeout(xsBar));
   BS.hooks.on('tab:open', (t) => { if (t.model) t.model.onDidChangeContent(() => { if (t.conflict && t.model.getValue() === t.saved) xsClearConflict(t); }); });
-  BS.hooks.on('project:select', () => { XS.seq = null; XS.ctl && XS.ctl.abort(); xsBar(); });
+  BS.hooks.on('project:select', () => { XS.seq = null; XS.ctl?.abort(); xsBar(); });
   BS.hooks.on('refresh', () => xsCheckAll());
   // de volta à janela: confere já (cobre pastas ignoradas pelo vigia e arquivos fora do projeto)
   window.addEventListener('focus', () => xsCheckAll());
@@ -311,7 +310,7 @@ async function xsLoop() {
   const setRule = (r) => { XS.rule = r; store.set('extRule', r); toast('Alterações de fora com edição em andamento: ' + XS_RULES[r], 'ok'); };
   BS.actions.add([
     ...Object.entries(XS_RULES).map(([k, v]) => ({ label: 'Alterações externas: ' + v, run: () => setRule(k), icon: I.diff })),
-    { label: 'Ver diff com a versão do disco (alteração externa)', run: () => { const t = S.active && (S.active.owner || S.active); if (t && t.editable) xsOpenExt(t); }, icon: I.diff },
+    { label: 'Ver diff com a versão do disco (alteração externa)', run: () => { const t = S.active && (S.active.owner || S.active); if (t?.editable) xsOpenExt(t); }, icon: I.diff },
     { label: 'Conferir abas abertas com o disco', run: () => xsCheckAll(), icon: I.refresh },
   ]);
   xsLoop();

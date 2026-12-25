@@ -8,18 +8,18 @@
 (function (bs) {
 
 const TM = { list: [], active: null, shells: null, seq: 0, def: store.get('termShell', null) };
-const TERM_ICO = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>';
+const TERM_ICO = I.terminal;
 const KIND_ICO = {
-  ps: '<svg class="i" viewBox="0 0 24 24"><path d="M5 5h16l-3 14H2z"/><path d="M8 9l4 3-5 3M12 15h3"/></svg>',
-  cmd: TERM_ICO, vs: '<svg class="i" viewBox="0 0 24 24"><path d="M17 3l4 2v14l-4 2-10-9 10-7z"/><path d="M7 12l-4 3V9z"/></svg>',
-  bash: '<svg class="i" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M9 10l2 2-2 2M12 14h3"/></svg>',
-  wsl: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 10l2 2-2 2M12 14h4"/></svg>',
-  nu: '<svg class="i" viewBox="0 0 24 24"><path d="M4 18V6l8 12V6M15 9v5a3 3 0 0 0 6 0V9"/></svg>',
-  wt: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13l2 2-2 2"/></svg>',
+  ps: svg('<path d="M5 5h16l-3 14H2z"/><path d="M8 9l4 3-5 3M12 15h3"/>'),
+  cmd: TERM_ICO, vs: svg('<path d="M17 3l4 2v14l-4 2-10-9 10-7z"/><path d="M7 12l-4 3V9z"/>'),
+  bash: svg('<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M9 10l2 2-2 2M12 14h3"/>'),
+  wsl: svg('<circle cx="12" cy="12" r="9"/><path d="M8 10l2 2-2 2M12 14h4"/>'),
+  nu: svg('M4 18V6l8 12V6M15 9v5a3 3 0 0 0 6 0V9'),
+  wt: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13l2 2-2 2"/>'),
 };
-const PLUS = '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
-const MINUS = '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>';
-const CARET = '<svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
+const PLUS = I.plus;
+const MINUS = I.minus;
+const CARET = I.chevDown;
 
 bs.ui.panel(`<div id="termCon" hidden>
   <div id="tmResize" title="Arraste para ajustar a altura"></div>
@@ -27,7 +27,7 @@ bs.ui.panel(`<div id="termCon" hidden>
     <button class="icon-btn" id="tmNew" title="Novo terminal (Ctrl+Shift+T)">${PLUS}</button><button class="icon-btn tm-pick" id="tmPick" title="Escolher o shell">${CARET}</button>
     <span class="spacer"></span>
     <button class="icon-btn" id="tmClear" title="Limpar">${I.refresh}</button>
-    <button class="icon-btn" id="tmHide" title="Esconder (Alt+F12)"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button></div>
+    <button class="icon-btn" id="tmHide" title="Esconder (Alt+F12)">${I.minus}</button></div>
   <div class="tm-body" id="tmBody"></div>
 </div>`);
 
@@ -63,7 +63,7 @@ function tmShow(on) {
   const con = $('#termCon'); const show = on ?? con.hidden;
   con.hidden = !show; tmStripState();
   if (show) { if (!TM.list.length) tmOpen(); else tmFocus(TM.active); }
-  else (S.active && S.active.mode === 'diff' ? diffEditor?.getModifiedEditor() : editor)?.focus();
+  else (S.active?.mode === 'diff' ? diffEditor?.getModifiedEditor() : editor)?.focus();
 }
 function tmStripState() { document.querySelector('#strip [data-tool="terminal"]')?.classList.toggle('on', !$('#termCon').hidden); }
 async function tmOpen(cwd, shellId) {
@@ -72,7 +72,7 @@ async function tmOpen(cwd, shellId) {
   await tmShells();
   const sh = (TM.shells || []).find(s => s.id === shellId) || tmDefault();
   if (!sh) { toast('Nenhum shell encontrado'); return; }
-  const dir = cwd || (S.project && S.project.path) || '';
+  const dir = cwd || (S.project?.path) || '';
   const n = TM.list.filter(t => t.shell.id === sh.id).length;
   const t = { id: ++TM.seq, shell: sh, cwd: dir, title: sh.name + (n ? ` (${n + 1})` : ''), alive: false, started: Date.now() };
   t.el = document.createElement('div'); t.el.className = 'tm-pane'; t.el.dataset.zoom = 'terminal'; $('#tmBody').appendChild(t.el);
@@ -86,7 +86,7 @@ async function tmOpen(cwd, shellId) {
   t.term.attachCustomKeyEventHandler((e) => tmKey(t, e));
   t.term.onData((d) => tmSend(t, { i: d }));
   t.term.onResize(({ cols, rows }) => tmSend(t, { r: [cols, rows] }));
-  t.term.onTitleChange((s) => { if (s && s.trim()) { t.osTitle = s.trim(); tmTabs(); } });
+  t.term.onTitleChange((s) => { if (s?.trim()) { t.osTitle = s.trim(); tmTabs(); } });
   t.el.addEventListener('contextmenu', (e) => tmMenu(e, t));
   // teclas do terminal não disparam os atalhos da IDE, só os de janela (Alt+número, Alt+F12, F11)
   t.el.addEventListener('keydown', (e) => { const k = keyCombo(e); if (!/^Alt\+(\d|F12|P)$|^F11$|^Ctrl\+Shift\+T$/.test(k)) e.stopPropagation(); });
@@ -116,9 +116,9 @@ function tmExited(t, code) {
   if (Date.now() - t.started > 3000 && (code === 0 || code === null)) { tmClose(t); return; }
   t.term.write(`\r\n\x1b[90m[processo encerrado${code != null ? ', código ' + code : ''}. Enter abre de novo]\x1b[0m\r\n`); tmTabs();
 }
-function tmSend(t, msg) { if (t.ws && t.ws.readyState === 1) t.ws.send(JSON.stringify(msg)); }
+function tmSend(t, msg) { if (t.ws?.readyState === 1) t.ws.send(JSON.stringify(msg)); }
 function tmClose(t) {
-  t.closed = true; try { t.ws && t.ws.close(); } catch {}
+  t.closed = true; try { t.ws?.close(); } catch {}
   t.term.dispose(); t.el.remove();
   const i = TM.list.indexOf(t); TM.list.splice(i, 1);
   if (TM.active === t) { TM.active = null; const n = TM.list[i] || TM.list[i - 1]; if (n) tmActivate(n); }
@@ -135,7 +135,7 @@ async function tmBusy(list) {
 }
 function tmAsk(busy, title, okLabel, go) {
   const one = busy.length === 1;
-  dialog('tmCloseDlg', `<div class="dlg-hd"><span class="dlg-ic warn">${TERM_ICO}</span><div><h3>${esc(title)}</h3><p>${one ? 'Este terminal ainda está executando algo.' : `${busy.length} terminais ainda estão executando algo.`}</p></div></div>
+  dialog('tmCloseDlg', `${dlgHead(TERM_ICO, esc(title), `${one ? 'Este terminal ainda está executando algo.' : `${busy.length} terminais ainda estão executando algo.`}`, 'warn')}
     <ul class="tm-busy">${busy.map(b => `<li><b>${esc(b.t.title)}</b><span>${b.procs.slice(0, 4).map(esc).join(', ')}${b.procs.length > 4 ? ` e mais ${b.procs.length - 4}` : ''}</span></li>`).join('')}</ul>
     <p class="del-msg">Se fechar, ${one ? 'o que está rodando nele será encerrado' : 'o que está rodando neles será encerrado'} na hora.</p>
     <div class="actions"><button class="chip" data-close>Cancelar</button><span class="spacer"></span><button class="chip primary danger" id="tmCloseOk">${esc(okLabel)}</button></div>`, (el) => {
@@ -189,7 +189,7 @@ const TM_ZOOM = { 'Ctrl+=': 1, 'Ctrl++': 1, 'Ctrl+Shift+=': 1, 'Ctrl+Shift++': 1
 function tmKey(t, e) {
   if (e.type !== 'keydown') return true;
   const k = keyCombo(e);
-  if (!t.alive && !t.closed && k === 'Enter' && t.ws && t.ws.readyState > 1) { tmRestart(t); return false; }
+  if (!t.alive && !t.closed && k === 'Enter' && t.ws?.readyState > 1) { tmRestart(t); return false; }
   if ((k === 'Ctrl+C' && t.term.hasSelection()) || k === 'Ctrl+Shift+C') { if (t.term.hasSelection()) copyText(t.term.getSelection()); t.term.clearSelection(); return false; }
   // Ctrl+V: o navegador faz a colagem (evento paste), o xterm só não manda ^V para o shell
   if (k === 'Ctrl+V' || k === 'Ctrl+Shift+V' || k === 'Shift+Insert') return false;
@@ -217,8 +217,7 @@ function tmMenu(e, t) {
 }
 async function tmPick(e) {
   await tmShells();
-  const r = (e.currentTarget || e.target).getBoundingClientRect();
-  const ev = { clientX: r.left, clientY: r.bottom + 4, preventDefault() {}, stopPropagation() {} };
+  const ev = menuBelow(e.currentTarget || e.target);
   const def = tmDefault();
   showMenu(ev, [
     ...TM.shells.map(s => ({ label: s.name + (def && s.id === def.id ? '  ·  padrão' : ''), icon: KIND_ICO[s.kind] || TERM_ICO, action: () => tmOpen(null, s.id) })),
@@ -249,12 +248,7 @@ function tmFileLinks(t) {
 }
 
 // ----- painel: altura, botões, teclas -----
-$('#tmResize').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return; e.preventDefault(); const con = $('#termCon'); const y0 = e.clientY, h0 = con.offsetHeight; document.body.classList.add('resizing-v');
-  const move = (ev) => { con.style.height = Math.max(120, Math.min(innerHeight - 160, h0 + (y0 - ev.clientY))) + 'px'; };
-  const up = () => { document.body.classList.remove('resizing-v'); store.set('termH', con.offsetHeight); TM.active?.fit.fit(); };
-  pointerDrag(e, move, up);
-});
+dragHeight($('#tmResize'), $('#termCon'), 'termH', 120, () => TM.active?.fit.fit());
 $('#termCon').style.height = store.get('termH', 280) + 'px';
 new ResizeObserver(() => { const t = TM.active; if (t && !$('#termCon').hidden) try { t.fit.fit(); } catch {} }).observe($('#tmBody'));
 $('#tmNew').onclick = () => tmOpen();

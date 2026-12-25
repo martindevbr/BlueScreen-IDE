@@ -9,7 +9,7 @@
 //   BS.layout.draggable(alça, { id, title, icon, sides, drop(side) })   gancho 'layout:move' (id, de, para)
 (() => {
   const { $, esc, store, I } = BS;
-  const GEAR = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>';
+  const GEAR = I.panel;
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // como cada painel conhecido aparece na aba; um painel sem entrada usa data-dock-title / o .ttl dele e um ícone genérico
@@ -133,7 +133,7 @@
       }
       G.render();
     });
-    const onInner = new MutationObserver((recs) => { const seen = new Set(); recs.forEach(r => { const p = r.target.closest && r.target.closest('.dock-panel') || r.target.parentElement?.closest('.dock-panel'); if (p && !seen.has(p)) { seen.add(p); G.updStatus(p); } }); });
+    const onInner = new MutationObserver((recs) => { const seen = new Set(); recs.forEach(r => { const p = r.target.closest?.('.dock-panel') || r.target.parentElement?.closest('.dock-panel'); if (p && !seen.has(p)) { seen.add(p); G.updStatus(p); } }); });
     G.adopt = () => {
       panels().forEach(p => {
         p.classList.add('dock-panel');
@@ -171,13 +171,13 @@
   }
   R.bottom = region('bottom', { el: $('#dock'), bar: $('#dockBar'), tabs: $('#dockTabs'), ink: $('#dockInk'), body: $('#dockBody'), resize: $('#dockResize') });
   for (const s of ['top', 'left', 'right']) R[s] = region(s, mkRegion(s));
-  const regionOf = (el) => Object.values(R).find(g => el && el.parentElement === g.body) || null;
+  const regionOf = (el) => Object.values(R).find(g => el?.parentElement === g.body) || null;
 
   // ----- levar um painel para outro lugar -----
   function move(id, to) {
     const p = $('#' + CSS.escape(id));
     // janela do balão (ou painel dentro de uma): quem cuida é o balão
-    if (BS.bubble && BS.bubble.owns && BS.bubble.owns(id)) { BS.bubble.dockTo(id, to); return; }
+    if (BS.bubble?.owns?.(id)) { BS.bubble.dockTo(id, to); return; }
     if (!p) return;
     const from = regionOf(p);
     if (to === 'float') { floatPanel(p); return; }
@@ -244,11 +244,11 @@
   const D = { on: false, opt: null, side: null };
   const ALL = ['top', 'left', 'float', 'right', 'bottom'];
   // onde os destinos ficam: as bordas do editor (as da janela inteira, para o painel de arquivos)
-  const frame = () => (D.opt && D.opt.edges ? $('#app') : $('#editor')).getBoundingClientRect();
+  const frame = () => (D.opt?.edges ? $('#app') : $('#editor')).getBoundingClientRect();
   // a área de cada destino, para a prévia
   function areaOf(side, x, y) {
     const ed = $('#editor').getBoundingClientRect(), app = $('#app').getBoundingClientRect();
-    if (D.opt && D.opt.id === 'tool') { const tw = $('#tool').offsetWidth || 300; return side === 'right' ? { x: app.right - tw - 6, y: ed.top, w: tw, h: ed.height } : { x: app.left + 52, y: ed.top, w: tw, h: ed.height }; }
+    if (D.opt?.id === 'tool') { const tw = $('#tool').offsetWidth || 300; return side === 'right' ? { x: app.right - tw - 6, y: ed.top, w: tw, h: ed.height } : { x: app.left + 52, y: ed.top, w: tw, h: ed.height }; }
     const t = Math.min(ed.height * .4, 260), w = Math.min(ed.width * .4, 380);
     if (side === 'left') return { x: ed.left, y: ed.top, w, h: ed.height };
     if (side === 'right') return { x: ed.right - w, y: ed.top, w, h: ed.height };
@@ -315,14 +315,14 @@
   function startDrag(e, opt) {
     const x0 = e.clientX, y0 = e.clientY; let started = false;
     const mv = (ev) => {
-      if (!started) { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return; started = true; opt.onStart && opt.onStart(); show(opt); document.body.classList.add('ly-dragging'); }
+      if (!started) { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return; started = true; opt.onStart?.(); show(opt); document.body.classList.add('ly-dragging'); }
       ev.preventDefault(); hover(ev.clientX, ev.clientY);
     };
     const up = () => {
       document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('keydown', esc_);
       document.body.classList.remove('ly-dragging');
       if (!started) return;
-      const side = hide(); opt.onEnd && opt.onEnd();
+      const side = hide(); opt.onEnd?.();
       if (side) opt.drop(side);
     };
     const esc_ = (ev) => { if (ev.key === 'Escape') { D.side = null; hide(); started = false; up(); } };
@@ -347,7 +347,7 @@
     move: (id, to) => id === 'tool' ? toolSide(to) : move(id, to),
     sideOf(id) {
       if (id === 'tool') return L.tool;
-      if (BS.bubble && BS.bubble.sideOf) { const s = BS.bubble.sideOf(id); if (s) return s; }
+      if (BS.bubble?.sideOf) { const s = BS.bubble.sideOf(id); if (s) return s; }
       const g = regionOf($('#' + CSS.escape(id))); return g ? g.side : (L.panels[id] || null);
     },
     remember(id, side) { if (side) L.panels[id] = side; else delete L.panels[id]; saveLayout(); },

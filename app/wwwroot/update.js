@@ -5,11 +5,11 @@
 const { $, esc, store, toast } = bs;
 const post = (p) => bs.api(p, {}, { method: 'POST', headers: { 'X-BlueScreen': 'ui' } });
 const IC = {
-  up: '<svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
-  ok: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
-  x: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  commit: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M3 12h5.8M15.2 12H21"/></svg>',
-  bolt: '<svg class="i" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  up: I.up,
+  ok: I.lint,
+  x: I.x,
+  commit: svg('<circle cx="12" cy="12" r="3.2"/><path d="M3 12h5.8M15.2 12H21"/>'),
+  bolt: svg('M13 2 4 14h7l-1 8 9-12h-7z'),
 };
 const U = { info: null, poll: null };
 
