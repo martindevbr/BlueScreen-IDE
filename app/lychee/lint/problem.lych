@@ -4,7 +4,11 @@ import "std/regex"
 import "../base"
 
 // `end_line` e `end_col`: o fim do trecho; 0 quando só se sabe o começo.
-struct Problem { line int  col int  sev str  msg str  rule str  end_line int  end_col int }
+// `fixes`: o que resolve o problema com um clique.
+struct Problem { line int  col int  sev str  msg str  rule str  end_line int  end_col int  fixes []Fix }
+
+// Troca o trecho, que era `was`, por `text`.
+struct Fix { title str  line int  col int  end_line int  end_col int  was str  text str }
 
 // `client`: "ts" quando o verificador do próprio editor completa. `quiet`: este tipo não tem conferência ao vivo.
 struct Result { tool str  problems []Problem  note str  client str  quiet bool  extra int }
@@ -171,5 +175,5 @@ fn result_json(r Result) str {
 	s := _Shown{tool: base.opt(r.tool), problems: r.problems, note: base.opt(r.note), client: base.opt(r.client)}
 	if r.quiet { s.live = false }
 	if r.extra > 0 { s.extra = r.extra }
-	return replace(replace(base.json(s), ",\"end_line\":0,\"end_col\":0", ""), ",\"extra\":null", "")
+	return replace(replace(replace(base.json(s), ",\"end_line\":0,\"end_col\":0", ""), ",\"fixes\":[]", ""), ",\"extra\":null", "")
 }

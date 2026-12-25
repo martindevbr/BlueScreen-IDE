@@ -6,6 +6,7 @@ async function boot() {
   const sess = await fetch('/api/session').then(r => r.json()).catch(() => { throw new Error('o servidor do BlueScreen não respondeu'); });
   S.remote = !!sess.remote;
   if (sess.remote && !sess.authed) { splash(); showLogin(); return; }
+  if (await rcRecall()) return; // recarrega com o que a página lembrava, ainda atrás da tela de abertura
   try { await start(); } finally { splash(); }
   // a janela recarregou para aplicar um plugin: a tela de onde ele foi ligado (a loja) volta para a frente
   if (S.reopenPage) { BS.pages.open(S.reopenPage); S.reopenPage = null; }
