@@ -147,11 +147,11 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 | Programa | 23,2 MB | 3,6 MB, com o Automator |
 | Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
 | Do início até atender | 31 a 47 ms | 28 a 46 ms |
-| Memória parado (privada) | 3 MB | **30 MB** |
-| Memória com o projeto de 10.000 arquivos, depois de índice, buscas e 30 arquivos (privada) | 11 MB | **59 MB** (eram 130) |
+| Memória parado (privada) | 3 MB | 8 MB (eram 30) |
+| Memória com o projeto de 10.000 arquivos, depois de índice, buscas e 30 arquivos (privada) | 11 MB | 18 MB (eram 130) |
 | Índice, lendo o disco | 101 a 124 ms | **129 a 146 ms** |
 | Índice guardado | 8 a 11 ms | 2 ms |
-| Pico da memória no mesmo uso | 19 MB | **82 MB** (eram 212) |
+| Pico da memória no mesmo uso | 19 MB | não medido de novo (eram 212) |
 | Busca de texto raro | 149 a 370 ms | 149 a 151 ms |
 | Busca de texto comum | 24 a 67 ms | 5 ms |
 | Busca com regex | 151 a 175 ms | 151 a 203 ms |
@@ -162,14 +162,14 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 O tempo até a página estar pronta (0,4 a 1,4 s) é quase todo do navegador e igual nos dois.
 
-A memória foi medida com `tests/medir.lych` (os outros valores são da etapa 1). Dos 30 MB parado, 17 são o servidor HTTP da linguagem com 12 threads esperando; um programa que só responde "oi" gasta o mesmo. O que baixou o resto: a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. Com o `attempt` da próxima versão da linguagem, cada pedido pode rodar assim sem o risco de um erro derrubar a IDE: medido no ramo `lychee-pedido-em-thread`, 47 MB em vez de 59.
+A memória foi medida com `tests/medir.lych` (a do Lychee em 25/12, com a 0.44.0; os outros valores são da etapa 1). O que baixou: o servidor HTTP da linguagem começa com quatro threads em vez de doze, a lista de arquivos mora num arquivo, a varredura do disco roda numa thread que acaba (é só aí que a memória volta ao Windows) e há uma busca por vez. O pico que `medir` mostra soma os processos do Git que o núcleo abre, uns 25 MB cada; o do núcleo sozinho não está medido.
 
 Comparação de respostas (`tests/comparar.lych`): 620 pedidos, execuções e conversas; 573 iguais, 47 diferentes de propósito, cada um com o motivo ao lado. `tests/seguranca.lych`: 71 pedidos hostis, todos recusados.
 
 ## Riscos
 
 1. **O que `guard` não segura:** falta de memória, um erro dentro de uma DLL e as threads da própria biblioteca. O que uma thread permanente usava na hora do erro só volta ao Windows quando ela acaba.
-2. **Memória.** Cada thread do servidor guarda até 64 MB do que já usou. As partes grandes foram para threads que acabam, mas o núcleo novo ainda gasta cinco vezes o do Rust.
+2. **Memória.** Cada thread do servidor guarda até 64 MB do que já usou. As partes grandes foram para threads que acabam; parado, o núcleo novo gasta 8 MB contra 3 do Rust.
 3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
 4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
 5. **Automator.** Cada fluxo roda num processo próprio, então o risco 1 não vale para ele. O que ainda não foi rodado de verdade está em [LYCHEE-AUTOMATOR.md](LYCHEE-AUTOMATOR.md).
