@@ -21,6 +21,13 @@ struct Route { name str  only str  lan str  do fn(Req) !Response }
 // Vale pela rede só para um plugin que diz `"lan": true`.
 const OF_PLUGIN = "plugin"
 
+fn _where(r Req) !work.Place { return work.Place{h: r.app.hub, eye: r.app.watcher, project: project(r)?, tmp: _tmp(r.app)} }
+
+fn _search_live(r Req) !Response {
+	if !ws_gate(r.http) { return refuse(403, "origem não permitida") }
+	return ws_accept(r.http, work.search_live, work.Live{at: _where(r)?, q: _query(r)})
+}
+
 fn _full(name str, lan str, do fn(Req) !Response) Route {
 	cut := find(name, " ")
 	return Route{name: name[cut + 1..], only: name[..max(0, cut)], lan: lan, do: do}
@@ -66,7 +73,8 @@ fn _table() []Route {
 		_json("project/info", "GET", _about),
 		_json("tree", "GET", _tree),
 		_full("index", "GET", _index),
-		_json("search", "GET", r => work.search(r.app.hub, project(r)?, _query(r), _tmp(r.app))?),
+		_json("search", "GET", r => work.search(_where(r)?, _query(r))?),
+		_full("search/ws", "", _search_live),
 		_json("overview", "GET", _overview),
 		_json("watch", "GET", _watch),
 		_json("lint", "GET POST", _lint),

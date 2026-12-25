@@ -74,4 +74,3 @@ fn _near(project str, rel str, depth int, skip fn(str) bool, out []str) {
 		_near(project, under(rel, e.name), depth + 1, skip, out)
 	}
 }
-

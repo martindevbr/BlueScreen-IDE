@@ -179,11 +179,11 @@ Comparação de respostas (`tests/comparar.lych`): 620 pedidos, execuções e co
 As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 
 1. **Nada se perde numa queda.** O texto não salvo é guardado na pasta da IDE enquanto se digita; no Rust só existia na página. Já feito, também para os arquivos da própria IDE: veja "O que não foi salvo" em [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Vê-se: depois de uma queda de energia, a aba volta com o que estava escrito.
-2. **Terminal que sobrevive ao recarregar.** O shell pertence ao núcleo, não à conexão. Vê-se: recarregar a página traz o terminal de volta com a saída.
+2. **Terminal que sobrevive ao recarregar.** O shell pertence ao núcleo, não à conexão. Já feito: cada um tem uma thread (`term/rooms.lych`) que guarda o último 1 MB da saída; fechar a aba encerra o shell, e um que ficou sem página e sem nada rodando fecha em 10 minutos. Vê-se: recarregar a página traz o terminal de volta com a saída.
 3. **Salvar sem corrida.** A conferência "o arquivo mudou no disco?" e a troca do arquivo ficam seguidas no núcleo, uma gravação por vez no mesmo arquivo. Já feito. Vê-se: o aviso de conflito aparece sempre, nunca uma gravação por cima.
 4. **Projeto desconhecido não roda nada sozinho.** Abrir um repositório baixado hoje já pode iniciar servidores de linguagem e tarefas dele. Vê-se: na primeira vez a IDE pergunta se a pasta é de confiança; até lá, só edita.
-5. **Busca que mostra enquanto acha.** Hoje a resposta vem inteira, ou cortada aos 8 segundos. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
-6. **Índice que acompanha o disco.** O vigia atualiza o índice em vez de refazê-lo a cada 60 segundos. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
+5. **Busca que mostra enquanto acha.** A resposta vinha inteira, ou cortada aos 8 segundos. Já feito na IDE (`/api/search/ws`, até 60 segundos); pela rede continua como era. Vê-se: os primeiros resultados aparecem logo, e dá para cancelar.
+6. **Índice que acompanha o disco.** A lista vale enquanto a vigia não vê arquivo novo, apagado ou renomeado, e aí é refeita na hora do pedido, em vez de a cada 60 segundos. Já feito. Vê-se: um arquivo recém-criado já é achado, e o projeto grande não engasga.
 7. **Abrir mais rápido.** A página pede dezenas de arquivos soltos ao abrir; juntos e já comprimidos são um pedido. Vê-se: tempo até poder digitar.
 8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Já feito. Vê-se: nunca se fica sem IDE.
 9. **Menos memória parada.** Vê-se no Gerenciador de Tarefas com a IDE minimizada.

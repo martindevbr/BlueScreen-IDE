@@ -228,6 +228,7 @@ function xsTree(paths) {
     const all = XS.treeDirs.has('*');
     const dirs = Object.keys(S.tree).filter(k => all || XS.treeDirs.has(k)); XS.treeDirs.clear();
     SE.index = null; SE.indexFor = null; // Buscar em tudo relê a lista de arquivos
+    if ($('#se') && !$('#se').hidden) seIndex().then(() => { if (!$('#se').hidden && SE.tab !== 'text') { seBuild(); seRender(true); } });
     // busca as pastas novas antes de trocar: a árvore não pisca nem fecha
     const got = await Promise.all(dirs.map(d => api('tree', { project: proj, dir: d, compact: S.compact ? '1' : '0' }).then(items => [d, items]).catch(() => null)));
     if (!S.project || S.project.path !== proj) return;
@@ -257,6 +258,7 @@ function xsRefresh(vcs) {
 }
 function xsEvents(proj, r) {
   const touched = new Set((r.files || []).map(f => f.p));
+  if (r.all || touched.size) SE.textOld = true; // a próxima busca de texto lê de novo
   const tabs = S.tabs.filter(t => t.project === proj && t.editable && !t.owner);
   tabs.filter(t => r.all || touched.has(t.path)).forEach(t => xsCheck(t));
   const struct = (r.files || []).filter(f => f.k !== 'change').map(f => f.p);

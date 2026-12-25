@@ -27,7 +27,7 @@ fn _tree(r Req) !str {
 
 fn _overview(r Req) !str {
 	dir := project(r)?
-	return work.overview(r.app.hub, dir, base.list_of(map(tasks.detect(dir, "").systems, tasks.system_json)), _tmp(r.app))?
+	return work.overview(r.app.hub, r.app.watcher, dir, base.list_of(map(tasks.detect(dir, "").systems, tasks.system_json)), _tmp(r.app))?
 }
 
 fn _watch(r Req) !str {
@@ -64,7 +64,7 @@ struct _Whole { files int  lines int  ms int  problems []_Found }
 fn _lint_project(r Req) !str {
 	dir := project(r)?
 	t := time_ms()
-	files := filter(work.own_paths(r.app.hub, dir, _tmp(r.app))?, f => lint.has_code(f))
+	files := filter(work.own_paths(r.app.hub, r.app.watcher, dir, _tmp(r.app))?, f => lint.has_code(f))
 	out := _Whole{files: len(files)}
 	for c in base.together(dir, files, min(cpus(), 4), _check_one) {
 		out.lines += c.lines
@@ -138,7 +138,7 @@ fn _about(r Req) !str {
 fn _tmp(app App) str { return app.home + "\\tmp" }
 
 fn _index(r Req) !Response {
-	ix := work.index_of(r.app.hub, project(r)?, flag(r, "fresh"), _tmp(r.app))?
+	ix := work.index_of(r.app.hub, r.app.watcher, project(r)?, flag(r, "fresh"), _tmp(r.app))?
 	out := reply(200, "")
 	if flag(r, "meta") { out.file = ix.list } else { out.body = work.index_list(ix)? }
 	if ix.cut { out.headers["X-Index-Truncated"] = "${work.MAX_INDEX}" }

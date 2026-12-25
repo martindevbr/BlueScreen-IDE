@@ -123,7 +123,7 @@ function seBuild() {
     if (!q.trim()) items.push({ type: 'note', text: 'Digite para buscar em todos os arquivos do projeto. Aa diferencia maiúsculas; .* usa regex.' });
     else if (SE.text && SE.textQ === seTextKey()) {
       if (SE.text.error) items.push({ type: 'note', text: SE.text.error });
-      else { items = SE.text.hits.map(h => ({ type: 'hit', h })); if (!items.length) items.push({ type: 'note', text: 'Nada encontrado.' }); }
+      else { items = SE.text.hits.map(h => ({ type: 'hit', h })); if (SE.text.running) items.push({ type: 'note', text: 'Procurando…', spin: true }); else if (!items.length) items.push({ type: 'note', text: 'Nada encontrado.' }); }
     } else items.push({ type: 'note', text: 'Procurando…', spin: true });
   }
   if (!items.some(x => x.type !== 'sec' && x.type !== 'note') && !items.some(x => x.type === 'note') && q.trim()) items.push({ type: 'note', text: 'Nada encontrado' + (t === 'all' ? '. Tab troca de aba; a aba Texto busca dentro dos arquivos.' : '.') });
@@ -155,7 +155,7 @@ function seRow(x, i) {
 function seRender(keepScroll) {
   const box = $('#se'); if (!box || box.hidden) return;
   $('#seTabs').innerHTML = SE_TABS.map(([k, l]) => `<button data-tab="${k}" class="${SE.tab === k ? 'on' : ''}">${l}</button>`).join('');
-  $('#seOpts').innerHTML = SE.tab === 'text' ? `<button id="seCase" class="${SE.case ? 'on' : ''}" title="Diferenciar maiúsculas">Aa</button><button id="seRegex" class="${SE.regex ? 'on' : ''}" title="Expressão regular">.*</button>` + (SE.text && SE.textQ === seTextKey() && !SE.text.error ? `<span class="cnt2">${SE.text.hits.length}${SE.text.truncated ? '+' : ''} em ${SE.text.files} arquivo(s)</span>` : '') : (S.project ? `<span class="cnt2">${esc(S.project.name)}</span>` : '');
+  $('#seOpts').innerHTML = SE.tab === 'text' ? `<button id="seCase" class="${SE.case ? 'on' : ''}" title="Diferenciar maiúsculas">Aa</button><button id="seRegex" class="${SE.regex ? 'on' : ''}" title="Expressão regular">.*</button>` + (SE.text && SE.textQ === seTextKey() && !SE.text.error ? `<span class="cnt2">${SE.text.hits.length}${SE.text.truncated ? '+' : ''} em ${SE.text.files} arquivo(s)${SE.text.running && SE.text.of ? ` · ${Math.round(100 * SE.text.seen / SE.text.of)}%` : ''}</span>` : '') : (S.project ? `<span class="cnt2">${esc(S.project.name)}</span>` : '');
   $('#seIn').placeholder = { all: 'Buscar em tudo (classes, arquivos, ações)', classes: 'Classe (CamelHumps: PaCo, pacote.Classe, Classe:linha)', files: 'Arquivo (nome, pasta/arquivo, arquivo:linha)', text: 'Texto em todos os arquivos', actions: 'Ação' }[SE.tab];
   const list = $('#seList'); const st = list.scrollTop;
   list.innerHTML = SE.items.map(seRow).join('');
@@ -169,15 +169,35 @@ function seRender(keepScroll) {
 }
 function seTextSearch() {
   clearTimeout(SE.textTimer);
+  if (SE.textQ !== seTextKey() || SE.tab !== 'text') seStop();
   if (SE.tab !== 'text' || !SE.q.trim() || !S.project) { seBuild(); seRender(); return; }
-  const key = seTextKey(); if (SE.textQ === key && SE.text) { seBuild(); seRender(); return; }
-  SE.text = null; SE.textQ = key; seBuild(); seRender();
+  const key = seTextKey(); if (SE.textQ === key && SE.text && !SE.textOld) { seBuild(); seRender(); return; }
+  SE.text = null; SE.textOld = false; SE.textQ = key; seBuild(); seRender();
   const seq = ++SE.seq;
   SE.textTimer = setTimeout(async () => {
+    if (!S.remote) return seLive(key, seq);
     let r; try { r = await api('search', { project: S.project.path, q: SE.q, case: SE.case ? '1' : null, regex: SE.regex ? '1' : null }); } catch (e) { r = { error: e.message, hits: [] }; }
     if (seq !== SE.seq) return; SE.text = r; seBuild(); seRender();
   }, 250);
 }
+// os resultados aparecem enquanto a busca anda; fechar a conexão desiste dela
+function seLive(key, seq) {
+  const u = new URL('/api/search/ws', location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  u.searchParams.set('project', S.project.path); u.searchParams.set('q', SE.q);
+  if (SE.case) u.searchParams.set('case', '1'); if (SE.regex) u.searchParams.set('regex', '1');
+  const ws = SE.live = new WebSocket(u), r = { hits: [], files: 0, running: true, seen: 0, of: 0 }; let drawn = 0, later = null;
+  const draw = () => { later = null; drawn = Date.now(); if (SE.live !== ws) return; SE.text = r; seBuild(); seRender(true); };
+  const soon = () => { if (!later) later = setTimeout(draw, Math.max(0, 80 - (Date.now() - drawn))); };
+  const over = (error) => { if (!r.running) return; r.running = false; if (error) { r.error = error; r.hits = []; } soon(); };
+  ws.onmessage = (e) => {
+    if (seq !== SE.seq) return ws.close();
+    const m = JSON.parse(e.data); if (m.error) return over(m.error);
+    r.files = m.files; if (m.done) { r.truncated = m.truncated; return over(); }
+    r.hits.push(...m.hits); r.seen = m.seen; r.of = m.of; soon();
+  };
+  ws.onclose = () => over(r.hits.length ? '' : 'A busca parou no meio. Tente de novo.');
+}
+function seStop() { const ws = SE.live; SE.live = null; if (ws) { ws.close(); if (SE.text?.running) SE.text = null; } }
 function seTab(t) { SE.tab = t; SE.sel = 0; store.set('seTab', t); if (t === 'text') seTextSearch(); else { seBuild(); seRender(); } $('#seIn').focus(); }
 async function seGo(i) {
   const x = SE.items[i];
@@ -221,7 +241,7 @@ function seSelectRange(line, col, len) {
   if (!editor || !S.active || S.active.mode !== 'editor') return;
   setTimeout(() => { editor.setSelection(new monaco.Range(line, col, line, col + len)); editor.revealRangeInCenter(new monaco.Range(line, col, line, col + len)); editor.focus(); }, 150);
 }
-function seClose() { const b = $('#se'); if (b) b.hidden = true; $('#seBack')?.setAttribute('hidden', ''); }
+function seClose() { seStop(); const b = $('#se'); if (b) b.hidden = true; $('#seBack')?.setAttribute('hidden', ''); }
 async function openSearch(tab) {
   let box = $('#se');
   if (!box) {

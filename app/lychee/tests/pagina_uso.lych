@@ -55,7 +55,21 @@ fn _searching(x Ide) ! {
 	longan.wait_for(p, "#seIn")?
 	longan.type(p, "pseudoconsole")?
 	longan.until(p, "o achado na busca", "[...document.querySelectorAll('#seList *, .se-list *')].some(e => e.textContent.includes('abre o pseudoconsole'))")?
+	longan.until(p, "a busca terminada", "SE.text && !SE.text.running && SE.text.hits.length === 1")?
 	longan.shot(p, "busca")?
+	longan.press(p, "Escape")?
+	longan.wait_gone(p, "#seIn")?
+
+	// um arquivo que acabou de nascer entra na mesma busca, sem esperar
+	put(x, "src\\nova.rs", "// outro pseudoconsole\n")?
+	longan.until(p, "a página avisada", "SE.textOld === true")?
+	longan.press(p, "Ctrl+Shift+F")?
+	longan.wait_for(p, "#seIn")?
+	longan.until(p, "os dois achados", "SE.text && !SE.text.running && SE.text.hits.length === 2")?
+	// uma expressão errada é explicada
+	longan.eval(p, "SE.regex = true; $('#seIn').value = '('; SE.q = '('; seTextSearch()")?
+	longan.until(p, "o motivo", "!!SE.text?.error && document.querySelector('#seList .se-note').textContent === SE.text.error")?
+	longan.eval(p, "SE.regex = false; store.set('seRegex', false)")?
 	longan.press(p, "Escape")?
 	longan.wait_gone(p, "#seIn")?
 

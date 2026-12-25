@@ -16,6 +16,7 @@ const GATHER = 150
 const SETTLE = 15
 enum Msg {
 	Ask(str, int, chan str)
+	Still(str, int, chan ?[]str)
 	News(int, []win.Change)
 	Ready(int)
 	Gone(int)
@@ -48,6 +49,22 @@ fn poll(w Watcher, root str, since int) str {
 	reply := make(chan str)
 	send(w.inbox, Ask(root, since, reply))
 	return recv(reply) or base.json(_Answer{seq: max(0, since), native: true})
+}
+
+// O número de agora, para perguntar depois com `moved`; -1 onde o Windows não avisa.
+fn mark(w Watcher, root str) int {
+	a := json_decode[_Answer](poll(w, root, -1)) or return -1
+	if !a.native { return -1 }
+	return a.seq
+}
+
+// O que nasceu, sumiu ou mudou de nome em `root` desde que `mark` deu `since`. `none`: não se sabe, ou mudou algo que
+// decide como o projeto é lido, e então só olhando tudo de novo.
+fn moved(w Watcher, root str, since int) ?[]str {
+	if since < 0 || !hub.sprouted(w.seed) { return none }
+	reply := make(chan ?[]str)
+	send(w.inbox, Still(root, since, reply))
+	return recv(reply) or none
 }
 
 fn _listen(id int, h int, inbox chan Msg) {
@@ -87,6 +104,10 @@ fn _run(inbox chan Msg, seq int) {
 		if !guard.safe("a vigia do projeto", () => _handle(s, m)) {
 			_start_over(s)
 			if x := _asker(m) { close(x) }
+			match m {
+				Still(_root, _since, reply) { close(reply) }
+				else { }
+			}
 		}
 		_check(s)
 	}
@@ -96,6 +117,7 @@ fn _handle(s _State, m Msg) {
 	match m {
 		Ask(root, since, reply) { _ask(s, root, since, reply) }
 		News(id, list) { _news(s, id, list) }
+		Still(root, since, reply) { send(reply, _moved(s, base.fold_case(root), since)) }
 		Ready(id) {
 			for k, w in s.watches {
 				if w.id == id { w.ready = time_ms() }
@@ -218,6 +240,22 @@ fn _tick(s _State) {
 	}
 }
 
+fn _moved(s _State, key str, since int) ?[]str {
+	w := s.watches[key] or return none
+	if w.dead || since < w.first || since < w.dropped || since > _seq(w) { return none }
+	// quem pergunta também usa a vigia
+	w.last = time_ms()
+	fresh := filter(w.events, e => e.seq > since)
+	if any(fresh, e => e.kind == "all" || _shapes(e.path)) { return none }
+	return map(filter(fresh, e => e.kind == "add" || e.kind == "remove"), e => e.path)
+}
+
+// Um fonte Java muda de tipo, e os arquivos de build dizem onde ficam os fontes.
+fn _shapes(path str) bool {
+	name := lower(base.file_name(path))
+	return ends_with(name, ".java") || ends_with(name, ".gradle") || ends_with(name, ".gradle.kts") || contains(["pom.xml", "build.xml", ".classpath"], name)
+}
+
 fn _has_news(w _Watch, since int) bool { return _seq(w) != since || since < w.dropped }
 
 fn _collect(w _Watch, since int) str {
@@ -258,6 +296,26 @@ test "um erro na vigia não a encerra" {
 	a := poll(w, d, 9223372036854775807)
 	if !contains(a, "\"all\":true") { a = poll(w, d, 9223372036854775807) }
 	assert contains(a, "\"all\":true") && contains(a, "\"native\":true")
+	win.delete_all(d)
+}
+
+test "a lista de arquivos continua a mesma" {
+	d := win.temp_dir("watch-lista")
+	write_file(d + "\\a.txt", "1")?
+	w := watch_start()
+	assert moved(w, d, 0) == none
+	n := mark(w, d)
+	none_ := make([]str, 0)
+	assert n >= 0 && moved(w, d, n) == none_
+	write_file(d + "\\a.txt", "2")?
+	sleep(150)
+	assert moved(w, d, n) == none_
+	write_file(d + "\\b.txt", "1")?
+	sleep(150)
+	assert moved(w, d, n) == ["b.txt"] && moved(w, d, mark(w, d)) == none_
+	write_file(d + "\\pom.xml", "1")?
+	sleep(150)
+	assert moved(w, d, n) == none
 	win.delete_all(d)
 }
 
