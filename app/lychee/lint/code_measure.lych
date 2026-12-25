@@ -130,7 +130,7 @@ fn _unused(p _Pass, x Code) {
 	s := x.s
 	places := make(map[str][]int)
 	for v in p.vars { places[v.name] = [] }
-	dollar := contains(["js", "ts", "tsx"], x.g.id)
+	dollar := x.g.script
 	notes := x.notes
 	note := 0
 	i := 0
@@ -162,39 +162,39 @@ fn _weight(x Code, i int) int {
 	id := x.g.id
 	w := t.text
 	if t.kind == 'o' {
-		if w == "&&" || w == "||" { return pick(id != "sh" && _joins(x, i), 1, 0) }
+		if _is("&& ||", w) { return pick(id != "sh" && _joins(x, i), 1, 0) }
 		if w == "?" { return pick(_chooses(x, i), 1, 0) }
 		if w == "=>" { return pick(id == "rs", 1, 0) }
 		return pick(id == "sh" && w == ")" && t.mate < 0, 1, 0)
 	}
 	if t.kind != 'w' { return 0 }
 	if id == "ps1" { w = lower(w) }
-	if !_is(" if for foreach while until unless loop do repeat catch except elif elsif elseif case default when and or ", w) || !_plain(x, i) { return 0 }
-	if w == "and" || w == "or" { return pick(contains(["py", "lua", "rb", "php"], id) || (id == "ps1" && _word(x, i - 1) == "-"), 1, 0) }
+	if !_is("if for foreach while until unless loop do repeat catch except elif elsif elseif case default when and or", w) || !_plain(x, i) { return 0 }
+	if _is("and or", w) { return pick(_is("py lua rb php", id) || (id == "ps1" && _word(x, i - 1) == "-"), 1, 0) }
 	if id == "py" { return pick(w == "elif" || (w == "case" && has(x.ends, i)) || (w == "if" && !has(x.ends, i) && !_filter(x, i)), 1, pick(has(x.ends, i) && w != "case", 2, 0)) }
-	if id == "rb" { return pick(w == "elsif" || w == "when", 1, pick(has(x.ends, i) && _is(" if unless while until for ", w), 2, 0)) }
-	if id == "lua" { return pick(w == "elseif", 1, pick(_is(" if for while repeat ", w), 2, 0)) }
-	if id == "sh" { return pick(_is(" for while until ", w) && _command(x, i), 2, 0) }
+	if id == "rb" { return pick(_is("elsif when", w), 1, pick(has(x.ends, i) && _is("if unless while until for", w), 2, 0)) }
+	if id == "lua" { return pick(w == "elseif", 1, pick(_is("if for while repeat", w), 2, 0)) }
+	if id == "sh" { return pick(_is("for while until", w) && _command(x, i), 2, 0) }
 	p := _word(x, i - 1)
 	// A if b => c, num match, não é um if
 	if w == "if" { return pick(p == "else", 1, pick(id == "rs" && _guards(x, i), 0, 2)) }
 	if w == "elseif" { return 1 }
-	if w == "case" || w == "default" {
-		if id == "kt" || id == "rs" || id == "ps1" || (w == "default" && (contains(["js", "ts", "tsx", "go", "php"], id) || !contains([":", "->"], _word(x, i + 1)))) { return 0 }
+	if _is("case default", w) {
+		if _is("kt rs ps1", id) || (w == "default" && (_is("js ts tsx go php", id) || !_at(x, i + 1, ": ->"))) { return 0 }
 		// vários rótulos juntos são um caso só no C#
 		return pick(id == "cs" && p == ":", 0, 1)
 	}
-	if w == "for" && id == "rs" { return pick(contains(["{", "}", ";", ":", "=", "=>", "(", ","], p) && _word(x, i + 1) != "<", 2, 0) }
+	if w == "for" && id == "rs" { return pick(_is("{ } ; : = => ( ,", p) && _word(x, i + 1) != "<", 2, 0) }
 	if w == "while" && p == "}" && x.toks[i - 1].mate > 0 && lower(_word(x, x.toks[i - 1].mate - 1)) == "do" { return 0 }
 	if w == "loop" { return pick(id == "rs", 2, 0) }
-	if w == "foreach" { return pick(id == "cs" || id == "php" || (id == "ps1" && p != "|"), 2, 0) }
-	if w == "catch" { return pick(contains(["c", "go", "rs"], id), 0, 2) }
-	return pick(w == "for" || w == "while" || (w == "do" && id != "go" && id != "rs"), 2, 0)
+	if w == "foreach" { return pick(_is("cs php", id) || (id == "ps1" && p != "|"), 2, 0) }
+	if w == "catch" { return pick(_is("c go rs", id), 0, 2) }
+	return pick(_is("for while", w) || (w == "do" && !_is("go rs", id)), 2, 0)
 }
 
 fn _guards(x Code, i int) bool {
 	k := i
-	while k < len(x.toks) && !contains(["{", "}", ";", ","], _word(x, k)) {
+	while k < len(x.toks) && !_at(x, k, "{ } ; ,") {
 		if _word(x, k) == "=>" { return true }
 		k = _next(x, k)
 	}
@@ -206,23 +206,23 @@ fn _joins(x Code, i int) bool {
 	if i == 0 || i + 1 >= len(x.toks) || !_ends_value(x, i - 1) { return false }
 	if x.g.id != "cpp" || x.toks[i].text != "&&" { return true }
 	gap := x.toks[i - 1].end < x.toks[i].at
-	return !contains([")", ",", ">", "...", "="], _word(x, i + 1)) && gap == (x.toks[i].end < x.toks[i + 1].at)
+	return !_at(x, i + 1, ") , > ... =") && gap == (x.toks[i].end < x.toks[i + 1].at)
 }
 
 fn _ends_value(x Code, i int) bool {
 	t := x.toks[i]
 	if t.kind == 'w' { return !_is(_VALUE_NOT, t.text) }
-	return t.kind == 'n' || t.kind == 's' || contains([")", "]", "}", "++", "--", ">"], t.text)
+	return t.kind == 'n' || t.kind == 's' || _is(") ] } ++ -- >", t.text)
 }
 
 // a ? b : c, e não um tipo que pode faltar.
 fn _chooses(x Code, i int) bool {
 	id := x.g.id
-	if contains(["go", "rs", "kt", "ps1", "lua", "sh", "py"], id) || i == 0 || i + 1 >= len(x.toks) || !_ends_value(x, i - 1) { return false }
+	if _is("go rs kt ps1 lua sh py", id) || i == 0 || i + 1 >= len(x.toks) || !_ends_value(x, i - 1) { return false }
 	before := x.toks[i - 1].end < x.toks[i].at
 	after := x.toks[i].end < x.toks[i + 1].at
-	if (contains(["ts", "tsx", "cs", "rb"], id) && !before) || (contains(["rb", "php"], id) && !after) { return false }
-	return !contains([":", ")", ",", "=", ">", "->", ".", "["], _word(x, i + 1)) || _word(x, i + 1) == "["
+	if (_is("ts tsx cs rb", id) && !before) || (_is("rb php", id) && !after) { return false }
+	return !_at(x, i + 1, ": ) , = > -> . [") || _word(x, i + 1) == "["
 }
 
 // [a for a in b if c]
@@ -231,7 +231,7 @@ fn _filter(x Code, i int) bool {
 	while k >= 0 && x.toks[k].mate <= k {
 		if x.toks[k].text == "for" { return true }
 		if x.toks[k].text == "," { return false }
-		k = pick(x.toks[k].mate >= 0, x.toks[k].mate, k) - 1
+		k = _back(x, k)
 	}
 	return false
 }
@@ -243,9 +243,9 @@ fn _python_blocks(x Code) {
 		at := l.from
 		if _word(x, at) == "async" { at += 1 }
 		w := _word(x, at)
-		if !_is(" if for while except class case ", w) || x.toks[at].kind != 'w' || (w == "case" && !_has_colon(x, l)) { continue }
+		if !_is("if for while except class case", w) || _kind(x, at) != 'w' || (w == "case" && !_has_colon(x, l)) { continue }
 		k := i + 1
-		while k < len(list) && (list[k].indent > l.indent || (list[k].indent == l.indent && contains(["elif", "else"], _word(x, list[k].from)) && _is(" if for while ", w))) { k += 1 }
+		while k < len(list) && (list[k].indent > l.indent || (list[k].indent == l.indent && _at(x, list[k].from, "elif else") && _is("if for while", w))) { k += 1 }
 		x.ends[at] = list[k - 1].to - 1
 	}
 }
@@ -255,8 +255,8 @@ fn _python_names(x Code) map[int]bool {
 	out := make(map[int]bool)
 	for l in logical(x) {
 		k := l.from
-		if k + 2 < l.to && x.toks[k].kind == 'w' && _word(x, k + 1) == ":" && !contains(["else", "try", "finally", "lambda"], x.toks[k].text) { out[k] = true }
-		while k + 2 < l.to && x.toks[k].kind == 'w' && _word(x, k + 1) == "=" {
+		if k + 2 < l.to && _kind(x, k) == 'w' && _word(x, k + 1) == ":" && !_is("else try finally lambda", x.toks[k].text) { out[k] = true }
+		while k + 2 < l.to && _kind(x, k) == 'w' && _word(x, k + 1) == "=" {
 			out[k] = true
 			k += 2
 		}
@@ -268,9 +268,9 @@ fn _class_brace(x Code, i int) bool {
 	k := i - 1
 	while k >= 0 {
 		t := x.toks[k]
-		if t.kind == 'p' || contains(["{", "}", ";", "=", "->", "=>", "("], t.text) { return false }
-		if _is(" class interface enum record struct union object new trait impl namespace ", t.text) { return true }
-		k = pick(t.mate >= 0 && t.mate < k, t.mate, k) - 1
+		if t.kind == 'p' || _is("{ } ; = -> => (", t.text) { return false }
+		if _is("class interface enum record struct union object new trait impl namespace", t.text) { return true }
+		k = _back(x, k)
 	}
 	return false
 }
@@ -281,17 +281,17 @@ const _NOT_TYPES = " return throw new else case default goto package import brea
 fn _declared(x Code, i int, out []int) {
 	id := x.g.id
 	t := x.toks[i]
-	if id == "js" || id == "ts" || id == "tsx" {
-		if t.kind == 'w' && contains(["let", "const", "var"], t.text) && _plain(x, i) && !contains(["as", "<", ",", "declare"], _word(x, i - 1)) { _listed(x, i + 1, out) }
+	if x.g.script {
+		if t.kind == 'w' && _is("let const var", t.text) && _plain(x, i) && !_at(x, i - 1, "as < , declare") { _listed(x, i + 1, out) }
 	} else if id == "rs" {
-		if t.text != "let" || contains(["if", "while", "&&", "("], _word(x, i - 1)) { return }
+		if t.text != "let" || _at(x, i - 1, "if while && (") { return }
 		k := pick(_word(x, i + 1) == "mut", i + 2, i + 1)
-		if contains([":", "=", ";"], _word(x, k + 1)) && x.toks[k].kind == 'w' { append(out, k) }
+		if _at(x, k + 1, ": = ;") && _kind(x, k) == 'w' { append(out, k) }
 	} else if id == "kt" {
-		if (t.text == "val" || t.text == "var") && t.kind == 'w' && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' && _word(x, i + 2) != "." && !contains(["(", ","], _word(x, i - 1)) { append(out, i + 1) }
+		if _is("val var", t.text) && t.kind == 'w' && _kind(x, i + 1) == 'w' && _word(x, i + 2) != "." && !_at(x, i - 1, "( ,") { append(out, i + 1) }
 	} else if id == "rb" {
 		if t.kind == 'w' && _word(x, i + 1) == "=" && (t.nl || _word(x, i - 1) == ";") && (t.text[0] == '_' || (t.text[0] >= 'a' && t.text[0] <= 'z')) { append(out, i) }
-	} else if id == "go" { _go_names(x, i, out) } else if id == "java" || id == "cs" || id == "c" { _typed_names(x, i, out) }
+	} else if id == "go" { _go_names(x, i, out) } else if _is("java cs c", id) { _typed_names(x, i, out) }
 }
 
 // let a = 1, b, c: T = 2
@@ -299,14 +299,14 @@ fn _listed(x Code, i int, out []int) {
 	k := i
 	while k < len(x.toks) {
 		t := x.toks[k]
-		if t.kind == 'w' && !contains(["of", "in"], _word(x, k + 1)) { append(out, k) }
+		if t.kind == 'w' && !_at(x, k + 1, "of in") { append(out, k) }
 		if t.kind != 'w' && t.mate < 0 { return }
 		k = _next(x, k)
 		if _word(x, k) == "!" { k += 1 }
 		angle := 0
 		// o tipo pode ter vírgulas: Map<a, b>
 		if _word(x, k) == ":" {
-			while k < len(x.toks) && !(angle <= 0 && contains(["=", ",", ";", ")", "}"], _word(x, k))) {
+			while k < len(x.toks) && !(angle <= 0 && _at(x, k, "= , ; ) }")) {
 				w := x.toks[k].text
 				if w == "<" { angle += 1 } else if w == ">" { angle -= 1 } else if x.toks[k].nl && angle <= 0 && !_goes_on(x.toks[k - 1], x.toks[k]) { return }
 				k = _next(x, k)
@@ -322,7 +322,7 @@ fn _listed(x Code, i int, out []int) {
 fn _pairs_then(x Code, i int) bool {
 	k := i
 	while _word(x, k) == "[" && _word(x, k + 1) == "]" { k += 2 }
-	return k > i && contains(["=", ";", ","], _word(x, k))
+	return k > i && _at(x, k, "= ; ,")
 }
 
 fn _go_names(x Code, i int, out []int) {
@@ -330,20 +330,20 @@ fn _go_names(x Code, i int, out []int) {
 	if t.text == ":=" {
 		if _word(x, i + 1) == "range" { return }
 		k := i - 1
-		while k > 0 && x.toks[k].kind == 'w' && x.toks[k - 1].text == "," { k -= 2 }
-		if k < 0 || contains(["case", "switch"], _word(x, k - 1)) { return }
+		while k > 0 && _kind(x, k) == 'w' && x.toks[k - 1].text == "," { k -= 2 }
+		if k < 0 || _at(x, k - 1, "case switch") { return }
 		while k < i {
-			if x.toks[k].kind == 'w' { append(out, k) }
+			if _kind(x, k) == 'w' { append(out, k) }
 			k += 2
 		}
-	} else if t.text == "var" && t.kind == 'w' && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' { append(out, i + 1) }
+	} else if t.text == "var" && t.kind == 'w' && _kind(x, i + 1) == 'w' { append(out, i + 1) }
 }
 
 // Tipo nome = 1, outro;
 fn _typed_names(x Code, i int, out []int) {
 	id := x.g.id
 	p := _word(x, i - 1)
-	if !(contains(["{", "}", ";", ":"], p) || (p == "(" && _word(x, i - 2) == "for") || (i > 0 && x.toks[i - 1].kind == 'p')) || x.toks[i].kind != 'w' { return }
+	if !(_is("{ } ; :", p) || (p == "(" && _word(x, i - 2) == "for") || (i > 0 && _kind(x, i - 1) == 'p')) || _kind(x, i) != 'w' { return }
 	k := i
 	n := 0
 	while k < len(x.toks) {
@@ -352,7 +352,7 @@ fn _typed_names(x Code, i int, out []int) {
 			if _is(_NOT_TYPES, t.text) { return }
 			n += 1
 			// o nome é a última palavra
-			if n > 1 && k + 1 < len(x.toks) && contains(["=", ";", ",", "["], _word(x, k + 1)) && !(_word(x, k + 1) == "[" && !_pairs_then(x, k + 1)) { break }
+			if n > 1 && k + 1 < len(x.toks) && _at(x, k + 1, "= ; , [") && !(_word(x, k + 1) == "[" && !_pairs_then(x, k + 1)) { break }
 			if k + 1 < len(x.toks) && _word(x, k + 1) == "." && id != "c" {
 				k += 2
 				n -= 1
@@ -362,7 +362,7 @@ fn _typed_names(x Code, i int, out []int) {
 			angle := 0
 			while k < len(x.toks) {
 				w := x.toks[k].text
-				if contains([";", "(", "{", "}", "&&", "||"], w) { return }
+				if _is("; ( { } && ||", w) { return }
 				if w == "<" { angle += 1 } else if w == ">" { angle -= 1 }
 				if angle == 0 { break }
 				k += 1
@@ -371,26 +371,19 @@ fn _typed_names(x Code, i int, out []int) {
 		k += 1
 	}
 	first := k
-	stop := first
-	while stop < len(x.toks) && _word(x, stop) != ";" && _word(x, stop) != "}" && _word(x, stop) != ")" { stop = _next(x, stop) }
+	stop := _seek(x, first, "; } )")
 	if stop >= len(x.toks) || _word(x, stop) == "}" || (id == "c" && contains(lower(x.s[x.toks[i].at..x.toks[stop].end]), "unused")) { return }
-	while k < stop && x.toks[k].kind == 'w' {
+	while k < stop && _kind(x, k) == 'w' {
 		if _word(x, k + 1) != "[" || id == "java" { append(out, k) }
 		k = _value_end(x, k) + 2
 		while id == "c" && _word(x, k) == "*" { k += 1 }
 	}
 }
 
-fn _measured(name str, text str) str {
-	r := code(name, text) or return "?"
-	return join(map(r.problems, p => "${p.line}:${p.rule}"), " ")
-}
-
 test "medidas e variáveis sem uso" {
-	wrong := make([]str, 0)
 	many := join(make([]str, 26, "a() && "), "")
 	long := repeat("\n", 201)
-	for x in [
+	assert _misses([
 		"a.js¦function f(a, b, c, d, e, f, g, h) {}¦1:too-many-params", "a.js¦const f = (a, b, c, d, e, f, g, h) => 1;¦1:too-many-params", "a.ts¦const f = (a: Map<x, y>, b, c, d, e, f, g): T => 1;¦", "a.js¦function f() { return ${many}b; }¦1:complexity",
 		"a.jsx¦function F() { return <p>{${many}b}</p>; }¦1:complexity", "a.js¦function f() {${long}}¦1:long-function", "a.js¦function f() { if (a) { for (;;) { while (b) { if (c) { do { if (d) { e(); } } while (g); } } } } }¦1:deep-nesting",
 		"a.js¦function f() { if (a) { b(); } else if (c) { d(); } else if (e) { g(); } else if (h) { i(); } else if (j) { k(); } else if (l) { m(); } }¦", "a.py¦x = f\"{(lambda a, b, c, d, e, f, g, h: 1)()}\"\n¦1:too-many-params", "a.py¦def f(a, b, c, d, e, g, h, i=(1, 2)):\n  pass\n¦1:too-many-params",
@@ -402,10 +395,5 @@ test "medidas e variáveis sem uso" {
 		"a.rs¦fn f() { let a = 1; let b = 2; println!(\"{b}\"); }¦1:unused-variable", "a.java¦class A { int b = 1; void f() { int a = 1; String[][] c = {}; g(c); } }¦1:unused-variable", "a.java¦class A { void f() { g(new B() { int c = 1; }); } }¦",
 		"a.cs¦class A { void F() { var a = 1; using var b = c; } }¦1:unused-variable", "a.kt¦fun f() {\n val a = 1\n}¦2:unused-variable", "a.rb¦def f\n  a = 1\n  nil\nend¦2:unused-variable", "a.go¦func f() {\n\ta := 1\n}¦2:unused-variable",
 		"a.c¦void f(void) { int a = 1; int b; g(&b); }¦1:unused-variable", "a.c¦void f(void) { int a = 1; USE(b); }¦", "a.cpp¦void f() { lock_guard<mutex> a(b); int c = 1; }¦"
-	] {
-		at := split(x, "¦")
-		said := _measured(at[0], at[1])
-		if said != at[2] { append(wrong, "${x} => ${said}") }
-	}
-	assert join(wrong, "\n") == ""
+	], _lines_and_rules) == ""
 }

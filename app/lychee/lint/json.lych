@@ -114,7 +114,7 @@ fn _wrong(s str) ?_Wrong {
 			if end < 0 { return _Wrong{at: at, why: "número inválido"} }
 		} else {
 			end = word_end(s, at, "")
-			if !contains(["true", "false", "null"], s[at..end]) { return _Wrong{at: at, why: _no_value(x, s[at..end])} }
+			if !_is("true false null", s[at..end]) { return _Wrong{at: at, why: _no_value(x, s[at..end])} }
 		}
 		if want == 'n' { want = ':' } else { want = ',' }
 		at = end

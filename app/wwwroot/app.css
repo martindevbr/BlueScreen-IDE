@@ -321,7 +321,7 @@ kbd { font: 500 10.5px var(--mono); background: var(--panel-2); border: 1px soli
 /* ===== Dock: painéis de baixo como abas (dock.js) =====
    Uma barra só: as abas ficam por cima do cabeçalho do painel da frente, cujas ferramentas seguem à direita. */
 #dock { --dh: 280px; --ease: cubic-bezier(.22, 1, .36, 1); --spring: cubic-bezier(.34, 1.36, .64, 1);
-  position: relative; height: var(--dh); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--panel); }
+  position: relative; height: var(--dh); min-height: 0; min-width: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--panel); }
 #dock[hidden] { display: none; }
 #dock.min { height: auto; }
 #dock.rise { animation: dk-rise .4s var(--ease); }
@@ -359,7 +359,7 @@ kbd { font: 500 10.5px var(--mono); background: var(--panel-2); border: 1px soli
 .dk-tab .dot.busy { background: var(--accent-2); animation: dk-pulse 1s ease-in-out infinite; }
 
 #dockBody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#dockBody > * { flex: 1; height: auto !important; min-height: 0 !important; border-top: 0 !important; }
+#dockBody > * { flex: 1; height: auto !important; min-height: 0 !important; min-width: 0; border-top: 0 !important; }
 #dockBody > :not(.dock-on) { display: none !important; }
 #dockBody > * > [id$="Resize"] { display: none; }
 #dockBody > * > .head { padding-left: calc(var(--tabs-w, 0px) + 6px) !important; }
@@ -453,13 +453,15 @@ body.ly-dragging, body.ly-dragging * { cursor: grabbing !important; user-select:
 @media (prefers-reduced-motion: reduce) { .dk-region, .dk-region *, .ly-over *, .ly-preview, .ly-land { animation: none !important; transition: none !important; } }
 #problems .head .cnts { display: inline-flex; gap: 10px; font-weight: 400; color: var(--muted); }
 #problems .head .cnts .e { color: var(--del); } #problems .head .cnts .w { color: var(--warn); }
+#problems .head .cnts, #probSub { white-space: nowrap; } #probSub { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #problems .list { overflow: auto; font-size: 12px; flex: 1; }
 .prob { display: flex; gap: 10px; padding: 4px 12px; cursor: pointer; align-items: baseline; }
 .prob:hover { background: var(--hover); }
 .prob .sev { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; }
 .prob .sev.error { background: var(--del); } .prob .sev.warning { background: var(--warn); } .prob .sev.info { background: var(--muted); }
 .prob .loc { font-family: var(--mono); color: var(--muted); width: 64px; flex: none; }
-.prob .rule { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.prob .rule { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 700px) { .prob { flex-wrap: wrap; } .prob .loc { width: auto; } .prob .loc + span { flex: 1 1 160px; } .prob .rule { flex-basis: 100%; margin-left: 18px; } }
 .prob .file { color: var(--accent-2); font-family: var(--mono); font-size: 11px; flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== Status bar (sobre o fundo azul) ===== */
