@@ -42,7 +42,7 @@ fn program_of(pid int) str {
 
 // As pastas do usuário onde o Windows as pôs (a área de trabalho pode estar no OneDrive): 2 é o menu Iniciar, 16 a mesa.
 fn special_folder(which int) str {
-	b := make([]byte, 65536, 0)
+	b := make([]byte, 1024, 0)
 	if SHGetFolderPathW(0, which, 0, 0, b) != 0 { return "" }
-	return win.narrow_at(b, 0, 32000)
+	return win.narrow_at(b, 0, 500)
 }

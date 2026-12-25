@@ -4,6 +4,7 @@
 
 import "std/regex"
 import "../base"
+import "../hub"
 import "../win"
 
 const KEEP = 4000
@@ -17,7 +18,7 @@ enum Msg {
 	Gone(int)
 }
 
-struct Watcher { inbox chan Msg }
+struct Watcher { inbox chan Msg  seed chan bool }
 
 // `kind`: change, add, remove, vcs (mudou o estado do repositório) ou all (perderam-se avisos).
 struct _Event { seq int  kind str  path str }
@@ -34,13 +35,12 @@ struct _Watch { id int  handle int  dead bool  first int  dropped int  last int 
 struct _State { seq int  ids int  watches map[str]_Watch  inbox chan Msg }
 
 fn watch_start() Watcher {
-	w := Watcher{inbox: make(chan Msg)}
-	spawn(_run, w.inbox)
-	return w
+	return Watcher{inbox: make(chan Msg), seed: hub.seed()}
 }
 
 // A resposta em JSON. `since` -1: só o número de partida, na hora.
 fn poll(w Watcher, root str, since int) str {
+	if hub.sprout(w.seed) { spawn(_run, w.inbox) }
 	reply := make(chan str)
 	send(w.inbox, Ask(root, since, reply))
 	return recv(reply) or base.json(_Answer{})

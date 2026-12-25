@@ -7,7 +7,7 @@ portas de teste e com pastas de dados próprias, e são encerrados pelo id.
 """
 import sys
 sys.stdout.reconfigure(encoding="utf-8")
-import argparse, concurrent.futures, ctypes as C, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, concurrent.futures, ctypes as C, json, os, shutil, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 import juntos  # nada do que se abre aqui sobra, nem quando o teste é morto no meio
 here = os.path.dirname(os.path.abspath(__file__))
 app = os.path.dirname(os.path.dirname(here))
@@ -54,7 +54,7 @@ def main():
         home = os.path.join(lab, "home-medir-" + name)
         shutil.rmtree(home, ignore_errors=True)
         os.makedirs(home)
-        env = dict(os.environ, BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
+        env = juntos.limpo(BLUESCREEN_CHAVE=os.environ.get("BLUESCREEN_CHAVE", "chave-de-teste-chave-de-teste-chave-de-teste"), BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"), BLUESCREEN_PLUGIN_REPO=os.path.join(lab, "loja"))
         t = time.time()
         p = subprocess.Popen([exe, lab, "--no-open", "--web"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = f"http://127.0.0.1:{o.porta}/api/"
@@ -80,7 +80,12 @@ def main():
                 except OSError:
                     time.sleep(0.02)
             print(f"{name:7} abriu em {(time.time() - t) * 1000:.0f} ms")
-            time.sleep(1)
+            def still(what):
+                m = private(p)
+                print(f"{name:7} {what:34} {'':10} {'':11}  memória {m[0]:6.1f} MB (pico {m[1]:.0f})", flush=True)
+
+            time.sleep(8)
+            still("8 s depois de abrir")
             q = "project=" + urllib.parse.quote(proj)
             step("parado", "session")
             if name == "Lychee":
@@ -94,8 +99,32 @@ def main():
             step("seis buscas juntas", *[f"search?{q}&q=linha%20{i}" for i in range(6)])
             step("busca com expressão", f"search?{q}&regex=1&q=valor%20%3D%20%5Cd%2B7%3B")
             step("60 arquivos abertos e conferidos", *[f"{r}?{q}&file=modulo{i:02}/src/Arquivo{i:02}_01.js" for i in range(30) for r in ("file", "summary")])
-            time.sleep(20)
-            step("20 s depois", "session")
+            node = lambda id, type, params: {"id": id, "type": type, "params": params, "position": [0, 0]}
+            edge = lambda x, y: {"from": x, "from_port": "out", "to": y, "to_port": "in"}
+            flow = {"name": "medida", "nodes": [node("t", "trigger.manual", {}), node("r", "logic.repeat", {"times": 200}), node("x", "util.text", {"text": "volta {{nodes.r.index}}"})], "edges": [edge("t", "r"), {"from": "r", "from_port": "loop", "to": "x", "to_port": "in"}]}
+
+            def post(path, data):
+                with urllib.request.urlopen(urllib.request.Request(url + path, data=json.dumps(data).encode(), headers={"x-bluescreen-token": env["BLUESCREEN_CHAVE"], "content-type": "application/json"}), timeout=60) as r:
+                    return json.loads(r.read())
+
+            t = time.time()
+            for i in range(20):
+                id = post("automator/flows", dict(flow, name=f"medida {i}"))["id"]
+                while True:
+                    try:
+                        post("automator/run", {"flow_id": id})
+                        break
+                    except urllib.error.HTTPError as e:
+                        # as vagas estão ocupadas
+                        if e.code not in (409, 429):
+                            raise
+                        time.sleep(0.05)
+            print(f"{name:7} 20 fluxos começados em {(time.time() - t) * 1000:.0f} ms", flush=True)
+            still("20 fluxos")
+            for s in (20, 40, 30):
+                time.sleep(s)
+                still(f"mais {s} s sem ninguém pedir")
+            step("o primeiro pedido depois disso", "session")
         finally:
             p.kill()
             p.wait()

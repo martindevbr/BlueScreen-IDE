@@ -1,6 +1,7 @@
 # Uma DLL do Windows copiada para o lado do programa: ele carrega a do Windows ou a plantada?
 #   python plantadas.py <programa.exe> <pasta vazia> [argumentos]
 import ctypes as C, ctypes.wintypes as W, os, shutil, subprocess, sys, time
+import juntos
 exe, d = sys.argv[1], sys.argv[2]; os.makedirs(d, exist_ok=True); shutil.copy(exe, d); me = os.path.join(d, os.path.basename(exe))
 sysdir = os.path.join(os.environ['SystemRoot'], 'System32')
 k, ps = C.windll.kernel32, C.windll.psapi; k.OpenProcess.restype = C.c_void_p

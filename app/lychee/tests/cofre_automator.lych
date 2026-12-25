@@ -35,7 +35,7 @@ fn _vault() str {
 // Devolve o que recebeu; /vai manda para outro lugar.
 fn _server(req Request) !Response {
 	got := "${req.headers["authorization"] or ""}|${req.headers["x-chave"] or ""}|${req.body}"
-	win.save(env("RECEBIDO") or "recebido.txt", got) catch e { println(e) }
+	win.save(env("BLUESCREEN_RECEBIDO") or "recebido.txt", got) catch e { println(e) }
 	if starts_with(req.path, "/vai") { return Response{status: 302, headers: {"Location": "http://localhost:${HERE}/chegou"}} }
 	return Response{status: 200, type: "text/plain", body: "recebi ${got}"}
 }
@@ -54,7 +54,7 @@ fn _request(path str, secret str) str { return "{\"url\":\"http://127.0.0.1:${HE
 fn main() ! {
 	dir := args()[1]
 	got := dir + "\\recebido.txt"
-	win.set_env("RECEBIDO", got)
+	win.set_env("BLUESCREEN_RECEBIDO", got)
 	win.save(dir + "\\casa\\vault.json", _vault())?
 	win.erase(dir + "\\casa\\automation-historico.txt")
 	a := App{url: "http://127.0.0.1:4896", dir: dir, port: 4896, exe: args()[0]}

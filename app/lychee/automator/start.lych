@@ -28,7 +28,7 @@ fn _head(run str, f Flow, via str, by str) Val {
 // ao primeiro nó (Nil: o próprio nó decide). Devolve o registro da execução.
 fn start(d Desk, b Book, f Flow, via str, payload Val, plugins []Plugin) !Val {
 	need(plugins, "automator")?
-	validate(f, specs_of(plugins, clis(b)))?
+	validate(f, specs_for(f, plugins, clis(b)))?
 	need_trigger(f, "o fluxo não tem gatilho: adicione Iniciar manualmente ou outro nó de Gatilhos")?
 	run := new_id()
 	head := _head(run, f, via, "")
@@ -65,7 +65,8 @@ fn _watch(p Proc, run str, port int, secret str) {
 	_tell(port, secret, "gone?run=${run}&code=${code}")
 }
 
-fn _tell(port int, secret str, what str) bool { return (http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret}, "") or Response{}).status == 200 }
+// Sem deixar a conexão aberta: ela prenderia uma thread do servidor até a próxima vez.
+fn _tell(port int, secret str, what str) bool { return (http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret, "connection": "close"}, "") or Response{}).status == 200 }
 
 // Fecha a execução: o registro inteiro vai para o histórico e a vaga é liberada.
 fn finish(d Desk, l Live, status str, error Val) {

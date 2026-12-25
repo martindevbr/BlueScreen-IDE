@@ -46,7 +46,8 @@ fn _answer(d Desk, a Ask, list fn() []Plugin) !str {
 	b := load(d)?
 	if n == "automator/flows" {
 		if !posted { return val_text(Arr(map(b.flows, f => f.v))) }
-		return pick(what == "delete", _delete_flow, _save_flow)(d, v, specs_of(plugins, clis(b)))?
+		if what == "delete" { return _delete_flow(d, v)? }
+		return _save_flow(d, v, f => specs_for(f, plugins, clis(b)))?
 	}
 	if n == "automator/run" {
 		id := word(v, "flow_id")
@@ -56,7 +57,7 @@ fn _answer(d Desk, a Ask, list fn() []Plugin) !str {
 	}
 	if n == "automator/check" {
 		f := flow_of(get(v, "flow"))?
-		return "{\"issues\":${json_encode(check_flow(f, specs_of(plugins, clis(b)), b.flows))},\"risks\":${json_encode(risk_notes(f, word(v, "request")))}}"
+		return "{\"issues\":${json_encode(check_flow(f, specs_for(f, plugins, clis(b)), b.flows))},\"risks\":${json_encode(risk_notes(f, word(v, "request")))}}"
 	}
 	if n == "automator/folders" {
 		if !posted { return json_encode(folder_list(b)) }
@@ -88,16 +89,16 @@ fn _change_events(b Book, v Val, what str) !str {
 	return val_text(save_event(b, pick(has_key(v, "event"), get(v, "event"), v))?)
 }
 
-fn _save_flow(d Desk, v Val, x Specs) !str {
+fn _save_flow(d Desk, v Val, x fn(Flow) Specs) !str {
 	f := flow_of(pick(has_key(v, "flow"), get(v, "flow"), v))?
-	validate(f, x)?
+	validate(f, x(f))?
 	if f.id == "" { f.id = new_id() }
 	put(f.v, "id", Txt(f.id))
 	put(f.v, "updated_at", Txt(iso_text(unix_time(), zone_fixed(0))))
 	return edit(d, b => _put_flow(b, f)?)?
 }
 
-fn _delete_flow(d Desk, v Val, _ Specs) !str {
+fn _delete_flow(d Desk, v Val) !str {
 	id := word(v, "id")
 	if len(going(d, id)) > 0 { fail oops(409, "pare o fluxo antes de excluir") }
 	return edit(d, fn(b Book) !str {

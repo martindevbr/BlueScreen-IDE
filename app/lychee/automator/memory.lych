@@ -76,7 +76,7 @@ fn _tell_failure(d Desk, id str, head Val, nodes []str) ! {
 	times = max(1, times)
 	where := ""
 	for n in map(nodes, t => val_parse(t) or Nil) {
-		if word(n, "status") == "failed" { where = node_title(specs_of([], []), node_at(flow, word(n, "id")) or continue) }
+		if word(n, "status") == "failed" { where = node_title(specs_for(flow, [], []), node_at(flow, word(n, "id")) or continue) }
 	}
 	error := cut_at(word(head, "error"), DETAIL)
 	due := Obj({"flow": Txt(flow.name), "flow_id": Txt(id), "node": Txt(where), "error": Txt(error.left), "detail": Txt(error.right), "times": Int(times), "via": Txt(via), "run_id": get(head, "id"), "started_at": get(head, "started_at"), "finished_at": Int(now_ms())})
