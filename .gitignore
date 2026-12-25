@@ -70,3 +70,4 @@ mobile/android/local.properties
 *.keystore
 # APK posto na interface só para testar (montar.ps1 -Apk põe no pacote)
 app/wwwroot/mobile/
+%SystemDrive%/

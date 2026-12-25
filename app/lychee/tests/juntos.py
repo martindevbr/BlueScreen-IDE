@@ -15,7 +15,7 @@ if not k.SetInformationJobObject(C.c_void_p(job), 9, C.byref(info), 144) or not 
 # PARAMS são dos próprios testes e não chegam ao núcleo.
 import os
 
-KEEP = ("PATH", "SYSTEMROOT", "TEMP", "USERPROFILE")
+KEEP = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE")
 PARAMS = ("LAB", "LYCHEE_HOST", "PROVA", "AGENTE", "WV", "LISTA")
 
 
