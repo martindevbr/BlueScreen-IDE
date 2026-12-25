@@ -837,7 +837,7 @@ function signature(model, pos) {
 let CMD = 'bs.cmpl.used';
 let done = false;
 function setup() {
-  if (done || !window.monaco) return; done = true;
+  if (done || !monaco) return; done = true;
   try { monaco.editor.registerCommand(CMD, (_a, lang, label) => used(lang, label)); } catch { CMD = undefined; }
   const run = (model, pos, lite) => { try { const r = provide(model, pos, lite); if (r && !CMD) r.suggestions.forEach(s => delete s.command); return r || { suggestions: [] }; } catch (e) { console.warn('autocompletar', e); return { suggestions: [] }; } };
   // O Monaco pergunta aos provedores em grupos, do mais específico ao menos, e para no primeiro grupo que responde.
@@ -849,6 +849,6 @@ function setup() {
   monaco.languages.registerSignatureHelpProvider({ language: '*' }, { signatureHelpTriggerCharacters: ['(', ','], signatureHelpRetriggerCharacters: [')'], provideSignatureHelp: (model, pos) => { try { return D[model.getLanguageId()] ? signature(model, pos) : null; } catch { return null; } } });
 }
 bs.hooks.on('editor:ready', setup);
-if (window.monaco) setup();
+if (monaco) setup();
 bs.complete = { analyze, exprType: (model, expr, line) => exprType(analyze(model), pack(model.getLanguageId()), expr, line), matchScore, provide };
 })(window.BS);

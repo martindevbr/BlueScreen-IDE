@@ -334,7 +334,7 @@ function openLibrary(m, line, col) {
 const CIK = () => { const K = monaco.languages.CompletionItemKind; return [K.Text, K.Text, K.Method, K.Function, K.Constructor, K.Field, K.Variable, K.Class, K.Interface, K.Module, K.Property, K.Unit, K.Value, K.Enum, K.Keyword, K.Snippet, K.Color, K.File, K.Reference, K.Folder, K.EnumMember, K.Constant, K.Struct, K.Event, K.Operator, K.TypeParameter]; };
 const SK = () => { const K = monaco.languages.SymbolKind; return [K.File, K.File, K.Module, K.Namespace, K.Package, K.Class, K.Method, K.Property, K.Field, K.Constructor, K.Enum, K.Interface, K.Function, K.Variable, K.Constant, K.String, K.Number, K.Boolean, K.Array, K.Object, K.Key, K.Null, K.EnumMember, K.Struct, K.Event, K.Operator, K.TypeParameter]; };
 function registerProviders(lang) {
-  if (LS.registered.has(lang) || !window.monaco) return; LS.registered.add(lang);
+  if (LS.registered.has(lang) || !monaco) return; LS.registered.add(lang);
   const L = monaco.languages;
   // -32801 (o conteúdo mudou) e -32802 (o servidor cancelou, ocupado analisando): o protocolo pede para tentar de novo
   const ask = async (model, method, params, cap, token) => {
@@ -739,7 +739,7 @@ async function openSymbol(s) {
 let symAbort = null;
 async function workspaceSymbols(q) {
   if (symAbort) symAbort.cancel();
-  const proj = S.project?.path; if (!proj || !q.trim() || !window.monaco) return [];
+  const proj = S.project?.path; if (!proj || !q.trim() || !monaco) return [];
   const src = new monaco.CancellationTokenSource(); symAbort = src;
   const clients = [...LS.clients.values()].filter(c => c.alive && c.caps?.workspaceSymbolProvider && keyOf(c.root) === keyOf(proj));
   const res = await Promise.all(clients.map(c => c.request('workspace/symbol', { query: q }, 8000, src.token).catch(() => null)));
@@ -794,7 +794,7 @@ bs.hooks.on('tab:save', (t) => { const d = t.model && LS.docs.get(t.model.id); i
 bs.hooks.on('project:select', (p) => { lsStatus(); if (p) setTimeout(lsCheckProject, 1500); });
 bs.hooks.on('files:changed', watchedFiles);
 const boot = setInterval(() => {
-  if (!window.monaco) return; clearInterval(boot);
+  if (!monaco) return; clearInterval(boot);
   monaco.editor.registerCommand('bs.lsp.codeAction', (_, d, a) => runCodeAction(d, a));
   // Monaco abrindo outro arquivo (definição, referência, espiada): vira uma aba do BlueScreen
   // código de biblioteca (bs-lib:): abre a aba só de leitura dela

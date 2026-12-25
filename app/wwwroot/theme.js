@@ -185,7 +185,7 @@ function apply(t, persistLocal = true) {
   root.dataset.theme = t.mode === 'light' ? 'light' : 'dark';
   const v = cssVars(t);
   for (const [k, val] of Object.entries(v)) root.style.setProperty('--' + k, val);
-  if (window.monaco) {
+  if (monaco) {
     monaco.editor.defineTheme('bs-custom', monacoTheme(t)); window.BS_MONACO_THEME = 'bs-custom'; monaco.editor.setTheme('bs-custom');
     const o = { fontFamily: v.mono, fontSize: t.fonts.codeSize, lineHeight: Math.round(t.fonts.codeSize * t.fonts.lineHeight), fontLigatures: !!t.fonts.ligatures };
     if (!document.getElementById('app').classList.contains('present')) { BS.editor?.updateOptions(o); BS.diffEditor?.updateOptions(o); }
@@ -266,7 +266,7 @@ function renderPanel() {
 // colorize do Monaco não aplica
 let prevEd = null;
 function previewCode() {
-  const el = document.getElementById('aprPrev'); if (!el || !window.monaco) return;
+  const el = document.getElementById('aprPrev'); if (!el || !monaco) return;
   const src = '/** Soma as parcelas em aberto. */\n@Service\npublic class ParcelasService implements Repositorio {\n    private static final int LIMITE = 12;\n\n    public long total(List<Parcela> itens) {\n        System.out.printf("total: %d\n", itens.size());\n        return itens.stream().filter(p -> p.valor > 0).mapToLong(Parcela::valor).sum();\n    }\n}';
   if (prevEd?.getContainerDomNode() === el) return;
   prevEd?.getModel()?.dispose(); prevEd?.dispose();
@@ -338,6 +338,6 @@ BS.actions.add([{ label: 'Aparência: temas e fontes', k: 'Ctrl+Alt+S', run: () 
   A.theme = A.settings.theme ? normalize(A.settings.theme) : (() => { const legacy = store.get('theme', 'dark'); const p = PRESETS.find(x => x.id === (legacy === 'light' ? 'bluescreen-claro' : 'bluescreen')); const t = normalize(p); t.from = p.id; t.name = p.name; return t; })();
   if (store.get('fontSize', null) && !A.settings.theme) A.theme.fonts.codeSize = store.get('fontSize', 13);
   apply(A.theme); if (A.open) renderPanel();
-  const wait = setInterval(() => { if (window.monaco) { clearInterval(wait); apply(A.theme, false); } }, 100);
+  const wait = setInterval(() => { if (monaco) { clearInterval(wait); apply(A.theme, false); } }, 100);
 })();
 })();

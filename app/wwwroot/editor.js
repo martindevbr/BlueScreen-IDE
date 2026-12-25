@@ -26,7 +26,7 @@ const VS = location.origin + '/vendor/monaco/vs';
 window.MonacoEnvironment = { getWorkerUrl: () => VS + '/base/worker/workerMain.js' };
 require.config({ paths: { vs: VS } });
 require(['vs/editor/editor.main'], async () => {
-  if (document.readyState === 'loading') await new Promise(ok => document.addEventListener('DOMContentLoaded', ok)); // os arquivos que vêm depois deste
+  if (document.readyState === 'loading') await new Promise(ok => document.addEventListener('DOMContentLoaded', ok)); // os arquivos que vêm depois deste; até aqui só window.monaco existe, por isso quem espera o editor olha `monaco`
   monaco = window.monaco;
   // temas de partida, até a Aparência (theme.js) aplicar o do usuário: as predefinições BlueScreen e BlueScreen Claro
   monaco.editor.defineTheme('bs-dark', bsPresetMonaco('bluescreen')); monaco.editor.defineTheme('bs-light', bsPresetMonaco('bluescreen-claro'));

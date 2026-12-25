@@ -122,5 +122,5 @@ function register() {
     return { suggestions: JSP.map(([label, snip, doc]) => ({ label, kind: label.startsWith('<%') ? K.Keyword : K.Snippet, detail: doc || 'JSP', insertText: snip.startsWith('<') ? snip : '<' + snip, insertTextRules: S_, range, filterText: label.startsWith('<') ? label : '<' + label, sortText: '0' + label })) };
   } });
 }
-const boot = setInterval(() => { if (!window.monaco || !monaco.languages || !bs.lsp) return; clearInterval(boot); register(); }, 100);
+const boot = setInterval(() => { if (!monaco || !monaco.languages || !bs.lsp) return; clearInterval(boot); register(); }, 100);
 })(window.BS);
