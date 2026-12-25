@@ -50,7 +50,8 @@ fn _home(here str) str {
 	return "${env("USERPROFILE") or here}\\.bluescreen-lychee"
 }
 
-// Na primeira vez, traz as preferências da versão em Rust. Só lê: os arquivos dela ficam como estão.
+// Na primeira vez, traz as preferências da versão em Rust, que valem antes de a janela abrir; o resto a pessoa escolhe
+// (mudanca/). Só lê: os arquivos dela ficam como estão.
 fn _take_over(home str) {
 	from := env("BLUESCREEN_IMPORT") or ""
 	if from == "" {
@@ -58,7 +59,7 @@ fn _take_over(home str) {
 		if (env("BLUESCREEN_HOME") or "") != "" { return }
 		from = "${env("USERPROFILE") or ""}\\.bluescreen"
 	}
-	for f in ["settings.json", "plugins.json", "window.json", "vault.json"] {
+	for f in ["settings.json", "window.json"] {
 		if win.exists("${home}\\${f}") || !win.regular("${from}\\${f}") { continue }
 		data := win.read_all_of("${from}\\${f}") or continue
 		win.save("${home}\\${f}", data) catch e { continue }

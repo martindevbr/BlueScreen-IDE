@@ -1,0 +1,27 @@
+// A mudança do BlueScreen antigo para este (mudanca/). GET: o que há lá; ?offer=1: se vale oferecer. POST: { bring: coisa },
+// { wake: true } liga os fluxos que vieram desligados, { refuse: true } não oferece mais.
+
+import "std/json"
+import "../automator"
+import "../base"
+import "../hub"
+import "../mudanca"
+
+fn _moving(r Req) !str {
+	if has(r.http.headers, H_PLUGIN) { fail base.oops(403, "só a janela da IDE faz a mudança") }
+	home := r.app.home
+	if flag(r, "offer") { return "{\"offer\":${mudanca.to_offer(home)}}" }
+	old := mudanca.find_old(home) or fail base.oops(404, "não há um BlueScreen antigo nesta conta do Windows")
+	if !is_post(r) { return mudanca.state_json(_the_move(r, old)) }
+	b := body_json(r)?
+	if base.flag_at(b, "refuse") {
+		mudanca.refuse_move(home)?
+		return DONE
+	}
+	if base.flag_at(b, "wake") { return "{\"woke\":${automator.wake(r.app.desk)?}}" }
+	key := base.text_at(b, "bring")
+	// uma por vez: dois cliques não copiam a mesma pasta duas vezes
+	return hub.alone(r.app.hub, "mudanca", 3600000, () => mudanca.brought_json(mudanca.bring(_the_move(r, old), key)?))?
+}
+
+fn _the_move(r Req, old mudanca.Old) mudanca.Move { return mudanca.Move{old: old, site: site(r.app), vault: vault_of(r.app), desk: r.app.desk} }

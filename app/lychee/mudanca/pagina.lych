@@ -1,0 +1,53 @@
+// O que a página do BlueScreen antigo lembra: projetos recentes e fixados, tema, teclas, largura dos painéis. Fica no
+// perfil do WebView2 dele, por endereço. Quem junta com o que já há aqui é a página (mudanca.js).
+
+import "../base"
+import "../win"
+import "github.com/martindevbr/guarana/sys"
+
+// Um texto do navegador: o primeiro byte diz se o resto é Latin-1 ou UTF-16.
+fn _text(b str) !str {
+	if b == "" { return "" }
+	if b[0] == 1 {
+		out := make([]byte, 0)
+		for c in bytes(b[1..]) {
+			if c < 128 { append(out, c) } else { append(out, byte(0xc0 | int(c) >> 6), byte(0x80 | int(c) & 63)) }
+		}
+		return str(out)
+	}
+	if b[0] == 0 { return sys.narrow(bytes(b[1..]), (len(b) - 1) / 2) }
+	fail "texto num formato desconhecido"
+}
+
+// As chaves da IDE, menos o que é só de lá: a marca da cópia (`bs.espelho`) e qualquer segredo da porta.
+fn page_memory(profile str, origin str) !map[str]str {
+	all_ := read_db("${profile}\\EBWebView\\Default\\Local Storage\\leveldb")?
+	head := "_${origin}\x00"
+	out := {}
+	for k, v in all_ {
+		if !starts_with(k, head) { continue }
+		name := _text(k[len(head)..]) catch _e { continue }
+		if !starts_with(name, "bs.") || name == "bs.espelho" || !base.is_utf8(name) { continue }
+		text := _text(v) catch _e { continue }
+		if base.is_utf8(text) { out[name] = text }
+	}
+	return out
+}
+
+test "os textos do navegador" {
+	assert _text("\x01a\xe9")? == "aé" && _text("\x00a\x00\xe9\x00")? == "aé" && error_of(_text("\x02a")) != none
+}
+
+// Gravado pelo Edge em duas vezes: uma tabela comprimida e um registro, que troca `bs.root` e apaga `bs.apagada`.
+test "um perfil de verdade" {
+	at := ""
+	for d in ["tests", "app\\lychee\\tests", "..\\tests"] {
+		if win.folder(d + "\\falsos\\antigo") { at = d + "\\falsos\\antigo" }
+	}
+	m := page_memory(at, "http://127.0.0.1:4850")?
+	names := keys(m)
+	sort_strs(names)
+	assert names == ["bs.longa", "bs.pinned", "bs.recents", "bs.root", "bs.theme"]
+	assert m["bs.root"] == "\"X:\\\\feito\"" && len(m["bs.longa"] or "") == 9002
+	assert m["bs.recents"] == "[\"X:\\\\feito\\\\ação\",\"X:\\\\feito\\\\日本\"]" && contains(m["bs.pinned"] or "", "ação")
+}

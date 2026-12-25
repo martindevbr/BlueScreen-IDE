@@ -91,8 +91,8 @@ fn parse_when(v Val) !int {
 	if t == "" || t == "null" { return now_ms() }
 	if is_digits(strip_start(t[..1], "-") + t[1..]) {
 		n := parse_int(t)?
-		if abs(n) < 100000000000 { n *= 1000 }
-		if abs(n) > 8000000000000000 { fail wrong("data fora do que dá para representar: ${t}") }
+		if n > -100000000000 && n < 100000000000 { n *= 1000 }
+		if n < -8000000000000000 || n > 8000000000000000 { fail wrong("data fora do que dá para representar: ${t}") }
 		return n
 	}
 	why := wrong("não entendi a data \"${t}\": use dia/mês/ano ou ano-mês-dia, com ou sem hora")

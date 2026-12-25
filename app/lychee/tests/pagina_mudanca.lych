@@ -1,0 +1,127 @@
+// A mudança: uma casa antiga inventada, nos formatos da versão em Rust, vem para uma casa nova pela página. O antigo não
+// muda um byte, nenhum segredo aparece aberto na casa nova, e a segunda vez não repete nada.
+
+import "github.com/martindevbr/longan"
+import "std/encoding"
+import "std/fs"
+import "std/json"
+import "../base"
+import "../nativo"
+import "../win"
+import "pagina_apoio.lych"
+
+const _SECRET = "s3gredo-de-mentira-ç"
+
+fn _sealed(purpose str) str { return base64_encode(nativo.seal_bytes(bytes(_SECRET), purpose) or []) }
+
+// O endereço em que o perfil de falsos/antigo foi gravado pelo Edge.
+const OLD_ORIGIN = "http://127.0.0.1:4850"
+
+fn old_house(at str) ! {
+	files := {
+		"settings.json": "{\"terminal\":\"pwsh\",\"porta_x\":1}",
+		"plugins.json": "{\"disabled\":[\"apagado\"],\"servers\":[{\"url\":\"http://equipe:4900\"}]}",
+		"vault.json": "{\"entries\":{\"api\":{\"label\":\"API\",\"value\":\"${_sealed("bluescreen-vault")}\",\"hosts\":[\"api.exemplo.com\"],\"programs\":[],\"grants\":{\"sheets\":{\"use\":true,\"reveal\":false}},\"length\":20,\"created\":1,\"updated\":2},\"alheio\":{\"label\":\"\",\"value\":\"AAAA\",\"hosts\":[],\"programs\":[],\"grants\":{}}}}",
+		"automator-credentials.json": "{\"creds\":{\"loja\":{\"value\":\"${_sealed("bluescreen-automator-creds")}\",\"user\":\"u\",\"label\":\"Loja\",\"length\":20,\"origin\":\"\",\"created\":1,\"updated\":1}}}",
+		"automation.json": "{\"clis\":[],\"flows\":[{\"id\":\"f1\",\"name\":\"De hora em hora\",\"description\":\"\",\"active\":true,\"locked\":false,\"folder\":\"Casa\",\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.schedule\",\"title\":null,\"params\":{\"mode\":\"interval\",\"every_minutes\":1},\"position\":[60.0,100.0],\"disabled\":false}],\"edges\":[],\"updated_at\":null,\"next_run\":5}],\"folders\":[\"Casa\",\"Vazia\"],\"folder_colors\":{\"Casa\":\"#112233\"},\"events\":[{\"id\":\"e1\",\"title\":\"Dentista\",\"at\":1},{\"id\":\"e2\",\"title\":\"Roda\",\"at\":1,\"flow_id\":\"f1\"}],\"runs\":[{\"id\":\"r1\",\"flow_id\":\"f1\",\"flow_name\":\"De hora em hora\",\"status\":\"completed\",\"started_at\":1000,\"finished_at\":2000,\"nodes\":[]},{\"id\":\"r2\",\"flow_id\":\"f1\",\"status\":\"running\",\"nodes\":[]}]}",
+		"plugin-data\\sheets\\secrets.json": "{\"k\":\"${_sealed("sheets")}\"}",
+		"plugin-data\\sheets\\files\\a.txt": "dado",
+		"plugins\\so-pagina\\plugin.json": "{\"id\":\"so-pagina\",\"name\":\"Só página\",\"version\":\"1.0.0\"}",
+		"plugins\\so-pagina\\ui.js": "window.SO_PAGINA = 1;",
+		"plugins\\apagado\\plugin.json": "{\"id\":\"apagado\",\"name\":\"Apagado\",\"version\":\"1.0.0\"}",
+		"plugins\\apagado\\ui.js": "window.APAGADO = 1;",
+		"plugins\\pasta-outra\\plugin.json": "{\"id\":\"programa\",\"name\":\"Programa\",\"version\":\"1.0.0\",\"server\":\"server.js\"}",
+		"plugins\\pasta-outra\\server.js": "require('fs').writeFileSync(__dirname + '/rodou', 'x');",
+		"sdks\\node\\20.0.0\\node.exe": "nada",
+		"deps-ignore.json": "{\"x:/p\":[\"web\"]}",
+	}
+	for f, text in files {
+		p := "${at}\\${f}"
+		make_dir(path_parent(p))?
+		write_file(p, text)?
+	}
+	// este está na loja com os mesmos arquivos
+	for dir in [at + "\\plugins\\igual", at + "-loja\\plugins\\igual"] {
+		make_dir(dir)?
+		write_file(dir + "\\plugin.json", "{\"id\":\"igual\",\"name\":\"Igual\",\"version\":\"1.0.0\",\"server\":\"server.js\"}")?
+		write_file(dir + "\\server.js", "const { Plugin } = require(process.env.BLUESCREEN_SDK + '/bluescreen.js');\nnew Plugin().run();")?
+	}
+	write_file(at + "\\sdks.json", "{\"node\":${json_quote(at + "\\sdks\\node\\20.0.0")}}")?
+}
+
+fn _all(dir str, rel str, out map[str]str) ! {
+	for e in win.list(dir) {
+		at := "${dir}\\${e.name}"
+		if e.dir { _all(at, "${rel}${e.name}\\", out)? } else { out[rel + e.name] = win.read_all_of(at) catch why {
+			// só as travas de quem está aberto agora
+			if !contains(lower(e.name), "lock") && !ends_with(e.name, ".viva") && !ends_with(e.name, ".trava") { fail "${rel}${e.name}: ${why}" }
+			continue
+		} }
+	}
+}
+
+fn _bring_all(p longan.Page) ! {
+	longan.click(p, "#mvDlg [data-go]")?
+	longan.until(p, "tudo trazido", "document.querySelector('#mvDlg [data-go]').dataset.end === '1'")?
+}
+
+fn moving_house(p longan.Page) ! { with_core(p, _moving)? }
+
+fn _moving(x Ide) ! {
+	p := x.p
+	old := x.lab + "\\antiga"
+	home := x.lab + "\\casa"
+	before := {}
+	_all(old, "", before)?
+	enter_page(x)?
+	// a primeira vez oferece sozinha
+	longan.wait_for(p, "#mvDlg .mv-row")?
+	longan.shot(p, "mudanca-escolher")?
+	_bring_all(p)?
+	longan.shot(p, "mudanca-veio")?
+	told := longan.get[str](p, "document.querySelector('#mvDlg .mv-list').innerText")?
+	assert contains(told, "alheio") && contains(told, "programa") && !contains(told, "Não veio.") && !contains(told, _SECRET)
+
+	now := {}
+	_all(home, "", now)?
+	for f, text in now { assert !contains(text, _SECRET) && !contains(text, base64_encode(bytes(_SECRET))) }
+	// o mesmo texto cifrado, sem passar aberto por lugar nenhum
+	vault := json_parse(now["vault.json"] or "")?
+	api := json_get(json_get(vault, "entries") or JNull, "api") or JNull
+	assert len(nativo.unseal_bytes(base64_decode(base.text_at(api, "value"))?, "bluescreen-vault") or []) == len(_SECRET) && len(base.names_at(vault, "entries")) == 1 && base.flag_at(json_get(json_get(api, "grants") or JNull, "sheets") or JNull, "use")
+	assert contains(now["automator-credentials.json"] or "", "\"loja\"") && now["plugin-data\\sheets\\secrets.json"] == before["plugin-data\\sheets\\secrets.json"]
+	flows := json_parse(now["automation.json"] or "")?
+	flow := base.items_at(flows, "flows")[0]
+	assert base.text_at(flow, "id") == "f1" && !base.flag_at(flow, "active") && base.texts_at(flows, "folders") == ["Casa", "Vazia"]
+	assert map(base.items_at(flows, "events"), e => base.text_at(e, "id")) == ["e1"]
+	sort_ := base.texts_at(json_parse(now["plugins.json"] or "")?, "disabled")
+	assert contains(sort_, "programa") && contains(sort_, "apagado") && !contains(sort_, "so-pagina")
+	assert has(now, "plugins\\programa\\server.js") && !has(now, "plugins\\programa\\rodou") && !contains(sort_, "igual")
+	assert contains(now["sdks.json"] or "", "casa\\\\sdks\\\\node") && now["sdks\\node\\20.0.0\\node.exe"] == "nada"
+	assert base.text_at(json_parse(now["settings.json"] or "")?, "terminal") == "pwsh"
+
+	// a memória da janela: do .ldb e do .log, com o que foi apagado fora
+	longan.eval(p, "window.antes = 1; document.querySelector('#mvDlg [data-go]').click()")?
+	longan.until(p, "a janela recarregada", "!window.antes && S.started === true")?
+	got := longan.get[map[str]str](p, "({ raiz: localStorage['bs.root'], longa: String(localStorage['bs.longa'].length), fixo: localStorage['bs.pinned'], rec: JSON.parse(localStorage['bs.recents']).join('|'), fora: String('bs.apagada' in localStorage || 'outra' in localStorage) })")?
+	assert got["raiz"] == "\"X:\\\\feito\"" && got["longa"] == "9002" && contains(got["fixo"] or "", "ação") && contains(got["rec"] or "", "日本") && got["fora"] == "false"
+	longan.until(p, "o plugin que veio ligado", "window.SO_PAGINA === 1 && !window.APAGADO")?
+
+	// de novo: nada em dobro, e o que foi escolhido aqui fica
+	longan.eval(p, "localStorage['bs.longa'] = '\"daqui\"'; void BS.mudanca.open()")?
+	longan.wait_for(p, "#mvDlg .mv-row")?
+	longan.eval(p, "document.querySelectorAll('#mvDlg .mv-row input').forEach(i => { i.checked = true; i.onchange(); })")?
+	_bring_all(p)?
+	longan.eval(p, "window.antes = 1; document.querySelector('#mvDlg [data-go]').click()")?
+	longan.until(p, "a janela recarregada de novo", "!window.antes && S.started === true")?
+	assert longan.get[str](p, "localStorage['bs.longa']")? == "\"daqui\""
+	again := json_parse(win.read_all_of(home + "\\automation.json")?)?
+	assert len(base.items_at(again, "flows")) == 1 && len(base.items_at(again, "events")) == 1
+
+	// ligar os que vieram desligados
+	assert base.number_at(from_pc(x, "mudanca", "{\"wake\":true}")?, "woke") == 1.0
+	assert base.flag_at(base.items_at(json_parse(win.read_all_of(home + "\\automation.json")?)?, "flows")[0], "active")
+	after := {}
+	_all(old, "", after)?
+	assert after == before
+}

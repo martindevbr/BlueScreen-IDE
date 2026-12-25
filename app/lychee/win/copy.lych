@@ -1,0 +1,60 @@
+// Copiar uma pasta inteira sem mexer na original: cada arquivo vai pelo próprio Windows, com data e tudo.
+
+import "std/fs"
+
+extern "kernel32.dll" "CopyFileExW" fn _copy_file(from ptr, to ptr, progress int, data int, stop int, flags int) i32
+
+// `missed`: o que não deu para copiar, com o motivo.
+struct Copied { files int  bytes int  missed []str }
+
+fn copy_file(from str, to str) ! {
+	// 1: nunca por cima de um arquivo que já existe
+	if _copy_file(wide_path(from), wide_path(to), 0, 0, 0, 1) == 0 { fail why(error_code()) }
+}
+
+// Atalhos e junções ficam de fora: o que eles apontam não é da pasta.
+fn copy_tree(from str, to str) !Copied {
+	c := Copied{}
+	_copy_into(from, to, "", c)?
+	return c
+}
+
+fn _copy_into(from str, to str, rel str, c Copied) ! {
+	make_dirs(to)?
+	for e in list(from) {
+		name := rel + e.name
+		if e.link { append(c.missed, "${name}: é um atalho") } else if e.dir { _copy_into("${from}\\${e.name}", "${to}\\${e.name}", name + "\\", c)? } else {
+			copy_file("${from}\\${e.name}", "${to}\\${e.name}") catch why_ {
+				append(c.missed, "${name}: ${why_}")
+				continue
+			}
+			c.files += 1
+			c.bytes += e.size
+		}
+	}
+}
+
+// Copia ao lado e só então põe o nome certo: uma queda no meio não deixa uma pasta pela metade parecendo inteira.
+fn copy_folder(from str, to str) !Copied {
+	next := "${to}.vindo-${unique()}"
+	c := copy_tree(from, next) catch e {
+		delete_all(next)
+		fail e
+	}
+	move(next, to) catch e {
+		delete_all(next)
+		fail e
+	}
+	return c
+}
+
+test "copiar uma pasta" {
+	dir := replace(make_temp_dir()?, "/", "\\")
+	make_dirs(dir + "\\a\\b")?
+	save(dir + "\\a\\b\\ção.txt", "x")?
+	save(dir + "\\a\\y.txt", "yy")?
+	c := copy_folder(dir + "\\a", dir + "\\c")?
+	assert c.files == 2 && c.bytes == 3 && len(c.missed) == 0 && read_all_of(dir + "\\c\\b\\ção.txt")? == "x"
+	assert error_of(copy_folder(dir + "\\a", dir + "\\c")) != none && len(list(dir)) == 2
+	delete_all(dir)
+}

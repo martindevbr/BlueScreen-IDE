@@ -1,0 +1,156 @@
+// Os fluxos, a agenda, o histórico e as credenciais do BlueScreen antigo. Os dois podem ficar abertos ao mesmo tempo, e
+// um fluxo com hora marcada rodaria duas vezes: por isso ele vem desligado, e a lista dos que estavam ligados fica em
+// mudanca-fluxos.json até a pessoa mandar ligar (wake).
+
+import "std/encoding"
+import "github.com/martindevbr/guarana/clipboard"
+import "../base"
+import "../cofre"
+import "../nativo"
+import "../win"
+
+fn _asleep(d Desk) str { return "${base.parent(d.file)}\\mudanca-fluxos.json" }
+
+// Os que vieram desligados e ainda esperam.
+fn asleep(d Desk) []str { return map(items(val_parse(base.kept_quietly(_asleep(d))) or Nil), x => txt(x)) }
+
+fn _old_book(file str) !Book {
+	text := base.old_text(file)?
+	return book_of(pick(text == "", "{}", text)) catch e { fail oops(500, "os fluxos do BlueScreen antigo não puderam ser lidos: ${reason(e)}") }
+}
+
+fn take_flows(d Desk, file str) ![]base.Moved {
+	old := _old_book(file)?
+	out := make([]base.Moved, 0)
+	was_on := make([]str, 0)
+	edit(d, fn(b Book) !bool {
+		for f in old.flows {
+			name := either(f.name, f.id)
+			if f.id == "" || any(b.flows, x => x.id == f.id) {
+				append(out, base.stayed(name, base.HERE_ALREADY))
+				continue
+			}
+			on := active(f)
+			put(f.v, "active", Yes(false))
+			put(f.v, "next_run", Nil)
+			append(b.flows, f)
+			if on { append(was_on, f.id) }
+			append(out, base.came(name, pick(on, "veio desligado, para não rodar também no antigo", "")))
+		}
+		for x in old.folders {
+			if !contains(b.folders, x) { append(b.folders, x) }
+		}
+		colors := get(b.v, "folder_colors")
+		if !is_obj(colors) {
+			colors = nothing()
+			put(b.v, "folder_colors", colors)
+		}
+		for k in names(get(old.v, "folder_colors")) {
+			if !has_key(colors, k) { put(colors, k, get(get(old.v, "folder_colors"), k)) }
+		}
+		_add_new(b, old, "clis")
+		return true
+	})?
+	if len(was_on) > 0 { base.keep(_asleep(d), val_text(strs(base.joined(asleep(d), was_on))))? }
+	return out
+}
+
+// Os itens de uma lista do arquivo que ainda não estão aqui, pelo id.
+fn _add_new(b Book, old Book, key str) []Val {
+	mine := items(get(b.v, key))
+	ids := map(mine, x => word(x, "id"))
+	more := filter(items(get(old.v, key)), x => (word(x, "id") != "" && !contains(ids, word(x, "id"))))
+	put(b.v, key, Arr(base.joined(mine, more)))
+	return more
+}
+
+fn take_agenda(d Desk, file str) ![]base.Moved {
+	old := _old_book(file)?
+	out := make([]base.Moved, 0)
+	edit(d, fn(b Book) !bool {
+		had := map(items(get(b.v, "events")), x => word(x, "id"))
+		wait_ := []
+		rest := []
+		for e in items(get(old.v, "events")) {
+			// um compromisso que roda um fluxo rodaria nos dois
+			runs := word(e, "flow_id") != "" && !flag(e, "done")
+			if runs && !any(b.flows, f => (f.id == word(e, "flow_id") && active(f))) { append(wait_, e) } else { append(rest, e) }
+		}
+		for e in wait_ { append(out, base.stayed(either(word(e, "title"), "sem título"), "roda um fluxo que está desligado aqui; ligue o fluxo e traga de novo")) }
+		put(old.v, "events", Arr(rest))
+		for e in rest {
+			if contains(had, word(e, "id")) { append(out, base.stayed(either(word(e, "title"), "sem título"), base.HERE_ALREADY)) }
+		}
+		for e in _add_new(b, old, "events") { append(out, base.came(either(word(e, "title"), "sem título"), "")) }
+		return true
+	})?
+	return out
+}
+
+// As execuções passadas, para a tela de histórico. As que estavam no meio não contam.
+fn take_history(d Desk, file str) ![]base.Moved {
+	old := filter(map(list_at(_old_book(file)?.v, "runs"), v => _row_of(v)), r => (r.id != "" && r.status != "running" && r.status != "queued"))
+	if len(old) == 0 { return [] }
+	n := [0]
+	keep_ := keep_runs(load(d)?)
+	edit_history(d, fn(rows []RunRow) []RunRow {
+		ids := {}
+		for r in rows { ids[r.id] = true }
+		more := filter(old, r => !has(ids, r.id))
+		all_ := base.joined(rows, more)
+		sort_by(all_, r => -r.at)
+		all_ = trim_runs(all_, keep_)
+		n[0] = len(filter(all_, r => !has(ids, r.id)))
+		return all_
+	})?
+	if n[0] == 0 { return [base.stayed("${len(old)} execuções", "já estão aqui, ou passam do limite do histórico (${keep_})")] }
+	return [base.came("${n[0]} de ${len(old)} execuções", pick(n[0] < len(old), "as outras já estavam aqui ou passam do limite do histórico (${keep_})", ""))]
+}
+
+fn take_creds(d Desk, file str) ![]base.Moved {
+	old := get(val_parse(pick(base.old_text(file)? == "", "{}", base.old_text(file)?))?, "creds")
+	out := make([]base.Moved, 0)
+	if !is_obj(old) { return out }
+	_edit_creds(d, fn(all Val) ! {
+		for name in names(old) {
+			if !cred_name_ok(name) {
+				append(out, base.stayed(cofre.plain_line(name, 60), "o nome não serve para uma credencial"))
+				continue
+			}
+			if has_key(all, name) {
+				append(out, base.stayed(name, base.HERE_ALREADY))
+				continue
+			}
+			c := shaped(get(old, name), "credencial")?
+			// só para saber se abre; o que se abriu é apagado
+			sealed := base64_decode(word(c, "value")) or []
+			clear := nativo.unseal_bytes(sealed, _PURPOSE) or []
+			if len(clear) == 0 {
+				append(out, base.stayed(name, "o Windows não a decifra: foi guardada por outra conta ou outro PC"))
+				continue
+			}
+			clipboard.wipe(clear)
+			put(all, name, c)
+			append(out, base.came(name, ""))
+		}
+	})?
+	return out
+}
+
+// Liga os que estavam ligados no antigo. É para quando ele não vai mais rodar.
+fn wake(d Desk) !int {
+	ids := asleep(d)
+	n := [0]
+	now := now_ms()
+	edit(d, fn(b Book) !bool {
+		for f in b.flows {
+			if !contains(ids, f.id) || active(f) { continue }
+			put(f.v, "active", Yes(true))
+			if t := next_fire(f, now) { put(f.v, "next_run", Int(t)) }
+			n[0] += 1
+		}
+		return true
+	})?
+	base.drop_kept(_asleep(d))
+	return n[0]
+}

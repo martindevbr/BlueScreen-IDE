@@ -1,0 +1,42 @@
+// O que aconteceu com uma coisa trazida do BlueScreen antigo. O `why` de uma que veio é um recado; o de uma que não veio
+// é o motivo.
+
+import "std/json"
+import "../win"
+
+struct Moved { name str  done bool  why str }
+
+fn came(name str, why str) Moved { return Moved{name: name, done: true, why: why} }
+
+fn stayed(name str, why str) Moved { return Moved{name: name, why: why} }
+
+const HERE_ALREADY = "já existe aqui; ficou o daqui"
+
+// Um arquivo do BlueScreen antigo. Só lê: nada é consertado nem anotado na pasta dele. "" quando não existe.
+fn old_text(path str) !str {
+	if !win.regular(path) { return "" }
+	t := win.read_all_of(path) catch e { fail oops(500, "${file_name(path)} do BlueScreen antigo não deu para ler: ${e}") }
+	if starts_with(t, "\xEF\xBB\xBF") { t = t[3..] }
+	if trim(t) == "" { return "" }
+	if !_reads(t) { fail oops(500, "${file_name(path)} do BlueScreen antigo está estragado") }
+	return t
+}
+
+fn old_json(path str) !Json {
+	t := old_text(path)?
+	if t == "" { return JNull }
+	return json_parse(t)?
+}
+
+// Acrescenta a um arquivo nosso (um objeto JSON) o que ele ainda não tem. Devolve os nomes que entraram.
+fn fill_in(home str, path str, more map[str]Json) ![]str {
+	m := json_file(home, path, 500)?
+	out := []
+	for k, v in more {
+		if has(m, k) { continue }
+		m[k] = v
+		append(out, k)
+	}
+	if len(out) > 0 { keep(path, json_text(JObj(m)))? }
+	return out
+}

@@ -10,6 +10,7 @@ import "pagina_confianca.lych"
 import "pagina_entrada.lych"
 import "pagina_git_build.lych"
 import "pagina_memoria.lych"
+import "pagina_mudanca.lych"
 import "pagina_plugins.lych"
 import "pagina_rede.lych"
 import "pagina_uso.lych"
@@ -30,6 +31,7 @@ fn main() ! {
 		longan.Test{name: "conserto", do: fixing},
 		longan.Test{name: "entrada", do: entering},
 		longan.Test{name: "confiança", do: trust_question},
+		longan.Test{name: "mudança", do: moving_house},
 		longan.Test{name: "plugins", do: plugins_page},
 	]
 	exit(longan.run(tests, longan.Options{at_once: 4, wait_ms: 20000})?)

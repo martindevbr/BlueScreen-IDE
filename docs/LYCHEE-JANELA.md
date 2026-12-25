@@ -73,6 +73,18 @@ Enquanto se digita, o texto vai para `<dados>\rascunhos`, no máximo cerca de um
 - Limites: 8 MB por arquivo, 200 MB ao todo, 30 dias.
 - **Os textos ficam legíveis no disco**, com a proteção da pasta do usuário. Por isso arquivos de senhas (`.env`, `*.pem`, `id_rsa*`…) nunca são guardados. A lista e a chave que desliga tudo estão em Configurações › Geral.
 
+## A mudança do BlueScreen antigo (`mudanca/`)
+
+Na primeira abertura, e depois em **Buscar em tudo › Trazer do BlueScreen antigo**, a pessoa escolhe o que copiar de `~/.bluescreen`. O lado antigo só é lido; pode ser repetida, e cada coisa diz se veio e, se não, por quê.
+
+- **O que existe aqui fica.** Só entra o que falta, pelo nome ou pelo id. Recentes e fixados se juntam.
+- **Segredos** (cofre, credenciais, dados de plugins) passam cifrados, como estão no arquivo. Do cofre e das credenciais se confere na memória que abrem nesta conta.
+- **Plugins** com programa próprio só vêm ligados se estavam ligados lá e são, arquivo por arquivo, os da loja. A escolha é gravada antes de a pasta chegar.
+- **Fluxos ligados vêm desligados**, para não rodarem nos dois; o botão "Ligar agora" os liga quando o antigo for fechado de vez. Um compromisso que roda um fluxo desligado espera do mesmo jeito.
+- **Projetos recentes, teclas e painéis** estão no perfil do WebView2 antigo, num LevelDB que `leveldb.lych` lê sem abrir. Se não der para ler, é fechar o antigo e repetir.
+- **Não vêm:** pastas de confiança (a pergunta volta), execuções no meio, os caches da loja e dos servidores de linguagem, e o registro.
+- **Testes:** "mudança" de `tests/pagina.lych`, com uma casa antiga inventada (`BLUESCREEN_IMPORT`, `BLUESCREEN_IMPORT_PAGE`, `BLUESCREEN_IMPORT_ORIGIN`).
+
 ## Os arquivos da própria IDE
 
 Configurações, plugins, fluxos, cofre e o resto passam por um lugar só, `base/keep.lych`: o texto novo nasce ao lado e troca o velho num passo, e a última versão inteira fica em `<nome>.antes`. Um arquivo estragado volta da cópia, o ruim fica ao lado como `.estragado-<data>`, e a pessoa é avisada. A troca usa `MoveFileEx`: com `ReplaceFile`, 14 de 250 mortes no meio deixaram o arquivo sem existir.

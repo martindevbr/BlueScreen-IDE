@@ -1,0 +1,32 @@
+// Os segredos do BlueScreen antigo. O arquivo é o mesmo, cifrado pelo Windows para esta pessoa: o valor cifrado passa de
+// um para o outro sem ser aberto em disco nem escrito em lugar nenhum. Só se confere que abre, e o que se abriu é apagado.
+
+import "github.com/martindevbr/guarana/clipboard"
+import "../base"
+
+fn take_in(v Vault, file str) ![]base.Moved {
+	text := base.old_text(file)?
+	if text == "" { return [] }
+	old := store_of(text, file) catch e { fail base.oops(500, e) }
+	out := make([]base.Moved, 0)
+	_change(v, fn(s Store) ! {
+		for e in old.entries {
+			if !valid_name(e.name) {
+				append(out, base.stayed(plain_line(e.name, 60), "o nome não serve para o cofre"))
+				continue
+			}
+			if entry_of(s, e.name) != none {
+				append(out, base.stayed(e.name, base.HERE_ALREADY))
+				continue
+			}
+			clear := open_value(e) catch _e {
+				append(out, base.stayed(e.name, "o Windows não o decifra: foi guardado por outra conta ou outro PC"))
+				continue
+			}
+			clipboard.wipe(clear)
+			append(s.entries, e)
+			append(out, base.came(e.name, ""))
+		}
+	})?
+	return out
+}

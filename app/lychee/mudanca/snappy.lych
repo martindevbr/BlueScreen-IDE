@@ -1,0 +1,66 @@
+// Descomprimir Snappy (github.com/google/snappy, format_description.txt), que é como o navegador guarda a memória da
+// página. O que chega é de fora: nada aqui passa do fim do que veio nem do tamanho que o próprio bloco anuncia.
+
+const _MOST = 67108864
+
+// Um texto lido aos poucos, sem nunca passar do fim.
+struct Reader { b str  at int }
+
+fn take(r Reader, n int) !str {
+	if n < 0 || n > len(r.b) - r.at { fail "o arquivo acaba no meio" }
+	r.at += n
+	return r.b[r.at - n..r.at]
+}
+
+// `n` bytes, o menor primeiro.
+fn little(r Reader, n int) !int {
+	v := 0
+	for i, c in bytes(take(r, n)?) { v = v | int(c) << (8 * i) }
+	return v
+}
+
+// Um número em grupos de 7 bits.
+fn varint(r Reader) !int {
+	v := 0
+	for i in 0..5 {
+		c := little(r, 1)?
+		v = v | (c & 127) << (7 * i)
+		if c < 128 { return v }
+	}
+	fail "número grande demais"
+}
+
+fn unsnap(b str) !str {
+	r := Reader{b: b}
+	size := varint(r)?
+	if size > _MOST { fail "bloco grande demais" }
+	out := make([]byte, 0)
+	while r.at < len(b) {
+		tag := little(r, 1)?
+		n := (tag >> 2) + 1
+		if tag & 3 == 0 {
+			if n > 60 { n = little(r, n - 60)? + 1 }
+			if len(out) + n > size { fail "o bloco passa do tamanho que diz" }
+			push(out, take(r, n)?)
+			continue
+		}
+		back := 0
+		if tag & 3 == 1 {
+			n = (tag >> 2 & 7) + 4
+			back = (tag >> 5) << 8 | little(r, 1)?
+		} else if tag & 3 == 2 { back = little(r, 2)? } else { back = little(r, 4)? }
+		if back == 0 || back > len(out) || len(out) + n > size { fail "cópia de fora do bloco" }
+		// pode copiar o que ela mesma acabou de pôr
+		for _k in 0..n { append(out, out[len(out) - back]) }
+	}
+	if len(out) != size { fail "o bloco não tem o tamanho que diz" }
+	return str(out)
+}
+
+test "snappy" {
+	assert unsnap("\x05\x10hello")? == "hello"
+	// "ab" e uma cópia de 8 a 2 de distância, que passa por cima dela mesma
+	assert unsnap("\x0a\x04ab\x11\x02")? == "ababababab"
+	assert unsnap("\x0a\x04ab\x1e\x02\x00")? == "ababababab"
+	for bad in ["", "\xff", "\x05\x10hel", "\x05\x04ab", "\x0a\x04ab\x11\x03", "\x0a\x04ab\x11\x00", "\x03\x04ab\x11\x02", "\xff\xff\xff\xff\x7f\x00", "\x05\xfc\xff\xff\xff\xff"] { assert error_of(unsnap(bad)) != none }
+}
