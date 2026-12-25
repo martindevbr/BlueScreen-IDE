@@ -37,7 +37,7 @@ Os 119 nós do núcleo em Rust, os nós de plugins e dois que só existem aqui: 
 | `tests/plugins.lych` | nós de plugin nos dois núcleos; o gravador, com o navegador sem janela |
 | `tests/automacao.lych` | parar, fila, quedas, gatilhos, endpoint, segredos, pedidos hostis, memória e avisos de falha |
 | `tests/de_verdade.lych` | PostgreSQL e SSH no WSL, HTTPS com certificado, os passos que esperam uma pessoa |
-| `tests/uso_automator.mjs` | os nós novos e o Ajustar com IA pela página |
+| `tests/pagina_automator.lych` | os nós novos e, com `AGENTE=<falso.exe>`, o Ajustar com IA pela página (teste "automator" de `pagina.lych`) |
 
 O que mexe na tela, no som, na área de transferência ou em contas de fora só se confere com a pessoa: [TESTAR-COM-O-MARTIN.md](TESTAR-COM-O-MARTIN.md).
 

@@ -1,0 +1,63 @@
+// O Automator pela página: os dois nós que passam de uma execução para outra, uma execução de cada fluxo e o Ajustar com IA.
+// AGENTE=<falso.exe já com resposta-1.txt ao lado> (tests/agente_falso.lych) liga a parte da IA.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "../base"
+import "pagina_apoio.lych"
+
+const _WATCH = "{\"name\":\"Vigiar o site\",\"active\":false,\"nodes\":[{\"id\":\"t\",\"type\":\"trigger.schedule\",\"params\":{\"mode\":\"interval\",\"every_minutes\":5},\"position\":[60,80]},{\"id\":\"m\",\"type\":\"logic.changed\",\"params\":{\"value\":\"{{input.at}}\",\"key\":\"\",\"first\":\"yes\"},\"position\":[300,80]},{\"id\":\"s\",\"type\":\"util.text\",\"params\":{\"text\":\"mudou para {{input.now}}\"},\"position\":[560,40]}],\"edges\":[{\"from\":\"t\",\"from_port\":\"out\",\"to\":\"m\",\"to_port\":\"in\"},{\"from\":\"m\",\"from_port\":\"true\",\"to\":\"s\",\"to_port\":\"in\"}]}"
+const _WARN = "{\"name\":\"Avisos de falha\",\"active\":true,\"nodes\":[{\"id\":\"f\",\"type\":\"trigger.failure\",\"params\":{\"flow\":\"\",\"which\":\"auto\",\"repeat\":\"first\"},\"position\":[60,80]},{\"id\":\"n\",\"type\":\"util.text\",\"params\":{\"text\":\"{{input.flow}} falhou {{input.times}}x: {{input.error}}\"},\"position\":[320,80]}],\"edges\":[{\"from\":\"f\",\"from_port\":\"out\",\"to\":\"n\",\"to_port\":\"in\"}]}"
+
+fn automating(p longan.Page) ! { with_ide(p, _automating)? }
+
+fn _automating(x Ide) ! {
+	p := x.p
+	put(x, "a.txt", "um\n")?
+	trust_it(x)?
+	open_project(x)?
+	watch := base.text_at(api(x, "automator/flows", _WATCH)?, "id")
+	warn := base.text_at(api(x, "automator/flows", _WARN)?, "id")
+	longan.eval(p, "void BS.pages.open('automator')")?
+	_node(p, "Vigiar o site", "m")?
+	longan.shot(p, "mudou")?
+	assert contains(_ran(x, watch)?, "mudou para ")
+	_node(p, "Avisos de falha", "f")?
+	longan.shot(p, "falha")?
+	assert contains(_ran(x, warn)?, " falhou ")
+
+	if agent := env("AGENTE") {
+		cli := base.text_at(api(x, "agents/clis", json_encode({"cli": {"name": "Falso da página", "kind": "claude", "program": agent}}))?, "id")
+		longan.reload(p)?
+		longan.until(p, "a página de pé", "typeof S === 'object' && S.started === true")?
+		longan.eval(p, "void BS.pages.open('automator')")?
+		_node(p, "Avisos de falha", "f")?
+		longan.click(p, "[data-a=\"aiedit\"]")?
+		longan.wait_for(p, "#amAdjReq")?
+		longan.until(p, "o agente falso na lista", "[...document.querySelectorAll('#amAdj select')].some(s => [...s.options].some(o => o.value === '${cli}') && (s.value = '${cli}', s.dispatchEvent(new Event('change', {bubbles: true})), true))")?
+		longan.fill(p, "#amAdjReq", "acrescente um resultado no fim")?
+		longan.shot(p, "pedido")?
+		longan.click(p, "#amAdjGo")?
+		longan.wait_text(p, "Fluxo ajustado")?
+		longan.shot(p, "resposta")?
+		api(x, "agents/clis", json_encode({"action": "delete", "id": cli}))?
+	}
+}
+
+// Abre o fluxo pela lista e o painel do nó; nada passa da borda.
+fn _node(p longan.Page, flow str, id str) ! {
+	longan.until(p, "o fluxo na lista", "[...document.querySelectorAll('.am-flow .am-fname')].some(e => e.innerText.includes(${json_quote(flow)}))")?
+	longan.click(p, "text=${flow}")?
+	longan.click(p, ".am-node[data-id=\"${id}\"]")?
+	longan.wait_for(p, ".am-node.selected[data-id=\"${id}\"]")?
+	longan.wait_for(p, ".am-insp .am-field")?
+	assert longan.get[int](p, "[...document.querySelectorAll('.am-insp *, .am-node *')].filter(e => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).length + Math.max(0, document.documentElement.scrollWidth - innerWidth)")? == 0
+}
+
+// Roda até o fim e devolve o que os nós entregaram.
+fn _ran(x Ide, id str) !str {
+	api(x, "automator/run", json_encode({"flow_id": id}))?
+	last := "api('automator/runs', {flow: '${id}', limit: 1}).then(r => r[0])"
+	longan.until(x.p, "o fim da execução", "${last}.then(r => !!r && r.status !== 'running')")?
+	return longan.get[str](x.p, "${last}.then(r => JSON.stringify(r.nodes.map(n => n.output)))")?
+}

@@ -1,0 +1,54 @@
+// A conferência embutida pela página: o erro aparece enquanto se digita, some quando se conserta, o que só a ferramenta
+// diz fica até o próximo salvar, e o projeto inteiro.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "pagina_apoio.lych"
+
+const _GO = "package a\n\nfunc f() {\n\tg()\n}\n"
+const _JAVA = "class A { int y = \"s\"; }\n"
+const _FOUND = "(S.active.problems || []).map(p => p.line + ':' + p.rule).join(' ')"
+
+fn linting(p longan.Page) ! { with_ide(p, _linting)? }
+
+fn _linting(x Ide) ! {
+	p := x.p
+	put(x, "src\\a.go", _GO)?
+	put(x, "src\\b.kt", "fun f(): Int {\n  return 1\n  g()\n}\n")?
+	put(x, "src\\c.lua", "t = { a = 1, a = 2 }\n")?
+	put(x, "src\\d.ts", "import { x } from './y';\n")?
+	put(x, "src\\A.java", _JAVA)?
+	trust_it(x)?
+	open_project(x)?
+	open_file(x, "src/a.go")?
+	longan.until(p, "a conferência do arquivo aberto", "Array.isArray(S.active.problems)")?
+	assert longan.get[str](p, _FOUND)? == ""
+	_becomes(x, "package a\n\nfunc f() {\n\tg(]\n}\n")?
+	longan.until(p, "o erro enquanto se digita", "${_FOUND}.includes('4:syntax')")?
+	longan.shot(p, "ao-vivo")?
+	_becomes(x, _GO)?
+	longan.until(p, "nenhum aviso depois do conserto", "${_FOUND} === ''")?
+
+	open_file(x, "src/A.java")?
+	longan.eval(p, "runLint(S.active, true).then(() => 1)")?
+	javac := longan.get[str](p, _FOUND)?
+	// sem JDK neste PC, não há o que lembrar
+	if javac != "" {
+		longan.eval(p, "window.before = S.active.problems")?
+		_becomes(x, "// oi\n" + _JAVA)?
+		longan.until(p, "a conferência de quem digita", "S.active.problems !== window.before")?
+		assert longan.get[str](p, _FOUND)? == javac
+		_becomes(x, _JAVA)?
+	}
+
+	longan.eval(p, "lintProject().then(() => 1)")?
+	longan.wait_for(p, "#probList .prob")?
+	list := longan.get[str](p, "[...document.querySelectorAll('#probList .prob')].map(e => e.querySelector('.file').textContent + ' ' + e.querySelector('.rule').textContent).join('|')")?
+	assert list == "b.kt unreachable|c.lua duplicate-key|d.ts unused-import"
+	longan.shot(p, "projeto")?
+	longan.click(p, "#probList .prob")?
+	longan.until(p, "o arquivo do primeiro problema", "S.active.path === 'src/b.kt'")?
+	assert longan.refused(p)? == []
+}
+
+fn _becomes(x Ide, text str) ! { longan.eval(x.p, "S.active.model.setValue(${json_quote(text)})")? }

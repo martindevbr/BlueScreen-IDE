@@ -128,8 +128,8 @@ O que isso não segura: um programa que já roda como a mesma pessoa pode ler a 
 - **Dentro dos pacotes:** `app/lychee/montar.ps1 -Testes`.
 - **Os dois núcleos, pedido a pedido:** `python app/lychee/tests/comparar.py --rust <bluescreen.exe em Rust> --lychee <lychee.exe>`. Sobe os dois, cria um projeto de exemplo para cada um (com um remoto do Git que é outra pasta e um `svn` de mentira), compara e encerra só o que subiu.
 - **Pedidos hostis:** `lychee run app/lychee/tests/seguranca.lych <porta> <pasta>`.
-- **A rede local:** `node app/lychee/tests/rede.mjs <porta>` sobe o próprio núcleo e faz de aparelho hostil; `uso_rede.mjs` é a página num aparelho.
-- **A página de verdade:** `node app/lychee/tests/uso.mjs`, `uso_git_build.mjs`, `uso_plugins.mjs`, `uso_confianca.mjs` e `uso_entrada.mjs`, com o Edge escondido e sem conta (`--inprivate`: um perfil novo entra sozinho na conta do Windows).
+- **A rede local:** `node app/lychee/tests/rede.mjs <porta>` sobe o próprio núcleo e faz de aparelho hostil; a página num aparelho é o teste "rede" de `pagina.lych`.
+- **A página de verdade:** `lychee build app/lychee/tests/pagina.lych -o target/pagina.exe` e `python app/lychee/tests/estacao.py target\pagina.exe [partes de nomes]`. Um navegador escondido só, com o [Longan](https://github.com/martindevbr/longan): cada teste tem o próprio núcleo, a própria pasta e a própria página, quatro ao mesmo tempo (portas 4840 a 4847). O que falha deixa um print em `target/shots`. Um teste novo é uma função em `pagina_*.lych` e uma linha em `pagina.lych`; nunca `sleep`, sempre esperar pelo que se quer ver.
 - **Memória e tempos com 10.000 arquivos:** `python app/lychee/tests/medir.py --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 

@@ -1,0 +1,165 @@
+// O que os testes da página dividem: cada um tem um BlueScreen só dele, com casa, porta e projeto novos.
+
+import "github.com/martindevbr/longan"
+import "std/encoding"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "std/url"
+import "../win"
+import "chave.lych"
+
+// `dir`: a pasta do projeto do teste; `lab`: a que tem tudo dele.
+struct Ide { p longan.Page  url str  lab str  dir str  port int  slot int  core ?Proc }
+
+// Quatro por vez: as portas 4840 a 4847, duas para cada um. A trava vale também para outro programa destes testes.
+fn _slot() !Ide_Slot {
+	limit := time_ms() + 120000
+	while time_ms() < limit {
+		for i in 0..4 {
+			l := lock_file("${env("TEMP") or "."}\\bluescreen-pagina-${i}", 0) or continue
+			if _free(4840 + 2 * i) && _free(4841 + 2 * i) { return Ide_Slot{port: 4840 + 2 * i, lock: l} }
+			unlock_file(l)
+		}
+		sleep(50)
+	}
+	fail "as portas 4840 a 4847 continuam em uso"
+}
+
+// Outro programa pode estar nela, até outro BlueScreen de teste, que responderia no lugar do nosso.
+fn _free(port int) bool {
+	server := http_open("127.0.0.1", port) or return false
+	http_shutdown(server)
+	return true
+}
+
+struct Ide_Slot { port int  lock int }
+
+// Abre o BlueScreen e a página, faz o teste e fecha tudo, também quando ele falha.
+fn with_ide(p longan.Page, do fn(Ide) !) ! { _with_core(p, do, true)? }
+
+// Sem abrir a página: o teste prepara o núcleo antes e entra quando quiser.
+fn with_core(p longan.Page, do fn(Ide) !) ! { _with_core(p, do, false)? }
+
+fn _with_core(p longan.Page, do fn(Ide) !, entered bool) ! {
+	s := _slot()?
+	lab := "${win.current_dir()}\\target\\lab\\pagina\\${replace(p.name, " ", "-")}"
+	x := Ide{p: p, url: "http://127.0.0.1:${s.port}", lab: lab, dir: lab + "\\projeto", port: s.port, slot: s.lock}
+	why := error_of(_with(x, do, entered))
+	if c := x.core { proc_stop(c, 0) }
+	delete_tree(lab) catch e { }
+	unlock_file(s.lock)
+	if e := why { fail e }
+}
+
+fn _uses_plugins(name str) bool { return contains(name, "plugin") }
+
+fn _with(x Ide, do fn(Ide) !, entered bool) !bool {
+	delete_tree(x.lab)?
+	make_dir(x.dir)?
+	// os plugins de mentira abrem três programas: só para quem os testa
+	if _uses_plugins(x.p.name) { copy_dir("app\\lychee\\tests\\falsos\\plugins", x.lab + "\\casa\\plugins")? }
+	make_dir(x.lab + "\\temp")?
+	x.core = _core(x)?
+	if entered { enter_page(x)? }
+	attempt(() => _do(x, do)?)?
+	return true
+}
+
+fn _do(x Ide, do fn(Ide) !) !bool {
+	do(x)?
+	left := longan.errors(x.p)?
+	if len(left) > 0 { fail "erros na página:\n${join(left, "\n")}" }
+	// sem página, os servidores de linguagem fecham; depois dela o BlueScreen pode sair sem que ela reclame
+	longan.open(x.p, "about:blank")?
+	return true
+}
+
+fn _core(x Ide) !Proc {
+	home := x.lab + "\\casa"
+	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_HOME": home, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json", "BLUESCREEN_PORT": str(x.port), "BLUESCREEN_LAN_PORT": str(x.port + 1), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_SEM_LIXEIRA": x.lab, "TEMP": x.lab + "\\temp", "TMP": x.lab + "\\temp"}
+	p := proc_start([env("BLUESCREEN_EXE") or "app\\target\\lychee\\bluescreen.exe", x.lab, "--no-open", "--web"], RunOptions{env: vars, output: x.lab + "\\saida.log"})?
+	limit := time_ms() + 10000
+	while time_ms() < limit {
+		if code := proc_wait(p, 20) { fail "o BlueScreen de teste terminou (${code}): ${read_file(x.lab + "\\saida.log") or ""}" }
+		if r := try_get(x, "/api/session") { return p }
+	}
+	proc_stop(p, 0)
+	fail "o BlueScreen de teste não abriu: ${read_file(x.lab + "\\saida.log") or ""}"
+}
+
+fn try_get(x Ide, path str) ?str {
+	r := keyed_get(x.url + path) or return none
+	if r.status != 200 { return none }
+	return r.body
+}
+
+// Pela entrada de uso único, até a página estar de pé.
+fn enter_page(x Ide) ! {
+	ticket := json_decode[map[str]str](keyed_post(x.url + "/api/entrada", "")?.body)?
+	longan.open(x.p, "${x.url}/?entrar=${ticket["entrar"]}")?
+	longan.until(x.p, "a página de pé", "S.started === true && !document.querySelector('#splash:not([hidden]):not(.done)')")?
+}
+
+fn trust_it(x Ide) ! {
+	r := keyed_post("${x.url}/api/trust?project=${url_encode(x.dir)}", "{\"trust\":true}")?
+	if r.status != 200 { fail "a pasta não ficou de confiança: ${r.body}" }
+}
+
+fn open_project(x Ide) ! {
+	longan.eval(x.p, "void openProject(${json_quote(x.dir)})")?
+	longan.until(x.p, "o projeto aberto", "S.project?.path === ${json_quote(x.dir)}")?
+}
+
+fn put(x Ide, name str, text str) ! {
+	path := "${x.dir}\\${name}"
+	make_dir(path_parent(path))?
+	write_file(path, text)?
+}
+
+// Abre no editor e espera o texto estar nele.
+fn open_file(x Ide, name str) ! {
+	longan.eval(x.p, "openFile(${json_quote(name)}, 'editor').then(() => 1)")?
+	longan.until(x.p, "${name} no editor", "S.active?.path === ${json_quote(name)} && !!S.active.model && editor.getModel() === S.active.model")?
+}
+
+// Um pedido do PC, com a chave, sem passar pela página.
+fn from_pc(x Ide, route str, body str) !Json {
+	r := _asked(x, route, body)?
+	if r.status != 200 { fail "${route}: ${r.status} ${r.body}" }
+	return json_parse(r.body)?
+}
+
+fn _asked(x Ide, route str, body str) !Response {
+	if body == "" { return keyed_get("${x.url}/api/${route}")? }
+	return keyed_post("${x.url}/api/${route}", body)?
+}
+
+// Um PNG de um ponto só.
+fn put_dot(x Ide, name str) ! { put(x, name, str(base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")?))? }
+
+fn git(x Ide, cmd []str) !str {
+	all_ := ["git", "-C", x.dir]
+	for c in cmd { append(all_, c) }
+	r := run(all_)?
+	if r.code != 0 { fail "git ${join(cmd, " ")}: ${r.err}" }
+	return r.out
+}
+
+// Um repositório com o que já está na pasta no primeiro commit.
+fn new_repo(x Ide) ! {
+	git(x, ["init", "-q", "-b", "main"])?
+	for c in ["user.name Teste", "user.email t@e.com", "commit.gpgsign false"] { git(x, split("config ${c}", " "))? }
+	git(x, ["add", "-A"])?
+	git(x, ["commit", "-qm", "primeiro"])?
+}
+
+// Uma rota pela página, como ela mesma chama; o projeto vai junto.
+fn api(x Ide, route str, body str) !Json { return api_with(x, route, "{}", body)? }
+
+fn api_with(x Ide, route str, query str, body str) !Json {
+	how := ""
+	if body != "" { how = ", {method: 'POST', body: ${json_quote(body)}}" }
+	return longan.eval(x.p, "api('${route}', {project: S.project?.path, ...${query}}${how})")?
+}
