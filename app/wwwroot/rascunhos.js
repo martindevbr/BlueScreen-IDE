@@ -89,16 +89,21 @@ async function rcBring(d) {
   if (!st) xsGone(t);
   if (S.active !== t) activate(t);
   if (t.conflict && XS.rule !== 'merge') xsOpenExt(t);
-  if (st && t.model.getAlternativeVersionId() !== d.ver) return true; // já se digitou nela: o cursor fica onde está
-  editor.setPosition(t.model.validatePosition({ lineNumber: d.line, column: d.col }));
-  editor.layout(); editor.setScrollTop(d.top); editor.revealPositionInCenterIfOutsideViewport(editor.getPosition());
+  rcCaret(t);
   rcTouch(t); // o disco pode ter mudado o texto; se ele ficou igual ao do disco, o rascunho sai
   return true;
 }
-const rcMark = (t, d) => { t.rc = { chain: Promise.resolve(), since: 0, kept: true, at: { line: d.line, col: d.col, top: d.top } }; };
+const rcMark = (t, d) => { t.rc = { chain: Promise.resolve(), since: 0, kept: true, back: true, at: { line: d.line, col: d.col, top: d.top } }; };
 function rcFill(t) {
-  const d = t.mode === 'editor' && t.model && RC.list.find(d => !d.big && !d.ver && d.file === t.path && d.project === t.project); if (!d) return;
-  rcMark(t, d); rcApply(t, d); d.ver = t.model.getAlternativeVersionId();
+  const d = t.mode === 'editor' && t.model && RC.list.find(d => !d.big && !d.used && d.file === t.path && d.project === t.project); if (!d) return;
+  rcMark(t, d); rcApply(t, d); d.used = true;
+}
+// o cursor volta uma vez, no instante em que a aba aparece: depois disso ele é de quem está usando
+function rcCaret(t) {
+  if (!t.rc?.back || !t.model || editor?.getModel() !== t.model) return;
+  const { line, col, top } = t.rc.at; t.rc.back = false;
+  editor.setPosition(t.model.validatePosition({ lineNumber: line, column: col }));
+  editor.layout(); editor.setScrollTop(top); editor.revealPositionInCenterIfOutsideViewport(editor.getPosition());
 }
 function rcApply(t, d) {
   const disk = t.saved, same = t.stamp === d.stamp;
@@ -152,6 +157,7 @@ BS.drafts = {
   recheck: () => rcTabs().forEach(t => { t.rc.no = false; t.rc.ver = null; rcTouch(t); }),
 };
 BS.hooks.on('tab:open', rcFill);
+BS.hooks.on('tab:activate', rcCaret);
 BS.hooks.on('tab:edit', rcTouch);
 // salvo: o núcleo já tirou o rascunho junto; o que foi digitado enquanto salvava começa outro
 BS.hooks.on('tab:save', (t) => { if (t.rc) { t.rc.base = t.rc.stamp = null; if (t.dirty) rcTouch(t); else rcDrop(t); } });
