@@ -56,7 +56,7 @@ await w.js(`document.querySelectorAll('dialog,.scrim').length; BS_APP_QUIT()`); 
 await until(() => o.code !== null); check('sair sem salvar: nada fica', kept() === 0, kept());
 
 // mortes: o texto de volta é um começo do que se digitou, e perde no máximo uns 2 s
-let lost = 0, worst = 0, broken = 0, savedLoss = 0;
+let lost = 0, worst = 0, broken = 0, savedLoss = 0, waited = 0;
 put('m.txt', '');
 for (let i = 0; i < N; i++) {
   await start();
@@ -72,7 +72,10 @@ for (let i = 0; i < N; i++) {
   if (viaPage) { // só a parte da página cai; o programa segue e a janela volta sozinha ou é reaberta
     w.cmd('Page.crash'); await sleep(200);
   }
-  const t0 = Date.now(); await die(); await start(); await until(() => w.js('!!S.project && !!monaco')); await sleep(500);
+  const t0 = Date.now(); await die(); await start(); await until(() => w.js('!!S.project && !!monaco'));
+  // com rascunho, o texto é o da aba, quando ela chegar; sem ele, o do disco
+  const early = await tab('m.txt'), due = await w.js(`BS.drafts.ready().then(l => l.some(d => d.file === 'm.txt'))`); if (due && !early) waited++;
+  if (due && await until(() => tab('m.txt')) < 0) console.log('  a aba do rascunho não veio', i);
   const back = (await tab('m.txt'))?.text ?? got('m.txt');
   const hit = log.findLast(([, x]) => x === back);
   if (!hit) { broken++; console.log('  não confere', i, q(back.slice(-60)), q(cur.slice(-60))); }
@@ -82,6 +85,6 @@ for (let i = 0; i < N; i++) {
   await die();
 }
 check(`${N} mortes digitando: nada trocado`, broken === 0 && savedLoss === 0, `${broken} ${savedLoss}`);
-check(`${N} mortes digitando: no máximo uns 2 s perdidos`, lost === 0, `pior ${worst} ms`);
+check(`${N} mortes digitando: no máximo uns 2 s perdidos`, lost === 0, `pior ${worst} ms; a aba ainda não estava lá em ${waited}`);
 await clean(all); await fresh(P);
 console.log(failures() ? `${failures()} falhas` : 'tudo certo'); process.exit(failures() ? 1 : 0);
