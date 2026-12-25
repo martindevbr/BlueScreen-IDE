@@ -321,7 +321,7 @@ kbd { font: 500 10.5px var(--mono); background: var(--panel-2); border: 1px soli
 /* ===== Dock: painéis de baixo como abas (dock.js) =====
    Uma barra só: as abas ficam por cima do cabeçalho do painel da frente, cujas ferramentas seguem à direita. */
 #dock { --dh: 280px; --ease: cubic-bezier(.22, 1, .36, 1); --spring: cubic-bezier(.34, 1.36, .64, 1);
-  position: relative; height: var(--dh); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--panel); }
+  position: relative; height: var(--dh); min-height: 0; min-width: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--panel); }
 #dock[hidden] { display: none; }
 #dock.min { height: auto; }
 #dock.rise { animation: dk-rise .4s var(--ease); }
@@ -359,7 +359,7 @@ kbd { font: 500 10.5px var(--mono); background: var(--panel-2); border: 1px soli
 .dk-tab .dot.busy { background: var(--accent-2); animation: dk-pulse 1s ease-in-out infinite; }
 
 #dockBody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#dockBody > * { flex: 1; height: auto !important; min-height: 0 !important; border-top: 0 !important; }
+#dockBody > * { flex: 1; height: auto !important; min-height: 0 !important; min-width: 0; border-top: 0 !important; }
 #dockBody > :not(.dock-on) { display: none !important; }
 #dockBody > * > [id$="Resize"] { display: none; }
 #dockBody > * > .head { padding-left: calc(var(--tabs-w, 0px) + 6px) !important; }
