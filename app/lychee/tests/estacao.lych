@@ -1,0 +1,69 @@
+// Roda um comando numa estação de janelas à parte: outra tela, outra área de transferência, nenhum foco tirado de quem
+// está no computador.   estacao <comando...>
+
+import "github.com/martindevbr/guarana/sys"
+import "../win"
+import "limpo.lych"
+
+extern "user32.dll" "CreateWindowStationW" fn _station_new(name int, flags int, access int, sec int) int
+extern "user32.dll" "SetProcessWindowStation" fn _station_use(h int) i32
+extern "user32.dll" "CreateDesktopW" fn _desktop_new(name ptr, device int, mode int, flags int, access int, sec int) int
+extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
+extern "kernel32.dll" "CreateMutexW" fn _mutex_new(sec int, first int, name ptr) int
+extern "kernel32.dll" "WaitForMultipleObjects" fn _wait_any(n int, handles ptr, all int, ms int) i32
+extern "kernel32.dll" "WaitForSingleObject" fn _wait(h int, ms int) i32
+extern "kernel32.dll" "CreateProcessW" fn _create(app ptr, line ptr, ps int, ts int, inherit int, flags int, vars int, dir int, start ptr, info ptr) i32
+extern "kernel32.dll" "GetExitCodeProcess" fn _exit_code(h int, code ptr) i32
+extern "kernel32.dll" "GetStdHandle" fn _std(which int) int
+
+// Prioridade baixa: quem usa o PC vem antes.
+const _LOW = 0x4000
+
+fn main() ! {
+	if len(args()) == 0 { fail "uso: estacao <comando...>" }
+	begin_clean()?
+	place := _place()?
+	_turn()?
+	began := time_ms()
+	code := _run(args(), place)?
+	took := (time_ms() - began) / 1000
+	if took > 240 { eprintln("estacao: ${took} s com o navegador; divida este teste, os outros esperam") }
+	exit(code)
+}
+
+// O nome completo da área nova, "Service-0x0-...$\teste".
+fn _place() !str {
+	station := _station_new(0, 0, 0x37F, 0)
+	if station == 0 || _station_use(station) == 0 { fail "sem estação: ${win.why(win.error_code())}" }
+	if _desktop_new(sys.wide("teste"), 0, 0, 0, 0x1FF, 0) == 0 { fail "sem área: ${win.why(win.error_code())}" }
+	b := make([]byte, 512, 0)
+	if _object_info(station, 2, b, 512, 0) == 0 { fail "sem nome: ${win.why(win.error_code())}" }
+	return sys.narrow_at(b, 0) + "\\teste"
+}
+
+// No máximo dois navegadores de teste neste PC, contando todos os que trabalham nele: quem chega depois espera a vez.
+fn _turn() ! {
+	turns := make([]byte, 16, 0)
+	for i, end in ["", "-2"] { sys.put64(turns, 8 * i, _mutex_new(0, 0, sys.wide("bluescreen-navegador-de-teste" + end))) }
+	if !contains([0, 1, 0x80, 0x81], int(_wait_any(2, turns, 0, 900000))) { fail "os outros testes com navegador não acabaram em 15 minutos" }
+}
+
+fn _run(cmd []str, place str) !int {
+	program := win.which(cmd[0])
+	// o caminho de quem chama é o da pasta em que ele está
+	if program == "" { program = win.which("${win.current_dir()}\\${cmd[0]}") }
+	if program == "" { fail "${cmd[0]} não encontrado" }
+	start := make([]byte, 104, 0)
+	sys.put32(start, 0, 104)
+	sys.put64(start, 16, sys.held(place))
+	// as saídas são as deste programa
+	sys.put32(start, 60, 0x100)
+	for i in 0..3 { sys.put64(start, 80 + 8 * i, _std(-10 - i)) }
+	info := make([]byte, 24, 0)
+	if _create(sys.wide(program), sys.wide(win.command_line(program, cmd[1..])), 0, 0, 1, _LOW, 0, 0, start, info) == 0 { fail "${program}: ${win.why(win.error_code())}" }
+	process := sys.get64(info, 0)
+	_wait(process, 0xffffffff)
+	code := make([]byte, 4, 0)
+	_exit_code(process, code)
+	return sys.get32(code, 0)
+}

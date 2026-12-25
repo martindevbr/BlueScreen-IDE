@@ -1,5 +1,6 @@
-// Compara dois núcleos pedido a pedido. Cada um recebe uma cópia igual do projeto de exemplo.
-// Quem abre os dois e chama este programa é o comparar.py.
+// Compara os dois núcleos pedido a pedido. Cada um recebe uma cópia igual do projeto de exemplo.
+//   lychee run comparar.lych --rust <bluescreen.exe em Rust> --lychee <lychee.exe> [--porta 4800] [--tudo] [--deixar]
+// Compila o programa de agora, abre os dois e encerra só os que abriu. --deixar: ficam abertos até um Enter, para olhar.
 // Sai com código 1 quando há diferença que não está na lista das esperadas (cada uma com o motivo).
 
 import "std/fs"
@@ -14,6 +15,8 @@ import "chave.lych"
 import "comparar_base.lych"
 import "comparar_janela.lych"
 import "comparar_lang.lych"
+import "limpo.lych"
+import "nucleos.lych"
 
 fn encode(s str) str {
 	out := make([]byte, 0)
@@ -479,15 +482,71 @@ fn wait_index(s Side) {
 	}
 }
 
+// As ferramentas de linguagem e os plugins de mentira, iguais nos dois.
+fn _fill(home str) ! {
+	copy_dir(_here("falsos\\plugins"), home + "\\plugins")?
+	fake := _here("falsos\\ferramenta.js")
+	write_file(home + "\\tools.json", json_encode([
+		{"id": JStr("falso-lsp"), "name": JStr("Falso"), "command": JStr("node"), "args": JList([JStr(fake)]), "langs": JList([JStr("falso")])},
+		{"id": JStr("falso-dap"), "kind": JStr("dap"), "name": JStr("Falso DAP"), "command": JStr("node"), "args": JList([JStr(fake), JStr("{port}")]), "langs": JList([JStr("falso")]), "tcp": JBool(true)},
+		{"id": JStr("falso-morto"), "name": JStr("Morto"), "command": JStr("node"), "args": JList([JStr("-e"), JStr("process.exit(7)"), JStr("{port}")]), "tcp": JBool(true)},
+	]))?
+}
+
+fn _here(name str) str { return "${win.current_dir()}\\app\\lychee\\tests\\${name}" }
+
+fn _must(cmd []str, vars map[str]str) ! {
+	r := run(cmd, RunOptions{env: vars})?
+	if r.code != 0 { fail "${join(cmd, " ")}: ${r.err}${r.out}" }
+}
+
+// A loja de plugins é uma pasta: nenhum dos dois pede nada ao GitHub.
+fn _shop(shop str, vars map[str]str) ! {
+	delete_tree(shop)?
+	copy_dir(_here("falsos\\loja"), shop + "\\plugins")?
+	git := ["git", "-C", shop]
+	for more in [["init", "-q"], ["add", "."], ["-c", "user.name=Ana", "-c", "user.email=ana@exemplo.com", "commit", "-qm", "loja"]] {
+		cmd := git[..]
+		for m in more { append(cmd, m) }
+		_must(cmd, vars)?
+	}
+}
+
 fn main() ! {
-	a := args()
-	if len(a) < 3 {
-		eprintln("uso: comparar <endereço do Rust> <endereço do Lychee> <pasta de trabalho> [--tudo]")
+	begin_clean()?
+	rust := option("--rust", "")
+	compiler := option("--lychee", "")
+	port := parse_int(option("--porta", "4800"))?
+	if rust == "" || compiler == "" || !file_exists(_here("comparar.lych")) {
+		eprintln("uso, na raiz do repositório: comparar --rust <bluescreen.exe em Rust> --lychee <lychee.exe> [--porta 4800] [--tudo] [--deixar]")
 		exit(2)
 	}
-	all_ := contains(a, "--tudo")
-	work := "${a[2]}\\comparar-${unix_time()}"
-	sides := [Side{url: a[0], dir: work + "\\um\\exemplo"}, Side{url: a[1], dir: work + "\\dois\\exemplo"}]
+	lab := win.current_dir() + "\\target\\lab"
+	make_dir(lab + "\\bin")?
+	_must([compiler, "build", _here("svn_falso.lych"), "-o", lab + "\\bin\\svn.exe"], make(map[str]str))?
+	// sempre o programa de agora: comparar um que já estava compilado não diz nada do código
+	mine := win.current_dir() + "\\app\\target\\lychee\\comparado.exe"
+	_must([compiler, "build", "app\\lychee\\main.lych", "-o", mine], make(map[str]str))?
+	// datas fixas: o mesmo commit tem o mesmo hash nos dois
+	vars := {"PATH": "${lab}\\bin;${env("PATH") or ""}", "GIT_AUTHOR_DATE": "2026-02-03T04:05:06Z", "GIT_COMMITTER_DATE": "2026-02-03T04:05:06Z", "BLUESCREEN_PLUGIN_REPO": lab + "\\loja"}
+	_shop(lab + "\\loja", vars)?
+	old := open_core(rust, port, lab + "\\home-rust", lab, vars, _fill)?
+	new := open_core(mine, port + 2, lab + "\\home-lychee", lab, vars, _fill)?
+	if contains(args(), "--deixar") {
+		println("Rust em ${old.url}, Lychee em ${new.url}. Enter encerra os dois.")
+		flush()
+		read_line() or ""
+	}
+	bad := _compare(old.url, new.url, lab, contains(args(), "--tudo"))?
+	close_core(old)
+	close_core(new)
+	if bad > 0 { exit(1) }
+}
+
+// Quantos pedidos deram diferente sem motivo escrito.
+fn _compare(old str, new str, lab str, all_ bool) !int {
+	work := "${lab}\\comparar-${unix_time()}"
+	sides := [Side{url: old, dir: work + "\\um\\exemplo"}, Side{url: new, dir: work + "\\dois\\exemplo"}]
 	make_sample(sides[0].dir)?
 	make_builds(base.join(base.parent(sides[0].dir), "builds"))?
 	// a segunda pasta é cópia da primeira, com as mesmas datas
@@ -514,5 +573,5 @@ fn main() ! {
 	for c in window_cases() { compare(sides[0], sides[1], c, t, all_) }
 	println("\n${t.same} iguais, ${t.wanted} diferentes de propósito, ${t.bad} diferentes")
 	delete_tree(work) catch e { println("sobrou ${work}: ${e}") }
-	if t.bad > 0 { exit(1) }
+	return t.bad
 }

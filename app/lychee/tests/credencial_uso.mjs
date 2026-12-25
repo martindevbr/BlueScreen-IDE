@@ -1,5 +1,5 @@
 // Digitar uma credencial do Automator na janela do Windows, numa estação de janelas à parte (não toca na tela):
-//   LAB=<pasta> python estacao.py node credencial_uso.mjs <bluescreen.exe> [porta]
+//   LAB=<pasta> estacao node credencial_uso.mjs <bluescreen.exe> [porta]
 import { core as bare } from './limpo.mjs'; import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const KEY = 'chave-de-teste-chave-de-teste-chave-de-teste';
 const LAB = process.env.LAB.replaceAll('/', '\\'), [, , EXE, PORT = '4897'] = process.argv, HOME = LAB + '\\casa-credencial', here = f => fileURLToPath(new URL('./' + f, import.meta.url));

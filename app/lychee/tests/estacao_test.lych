@@ -1,0 +1,60 @@
+// O que a estação promete, com um programa que diz onde está. Ela é compilada aqui mesmo, em target.
+
+import "std/fs"
+import "std/proc"
+import "github.com/martindevbr/guarana/sys"
+import "../win"
+
+extern "user32.dll" "GetThreadDesktop" fn _desktop_of(thread int) int
+extern "user32.dll" "GetProcessWindowStation" fn _station_now() int
+extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
+extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
+extern "kernel32.dll" "GetPriorityClass" fn _priority(process int) i32
+extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
+
+const _EXE = "target\\estacao-prova.exe"
+
+fn _name_of(h int) str {
+	b := make([]byte, 512, 0)
+	_object_info(h, 2, b, 512, 0)
+	return sys.narrow_at(b, 0)
+}
+
+// O programa que a estação abre: este mesmo. O primeiro teste é quem o faz sair.
+fn _child(a []str) ! {
+	if a[0] == "onde" {
+		println("${_name_of(_station_now())}|${_name_of(_desktop_of(_thread()))}|${_priority(_myself())}|${env("SEGREDO_DE_TESTE") or "limpo"}|${env("BLUESCREEN_X") or ""}|${a[1]}")
+		exit(7)
+	}
+	p := proc_start([exe_path(), "dorme"], RunOptions{})?
+	replace_file(a[1], "${proc_id()} ${p.id}")?
+	sleep(60000)
+}
+
+test "o programa fica noutra estação, com o ambiente limpo" {
+	if len(args()) > 0 {
+		if args()[0] == "dorme" { sleep(60000) } else { _child(args()) catch e { eprintln(e) } }
+		exit(1)
+	}
+	b := run([env("LYCHEE") or "lychee", "build", "app\\lychee\\tests\\estacao.lych", "-o", _EXE])?
+	assert b.code == 0
+	r := run([_EXE, exe_path(), "onde", "dois nomes \"e\" aspas"], RunOptions{env: {"SEGREDO_DE_TESTE": "vazou", "BLUESCREEN_X": "fica"}})?
+	at := split(trim(r.out), "|")
+	assert r.code == 7 && len(at) == 6
+	assert at[0] != _name_of(_station_now()) && starts_with(at[0], "Service-0x0-") && at[1] == "teste"
+	assert at[2..] == ["16384", "limpo", "fica", "dois nomes \"e\" aspas"]
+}
+
+test "tudo o que ele abriu acaba com a estação, mesmo morta" {
+	note := path_join(make_temp_dir()?, "pids.txt")
+	// solta deste programa: quem tem de encerrar os filhos é ela
+	p := proc_start([_EXE, exe_path(), "filho", note], RunOptions{detached: true})?
+	limit := time_ms() + 20000
+	while !file_exists(note) && time_ms() < limit { sleep(20) }
+	ids := map(split(read_file(note)?, " "), s => parse_int(s) or 0)
+	born := map(ids, proc_born)
+	assert len(ids) == 2 && !contains(born, 0)
+	assert run(["taskkill", "/F", "/PID", str(p.id)])?.code == 0
+	while any(ids, i => proc_born(i) != 0) && time_ms() < limit { sleep(20) }
+	assert map(ids, proc_born) == [0, 0]
+}

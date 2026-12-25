@@ -1,5 +1,5 @@
 // Depois de sair, o navegador da janela sai também? Mede quanto ele demora, com e sem o que se fez antes.
-//   python estacao.py node resto_navegador.mjs <bluescreen.exe> <porta>
+//   estacao node resto_navegador.mjs <bluescreen.exe> <porta>
 import { clean, fresh, open, page, until, api, check, sleep, failures, HOME, browsers } from './janela.mjs';
 const odd = u => p => p.js(`try{window.open(${u})}catch{}`, true);
 const cases = {
