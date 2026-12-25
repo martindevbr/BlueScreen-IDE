@@ -20,7 +20,7 @@ function umRun(text, kind) {
     UM.worker.onmessage = (e) => { const w = UM.wait.get(e.data.id); if (!w) return; UM.wait.delete(e.data.id); e.data.error && e.data.how == null ? w.reject(new Error(e.data.error)) : w.resolve(e.data); };
     UM.worker.onerror = (e) => { for (const w of UM.wait.values()) w.reject(new Error(e.message || 'falha no desminificador')); UM.wait.clear(); UM.worker = null; };
   }
-  const id = ++UM.seq, indent = (editor && editor.getModel() && editor.getModel().getOptions().tabSize) || 4;
+  const id = ++UM.seq, indent = (editor?.getModel() && editor.getModel().getOptions().tabSize) || 4;
   return new Promise((resolve, reject) => { UM.wait.set(id, { resolve, reject }); UM.worker.postMessage({ id, text, kind, indent }); });
 }
 
@@ -62,7 +62,7 @@ function umByChars(fromModel, toModel, pos) {
 }
 function umMapPos(ft, toFormatted, pos) {
   const u = ft.unmin, src = u.src;
-  if (u.map && u.map.length) {
+  if (u.map?.length) {
     if (toFormatted) { u.idxO = u.idxO || umIndex(u.map, false); return umLookup(u.map, u.idxO, false, pos); }
     u.idxG = u.idxG || umIndex(u.map, true); return umLookup(u.map, u.idxG, true, pos);
   }
@@ -70,7 +70,7 @@ function umMapPos(ft, toFormatted, pos) {
 }
 
 // ----- abas -----
-const umName = (path) => { const n = path.split('/').pop(), i = n.lastIndexOf('.'); return i > 0 ? n.slice(0, i).replace(/\.min$/, '') + '.formatado' + n.slice(i) : n + '.formatado'; };
+const umName = (path) => { const n = fileName(path), i = n.lastIndexOf('.'); return i > 0 ? n.slice(0, i).replace(/\.min$/, '') + '.formatado' + n.slice(i) : n + '.formatado'; };
 const umKey = (t) => 'unmin:' + t.project + ':' + t.path;
 const umHow = (r) => r.how === 'ast' ? 'desminificado' : 'reindentado' + (r.error ? ' (o parser de JavaScript não entendeu: ' + r.error + ')' : '');
 
@@ -138,7 +138,7 @@ function umStatus() {
 function umMenu(e) {
   e.preventDefault();
   showMenu(e, [
-    S.active && S.active.unmin ? { label: 'Aplicar formatado no arquivo', icon: I.edit, action: umApply } : null,
+    S.active?.unmin ? { label: 'Aplicar formatado no arquivo', icon: I.edit, action: umApply } : null,
     { label: (UM.auto ? '✓ ' : '') + 'Abrir minificados já desminificados', icon: I.edit, action: () => { UM.auto = !UM.auto; store.set('unminAuto', UM.auto); toast(UM.auto ? 'Minificados abrem desminificados ao lado' : 'Minificados abrem como estão (Ctrl+Alt+U desminifica)'); } },
   ].filter(Boolean), 'Minificado');
 }

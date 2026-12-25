@@ -6,8 +6,8 @@ function fileMenu(e, rel, isDir, vcsSub) {
     ...(vcsSub ? [{ label: 'Abrir como projeto (' + vcsSub + ')', icon: I.open, action: () => selectProject(absPath(rel)) }, '-'] : []),
     ...(isDir ? [] : [{ label: 'Abrir', icon: I.edit, action: () => openFile(rel, 'editor') }]),
     ...(!isDir && S.project.vcs ? [
-      { label: 'Diff local', icon: I.local, action: async () => { if (S.changeMode !== 'working') { S.changeMode = 'working'; S.rev = null; store.set('changeMode', 'working'); await refreshProject(); } openFile(rel, 'diff'); } },
-      { label: 'Diff do último commit', icon: I.commit, action: async () => { S.changeMode = 'last'; S.rev = null; store.set('changeMode', 'last'); await refreshProject(); openFile(rel, 'diff'); } },
+      { label: 'Diff local', icon: I.local, action: async () => { if (S.changeMode !== 'working') await switchMode('working'); openFile(rel, 'diff'); } },
+      { label: 'Diff do último commit', icon: I.commit, action: async () => { await switchMode('last'); openFile(rel, 'diff'); } },
     ] : []),
     ...(!isDir ? [{ label: 'Lint', icon: I.lint, action: async () => { await openFile(rel, 'editor'); runLint(); } }] : []),
     '-',
@@ -23,15 +23,15 @@ function fileMenu(e, rel, isDir, vcsSub) {
 const BAD_NAME = /[\\/:*?"<>|\x00-\x1f]|^\.{1,2}$|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 function renamePath(rel, isDir) {
   if (!S.project || !rel || S.remote) return;
-  const name = rel.split('/').pop(), parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  const name = fileName(rel), parent = dirName(rel);
   const dot = isDir ? -1 : name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
   const cls = !isDir && /^\.(java|kt|kts|groovy|scala|cs)$/i.test(ext) && /^[A-Za-z_$][\w$]*$/.test(stem) ? stem : null;
-  dialog('renDlg', `<div class="dlg-hd"><span class="dlg-ic">${I.edit}</span><div><h3>Renomear ${isDir ? 'a pasta' : 'o arquivo'}</h3><p>${esc(rel)}</p></div></div>
+  dialog('renDlg', `${dlgHead(I.edit, `Renomear ${isDir ? 'a pasta' : 'o arquivo'}`, esc(rel))}
     <label class="fld">Nome novo<input id="renIn" spellcheck="false" autocomplete="off" value="${esc(name)}"></label>
     ${cls ? `<label class="chk" id="renClsRow" hidden><input type="checkbox" id="renCls" checked> Renomear também a classe <code>${esc(cls)}</code> neste arquivo</label>` : ''}
     <div class="err" id="renErr"></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="renOk">Renomear</button></div>`, (el) => {
+    ${dlgActions('renOk', 'Renomear')}`, (el) => {
     const inp = $('#renIn'), ok = $('#renOk'), err = $('#renErr');
     inp.focus(); inp.setSelectionRange(0, stem.length); // como o IntelliJ: seleciona o nome, sem a extensão
     const check = () => {
@@ -52,8 +52,8 @@ function renamePath(rel, isDir) {
       const moved = (p) => p === rel ? to : to + p.slice(rel.length);
       ok.disabled = true; err.textContent = '';
       // o que está aberto e alterado lá dentro vai para o disco antes (senão salvar depois recriaria o caminho velho)
-      for (const t of S.tabs.filter(t => inside(t) && t.dirty)) { await saveTab(t); if (t.dirty) { err.textContent = `Não deu para salvar ${t.path.split('/').pop()}; renomeação cancelada.`; ok.disabled = false; return; } }
-      try { await api('file/move', { project: S.project.path }, { method: 'POST', body: JSON.stringify({ from: rel, to }) }); }
+      for (const t of S.tabs.filter(t => inside(t) && t.dirty)) { await saveTab(t); if (t.dirty) { err.textContent = `Não deu para salvar ${fileName(t.path)}; renomeação cancelada.`; ok.disabled = false; return; } }
+      try { await apiPost('file/move', { from: rel, to }, { project: S.project.path }); }
       catch (e) { err.textContent = e.message; ok.disabled = false; return; }
       el.hidden = true;
       // a classe de mesmo nome dentro do arquivo (Foo.java -> Bar.java: class Foo -> class Bar, new Foo() -> new Bar())
@@ -91,12 +91,12 @@ function deletePath(rel, isDir) {
   if (!S.project || !rel) return;
   const inside = (t) => t.project === S.project.path && (t.path === rel || (isDir && t.path.startsWith(rel + '/')));
   const dirty = S.tabs.filter(t => inside(t) && t.dirty);
-  const name = rel.split('/').pop();
-  dialog('delDlg', `<div class="dlg-hd"><span class="dlg-ic del">${I.x}</span><div><h3>Excluir ${isDir ? 'a pasta' : 'o arquivo'} "${esc(name)}"?</h3><p>${esc(rel)}</p></div></div>
+  const name = fileName(rel);
+  dialog('delDlg', `${dlgHead(I.x, `Excluir ${isDir ? 'a pasta' : 'o arquivo'} "${esc(name)}"?`, esc(rel), 'del')}
     <p class="del-msg">${isDir ? 'A pasta e tudo o que está dentro dela vão' : 'O arquivo vai'} para a Lixeira do Windows; dá para restaurar por lá.</p>
-    ${dirty.length ? `<p class="del-msg warn">${dirty.length === 1 ? `${esc(dirty[0].path.split('/').pop())} tem alterações não salvas, que serão perdidas.` : `${dirty.length} arquivos abertos têm alterações não salvas, que serão perdidas.`}</p>` : ''}
+    ${dirty.length ? `<p class="del-msg warn">${dirty.length === 1 ? `${esc(fileName(dirty[0].path))} tem alterações não salvas, que serão perdidas.` : `${dirty.length} arquivos abertos têm alterações não salvas, que serão perdidas.`}</p>` : ''}
     <div class="err" id="delErr"></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary danger" id="delOk">Excluir</button></div>`, (el) => {
+    ${dlgActions('delOk', 'Excluir', 'primary danger')}`, (el) => {
     const ok = $('#delOk'); ok.focus();
     el.onkeydown = (e) => { if (e.key === 'Escape') el.hidden = true; };
     ok.onclick = async () => {
@@ -105,11 +105,11 @@ function deletePath(rel, isDir) {
       const rows = S.treeRowsCache || [], at = rows.findIndex(r => r.p === rel);
       const out = (p) => p === rel || p.startsWith(rel + '/');
       const next = rows.slice(at + 1).find(r => !out(r.p)) || rows.slice(0, Math.max(0, at)).reverse().find(r => !out(r.p));
-      try { await api('file/delete', { project: S.project.path }, { method: 'POST', body: JSON.stringify({ paths: [rel] }) }); }
+      try { await apiPost('file/delete', { paths: [rel] }, { project: S.project.path }); }
       catch (e) { $('#delErr').textContent = e.message; ok.disabled = false; return; }
       el.hidden = true;
       S.tabs.filter(inside).forEach(t => { t.gone = true; t.dirty = false; closeTab(t); });
-      const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      const parent = dirName(rel);
       for (const k of Object.keys(S.tree)) if (k === parent || out(k) || !k || parent.startsWith(k + '/')) delete S.tree[k];
       for (const p of [...S.treeOpen]) if (out(p)) S.treeOpen.delete(p);
       if (S.treeSel && out(S.treeSel)) S.treeSel = next ? next.p : null;

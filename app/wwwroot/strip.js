@@ -23,12 +23,12 @@ function renderStrip() {
     b.oncontextmenu = (e) => { e.preventDefault(); const d = BS.tools.get(b.dataset.tool); if (!d) return;
       // painel de plugin: de qual plugin ele é, para achar (e remover) quem o colocou na barra
       const p = d.plugin && BS.plugins.list.find(x => x.id === d.plugin);
-      const mine = p ? [{ label: `Do plugin ${p.name}${p.user ? '' : ' (vem com o BlueScreen)'}`, icon: I.plug || I.gear, action: () => { if (BS.pluginStore && BS.pluginStore.installed) return BS.pluginStore.installed(p.id); setTool('plugins'); setTimeout(() => { const c = document.querySelector(`.plug[data-id="${CSS.escape(p.id)}"]`); if (c) { c.scrollIntoView({ block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } }, 60); } },
+      const mine = p ? [{ label: `Do plugin ${p.name}${p.user ? '' : ' (vem com o BlueScreen)'}`, icon: I.plug || I.gear, action: () => { if (BS.pluginStore?.installed) return BS.pluginStore.installed(p.id); setTool('plugins'); setTimeout(() => { const c = document.querySelector(`.plug[data-id="${CSS.escape(p.id)}"]`); if (c) { c.scrollIntoView({ block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } }, 60); } },
         ...(p.user ? [{ label: `Remover o plugin ${p.name}…`, icon: TRASH_ICON, action: () => pluginRemove(p) }] : [])] : [];
       showMenu(e, [{ label: 'Ocultar da barra', icon: I.eyeOff, action: () => stripHide(d.id, true) }, { label: 'Reorganizar a barra…', icon: I.grip, action: () => stripArrange(true) }, ...mine], d.title); };
   });
   $('#btnRefresh').onclick = refreshAll;
-  if (STUDIO) { $('#sdStripHome').onclick = () => studioHome(); el.querySelectorAll('[data-app]').forEach(b => b.onclick = () => studioOpen(b.dataset.app)); }
+  if (STUDIO) { $('#sdStripHome').onclick = () => studioHome(); onClick(el, '[data-app]', (b) => studioOpen(b.dataset.app)); }
   if (STRIP.on) { $('#stripDone').onclick = () => stripArrange(false); $('#stripReset').onclick = () => { store.set('stripOrder', null); store.set('stripHidden', []); toolKeys(); renderStrip(); }; }
   btnState();
 }
@@ -65,7 +65,7 @@ function stripArrange(on) {
     const esc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); stripArrange(false); } };
     STRIP.off = () => { removeEventListener('pointerdown', out, true); removeEventListener('keydown', esc, true); };
     addEventListener('pointerdown', out, true); addEventListener('keydown', esc, true);
-  } else { STRIP.eat = false; STRIP.off && STRIP.off(); }
+  } else { STRIP.eat = false; STRIP.off?.(); }
 }
 // arrastar: o ícone segue o ponteiro; os outros abrem espaço com uma animação curta (FLIP)
 function stripDrag(e, b) {
@@ -99,7 +99,7 @@ function stripSave() {
   const all = [...$('#strip').children], g = all.findIndex(n => n.classList.contains('grow'));
   store.set('stripOrder', { top: all.slice(0, g).filter(n => n.dataset.tool).map(n => n.dataset.tool), bottom: all.slice(g + 1).filter(n => n.dataset.tool).map(n => n.dataset.tool) });
 }
-function stripKeys() { toolKeys(); document.querySelectorAll('#strip [data-tool]').forEach(n => { const d = BS.tools.get(n.dataset.tool); let k = n.querySelector('.k'); if (d && d.key) { if (!k) { k = document.createElement('kbd'); k.className = 'k'; n.querySelector('.lbl').after(k); } k.textContent = d.key; } else if (k) k.remove(); }); }
+function stripKeys() { toolKeys(); document.querySelectorAll('#strip [data-tool]').forEach(n => { const d = BS.tools.get(n.dataset.tool); let k = n.querySelector('.k'); if (d?.key) { if (!k) { k = document.createElement('kbd'); k.className = 'k'; n.querySelector('.lbl').after(k); } k.textContent = d.key; } else if (k) k.remove(); }); }
 // atalhos dos painéis: os de fábrica (baseKey); com a barra reorganizada, Alt+1..9 vão pela posição na tela (cima e
 // depois baixo), e quem tem atalho que não é número (Alt+F12 do Terminal) fica com o dele
 const boundToolKeys = new Set();
@@ -122,28 +122,32 @@ function setTool(t) {
     // de arquivos; com a tela já na frente e o painel à mostra, o clique recolhe o painel, como nos outros
     if (!def.render) return BS.pages.open(def.page);
     // aba fixa já aberta: o clique no ícone só recolhe e mostra a lista, sem tirar da frente o arquivo que está aberto
-    const pinOpen = BS.pages.isPinned(def.page) && BS.pages.isOpen(def.page) && S.tool === t, hidden = $('#app').classList.contains('no-tool');
-    if ((BS.pages.isActive(def.page) || pinOpen) && S.tool === t && !hidden) { $('#app').classList.add('no-tool'); btnState(); BS.hooks.run('tool:show', t, false); return; }
+    const pinOpen = BS.pages.isPinned(def.page) && BS.pages.isOpen(def.page) && S.tool === t, hidden = toolHidden();
+    if ((BS.pages.isActive(def.page) || pinOpen) && S.tool === t && !hidden) { hideTool(); BS.hooks.run('tool:show', t, false); return; }
     if (pinOpen && hidden) { $('#app').classList.remove('no-tool'); btnState(); renderTool(); BS.hooks.run('tool:show', t, true); return; }
     BS.pages.open(def.page); $('#app').classList.remove('no-tool'); S.tool = t; btnState(); renderTool(); BS.hooks.run('tool:show', t, true);
     return;
   }
   if (def.toggle) { if (!BS.dock || !BS.dock.claim(t)) def.toggle(); return; }
-  if (S.tool === t && !$('#app').classList.contains('no-tool')) { $('#app').classList.add('no-tool'); btnState(); BS.hooks.run('tool:show', t, false); return; }
+  if (S.tool === t && !toolHidden()) { hideTool(); BS.hooks.run('tool:show', t, false); return; }
   $('#app').classList.remove('no-tool'); S.tool = t; btnState(); renderTool(); BS.hooks.run('tool:show', t, true);
 }
-function openTool(t) { const def = BS.tools.get(t); if (!def) return; if (def.page) { if (!(def.render && S.tool === t && BS.pages.isPinned(def.page) && BS.pages.isOpen(def.page))) BS.pages.open(def.page); if (!def.render) return; } if (def.toggle) { BS.dock && BS.dock.claim(t); def.toggle(true); return; } $('#app').classList.remove('no-tool'); S.tool = t; btnState(); renderTool(); BS.hooks.run('tool:show', t, true); }
+const toolHidden = () => $('#app').classList.contains('no-tool');
+const hideTool = () => { $('#app').classList.add('no-tool'); btnState(); };
+// traz a ferramenta para a frente; false: ela já estava à vista
+const showTool = (t) => (S.tool !== t || toolHidden()) && (openTool(t), true);
+function openTool(t) { const def = BS.tools.get(t); if (!def) return; if (def.page) { if (!(def.render && S.tool === t && BS.pages.isPinned(def.page) && BS.pages.isOpen(def.page))) BS.pages.open(def.page); if (!def.render) return; } if (def.toggle) { BS.dock?.claim(t); def.toggle(true); return; } $('#app').classList.remove('no-tool'); S.tool = t; btnState(); renderTool(); BS.hooks.run('tool:show', t, true); }
 function btnState() {
-  const shown = !$('#app').classList.contains('no-tool');
+  const shown = !toolHidden();
   document.querySelectorAll('#strip [data-tool]').forEach(b => { const d = BS.tools.get(b.dataset.tool), pg = d && !d.render && d.page; b.classList.toggle('on', pg ? !!BS.pages && BS.pages.isActive(pg) : b.dataset.tool === S.tool && shown); });
   const p = $('#btnPanel'); if (p) { p.classList.toggle('on', shown); p.setAttribute('aria-expanded', shown); }
-  if (BS.pages && BS.pages.sync) BS.pages.sync(); // abas fixas: só fica a do painel escolhido (viewer.js)
+  if (BS.pages?.sync) BS.pages.sync(); // abas fixas: só fica a do painel escolhido (viewer.js)
 }
 function renderTool() {
   const t = BS.tools.get(S.tool) || BS.tools.get('project'); S.tool = t.id;
   $('#toolTitle').textContent = t.title; $('#toolSub').textContent = ''; $('#toolActions').innerHTML = ''; $('#toolBody').onscroll = null;
   // painel de plugin que só funciona com um token do Cofre ("required" no plugin.json): a configuração no lugar dele
-  if (t.plugin && BS.vault && BS.vault.gate && BS.vault.gate(t.plugin, $('#toolBody'), t)) return;
+  if (t.plugin && BS.vault?.gate?.(t.plugin, $('#toolBody'), t)) return;
   try { if (t.render) t.render(); else if (t.page) BS.pages.open(t.page); }
   catch (e) { console.error(e); $('#toolBody').innerHTML = `<div class="errbox"><b>O painel ${esc(t.title)} falhou.</b><div>${esc(e.message)}</div></div>`; }
 }

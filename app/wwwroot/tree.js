@@ -7,7 +7,7 @@ function renderProject() {
   $('#toolActions').innerHTML = `<button class="icon-btn" id="tLocate" title="Selecionar arquivo aberto (Alt+F1)">${TI.locate}</button><button class="icon-btn" id="tCollapse" title="Recolher tudo">${TI.collapse}</button><button class="icon-btn" id="tMore" title="Opções">${TI.more}</button>`;
   $('#tLocate').onclick = () => treeLocate();
   $('#tCollapse').onclick = () => { S.treeOpen = new Set(['']); saveTreeOpen(); renderTree(); };
-  $('#tMore').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left, clientY: r.bottom + 4 }, [
+  $('#tMore').onclick = (e) => showMenu(menuBelow(e.currentTarget), [
     { label: (S.compact ? '✓ ' : '   ') + 'Compactar pacotes intermediários', action: () => { S.compact = !S.compact; store.set('compact', S.compact); S.tree = {}; renderTree(); } },
     { label: (S.singleClick ? '✓ ' : '   ') + 'Abrir arquivo com um clique', action: () => { S.singleClick = !S.singleClick; store.set('singleClick', S.singleClick); } },
     '-',
@@ -16,7 +16,7 @@ function renderProject() {
     ...(S.remote ? [] : [{ label: 'Novo projeto…', icon: I.newp, action: () => newProjectDialog() }]),
     { label: 'Lista de projetos', icon: TI.list, action: () => { S.showProjects = true; renderTool(); } },
     { label: 'Fechar projeto', icon: I.x, action: () => closeProject() },
-  ], 'Projeto'); };
+  ], 'Projeto');
   body.innerHTML = '<div class="tree" id="treeRoot" tabindex="0" role="tree"></div>';
   bindTree($('#treeRoot'));
   let raf = 0; body.onscroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paintTree(); }); };
@@ -25,9 +25,9 @@ function renderProject() {
 function renderProjectList() {
   const body = $('#toolBody');
   $('#toolActions').innerHTML = '<div class="seg"><button data-s="1" class="' + (S.sortRecent ? 'on' : '') + '">Recentes</button><button data-s="0" class="' + (S.sortRecent ? '' : 'on') + '">A-Z</button></div>' + (S.project ? `<button class="icon-btn" id="tBack" title="Voltar para a árvore de ${esc(S.project.name)}">${I.x}</button>` : '');
-  $('#toolActions').querySelectorAll('button[data-s]').forEach(b => b.onclick = () => { S.sortRecent = b.dataset.s === '1'; store.set('sortRecent', S.sortRecent); renderTool(); });
+  onClick($('#toolActions'), 'button[data-s]', (b) => { S.sortRecent = b.dataset.s === '1'; store.set('sortRecent', S.sortRecent); renderTool(); });
   $('#tBack')?.addEventListener('click', () => { S.showProjects = false; renderTool(); });
-  body.innerHTML = `<div class="rootbar"><input id="rootInput" value="${esc(S.root || '')}" title="Pasta com os projetos" spellcheck="false"><button class="icon-btn" id="rootGo" title="Abrir pasta"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
+  body.innerHTML = `<div class="rootbar"><input id="rootInput" value="${esc(S.root || '')}" title="Pasta com os projetos" spellcheck="false"><button class="icon-btn" id="rootGo" title="Abrir pasta">${svg('M5 12h14M13 6l6 6-6 6')}</button></div>
     <div class="section">Projetos <span class="meta" id="projCount"></span></div><div id="projRows"></div>`;
   $('#rootGo').onclick = () => { S.root = $('#rootInput').value.trim(); loadProjects(); };
   $('#rootInput').addEventListener('keydown', e => e.key === 'Enter' && $('#rootGo').click());
@@ -37,8 +37,8 @@ function renderProjectRows() {
   const el = $('#projRows'); if (!el) return;
   $('#projCount').textContent = S.projects.length;
   el.innerHTML = sorted(S.projects, false).map(p => {
-    const s = p.summary; const d = s && s.dirty;
-    return `<div class="row ${S.project && S.project.path === p.path ? 'sel' : ''}" data-p="${esc(p.path)}" title="${esc(p.path)}">
+    const s = p.summary; const d = s?.dirty;
+    return `<div class="row ${S.project?.path === p.path ? 'sel' : ''}" data-p="${esc(p.path)}" title="${esc(p.path)}">
       ${TI.module}<span class="name">${esc(p.name)}</span>
       <span class="meta">${d ? `<span class="dot" title="${d} alterações locais"></span>${d}` : ''}<span title="última alteração na pasta">${ago(p.mtime)}</span>${p.vcs ? `<span class="pill ${p.vcs}">${p.vcs}</span>` : ''}</span></div>`;
   }).join('') || '<div class="empty">Nenhuma pasta aqui.</div>';
@@ -59,8 +59,8 @@ function loadDir(rel) {
   if (treeLoading.has(rel)) return treeLoading.get(rel);
   const proj = S.project.path;
   const pr = api('tree', { project: proj, dir: rel, compact: S.compact ? '1' : '0', fresh: S.treeFresh && !rel ? '1' : null })
-    .then(items => { if (S.project && S.project.path === proj) { S.tree[rel] = items; if (!rel) S.treeFresh = false; } return items; })
-    .catch(e => { toast(e.message); if (S.project && S.project.path === proj) S.tree[rel] = []; return []; })
+    .then(items => { if (S.project?.path === proj) { S.tree[rel] = items; if (!rel) S.treeFresh = false; } return items; })
+    .catch(e => { toast(e.message); if (S.project?.path === proj) S.tree[rel] = []; return []; })
     .finally(() => treeLoading.delete(rel));
   treeLoading.set(rel, pr); return pr;
 }
@@ -92,7 +92,7 @@ function treeRowHtml(r, m, i) {
   if (r.root) return `<div class="trow root ${open ? 'open' : ''} ${sel ? 'sel' : ''}" data-p="" data-dir="1" style="${pos}--d:0"><span class="arrow">${CHEV}</span>${TI.project}<span class="name mod">${esc(S.project.name)}</span><span class="path" title="${esc(S.project.path)}">${esc(S.project.path)}</span></div>`;
   const it = r.it; const code = !r.dir && m.chg.get(r.p); const ul = m.ul.get(r.p);
   const cls = ['name', code ? 'c-' + code : r.dir && m.chgDirs.has(r.p) ? 'c-M' : '', ul ? ul.cls : '', it.name.startsWith('.') ? 'dim' : '', it.module || (r.dir && it.kind === 'module') ? 'mod' : ''].filter(Boolean).join(' ');
-  const tip = r.p + (it.kind && KIND_PT[it.kind] ? '  ·  ' + KIND_PT[it.kind] : '') + (it.java ? '  ·  ' + (JAVA_PT[it.java] || it.java) : '') + (ul && ul.tip ? '  ·  ' + ul.tip : '');
+  const tip = r.p + (it.kind && KIND_PT[it.kind] ? '  ·  ' + KIND_PT[it.kind] : '') + (it.java ? '  ·  ' + (JAVA_PT[it.java] || it.java) : '') + (ul?.tip ? '  ·  ' + ul.tip : '');
   return `<div class="trow ${open ? 'open' : ''} ${sel ? 'sel' : ''} ${m.unsaved.has(r.p) ? 'unsaved' : ''}" data-p="${esc(r.p)}"${r.dir ? ' data-dir="1"' : ''} style="${pos}--d:${r.depth}" title="${esc(tip)}"><span class="arrow">${r.dir ? CHEV : ''}</span>${treeIcon(it)}<span class="${cls}">${esc(it.label || it.name)}</span>${it.vcs ? `<span class="pill ${it.vcs}">${it.vcs}</span>` : ''}</div>`;
 }
 const KIND_PT = { module: 'módulo', src: 'código-fonte', test: 'testes', res: 'resources', testres: 'resources de teste', web: 'web', package: 'pacote' };
@@ -154,7 +154,7 @@ function bindTree(el) {
     const row = rowFrom(e); if (!row) return; const p = row.dataset.p; treeSelect(p);
     if (!p) return projectMenu(e, S.project);
     const r = S.treeRowsCache.find(x => x.p === p);
-    fileMenu(e, p, !!row.dataset.dir, r && r.it && r.it.vcs);
+    fileMenu(e, p, !!row.dataset.dir, r?.it?.vcs);
   };
   el.onkeydown = (e) => {
     const rows = S.treeRowsCache; if (!rows || !rows.length) return;
@@ -164,17 +164,22 @@ function bindTree(el) {
     else if (e.key === 'ArrowUp') go(i < 0 ? 0 : Math.max(0, i - 1));
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(rows.length - 1);
-    else if (e.key === 'ArrowRight' && cur && cur.dir) { if (!S.treeOpen.has(cur.p)) treeToggle(cur.p, true); else go(i + 1); }
+    else if (e.key === 'ArrowRight' && cur?.dir) { if (!S.treeOpen.has(cur.p)) treeToggle(cur.p, true); else go(i + 1); }
     else if (e.key === 'ArrowLeft' && cur) {
       if (cur.dir && S.treeOpen.has(cur.p)) treeToggle(cur.p, false);
       else { for (let j = i - 1; j >= 0; j--) if (rows[j].depth < cur.depth) { go(j); break; } }
     }
     else if ((e.key === 'Enter' || e.key === 'F4') && cur) treeActivate(cur.p);
-    else if (e.key === 'Delete' && cur && cur.p && !S.remote) deletePath(cur.p, !!cur.dir);
-    else if ((e.key === 'F2' || (e.key === 'F6' && e.shiftKey)) && cur && cur.p && !S.remote) renamePath(cur.p, !!cur.dir);
+    else if (e.key === 'Delete' && cur?.p && !S.remote) deletePath(cur.p, !!cur.dir);
+    else if ((e.key === 'F2' || (e.key === 'F6' && e.shiftKey)) && cur?.p && !S.remote) renamePath(cur.p, !!cur.dir);
     else return;
     e.preventDefault();
   };
+}
+function treeShow(target) {
+  saveTreeOpen(); S.treeSel = target;
+  if (!showTool('project')) renderTree();
+  treeSelect(target, 'center'); $('#treeRoot')?.focus({ preventScroll: true });
 }
 // abre a árvore até uma pasta (trilha do editor)
 async function treeReveal(target) {
@@ -191,9 +196,7 @@ async function treeReveal(target) {
       if (p === target) break; rel = p;
     }
   }
-  saveTreeOpen(); S.treeSel = target;
-  if (S.tool !== 'project' || $('#app').classList.contains('no-tool')) openTool('project'); else renderTree();
-  treeSelect(target, 'center'); $('#treeRoot')?.focus({ preventScroll: true });
+  treeShow(target);
 }
 // "Select Opened File" do IntelliJ: abre as pastas até o arquivo da aba ativa e seleciona
 async function treeLocate() {
@@ -208,9 +211,7 @@ async function treeLocate() {
     const p = childPath(rel, hit); if (p === target) break;
     S.treeOpen.add(p); rel = p;
   }
-  saveTreeOpen(); S.treeSel = target;
-  if (S.tool !== 'project' || $('#app').classList.contains('no-tool')) openTool('project'); else renderTree();
-  treeSelect(target, 'center'); $('#treeRoot')?.focus({ preventScroll: true });
+  treeShow(target);
 }
 
 // ===== Ícones da árvore (traço fino, cores do IntelliJ New UI) =====
@@ -227,10 +228,10 @@ const TI = {
   res: tsvg(fold('var(--ico-res)') + '<path d="M4.5 8h7M4.5 10.3h7" stroke="var(--ico-res)" stroke-width="1.1"/>'),
   testres: tsvg(fold('var(--ico-test)') + '<path d="M4.5 8h7M4.5 10.3h7" stroke="var(--ico-test)" stroke-width="1.1"/>'),
   web: tsvg(fold('var(--ico-web)') + '<circle cx="8" cy="8.7" r="2.4" fill="none" stroke="var(--ico-web)" stroke-width="1"/><path d="M5.6 8.7h4.8" stroke="var(--ico-web)" stroke-width=".9"/>'),
-  locate: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
-  collapse: '<svg class="i" viewBox="0 0 24 24"><path d="M7 4l5 5 5-5M7 20l5-5 5 5"/></svg>',
-  more: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg>',
-  list: '<svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  locate: svg('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'),
+  collapse: svg('M7 4l5 5 5-5M7 20l5-5 5 5'),
+  more: svg('<circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/>'),
+  list: svg('M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'),
 };
 const JAVA_IC = { class: ['C', 'var(--j-class)'], abstract: ['C', 'var(--j-class)'], exception: ['C', 'var(--j-exc)'], interface: ['I', 'var(--j-int)'], enum: ['E', 'var(--j-enum)'], annotation: ['@', 'var(--j-int)'], record: ['R', 'var(--j-class)'] };
 const FILE_IC = [

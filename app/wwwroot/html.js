@@ -21,17 +21,16 @@ async function fileSet() {
   }
   return files;
 }
-const tabOf = (model) => model._tab || (S.active && S.active.model === model ? S.active : null);
+const tabOf = (model) => model._tab || (S.active?.model === model ? S.active : null);
 function norm(p) {
   const out = [];
   for (const s of p.split('/')) { if (!s || s === '.') continue; if (s === '..') out.pop(); else out.push(s); }
   return out.join('/');
 }
-const dirOf = (rel) => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 // pastas candidatas para um caminho absoluto ("/css/a.css"): a raiz web (pasta com WEB-INF) e cada pasta acima do arquivo
 function roots(rel) {
-  const out = []; let d = dirOf(rel);
-  for (;;) { if (webRoots.has(d)) out.unshift(d); out.push(d); if (!d) break; d = dirOf(d); }
+  const out = []; let d = dirName(rel);
+  for (;;) { if (webRoots.has(d)) out.unshift(d); out.push(d); if (!d) break; d = dirName(d); }
   return [...new Set(out)];
 }
 // caminho escrito no atributo -> arquivo do projeto (ou null)
@@ -39,7 +38,7 @@ function resolve(rel, value, set) {
   const v = value.split(/[?#]/)[0].trim(); if (!v || DYNAMIC.test(value.trim())) return null;
   const tries = v.startsWith('/')
     ? roots(rel).flatMap(r => [norm(r + v), norm(r + v.replace(/^\/[^/]+/, ''))]) // com e sem o contexto da aplicação (/app/x)
-    : [norm(dirOf(rel) + '/' + v)];
+    : [norm(dirName(rel) + '/' + v)];
   for (const t of tries) if (set.has(t)) return t;
   // último recurso: um único arquivo do projeto que termina com esse caminho
   const tail = '/' + norm(v.replace(/^(\.\.\/)+/, ''));
@@ -83,7 +82,7 @@ function register() {
     const a = attrAt(model, pos); const tab = tabOf(model);
     if (!a || !tab || (a.before && DYNAMIC.test(a.before))) return { suggestions: [] };
     const set = await fileSet(); const typed = a.before; const dirTyped = typed.slice(0, typed.lastIndexOf('/') + 1);
-    const bases = dirTyped.startsWith('/') ? roots(tab.path).flatMap(r => [norm(r + dirTyped), ...(dirTyped.lastIndexOf('/') > 0 ? [norm(r + dirTyped.replace(/^\/[^/]+/, ''))] : [])]) : [norm(dirOf(tab.path) + '/' + dirTyped)];
+    const bases = dirTyped.startsWith('/') ? roots(tab.path).flatMap(r => [norm(r + dirTyped), ...(dirTyped.lastIndexOf('/') > 0 ? [norm(r + dirTyped.replace(/^\/[^/]+/, ''))] : [])]) : [norm(dirName(tab.path) + '/' + dirTyped)];
     const seen = new Map(); const K = L.CompletionItemKind;
     for (const b of bases) {
       const pre = b ? b + '/' : '';

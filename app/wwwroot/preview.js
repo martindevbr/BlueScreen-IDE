@@ -21,7 +21,7 @@ const PV_MODES = [
   pv.innerHTML = '<div id="pvSplit" title="Arraste para redimensionar (duplo clique divide ao meio)"></div><div id="pvBody"></div>';
   mon.appendChild(pv);
   const seg = document.createElement('span'); seg.id = 'pvModes'; seg.className = 'pv-seg'; seg.hidden = true;
-  seg.innerHTML = PV_MODES.map(([m, t, d]) => `<button class="icon-btn" data-m="${m}" title="${t} (Ctrl+Shift+V liga/desliga)"><svg class="i" viewBox="0 0 24 24">${d}</svg></button>`).join('');
+  seg.innerHTML = PV_MODES.map(([m, t, d]) => `<button class="icon-btn" data-m="${m}" title="${t} (Ctrl+Shift+V liga/desliga)">${svg(d)}</button>`).join('');
   $('#crumbs .tools').prepend(seg);
   seg.onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) pvSetMode(b.dataset.m); };
   pv.addEventListener('pointerenter', () => { PV.over = true; }); pv.addEventListener('pointerleave', () => { PV.over = false; });

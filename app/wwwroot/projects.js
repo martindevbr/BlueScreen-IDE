@@ -18,9 +18,9 @@ async function loadProjects(waitSummaries = true, opening = null) {
 // Abrir um projeto: mostra a árvore e o resumo. Nada de diff ou commit aberto sozinho;
 // isso só acontece quando o usuário pede (Alterações, Histórico ou menu de contexto).
 async function selectProject(p, waitVcs = true) {
-  if (S.project && S.project.path === p) { if (S.showProjects) { S.showProjects = false; renderTool(); } return; }
+  if (S.project?.path === p) { if (S.showProjects) { S.showProjects = false; renderTool(); } return; }
   welcomeMode(false); store.set('bare', false);
-  S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: p.split(/[\\/]/).pop(), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
+  S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: fileName(p), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
   store.set('project', p);
   S.rev = null; S.logN = 0; S.chgFilter = ''; S.tree = {}; S.walk = {}; S.treeSel = null; S.showProjects = false;
   S.changeMode = 'working'; store.set('changeMode', 'working'); S.changes = []; S.workFiles = []; S.lastFiles = []; S.log = []; S.summary = null;
@@ -68,15 +68,15 @@ async function openProjectDialog() {
   const start = S.project ? parentDir(S.project.path) : S.root;
   if (!S.remote) {
     // seletor de pasta do Windows (abre no PC, não pela rede)
-    try { const r = await api('project/pick', { start, title: 'Abrir projeto' }, { method: 'POST' }); if (r.path) await openProject(r.path); return; }
+    try { const r = await apiPost('project/pick', null, { start, title: 'Abrir projeto' }); if (r.path) await openProject(r.path); return; }
     catch (e) { toast(e.message); }
   }
-  dialog('openProj', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>Abrir projeto</h3><p>Qualquer pasta vira projeto e fica nos recentes.</p></div></div>
+  dialog('openProj', `${dlgHead(I.open, 'Abrir projeto', 'Qualquer pasta vira projeto e fica nos recentes.')}
     <label class="fld">Pasta<input id="opPath" spellcheck="false" autocomplete="off" value="${esc(start || '')}"></label>
     <div class="err" id="opErr"></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="opOk">Abrir</button></div>`, (el) => {
+    ${dlgActions('opOk', 'Abrir')}`, (el) => {
     const go = async () => { const v = $('#opPath').value.trim(); if (!v) return; el.hidden = true; await openProject(v); };
-    $('#opOk').onclick = go; $('#opPath').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    $('#opOk').onclick = go; onEnter($('#opPath'), go);
     const i = $('#opPath'); i.focus(); i.select();
   });
 }
@@ -88,23 +88,23 @@ function newProjectDialog() {
   const def = root ? root + (root.includes('/') && !root.includes('\\') ? '/' : '\\') + 'Projects' : '';
   const saved = (store.get('newProjLoc', null) || '').replace(/[\\/]+$/, '');
   const loc = saved && saved.toLowerCase() !== root.toLowerCase() ? saved : def;
-  dialog('newProj', `<div class="dlg-hd"><span class="dlg-ic">${I.newp}</span><div><h3>Novo projeto</h3><p>Cria a pasta e, se quiser, o repositório Git e o README.</p></div></div>
+  dialog('newProj', `${dlgHead(I.newp, 'Novo projeto', 'Cria a pasta e, se quiser, o repositório Git e o README.')}
     <label class="fld">Nome<input id="npName" spellcheck="false" autocomplete="off" placeholder="meu-projeto"></label>
     <label class="fld">Local<span class="line"><input id="npLoc" spellcheck="false" autocomplete="off" value="${esc(loc)}"><button class="chip" id="npPick" type="button">Procurar…</button></span></label>
     <p class="where" id="npWhere"></p>
     <label class="chk"><input type="checkbox" id="npGit" ${store.get('newProjGit', true) ? 'checked' : ''}>Criar repositório Git</label>
     <label class="chk"><input type="checkbox" id="npReadme" ${store.get('newProjReadme', true) ? 'checked' : ''}>Criar README.md</label>
     <div class="err" id="npErr"></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="npOk">Criar</button></div>`, (el) => {
+    ${dlgActions('npOk', 'Criar')}`, (el) => {
     const where = () => { const n = $('#npName').value.trim(), l = $('#npLoc').value.trim().replace(/[\\/]+$/, ''); const full = n && l ? l + (l.includes('/') && !l.includes('\\') ? '/' : '\\') + n : ''; $('#npWhere').textContent = full.length > 66 ? '…' + full.slice(-65) : full; $('#npWhere').title = full; };
     $('#npName').oninput = where; $('#npLoc').oninput = where; where();
-    $('#npPick').onclick = async () => { try { const r = await api('project/pick', { start: $('#npLoc').value.trim(), title: 'Local do novo projeto' }, { method: 'POST' }); if (r.path) { $('#npLoc').value = r.path; where(); } } catch (e) { $('#npErr').textContent = e.message; } };
+    $('#npPick').onclick = async () => { try { const r = await apiPost('project/pick', null, { start: $('#npLoc').value.trim(), title: 'Local do novo projeto' }); if (r.path) { $('#npLoc').value = r.path; where(); } } catch (e) { $('#npErr').textContent = e.message; } };
     const go = async () => {
       const body = { name: $('#npName').value.trim(), parent: $('#npLoc').value.trim(), git: $('#npGit').checked, readme: $('#npReadme').checked };
       if (!body.name) { $('#npErr').textContent = 'Dê um nome ao projeto'; $('#npName').focus(); return; }
       $('#npOk').disabled = true; $('#npErr').textContent = '';
       try {
-        const r = await api('project/new', {}, { method: 'POST', body: JSON.stringify(body) });
+        const r = await apiPost('project/new', body);
         store.set('newProjLoc', body.parent); store.set('newProjGit', body.git); store.set('newProjReadme', body.readme);
         el.hidden = true;
         if (r.warning) toast(r.warning);
@@ -112,7 +112,7 @@ function newProjectDialog() {
       } catch (e) { $('#npErr').textContent = e.message; $('#npOk').disabled = false; }
     };
     $('#npOk').onclick = go;
-    el.querySelectorAll('input:not([type=checkbox])').forEach(i => i.onkeydown = (e) => { if (e.key === 'Enter') go(); });
+    el.querySelectorAll('input:not([type=checkbox])').forEach(i => onEnter(i, go));
     $('#npName').focus();
   });
 }
@@ -132,9 +132,8 @@ function closeProject() {
 
 // menu do projeto no topo (como o seletor de projeto da barra do IntelliJ)
 function projectSwitcher() {
-  const r = $('#btnLogo').getBoundingClientRect();
   const rec = recentProjects().filter(p => !S.project || p.path !== S.project.path).slice(0, 10);
-  showMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left, clientY: r.bottom + 4 }, [
+  showMenu(menuBelow($('#btnLogo')), [
     ...(S.remote ? [] : [{ label: 'Novo projeto…', icon: I.newp, action: () => newProjectDialog() }]),
     { label: 'Abrir…', icon: I.open, action: () => openProjectDialog() },
     { label: 'Trocar projeto…', icon: TI.module, k: 'Alt+P', action: () => quickProject() },
@@ -146,13 +145,13 @@ function projectSwitcher() {
 }
 
 function projectMenu(e, p) {
-  const go = async (fn) => { await selectProject(p.path); fn && fn(); };
+  const go = async (fn) => { await selectProject(p.path); fn?.(); };
   showMenu(e, BS.hooks.apply('menu:project', [
     { label: 'Abrir', icon: I.open, action: () => selectProject(p.path) },
     ...(p.vcs ? [
       '-',
       { label: 'Ver alterações locais', icon: I.local, action: () => go(() => openTool('changes')) },
-      { label: 'Ver último commit', icon: I.commit, action: () => go(async () => { S.changeMode = 'last'; S.rev = null; store.set('changeMode', 'last'); await refreshProject(); openTool('changes'); }) },
+      { label: 'Ver último commit', icon: I.commit, action: () => go(async () => { await switchMode('last'); openTool('changes'); }) },
       { label: 'Histórico', icon: I.hist, action: () => go(() => showHistory()) },
       { label: 'Lint das alterações', icon: I.lint, action: () => go(() => lintAll()) },
     ] : []),
@@ -161,7 +160,7 @@ function projectMenu(e, p) {
     { label: 'Mostrar no Explorer', icon: I.explorer, action: () => reveal(p.path) },
     { label: 'Copiar caminho', icon: I.copy, action: () => copyText(p.path) },
     { label: 'Atualizar', icon: I.refresh, k: 'F5', action: () => refreshAll() },
-    ...(store.get('recents', []).includes(p.path) && !(S.project && S.project.path === p.path) ? [{ label: 'Remover dos recentes', icon: I.x, action: () => forgetProject(p.path) }] : []),
+    ...(store.get('recents', []).includes(p.path) && !(S.project?.path === p.path) ? [{ label: 'Remover dos recentes', icon: I.x, action: () => forgetProject(p.path) }] : []),
   ], p), p.path);
 }
 
@@ -174,10 +173,10 @@ function quickProject() {
   const ordered = [...recentProjects(), ...S.projects.filter(p => !rec.includes(p.path))];
   const known = (p) => S.projects.find(x => x.path === p) || S.outside.get(p);
   const render = () => { const v = inp.value.toLowerCase(); const hits = ordered.filter(p => p.name.toLowerCase().includes(v));
-    $('#ppalList').innerHTML = hits.map(p => `<div class="row" data-p="${esc(p.path)}" title="${esc(p.path)}">${I.open}<span class="name">${esc(p.name)}</span><span class="meta">${p.outside ? `<span>${esc(parentName(p.path))}</span>` : ''}${p.summary && p.summary.dirty ? `<span class="dot"></span>${p.summary.dirty}` : ''}${p.summary && p.summary.last ? `<span>${esc(p.summary.last.when)}</span>` : ''}${p.vcs ? `<span class="pill ${p.vcs}">${p.vcs}</span>` : ''}</span></div>`).join('')
+    $('#ppalList').innerHTML = hits.map(p => `<div class="row" data-p="${esc(p.path)}" title="${esc(p.path)}">${I.open}<span class="name">${esc(p.name)}</span><span class="meta">${p.outside ? `<span>${esc(parentName(p.path))}</span>` : ''}${p.summary?.dirty ? `<span class="dot"></span>${p.summary.dirty}` : ''}${p.summary?.last ? `<span>${esc(p.summary.last.when)}</span>` : ''}${p.vcs ? `<span class="pill ${p.vcs}">${p.vcs}</span>` : ''}</span></div>`).join('')
       + `<div class="row act" data-a="open">${I.open}<span class="name">Abrir outra pasta…</span></div>` + (S.remote ? '' : `<div class="row act" data-a="new">${I.newp}<span class="name">Novo projeto…</span></div>`);
     $('#ppalList').querySelectorAll('.row[data-p]').forEach(r => { r.onclick = () => { pal.hidden = true; openProject(r.dataset.p); }; r.oncontextmenu = (e) => { pal.hidden = true; projectMenu(e, known(r.dataset.p)); }; });
-    $('#ppalList').querySelectorAll('.row[data-a]').forEach(r => r.onclick = () => { pal.hidden = true; r.dataset.a === 'new' ? newProjectDialog() : openProjectDialog(); }); };
+    onClick($('#ppalList'), '.row[data-a]', (r) => { pal.hidden = true; r.dataset.a === 'new' ? newProjectDialog() : openProjectDialog(); }); };
   inp.oninput = render; render();
   inp.onkeydown = (e) => { if (e.key === 'Escape') pal.hidden = true; if (e.key === 'Enter') $('#ppalList .row')?.click(); };
 }
@@ -205,8 +204,8 @@ async function refreshProject() {
   S.summary = sum; S.project.summary = sum; S.changes = ch.files; S.log = lg;
   S.workFiles = work.files; S.lastFiles = last.files;
   const br = $('#projBranch');
-  br.innerHTML = sum && sum.vcs ? `<span class="pill ${sum.vcs}">${sum.vcs}</span>${sum.branch ? esc(sum.branch) : ''}` : '<span class="pill">sem Git/SVN</span>';
-  $('#stVcs').textContent = sum && sum.last ? `${sum.last.hash} · ${sum.last.author} · ${sum.last.when}` : '';
+  br.innerHTML = sum?.vcs ? `<span class="pill ${sum.vcs}">${sum.vcs}</span>${sum.branch ? esc(sum.branch) : ''}` : '<span class="pill">sem Git/SVN</span>';
+  $('#stVcs').textContent = sum?.last ? `${sum.last.hash} · ${sum.last.author} · ${sum.last.when}` : '';
   const dirty = sum ? sum.dirty : 0; const b = $('#badge-changes'); if (b) { b.hidden = !dirty; b.textContent = dirty; }
   renderTool(); renderDashboard();
   BS.hooks.run('project:refresh', S.project);

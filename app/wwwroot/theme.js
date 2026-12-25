@@ -78,8 +78,8 @@ const A = { settings: { theme: null, presets: [], dark: 'bluescreen', light: 'bl
 const allPresets = () => [...PRESETS, ...(A.settings.presets || [])];
 const normalize = (t) => {
   const b = PRESETS.find(p => p.id === (t && t.from)) || PRESETS.find(p => p.mode === (t && t.mode)) || PRESETS[0];
-  if (t && t.syntax && !t.syntax.fn) { const o = OLD_SYNTAX[b.id], sx = { ...t.syntax }; for (const k in sx) if (o[k] && String(sx[k]).toUpperCase() === o[k].toUpperCase()) delete sx[k]; t = { ...t, syntax: sx }; }
-  return { ...clone(b), ...clone(t || {}), ui: { ...b.ui, ...((t && t.ui) || {}) }, syntax: { ...b.syntax, ...((t && t.syntax) || {}) }, fonts: { ...b.fonts, ...((t && t.fonts) || {}) }, shape: { ...b.shape, ...((t && t.shape) || {}) }, builtin: false };
+  if (t?.syntax && !t.syntax.fn) { const o = OLD_SYNTAX[b.id], sx = { ...t.syntax }; for (const k in sx) if (o[k] && String(sx[k]).toUpperCase() === o[k].toUpperCase()) delete sx[k]; t = { ...t, syntax: sx }; }
+  return { ...clone(b), ...clone(t || {}), ui: { ...b.ui, ...((t?.ui) || {}) }, syntax: { ...b.syntax, ...((t?.syntax) || {}) }, fonts: { ...b.fonts, ...((t?.fonts) || {}) }, shape: { ...b.shape, ...((t?.shape) || {}) }, builtin: false };
 };
 
 // ---------- aplicar ----------
@@ -120,7 +120,7 @@ function monacoTheme(t) {
       // Markdown: títulos fortes na cor de declaração, código em linha como texto, ênfases com estilo
       it('keyword.md', s.fn, 'bold'), it('variable.md', s.string), it('variable.source.md', s.plain), it('strong', s.plain, 'bold'), it('emphasis', s.plain, 'italic'), it('string.target.md', s.call, 'underline'),
       it('invalid', u.del),
-      ...(typeof semRules === 'function' ? semRules({ fn: s.fn, call: s.call, type: s.type, field: s.field, konst: s.constant, macro: s.annotation, lifetime: s.constant, kw: s.keyword, comment: s.comment, str: s.string, num: s.number, delim: s.delimiter, param: s.param }) : [])],
+      ...semRules({ fn: s.fn, call: s.call, type: s.type, field: s.field, konst: s.constant, macro: s.annotation, lifetime: s.constant, kw: s.keyword, comment: s.comment, str: s.string, num: s.number, delim: s.delimiter, param: s.param })],
     colors: {
       'editor.background': u.bg, 'editor.foreground': s.plain, 'editorGutter.background': u.bg, 'minimap.background': u.bg,
       'editorLineNumber.foreground': hexM(u.muted, .7), 'editorLineNumber.activeForeground': u['fg-2'], 'editorCursor.foreground': u.fg,
@@ -160,7 +160,7 @@ function persist() {
   A.settings.theme = A.theme;
   if (A.theme.mode === 'light') A.settings.light = A.theme.from || A.settings.light; else A.settings.dark = A.theme.from || A.settings.dark;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api('settings', {}, { method: 'POST', body: JSON.stringify(A.settings) }).catch(() => {}), 400);
+  saveTimer = setTimeout(() => apiPost('settings', A.settings).catch(() => {}), 400);
 }
 function usePreset(id) {
   const p = allPresets().find(x => x.id === id); if (!p) return;
@@ -172,7 +172,7 @@ function usePreset(id) {
 // o núcleo chama applyTheme() ao criar o editor; aqui o tema vem da Aparência
 // tema de uma predefinição para o Monaco (os temas de partida bs-dark/bs-light do núcleo, antes da Aparência carregar)
 window.bsPresetMonaco = (id) => monacoTheme(normalize(PRESETS.find(p => p.id === id) || PRESETS[0]));
-window.applyTheme = function () { if (A.theme) apply(A.theme, false); else if (window.monaco) monaco.editor.setTheme(document.documentElement.dataset.theme === 'light' ? 'bs-light' : 'bs-dark'); };
+window.applyTheme = () => { if (A.theme) apply(A.theme, false); else monaco.editor.setTheme(themeName()); };
 // zoom da fonte do código (Ctrl+roda, Ctrl+0...): vira o tamanho do código no tema atual
 window.codeFont = function (size, quiet) {
   if (!A.theme) return;
@@ -182,7 +182,7 @@ window.codeFont = function (size, quiet) {
   if (A.open && A.tab === 'fontes') renderPanel();
 };
 // alterna entre o tema escuro e o claro escolhidos por último (ação "Tema claro / escuro" e a lua da tela de boas-vindas)
-const toggleMode = () => usePreset(A.theme && A.theme.mode === 'light' ? (A.settings.dark || 'bluescreen') : (A.settings.light || 'bluescreen-claro'));
+const toggleMode = () => usePreset(A.theme?.mode === 'light' ? (A.settings.dark || 'bluescreen') : (A.settings.light || 'bluescreen-claro'));
 
 // ---------- painel Aparência ----------
 const swatch = (t) => { const u = { ...PRESETS[0].ui, ...(t.ui || {}) }; return `<span class="sw4"><i style="background:${u.canvas}"></i><i style="background:${u.panel}"></i><i style="background:${u.accent}"></i><i style="background:${(t.syntax || {}).keyword || u.accent}"></i><i style="background:${(t.syntax || {}).string || u.add}"></i></span>`; };
@@ -228,7 +228,7 @@ let prevEd = null;
 function previewCode() {
   const el = document.getElementById('aprPrev'); if (!el || !window.monaco) return;
   const src = '/** Soma as parcelas em aberto. */\n@Service\npublic class ParcelasService implements Repositorio {\n    private static final int LIMITE = 12;\n\n    public long total(List<Parcela> itens) {\n        System.out.printf("total: %d\n", itens.size());\n        return itens.stream().filter(p -> p.valor > 0).mapToLong(Parcela::valor).sum();\n    }\n}';
-  if (prevEd && prevEd.getContainerDomNode() === el) return;
+  if (prevEd?.getContainerDomNode() === el) return;
   prevEd?.getModel()?.dispose(); prevEd?.dispose();
   const f = A.theme.fonts;
   prevEd = monaco.editor.create(el, { model: monaco.editor.createModel(src, 'java'), readOnly: true, domReadOnly: true, minimap: { enabled: false }, lineNumbers: 'off', folding: false, glyphMargin: false,
@@ -238,9 +238,9 @@ function previewCode() {
 }
 function changed() { A.dirty = true; apply(A.theme); persist(); }
 function bindPanel(box) {
-  box.querySelectorAll('.apr-p').forEach(el => { el.onclick = (e) => { if (e.target.closest('[data-del]')) return; A.dirty = false; usePreset(el.dataset.id); }; el.onkeydown = (e) => { if (e.key === 'Enter') el.click(); }; });
-  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { A.settings.presets = A.settings.presets.filter(p => p.id !== b.dataset.del); persist(); renderPanel(); toast('Predefinição apagada'); });
-  box.querySelectorAll('.apr-tabs button').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; renderPanel(); });
+  box.querySelectorAll('.apr-p').forEach(el => { el.onclick = (e) => { if (e.target.closest('[data-del]')) return; A.dirty = false; usePreset(el.dataset.id); }; onEnter(el, () => el.click()); });
+  onClick(box, '[data-del]', (b) => { A.settings.presets = A.settings.presets.filter(p => p.id !== b.dataset.del); persist(); renderPanel(); toast('Predefinição apagada'); });
+  onClick(box, '.apr-tabs button', (b) => { A.tab = b.dataset.tab; renderPanel(); });
   box.querySelector('#aprMode').onclick = toggleMode;
   // cores: seletor e campo hex andam juntos
   box.querySelectorAll('input[type=color], input.hex').forEach(inp => inp.oninput = () => {
@@ -255,7 +255,7 @@ function bindPanel(box) {
     changed(); const pv = box.querySelector('.fprev'); if (pv && inp.type !== 'range') renderPanel();
   });
   box.querySelectorAll('[data-s]').forEach(inp => inp.oninput = () => { A.theme.shape[inp.dataset.s] = Number(inp.value); inp.parentElement.querySelector('b').textContent = inp.value + 'px'; changed(); });
-  box.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { A.theme.mode = b.dataset.mode; changed(); renderPanel(); });
+  onClick(box, '[data-mode]', (b) => { A.theme.mode = b.dataset.mode; changed(); renderPanel(); });
   box.querySelector('#aprSave').onclick = () => {
     const name = box.querySelector('#aprName').value.trim(); if (!name) { box.querySelector('#aprName').focus(); return toast('Dê um nome à predefinição'); }
     const id = 'u-' + name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -280,7 +280,7 @@ function bindPanel(box) {
   };
 }
 // a Aparência é uma seção das Configurações (settings.js): ela cria o #apr e avisa quando ele aparece e some
-const MODE_ICO = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>';
+const MODE_ICO = svg('M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z');
 function open() { if (A.theme && BS.settings) BS.settings.open('aparencia'); }
 function close() { if (A.open && BS.settings) BS.settings.close(); }
 function mounted(on) { A.open = !!on && !!A.theme; if (A.open) renderPanel(); else { prevEd?.getModel()?.dispose(); prevEd?.dispose(); prevEd = null; } }

@@ -12,21 +12,21 @@
 
 const DB = { s: null, all: [], bps: new Map(), decos: new Map(), cur: null, frames: [], frameId: null, vars: new Map(), open: new Set(), prev: new Map(), seen: new Map(),
   watches: store.get('dbWatch', []), hist: store.get('dbHist', []), hi: -1, temp: null, src: new Map(), libOpen: false, inline: [], threads: [] };
-const BUG = '<svg class="i" viewBox="0 0 24 24"><path d="M8 8a4 4 0 0 1 8 0v1H8z"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M12 13v7M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 20l3-2M20 20l-3-2"/></svg>';
-const srcName = (src) => { if (!src) return ''; if (src.name) return src.name; const p = decodeURIComponent(src.path || ''); const c = p.match(/([\w$]+)\.class\b/); return c ? c[1] + '.java' : p.split(/[\\/]/).pop(); };
+const BUG = svg('<path d="M8 8a4 4 0 0 1 8 0v1H8z"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M12 13v7M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 20l3-2M20 20l-3-2"/>');
+const srcName = (src) => { if (!src) return ''; if (src.name) return src.name; const p = decodeURIComponent(src.path || ''); const c = p.match(/([\w$]+)\.class\b/); return c ? c[1] + '.java' : fileName(p); };
 const IC = {
-  go: '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>',
-  over: '<svg class="i" viewBox="0 0 24 24"><path d="M4 14a8 8 0 0 1 15-4"/><path d="M19 5v5h-5"/><circle cx="12" cy="19" r="1.6"/></svg>',
-  into: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v11M7 9l5 5 5-5"/><circle cx="12" cy="19.5" r="1.6"/></svg>',
-  out: '<svg class="i" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5"/><circle cx="12" cy="19.5" r="1.6"/></svg>',
-  cursor: '<svg class="i" viewBox="0 0 24 24"><path d="M4 12h11M11 7l5 5-5 5"/><path d="M20 5v14"/></svg>',
-  stop: '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
-  again: '<svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/></svg>',
-  pause: '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
-  grip: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="17" r="1.2"/><circle cx="15" cy="17" r="1.2"/></svg>',
-  eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
-  x: '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  clear: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/></svg>',
+  go: I.play,
+  over: svg('<path d="M4 14a8 8 0 0 1 15-4"/><path d="M19 5v5h-5"/><circle cx="12" cy="19" r="1.6"/>'),
+  into: svg('<path d="M12 3v11M7 9l5 5 5-5"/><circle cx="12" cy="19.5" r="1.6"/>'),
+  out: svg('<path d="M12 15V4M7 9l5-5 5 5"/><circle cx="12" cy="19.5" r="1.6"/>'),
+  cursor: svg('<path d="M4 12h11M11 7l5 5-5 5"/><path d="M20 5v14"/>'),
+  stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
+  again: svg('<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/>'),
+  pause: svg('M8 5v14M16 5v14'),
+  grip: svg('<circle cx="9" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="17" r="1.2"/><circle cx="15" cy="17" r="1.2"/>'),
+  eye: I.eye,
+  x: I.x,
+  clear: svg('<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>'),
 };
 // controles: os mesmos na barra flutuante e no cabeçalho do painel (data-db)
 const CTRL = [['go', 'Continuar', 'F9'], ['pause', 'Pausar', ''], ['over', 'Passar por cima', 'F8'], ['into', 'Entrar', 'F7'], ['out', 'Sair', 'Shift+F8'], ['cursor', 'Rodar até o cursor', 'Alt+F9'], ['again', 'Depurar de novo', 'Shift+F9'], ['stop', 'Parar', 'Ctrl+F2']];
@@ -36,7 +36,7 @@ bs.ui.panel(`<div id="dbgCon" hidden>
   <div id="dbResize" title="Arraste para ajustar a altura"></div>
   <div class="head"><span class="db-badge" id="dbBadge"><i></i><span id="dbState">parado</span></span><span class="db-where" id="dbWhere"></span><span class="spacer"></span>
     ${ctrls()}<span class="db-sep"></span>
-    <button class="icon-btn" id="dbHide" title="Esconder"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button></div>
+    <button class="icon-btn" id="dbHide" title="Esconder">${I.minus}</button></div>
   <div class="db-body">
     <section class="db-col db-side">
       <div class="db-sec open" data-sec="frames"><h4><span class="ar"></span>Pilha<select id="dbThread" title="Thread" hidden></select></h4><div class="db-list" id="dbFrames"></div></div>
@@ -57,7 +57,7 @@ const keyOf = (abs) => abs.replace(/\//g, '\\').toLowerCase();
 const isDisk = (p) => /^([A-Za-z]:[\\/]|\\\\|\/)/.test(p || '');
 const relOf = (abs) => { if (!S.project || !isDisk(abs)) return null; const r = S.project.path.replace(/[\\/]+$/, '') + '\\'; return keyOf(abs).startsWith(keyOf(r)) ? abs.slice(r.length).replace(/\\/g, '/') : null; };
 const tabFor = (abs) => S.tabs.find(t => t.mode === 'editor' && !t.virtual && keyOf(absOf(t)) === keyOf(abs));
-const inProject = (f) => !!(f && f.source && f.source.path && relOf(f.source.path) != null);
+const inProject = (f) => !!(f?.source?.path && relOf(f.source.path) != null);
 
 // ----- breakpoints: guardados por projeto, desenhados na margem e levados junto quando o código muda de linha -----
 const bpKey = () => 'bp:' + (S.project ? S.project.path : '');
@@ -86,11 +86,11 @@ function bpToggle(tab, line, opts) {
 }
 function bpCondition(tab, line) {
   const b = bpsOf(tab.path).get(line) || {};
-  dialog('bpDlg', `<div class="dlg-hd"><span class="dlg-ic">${BUG}</span><div><h3>Condição do breakpoint</h3><p>Pausa na linha ${line} só quando a expressão for verdadeira. Vazio pausa sempre.</p></div></div>
+  dialog('bpDlg', `${dlgHead(BUG, 'Condição do breakpoint', `Pausa na linha ${line} só quando a expressão for verdadeira. Vazio pausa sempre.`)}
     <label class="fld">Condição<input id="bpIn" spellcheck="false" autocomplete="off" value="${esc(b.condition || '')}" placeholder="i == 2"></label>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="bpOk">Salvar</button></div>`, (el) => {
+    ${dlgActions('bpOk', 'Salvar')}`, (el) => {
     const go = () => { el.hidden = true; bpToggle(tab, line, { condition: $('#bpIn').value.trim() || undefined }); };
-    $('#bpOk').onclick = go; $('#bpIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; $('#bpIn').focus();
+    $('#bpOk').onclick = go; onEnter($('#bpIn'), go); $('#bpIn').focus();
   });
 }
 const absIn = (rel) => S.project.path.replace(/[\\/]+$/, '') + '\\' + rel.replace(/\//g, '\\');
@@ -99,10 +99,10 @@ async function bpSync(rel) {
   const s = DB.s; if (!s || !s.ready || !S.project) return;
   const list = [...bpsOf(rel).values()].filter(b => b.enabled !== false);
   const send = list.map(b => ({ line: b.line, condition: b.condition }));
-  if (DB.temp && DB.temp.rel === rel && !list.some(b => b.line === DB.temp.line)) send.push({ line: DB.temp.line });
+  if (DB.temp?.rel === rel && !list.some(b => b.line === DB.temp.line)) send.push({ line: DB.temp.line });
   const abs = absIn(rel);
   try {
-    const r = await s.req('setBreakpoints', { source: { path: abs, name: rel.split('/').pop() }, breakpoints: send, sourceModified: false });
+    const r = await s.req('setBreakpoints', { source: { path: abs, name: fileName(rel) }, breakpoints: send, sourceModified: false });
     (r.breakpoints || []).forEach((v, i) => { if (list[i]) list[i].verified = v.verified; });
     const t = tabFor(abs); if (t) bpPaint(t); renderBps();
   } catch {}
@@ -111,7 +111,7 @@ function renderBps() {
   const el = $('#dbBps'); if (!el) return;
   const all = [...DB.bps].flatMap(([rel, m]) => [...m.values()].map(b => ({ rel, b }))).sort((x, y) => x.rel.localeCompare(y.rel) || x.b.line - y.b.line);
   $('#dbBpN').textContent = all.length ? all.length : '';
-  el.innerHTML = all.map(({ rel, b }, i) => `<div class="db-row bp ${b.enabled === false ? 'dis' : ''}" data-i="${i}" title="${esc(rel)}:${b.line}"><input type="checkbox" ${b.enabled === false ? '' : 'checked'} title="Ativo"><span class="bp-mini ${b.condition ? 'cond' : ''} ${b.verified === false ? 'off' : ''}"></span><b>${esc(rel.split('/').pop())}</b><span class="ln">:${b.line}</span>${b.condition ? `<span class="cd">${esc(b.condition)}</span>` : ''}<button class="db-x" title="Remover">${IC.x}</button></div>`).join('')
+  el.innerHTML = all.map(({ rel, b }, i) => `<div class="db-row bp ${b.enabled === false ? 'dis' : ''}" data-i="${i}" title="${esc(rel)}:${b.line}"><input type="checkbox" ${b.enabled === false ? '' : 'checked'} title="Ativo"><span class="bp-mini ${b.condition ? 'cond' : ''} ${b.verified === false ? 'off' : ''}"></span><b>${esc(fileName(rel))}</b><span class="ln">:${b.line}</span>${b.condition ? `<span class="cd">${esc(b.condition)}</span>` : ''}<button class="db-x" title="Remover">${IC.x}</button></div>`).join('')
     || '<div class="db-empty">Clique na margem do editor (ou Ctrl+F8) para marcar.</div>';
   el.querySelectorAll('.bp').forEach(r => { const { rel, b } = all[+r.dataset.i];
     r.onclick = (e) => { if (e.target.closest('input,.db-x')) return; openFile(rel, 'editor', b.line); };
@@ -128,8 +128,8 @@ class DapSession extends bs.lsp.RpcClient {
     return new Promise((ok, fail) => { const t = setTimeout(() => { this.waiters.delete(seq); fail(new Error(command + ': sem resposta')); }, ms); this.waiters.set(seq, { ok: (b) => { clearTimeout(t); ok(b); }, fail: (e) => { clearTimeout(t); fail(e); } }); });
   }
   receive(m) {
-    if (m.type === 'response') { const w = this.waiters.get(m.request_seq); if (!w) return; this.waiters.delete(m.request_seq); m.success ? w.ok(m.body || {}) : w.fail(new Error((m.body && m.body.error && m.body.error.format) || m.message || m.command)); return; }
-    if (m.type === 'event') { const h = this.events[m.event]; h && h(m.body || {}); return; }
+    if (m.type === 'response') { const w = this.waiters.get(m.request_seq); if (!w) return; this.waiters.delete(m.request_seq); m.success ? w.ok(m.body || {}) : w.fail(new Error((m.body?.error?.format) || m.message || m.command)); return; }
+    if (m.type === 'event') { const h = this.events[m.event]; h?.(m.body || {}); return; }
     // o js-debug abre uma sessão filha para cada processo (startDebugging): outra conexão na mesma porta
     if (m.type === 'request' && m.command === 'startDebugging' && this.onStartDebugging) { this.send({ seq: ++this.seq, type: 'response', request_seq: m.seq, command: m.command, success: true }); this.onStartDebugging(m.arguments || {}); return; }
     // outros pedidos do adaptador (runInTerminal): não suportados
@@ -148,13 +148,13 @@ async function launchArgs(tool, tab) {
     case 'java-debug': case 'rdbg': toast('Para depurar ' + tab.lang + ', ative o plugin Runtimes (ele roda o programa com o depurador)'); return null;
     default: {
       // C, C++, Rust e .NET depuram o programa compilado: pergunta qual (e lembra)
-      const k = 'dbgProgram:' + root; const guess = store.get(k, '') || (tool.id === 'netcoredbg' ? root + '\\bin\\Debug\\' : root + '\\target\\debug\\' + root.split(/[\\/]/).pop() + '.exe');
-      const program = await new Promise((ok) => dialog('dbgProg', `<div class="dlg-hd"><span class="dlg-ic">${BUG}</span><div><h3>Programa a depurar</h3><p>${tool.id === 'netcoredbg' ? 'A .dll compilada do projeto (dotnet build gera em bin\\Debug).' : 'O executável compilado com símbolos de depuração (cargo build, cmake, make).'}</p></div></div>
+      const k = 'dbgProgram:' + root; const guess = store.get(k, '') || (tool.id === 'netcoredbg' ? root + '\\bin\\Debug\\' : root + '\\target\\debug\\' + fileName(root) + '.exe');
+      const program = await new Promise((ok) => dialog('dbgProg', `${dlgHead(BUG, 'Programa a depurar', tool.id === 'netcoredbg' ? 'A .dll compilada do projeto (dotnet build gera em bin\\Debug).' : 'O executável compilado com símbolos de depuração (cargo build, cmake, make).')}
         <label class="fld">Programa<input id="dpIn" spellcheck="false" autocomplete="off" value="${esc(guess)}"></label>
         <label class="fld">Argumentos<input id="dpArgs" spellcheck="false" autocomplete="off" value="${esc(store.get(k + ':args', ''))}"></label>
         <div class="actions"><button class="chip" data-close id="dpNo">Cancelar</button><button class="chip primary" id="dpOk">Depurar</button></div>`, (el) => {
         const go = () => { el.hidden = true; store.set(k, $('#dpIn').value.trim()); store.set(k + ':args', $('#dpArgs').value); ok($('#dpIn').value.trim()); };
-        $('#dpOk').onclick = go; $('#dpNo').addEventListener('click', () => ok(null)); $('#dpIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; $('#dpIn').focus();
+        $('#dpOk').onclick = go; $('#dpNo').addEventListener('click', () => ok(null)); onEnter($('#dpIn'), go); $('#dpIn').focus();
       }));
       if (!program) return null;
       const args = (store.get(k + ':args', '') || '').match(/"[^"]*"|\S+/g) || [];
@@ -172,7 +172,7 @@ async function need(idOrLang) {
   const cands = tools.filter(t => t.kind === 'dap' && (t.id === idOrLang || t.langs.includes(idOrLang)));
   const ok = cands.find(t => t.installed); if (ok) return ok;
   if (!cands.length) { toast('Ainda não há depurador para ' + idOrLang); return null; }
-  const e = { clientX: innerWidth / 2 - 150, clientY: innerHeight / 3, preventDefault() {}, stopPropagation() {} };
+  const e = { clientX: innerWidth / 2 - 150, clientY: innerHeight / 3 };
   showMenu(e, cands.map(t => ({ label: 'Instalar ' + t.name, icon: BUG, action: () => {
     if (t.needs) return toast(t.name + ': ' + t.needs);
     if (t.auto && bs.lsp.install) return bs.lsp.install(t); // a IDE baixa sozinha, com progresso
@@ -185,18 +185,18 @@ async function start(tab = S.active, o) {
   if (!tab || tab.mode !== 'editor' || tab.virtual) { toast('Abra o arquivo que quer depurar'); return; }
   if (!o && launchers[tab.lang]) { if (await launchers[tab.lang](tab) !== false) return; }
   if (DB.s) await stop(true);
-  const tool = await need(o && o.tool || tab.lang); if (!tool) return;
+  const tool = await need(o?.tool || tab.lang); if (!tool) return;
   if (tab.dirty) await save();
-  const args = o && o.args || await launchArgs(tool, tab); if (!args) return;
+  const args = o?.args || await launchArgs(tool, tab); if (!args) return;
   DB.last = tab; DB.prev = new Map(); DB.src = new Map(); DB.t0 = Date.now();
-  const s = DB.s = new DapSession(tool, tab.project); s.params = o && o.params; DB.all = [s];
-  show(true); clearOut(); out(`${o && o.title || 'Depurando ' + tab.path} com ${tool.name}`, 'bs'); state('iniciando', 'busy');
+  const s = DB.s = new DapSession(tool, tab.project); s.params = o?.params; DB.all = [s];
+  show(true); clearOut(); out(`${o?.title || 'Depurando ' + tab.path} com ${tool.name}`, 'bs'); state('iniciando', 'busy');
   wire(s);
   try {
     const ready = await s.connect();
     // sessões filhas conectam na porta que a ponte abriu para esta
-    s.onStartDebugging = (x) => child(s, tool, (s.params && s.params.port) || ready.port, x);
-    await handshake(s, tool, (o && o.request) || args.request || 'launch', args);
+    s.onStartDebugging = (x) => child(s, tool, (s.params?.port) || ready.port, x);
+    await handshake(s, tool, (o?.request) || args.request || 'launch', args);
     if (DB.s === s && !DB.cur) state('rodando', 'run');
   } catch (e) { out(e.message, 'stderr'); if (DB.s === s) end(); }
 }
@@ -210,11 +210,11 @@ function wire(s) {
   s.onclose = () => { if (DB.s === s || DB.all[0] === s) end(); };
 }
 // exceções: os filtros que o depurador oferece ("todas", "não tratadas"...), escolhidos por depurador
-const excKey = (s) => 'dbExc:' + ((s && s.tool && s.tool.id) || '');
-const excOn = (s) => { const f = (s.caps && s.caps.exceptionBreakpointFilters) || []; const saved = store.get(excKey(s), null); return saved || f.filter(x => x.default).map(x => x.filter); };
+const excKey = (s) => 'dbExc:' + ((s?.tool?.id) || '');
+const excOn = (s) => { const f = (s.caps?.exceptionBreakpointFilters) || []; const saved = store.get(excKey(s), null); return saved || f.filter(x => x.default).map(x => x.filter); };
 async function excSync(s = DB.s) { if (!s || !s.ready || !s.caps || !(s.caps.exceptionBreakpointFilters || []).length) return; try { await s.req('setExceptionBreakpoints', { filters: excOn(s) }); } catch {} }
 function renderExc() {
-  const s = DB.all[0], el = $('#dbExc'), f = (s && s.caps && s.caps.exceptionBreakpointFilters) || [];
+  const s = DB.all[0], el = $('#dbExc'), f = (s?.caps?.exceptionBreakpointFilters) || [];
   if (!f.length) { el.innerHTML = `<div class="db-empty">${s ? 'Este depurador não oferece filtros de exceção.' : 'As opções aparecem quando a depuração começa.'}</div>`; return; }
   const on = excOn(s);
   el.innerHTML = f.map(x => `<label class="db-row ex" title="${esc(x.description || x.label)}"><input type="checkbox" value="${esc(x.filter)}" ${on.includes(x.filter) ? 'checked' : ''}><span>${esc(x.label)}</span></label>`).join('');
@@ -246,7 +246,7 @@ async function stop(quiet) {
   // da filha mais nova para a sessão principal
   for (const s of [...DB.all].reverse()) {
     if (!s.alive) continue;
-    try { await s.req(s.caps && s.caps.supportsTerminateRequest ? 'terminate' : 'disconnect', { terminateDebuggee: true }, 3000); } catch {}
+    try { await s.req(s.caps?.supportsTerminateRequest ? 'terminate' : 'disconnect', { terminateDebuggee: true }, 3000); } catch {}
     try { await s.req('disconnect', { terminateDebuggee: true }, 2000); } catch {}
     s.close();
   }
@@ -300,13 +300,13 @@ function renderFrames() {
   const el = $('#dbFrames');
   if (!DB.cur) { el.innerHTML = DB.s ? '<div class="db-empty"><span class="db-spin"></span>Rodando… pausa num breakpoint, numa exceção ou no botão Pausar.</div>' : el.innerHTML; return; }
   const rows = []; let lib = [];
-  const row = (f, i) => `<div class="db-row fr ${f.id === DB.frameId ? 'on' : ''} ${inProject(f) ? '' : 'ext'} ${f.presentationHint === 'subtle' ? 'subtle' : ''}" data-i="${i}" title="${esc(f.source && f.source.path || '')}"><span class="fi">${i === 0 ? '▶' : ''}</span><b>${esc(f.name)}</b><span class="loc">${esc(f.source ? srcName(f.source) + (f.line ? ':' + f.line : '') : '')}</span></div>`;
+  const row = (f, i) => `<div class="db-row fr ${f.id === DB.frameId ? 'on' : ''} ${inProject(f) ? '' : 'ext'} ${f.presentationHint === 'subtle' ? 'subtle' : ''}" data-i="${i}" title="${esc(f.source?.path || '')}"><span class="fi">${i === 0 ? '▶' : ''}</span><b>${esc(f.name)}</b><span class="loc">${esc(f.source ? srcName(f.source) + (f.line ? ':' + f.line : '') : '')}</span></div>`;
   const flush = () => { if (!lib.length) return; if (DB.libOpen || lib.length < 2 || lib.some(([f]) => f.id === DB.frameId)) lib.forEach(([f, i]) => rows.push(row(f, i))); else rows.push(`<div class="db-row lib" title="Frames sem código do projeto (bibliotecas, JDK, runtime)"><span class="fi">⋯</span>${lib.length} frames de bibliotecas</div>`); lib = []; };
   DB.frames.forEach((f, i) => { if (i > 0 && !inProject(f)) lib.push([f, i]); else { flush(); rows.push(row(f, i)); } });
   flush();
   el.innerHTML = rows.join('') || '<div class="db-empty">Sem frames.</div>';
-  el.querySelectorAll('.fr').forEach(r => r.onclick = () => selectFrame(DB.frames[+r.dataset.i]));
-  el.querySelectorAll('.lib').forEach(r => r.onclick = () => { DB.libOpen = true; renderFrames(); });
+  onClick(el, '.fr', (r) => selectFrame(DB.frames[+r.dataset.i]));
+  onClick(el, '.lib', () => { DB.libOpen = true; renderFrames(); });
 }
 async function selectFrame(f) {
   const s = DB.s; if (!s) return;
@@ -351,7 +351,7 @@ async function renderVars() {
   await walk((DB.scopes || []).map(s => ({ name: s.name, variablesReference: s.variablesReference, value: null, scope: true })), 0, 's', rows, now);
   $('#dbVars').innerHTML = rows.join('') || '<div class="db-empty">Sem variáveis.</div>';
   for (const [k, v] of now) DB.seen.set(k, v);
-  $('#dbVars').querySelectorAll('.va').forEach(r => r.onclick = async (e) => {
+  onClick($('#dbVars'), '.va', async (r, e) => {
     if (e.target.closest('.db-x')) { DB.watches.splice(+r.dataset.w, 1); store.set('dbWatch', DB.watches); return renderVars(); }
     const key = r.dataset.key, ref = +r.dataset.ref; if (!ref) return;
     const k = key.startsWith('w:') ? key : ref; DB.open.has(k) ? DB.open.delete(k) : DB.open.add(k); await renderVars();
@@ -384,7 +384,7 @@ $('#dbWatchAdd').onclick = () => {
   el.insertAdjacentHTML('afterbegin', `<label class="db-wadd">${IC.eye}<input placeholder="Expressão a vigiar (Enter)" spellcheck="false" autocomplete="off"></label>`);
   const i = el.querySelector('.db-wadd input'); i.focus();
   i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { const v = i.value; i.parentElement.remove(); if (DB.cur) addWatch(v); else { DB.watches.push(v.trim()); store.set('dbWatch', DB.watches); toast('Vigiada: aparece na próxima parada'); } } if (e.key === 'Escape') i.parentElement.remove(); };
-  i.onblur = () => setTimeout(() => i.parentElement && i.parentElement.remove(), 150);
+  i.onblur = () => setTimeout(() => i.parentElement?.remove(), 150);
 };
 
 // linha que abre uma função (def, fn, func, function, ou modificadores + tipo + nome( em Java, C#, C++...)
@@ -411,9 +411,9 @@ async function inlineValues(f) {
   }
   for (const [n, v] of vars) DB.prev.set(n, String(v.value));
   DB.inline = { model: m, ids: m.deltaDecorations([], decos) };
-  ed.render && ed.render();
+  ed.render?.();
 }
-function clearInline() { const x = DB.inline; if (x && x.model && !x.model.isDisposed()) x.model.deltaDecorations(x.ids, []); DB.inline = null; }
+function clearInline() { const x = DB.inline; if (x?.model && !x.model.isDisposed()) x.model.deltaDecorations(x.ids, []); DB.inline = null; }
 
 // abre o código do frame: do projeto no editor; de fora (JDK, node:internal, bibliotecas) numa aba só de leitura,
 // com o texto pedido ao depurador (source), ao jdtls (jdt://) ou lido do disco. Nunca troca de projeto.
@@ -437,7 +437,7 @@ async function showLine(f) {
   if (!f.source || !f.line) return;
   if (!await openSource(f)) return;
   const t = S.active; if (!t || !t.model) return;
-  const exc = DB.cur && DB.cur.reason === 'exception' && f === DB.frames[0];
+  const exc = DB.cur?.reason === 'exception' && f === DB.frames[0];
   const top = f === DB.frames[0];
   DB.paused = { model: t.model, ids: t.model.deltaDecorations([], [{ range: new monaco.Range(f.line, 1, f.line, 1), options: { isWholeLine: true, className: 'dbg-line' + (exc ? ' exc' : '') + (top ? '' : ' up'), glyphMarginClassName: 'dbg-arrow' + (exc ? ' exc' : '') + (top ? '' : ' up'), overviewRuler: { color: exc ? '#E5484D' : '#F5B800', position: monaco.editor.OverviewRulerLane.Full } } }]) };
   revealAt(editor, f.line);
@@ -476,26 +476,21 @@ function state(text, kind) {
 }
 function buttons() {
   const on = !!DB.s, paused = !!DB.cur;
-  DB.ctx && DB.ctx.set(paused);
+  DB.ctx?.set(paused);
   const dis = { go: !paused, over: !paused, into: !paused, out: !paused, cursor: !paused, pause: !on || paused, stop: !on, again: !DB.last };
   document.querySelectorAll('[data-db]').forEach(b => { b.disabled = !!dis[b.dataset.db]; });
   // na barra, Continuar e Pausar dividem o lugar
   const bar = $('#dbBar'); bar.hidden = !on; bar.classList.toggle('paused', paused);
 }
 const ACT = { go: () => step('continue'), over: () => step('next'), into: () => step('stepIn'), out: () => step('stepOut'), cursor: () => runToCursor(), stop: () => stop(),
-  pause: () => DB.s && DB.s.req('pause', { threadId: (DB.cur && DB.cur.threadId) || (DB.threads[0] && DB.threads[0].id) || 1 }).catch(() => {}),
+  pause: () => DB.s?.req('pause', { threadId: (DB.cur?.threadId) || (DB.threads[0] && DB.threads[0].id) || 1 }).catch(() => {}),
   again: () => start(DB.last && S.tabs.includes(DB.last) ? DB.last : S.active) };
-document.querySelectorAll('[data-db]').forEach(b => b.onclick = () => ACT[b.dataset.db]());
+onClick(document, '[data-db]', (b) => ACT[b.dataset.db]());
 $('#dbHide').onclick = () => show(false);
 $('#dbThread').onchange = (e) => { if (DB.cur) loadFrames(+e.target.value); };
-document.querySelectorAll('#dbgCon .db-sec > h4').forEach(h => h.onclick = (e) => { if (e.target.closest('select')) return; h.parentElement.classList.toggle('open'); store.set('dbSec:' + h.parentElement.dataset.sec, h.parentElement.classList.contains('open')); });
+onClick(document, '#dbgCon .db-sec > h4', (h, e) => { if (e.target.closest('select')) return; h.parentElement.classList.toggle('open'); store.set('dbSec:' + h.parentElement.dataset.sec, h.parentElement.classList.contains('open')); });
 document.querySelectorAll('#dbgCon .db-sec').forEach(s => { const v = store.get('dbSec:' + s.dataset.sec, null); if (v != null) s.classList.toggle('open', v); });
-$('#dbResize').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return; e.preventDefault(); const con = $('#dbgCon'); const y0 = e.clientY, h0 = con.offsetHeight; document.body.classList.add('resizing-v');
-  const move = (ev) => { con.style.height = Math.max(160, Math.min(innerHeight - 160, h0 + (y0 - ev.clientY))) + 'px'; };
-  const up = () => { document.body.classList.remove('resizing-v'); store.set('dbgH', con.offsetHeight); };
-  pointerDrag(e, move, up);
-});
+dragHeight($('#dbResize'), $('#dbgCon'), 'dbgH', 160);
 // barra: arrastar pela alça (a posição fica guardada, em fração da largura)
 (() => {
   const bar = $('#dbBar'), x = store.get('dbBarX', 0.5); bar.style.left = (x * 100) + '%';
@@ -523,12 +518,12 @@ bs.hooks.on('editor:ready', (ed) => {
   ed.addCommand(K.Alt | C.F9, () => runToCursor(), 'bsDebugPaused');
   ed.addCommand(K.CtrlCmd | C.F2, () => stop());
   ed.addCommand(K.Shift | C.F9, () => start());
-  ed.addCommand(K.CtrlCmd | C.F8, () => { const t = S.active; if (t && t.mode === 'editor') bpToggle(t, ed.getPosition().lineNumber); });
+  ed.addCommand(K.CtrlCmd | C.F8, () => { const t = S.active; if (t?.mode === 'editor') bpToggle(t, ed.getPosition().lineNumber); });
   const GM = monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN;
   // a faixa da esquerda da margem é dos plugins (ex.: ▶ do main, do plugin runtimes); a do meio é dos breakpoints
   const LEFT = monaco.editor.GlyphMarginLane.Left;
   const OTHER_LANE = (e) => { const m = ed.getModel(); return !!(m && e.target.detail && e.target.detail.glyphMarginLane === LEFT && e.target.position && m.getLineDecorations(e.target.position.lineNumber).some(d => d.options.glyphMargin && d.options.glyphMargin.position === LEFT)); };
-  ed.onMouseDown((e) => { if (e.target.type === GM && !OTHER_LANE(e) && e.event.leftButton && S.active && S.active.mode === 'editor') bpToggle(S.active, e.target.position.lineNumber); });
+  ed.onMouseDown((e) => { if (e.target.type === GM && !OTHER_LANE(e) && e.event.leftButton && S.active?.mode === 'editor') bpToggle(S.active, e.target.position.lineNumber); });
   ed.onContextMenu((e) => { if (e.target.type !== GM || OTHER_LANE(e) || !S.active || S.active.virtual) return; const line = e.target.position.lineNumber; const t = S.active; const b = bpsOf(t.path).get(line);
     showMenu(e.event.browserEvent, [{ label: b ? 'Remover breakpoint' : 'Adicionar breakpoint', icon: BUG, action: () => bpToggle(t, line) }, { label: 'Condição…', icon: I.edit, action: () => bpCondition(t, line) },
       ...(b ? [{ label: b.enabled === false ? 'Ativar' : 'Desativar', icon: BUG, action: () => bpToggle(t, line, { enabled: b.enabled === false ? undefined : false }) }] : []),
@@ -537,7 +532,7 @@ bs.hooks.on('editor:ready', (ed) => {
   let ghost = [];
   ed.onMouseMove((e) => { const m = ed.getModel(); if (!m) return; const line = e.target.type === GM && !OTHER_LANE(e) && S.active && !S.active.virtual ? e.target.position.lineNumber : 0; const has = line && bpsOf(S.active.path).has(line); ghost = m.deltaDecorations(ghost, line && !has ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'bp-ghost' } }] : []); });
   ed.onMouseLeave(() => { const m = ed.getModel(); if (m) ghost = m.deltaDecorations(ghost, []); });
-  ed.onDidChangeModelContent(() => { if (S.active && S.active.mode === 'editor' && !S.active.virtual) bpTrack(S.active); });
+  ed.onDidChangeModelContent(() => { if (S.active?.mode === 'editor' && !S.active.virtual) bpTrack(S.active); });
   ed.addAction({ id: 'bs.debug', label: 'Depurar este arquivo', keybindings: [], contextMenuGroupId: 'navigation', contextMenuOrder: 3, run: () => start() });
   ed.addAction({ id: 'bs.debug.watch', label: 'Depuração: vigiar a seleção', contextMenuGroupId: 'navigation', contextMenuOrder: 4, precondition: 'bsDebugPaused', run: () => { const s = ed.getSelection(), m = ed.getModel(); const tx = s && !s.isEmpty() ? m.getValueInRange(s) : (m.getWordAtPosition(ed.getPosition()) || {}).word; addWatch(tx); } });
   // pausado: o valor da expressão sob o mouse (objetos mostram os primeiros campos)
@@ -572,7 +567,7 @@ bs.keys.add('Ctrl+F8', () => { const t = S.active; if (!t || t.mode !== 'editor'
 bs.tools.register({ id: 'debug', title: 'Depurar', icon: BUG, order: 85, bottom: true, toggle: (on) => show(on) });
 bs.actions.add([
   { label: 'Depurar o arquivo aberto', k: 'Shift+F9', run: () => start(), icon: BUG },
-  { label: 'Marcar ou tirar breakpoint', k: 'Ctrl+F8', run: () => { const t = S.active; if (t && t.mode === 'editor') bpToggle(t, editor.getPosition().lineNumber); }, icon: BUG },
+  { label: 'Marcar ou tirar breakpoint', k: 'Ctrl+F8', run: () => { const t = S.active; if (t?.mode === 'editor') bpToggle(t, editor.getPosition().lineNumber); }, icon: BUG },
   { label: 'Depuração: rodar até o cursor', k: 'Alt+F9', run: () => runToCursor(), icon: BUG },
   { label: 'Parar a depuração', k: 'Ctrl+F2', run: () => stop(), icon: BUG },
   { label: 'Remover todos os breakpoints', run: () => { const rels = [...DB.bps.keys()]; DB.bps = new Map(); bpSave(); S.tabs.forEach(bpPaint); rels.forEach(bpSync); }, icon: BUG },

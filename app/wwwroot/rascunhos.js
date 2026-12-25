@@ -51,10 +51,10 @@ async function rcSend(t, text, more) {
   const p = rcCursor(t), x = await rcPost('draft/put', { ...rcOf(t), ...more, line: p.line, col: p.col, top: p.top }, text);
   if (x.kept) { t.rc.kept = true; return; }
   if (x.why === 'segredo' || x.why === 'desligado') t.rc.no = true; // é regra, não problema
-  else if (!RC.said.has(t.key)) { RC.said.add(t.key); toast(`${t.path.split('/').pop()}: ${x.why === 'grande' ? 'grande demais para guardar antes de salvar' : 'não há mais espaço para guardar o que não foi salvo'}. Salve para não perder.`, 'err'); }
+  else if (!RC.said.has(t.key)) { RC.said.add(t.key); toast(`${fileName(t.path)}: ${x.why === 'grande' ? 'grande demais para guardar antes de salvar' : 'não há mais espaço para guardar o que não foi salvo'}. Salve para não perder.`, 'err'); }
 }
 function rcCursor(t) {
-  const ed = t.kind === 'big' ? t.bv && t.bv.seg && t.bv.ed : editor && editor.getModel() === t.model ? editor : null, p = ed && ed.getPosition();
+  const ed = t.kind === 'big' ? t.bv?.seg && t.bv.ed : editor?.getModel() === t.model ? editor : null, p = ed?.getPosition();
   if (p) t.rc.at = { line: p.lineNumber + (t.kind === 'big' ? t.bv.seg.v0 : 0), col: p.column, top: Math.round(ed.getScrollTop()) };
   return t.rc.at || { line: 1, col: 1, top: 0 };
 }
@@ -69,13 +69,13 @@ async function rcRestore() {
   if (!S.project) await openProject(list[0].project);
   if (!S.project) return;
   const back = [], failed = [];
-  for (const d of list.reverse()) { try { (await rcBring(d) ? back : failed).push(d.file.split('/').pop()); } catch (e) { console.error('rascunho', d.file, e); failed.push(d.file.split('/').pop()); } }
+  for (const d of list.reverse()) { try { (await rcBring(d) ? back : failed).push(fileName(d.file)); } catch (e) { console.error('rascunho', d.file, e); failed.push(fileName(d.file)); } }
   if (back.length) toast(`Voltou o que não estava salvo: ${rcNames(back)}`, 'ok');
   if (failed.length) toast(`Há texto não salvo guardado, mas não deu para abrir: ${rcNames(failed)}`, 'err');
 }
 const rcNames = (l) => l.length > 4 ? `${l.slice(0, 3).join(', ')} e mais ${l.length - 3}` : l.join(', ');
 async function rcBring(d) {
-  const st = (await api('file/stat', { project: d.project }, { method: 'POST', body: JSON.stringify({ files: [d.file] }) })).files[d.file];
+  const st = (await apiPost('file/stat', { files: [d.file] }, { project: d.project })).files[d.file];
   if (st) await openFile(d.file, 'editor', d.big ? d.line : undefined, false, d.project); else rcOrphan(d);
   const t = S.tabs.find(x => x.path === d.file && x.project === d.project && (d.big ? x.kind === 'big' : x.key === tabKey(d.file, 'editor', d.project)));
   if (!t) return false;
@@ -107,7 +107,7 @@ function rcOrphan(d) {
 // ----- recados do núcleo e a cópia do que a página lembra -----
 async function rcNotices() {
   if (netAway || S.remote) return; // os recados são de quem está no PC
-  let r; try { r = await api('notices', {}, { method: 'POST', quiet: true }); } catch { return; }
+  let r; try { r = await apiPost('notices', null, {}, { quiet: true }); } catch { return; }
   if (!r.notices.length) return;
   dialog('noticeDlg', `<div class="dlg-hd"><div><h3>${r.notices.length > 1 ? 'Arquivos da IDE recuperados' : 'Um arquivo da IDE foi recuperado'}</h3><p>O que mudou depois da cópia pode precisar ser refeito.</p></div></div>${r.notices.map(n => `<p class="del-msg">${esc(n)}</p>`).join('')}<div class="actions"><span class="spacer"></span><button class="chip primary" data-close>Entendi</button></div>`);
 }

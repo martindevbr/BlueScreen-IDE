@@ -21,9 +21,9 @@ async function pluginSettings(id) {
   };
   dialog('plSet', `<div class="dlg-hd">${plugIcon(p, 'dlg-ic')}<div><h3>${esc(p.name)}</h3><p>Configurações do plugin. Tokens e senhas ficam cifrados neste PC.</p></div></div>
     <form id="plSetF" class="pl-form">${fields.map(field).join('')}</form>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="plSetOk">Salvar</button></div>`, (el) => {
+    ${dlgActions('plSetOk', 'Salvar')}`, (el) => {
     const form = el.querySelector('#plSetF'), cleared = new Set();
-    el.querySelectorAll('[data-clear]').forEach(b => b.onclick = () => { cleared.add(+b.dataset.clear); const inp = form.elements['f' + b.dataset.clear]; inp.placeholder = 'será apagado ao salvar'; inp.value = ''; b.remove(); });
+    onClick(el, '[data-clear]', (b) => { cleared.add(+b.dataset.clear); const inp = form.elements['f' + b.dataset.clear]; inp.placeholder = 'será apagado ao salvar'; inp.value = ''; b.remove(); });
     const go = async () => {
       const values = {};
       fields.forEach((f, i) => {
@@ -31,7 +31,7 @@ async function pluginSettings(id) {
         if (secret(f)) { if (inp.value) values[f.key] = inp.value; else if (cleared.has(i)) values[f.key] = null; return; }
         values[f.key] = f.type === 'bool' || f.type === 'boolean' ? inp.checked : f.type === 'number' ? (inp.value === '' ? null : Number(inp.value)) : inp.value;
       });
-      try { const r = await api('plugin/settings', { plugin: id }, { method: 'POST', body: JSON.stringify({ values }) }); el.hidden = true; toast('Configurações salvas', 'ok'); BS.hooks.run('plugin:settings:' + id, r.values); }
+      try { const r = await apiPost('plugin/settings', { values }, { plugin: id }); el.hidden = true; toast('Configurações salvas', 'ok'); BS.hooks.run('plugin:settings:' + id, r.values); }
       catch (e) { toast(e.message); }
     };
     el.querySelector('#plSetOk').onclick = go;
@@ -84,18 +84,18 @@ function renderPlugins() {
   const vault = BS.vault ? BS.vault.banner() : '';
   body.innerHTML = vault + (list.length ? `<div class="plugs">${list.map(p => `<div class="plug ${p.enabled ? '' : 'off'} ${p.error ? 'bad' : ''}" data-id="${esc(p.id)}">
       ${plugIcon(p)}
-      <div class="tx"><div class="nm" style="--side:${pluginButtons(p).length + (p.settingsSchema && p.settingsSchema.length ? 1 : 0) + (p.user ? 1 : 0)}"><span class="pl-name">${esc(p.name)}</span></div>
+      <div class="tx"><div class="nm" style="--side:${pluginButtons(p).length + (p.settingsSchema?.length ? 1 : 0) + (p.user ? 1 : 0)}"><span class="pl-name">${esc(p.name)}</span></div>
         ${p.description ? `<div class="ds">${esc(p.description)}</div><button class="pl-more" hidden>mais</button>` : ''}
-        ${p.requires && p.requires.length ? `<div class="pl-req">Precisa de: ${p.requires.map(esc).join(', ')}</div>` : ''}
+        ${p.requires?.length ? `<div class="pl-req">Precisa de: ${p.requires.map(esc).join(', ')}</div>` : ''}
         ${p.error ? `<div class="er">${esc(p.error)}</div>` : ''}</div>
-      <div class="pl-side">${pluginButtons(p).map((b, i) => `<button class="icon-btn pl-btn" data-b="${i}" title="${esc(b.label)}">${b.icon || I.plug}</button>`).join('')}${p.settingsSchema && p.settingsSchema.length ? `<button class="icon-btn pl-cfg" title="Configurações de ${esc(p.name)}">${I.gear}</button>` : ''}${p.user ? `<button class="icon-btn pl-del" title="Remover ${esc(p.name)}">${TRASH_ICON}</button>` : ''}<button class="sw2 ${p.enabled ? 'on' : ''}" role="switch" aria-checked="${p.enabled}" title="${p.enabled ? 'Desligar' : 'Ligar'} ${esc(p.name)}"><span class="kn"></span></button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plugin instalado.</div>');
+      <div class="pl-side">${pluginButtons(p).map((b, i) => `<button class="icon-btn pl-btn" data-b="${i}" title="${esc(b.label)}">${b.icon || I.plug}</button>`).join('')}${p.settingsSchema?.length ? `<button class="icon-btn pl-cfg" title="Configurações de ${esc(p.name)}">${I.gear}</button>` : ''}${p.user ? `<button class="icon-btn pl-del" title="Remover ${esc(p.name)}">${TRASH_ICON}</button>` : ''}<button class="sw2 ${p.enabled ? 'on' : ''}" role="switch" aria-checked="${p.enabled}" title="${p.enabled ? 'Desligar' : 'Ligar'} ${esc(p.name)}"><span class="kn"></span></button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plugin instalado.</div>');
   if (BS.vault) { BS.vault.bindBanner(body); BS.vault.refresh().catch(() => {}); }
   body.querySelectorAll('.plug').forEach(el => {
     const p = list.find(x => x.id === el.dataset.id), sw = el.querySelector('.sw2');
     sw.onclick = () => { if (sw.disabled) return; sw.disabled = true; sw.classList.toggle('on'); sw.classList.add('busy'); sw.setAttribute('aria-checked', String(!p.enabled)); setTimeout(() => pluginsPost({ id: p.id, enabled: !p.enabled }), 180); };
     const cfg = el.querySelector('.pl-cfg'); if (cfg) cfg.onclick = () => pluginSettings(p.id);
     const del = el.querySelector('.pl-del'); if (del) del.onclick = () => pluginRemove(p);
-    const btns = pluginButtons(p); el.querySelectorAll('.pl-btn').forEach(b => b.onclick = () => btns[+b.dataset.b].action());
+    const btns = pluginButtons(p); onClick(el, '.pl-btn', (b) => btns[+b.dataset.b].action());
     const more = el.querySelector('.pl-more');
     if (more) more.onclick = () => { const open = el.classList.toggle('open'); more.textContent = open ? 'menos' : 'mais'; };
     el.oncontextmenu = (e) => pluginMenu(e, p);
@@ -107,9 +107,9 @@ function renderPlugins() {
 // menu do botão direito de um plugin instalado (painel Plugins e lista de instalados da loja)
 function pluginMenu(e, p) {
   showMenu(e, [{ label: p.enabled ? 'Desligar' : 'Ligar', action: () => pluginsPost({ id: p.id, enabled: !p.enabled }) }, '-', { label: 'Mostrar pasta', icon: I.explorer, action: () => reveal(p.path) },
-      ...(p.settingsSchema && p.settingsSchema.length ? [{ label: 'Configurações…', icon: I.gear, action: () => pluginSettings(p.id) }] : []),
-      ...(BS.vault && p.vaultKeys && p.vaultKeys.length ? [{ label: 'Cofre…', icon: VAULT_ICON, action: () => BS.vault.open({ plugin: p.id, key: p.vaultKeys[0].key }) }] : []),
-      { label: 'Pasta de dados', icon: I.explorer, action: async () => { try { const i = await api('plugin/info', { plugin: p.id }, { method: 'POST', body: '{}' }); if (!i.exists) return toast(`${p.name} ainda não guardou nada`); reveal(i.dataDir); } catch (e) { toast(e.message); } } },
+      ...(p.settingsSchema?.length ? [{ label: 'Configurações…', icon: I.gear, action: () => pluginSettings(p.id) }] : []),
+      ...(BS.vault && p.vaultKeys?.length ? [{ label: 'Cofre…', icon: VAULT_ICON, action: () => BS.vault.open({ plugin: p.id, key: p.vaultKeys[0].key }) }] : []),
+      { label: 'Pasta de dados', icon: I.explorer, action: async () => { try { const i = await apiPost('plugin/info', {}, { plugin: p.id }); if (!i.exists) return toast(`${p.name} ainda não guardou nada`); reveal(i.dataDir); } catch (e) { toast(e.message); } } },
       { label: 'Apagar dados do plugin…', icon: I.x, action: () => pluginWipe(p) }, ...(BS.pluginStore ? BS.pluginStore.menu(p) : []),
       ...(p.user ? ['-', { label: 'Remover…', icon: TRASH_ICON, action: () => pluginRemove(p) }] : []),
       ...(() => { const b = pluginButtons(p); return b.length ? ['-', ...b] : []; })()], `${p.name} v${p.version}`);
@@ -132,32 +132,32 @@ function plugClamp(body) {
   if (!body._plugRO && window.ResizeObserver) { body._plugRO = new ResizeObserver(() => { if (S.tool === 'plugins') fit(); }); body._plugRO.observe(body); }
 }
 BS.plugIcon = plugIcon;
-const VAULT_ICON = '<svg class="i" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M14 9l2 2"/></svg>';
+const VAULT_ICON = svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M14 9l2 2"/>');
 // apaga ~/.bluescreen-lychee/plugin-data/<id>: atributos, tokens, configurações e arquivos
 function pluginWipe(p) {
-  dialog('plWipe', `<div class="dlg-hd"><span class="dlg-ic del">${I.x}</span><div><h3>Apagar os dados de ${esc(p.name)}?</h3><p>Atributos, tokens, configurações e arquivos que o plugin guardou. O plugin continua instalado.</p></div></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip danger" id="plWipeOk">Apagar</button></div>`, (el) => {
+  dialog('plWipe', `${dlgHead(I.x, `Apagar os dados de ${esc(p.name)}?`, 'Atributos, tokens, configurações e arquivos que o plugin guardou. O plugin continua instalado.', 'del')}
+    ${dlgActions('plWipeOk', 'Apagar', 'danger')}`, (el) => {
     el.querySelector('#plWipeOk').onclick = async () => {
-      try { await api('plugin/info', { plugin: p.id }, { method: 'POST', body: JSON.stringify({ wipe: true }) }); el.hidden = true; toast('Dados apagados', 'ok'); BS.hooks.run('plugin:settings:' + p.id, {}); }
+      try { await apiPost('plugin/info', { wipe: true }, { plugin: p.id }); el.hidden = true; toast('Dados apagados', 'ok'); BS.hooks.run('plugin:settings:' + p.id, {}); }
       catch (e) { toast(e.message); }
     };
   });
 }
 // botões extras no cartão de um plugin, vindos de outros plugins (o IAMaker põe "Editar com o IAMaker"):
 // bs.hooks.filter('plugin:buttons', (itens, p) => [...itens, { label, icon, action }])
-const pluginButtons = (p) => (BS.hooks.apply('plugin:buttons', [], p) || []).filter(b => b && b.label && b.action);
-const TRASH_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
+const pluginButtons = (p) => (BS.hooks.apply('plugin:buttons', [], p) || []).filter(b => b?.label && b.action);
+const TRASH_ICON = I.trash;
 // remove um plugin da pasta do usuário: a pasta vai para a Lixeira e, se marcado, os dados dele também.
 // Os que vêm com o BlueScreen só desligam; uma cópia sua de um deles, ao ser removida, devolve a versão do app
 function pluginRemove(p) {
-  dialog('plDel', `<div class="dlg-hd"><span class="dlg-ic del">${TRASH_ICON}</span><div><h3>Remover ${esc(p.name)}?</h3><p>A pasta do plugin vai para a Lixeira do Windows: dá para restaurar de lá. Se for uma cópia sua de um plugin que vem com o BlueScreen, a versão original volta a valer.</p></div></div>
+  dialog('plDel', `${dlgHead(TRASH_ICON, `Remover ${esc(p.name)}?`, 'A pasta do plugin vai para a Lixeira do Windows: dá para restaurar de lá. Se for uma cópia sua de um plugin que vem com o BlueScreen, a versão original volta a valer.', 'del')}
     <label class="pl-delopt"><input type="checkbox" id="plDelData"><span><b>Apagar também os dados do plugin</b><small>Configurações, tokens e arquivos que ele guardou (vão para a Lixeira junto).</small></span></label>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip danger" id="plDelOk">Remover</button></div>`, (el) => {
+    ${dlgActions('plDelOk', 'Remover', 'danger')}`, (el) => {
     const ok = el.querySelector('#plDelOk');
     ok.onclick = async () => {
       ok.disabled = true;
       try {
-        await api('plugins/uninstall', {}, { method: 'POST', body: JSON.stringify({ id: p.id, data: el.querySelector('#plDelData').checked }) });
+        await apiPost('plugins/uninstall', { id: p.id, data: el.querySelector('#plDelData').checked });
         el.hidden = true; store.set('reopenTool', 'plugins'); toast(`${p.name} foi para a Lixeira. Recarregando…`, 'ok'); reloadSaved(300);
       } catch (er) { ok.disabled = false; toast(er.message); }
     };
@@ -175,11 +175,11 @@ BS.pluginsDir = () => reveal(BS.plugins.dirs[1] || BS.plugins.dirs[0]);
 async function reloadSaved(ms) {
   for (const t of S.tabs.filter(savable)) await saveTab(t, 'all');
   const left = S.tabs.filter(losesWork);
-  if (left.length) return toast(`Não recarreguei: ${left.map(t => t.path.split('/').pop()).join(', ')} não foi salvo. Salve e recarregue (F5) para aplicar o plugin.`, 'err');
+  if (left.length) return toast(`Não recarreguei: ${left.map(t => fileName(t.path)).join(', ')} não foi salvo. Salve e recarregue (F5) para aplicar o plugin.`, 'err');
   setTimeout(() => location.reload(), ms);
 }
 async function pluginsPost(body) {
   // a janela recarrega para aplicar o plugin; volta direto para a aba Plugins
-  try { await api('plugins', {}, { method: 'POST', body: JSON.stringify(body) }); store.set('reopenTool', 'plugins'); toast('Recarregando…'); reloadSaved(150); }
+  try { await apiPost('plugins', body); store.set('reopenTool', 'plugins'); toast('Recarregando…'); reloadSaved(150); }
   catch (e) { toast(e.message); }
 }

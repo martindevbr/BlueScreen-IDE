@@ -94,7 +94,7 @@ function ensureEditors() {
     editor.onDidChangeCursorPosition(e => $('#stPos').textContent = `${e.position.lineNumber}:${e.position.column}`);
     editor.onDidChangeModelContent(() => markDirty(editor.getModel()));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
-    editor.addCommand(monaco.KeyCode.F1, () => BS.settings && BS.settings.open('atalhos')); // F1 são os atalhos do BlueScreen, não a paleta do Monaco
+    editor.addCommand(monaco.KeyCode.F1, () => BS.settings?.open('atalhos')); // F1 são os atalhos do BlueScreen, não a paleta do Monaco
     editor.addAction({ id: 'bs.diff', label: 'Ver diff', contextMenuGroupId: 'navigation', contextMenuOrder: 0, run: () => S.active && openFile(S.active.path, 'diff', undefined, undefined, S.active.project) });
     editor.addAction({ id: 'bs.lint', label: 'Lint', contextMenuGroupId: 'navigation', contextMenuOrder: 1, run: () => runLint() });
     editor.addAction({ id: 'bs.present', label: 'Apresentar', contextMenuGroupId: 'navigation', contextMenuOrder: 2, run: () => present(true) });
@@ -103,17 +103,17 @@ function ensureEditors() {
     const d = document.createElement('div'); d.id = 'dd'; mon.appendChild(d);
     diffEditor = monaco.editor.createDiffEditor(d, { ...editorOpts(), renderSideBySide: !S.inline, originalEditable: false, renderIndicators: true, ignoreTrimWhitespace: false, diffWordWrap: S.wrap ? 'on' : 'off', renderOverviewRuler: false, renderGutterMenu: false, useInlineViewWhenSpaceIsLimited: false });
     diffEditor.getModifiedEditor().onDidChangeCursorPosition(e => $('#stPos').textContent = `${e.position.lineNumber}:${e.position.column}`);
-    diffEditor.getModifiedEditor().onDidChangeModelContent(() => { const m = diffEditor.getModifiedEditor().getModel(); if (m && m._tab) m._tab.preview = false; markDirty(m); });
+    diffEditor.getModifiedEditor().onDidChangeModelContent(() => { const m = diffEditor.getModifiedEditor().getModel(); if (m?._tab) m._tab.preview = false; markDirty(m); });
     diffEditor.getModifiedEditor().addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
     // no diff editável o Monaco usaria Alt+↑/↓ para mover a linha: aqui eles andam entre as alterações, como no diff só leitura
     diffEditor.getModifiedEditor().addCommand(monaco.KeyMod.Alt | monaco.KeyCode.DownArrow, () => goDiff('next'));
     diffEditor.getModifiedEditor().addCommand(monaco.KeyMod.Alt | monaco.KeyCode.UpArrow, () => goDiff('previous'));
-    diffEditor.getModifiedEditor().addCommand(monaco.KeyCode.F1, () => BS.settings && BS.settings.open('atalhos'));
+    diffEditor.getModifiedEditor().addCommand(monaco.KeyCode.F1, () => BS.settings?.open('atalhos'));
     diffEditor.getModifiedEditor().addAction({ id: 'bs.edit', label: 'Abrir como editor', contextMenuGroupId: 'navigation', contextMenuOrder: 0, run: () => S.active && openFile(S.active.path, 'editor', undefined, undefined, S.active.project) });
     diffEditor.getModifiedEditor().addAction({ id: 'bs.inline', label: 'Lado a lado / em linha', contextMenuGroupId: 'navigation', contextMenuOrder: 1, run: () => $('#btnInline').click() });
     diffEditor.getModifiedEditor().addAction({ id: 'bs.present2', label: 'Apresentar', contextMenuGroupId: 'navigation', contextMenuOrder: 2, run: () => present(true) });
     diffEditor.onDidUpdateDiff(() => updateDiffInfo());
-    $('#diffInfo').innerHTML = '<span id="diffStat"></span><button class="icon-btn" id="diffPrev" title="Alteração anterior (Alt+↑)"><svg class="i" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="icon-btn" id="diffNext" title="Próxima alteração (Alt+↓)"><svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><span id="diffFile"><button class="icon-btn" id="fileePrev" title="Arquivo anterior (Alt+←)"><svg class="i" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><span id="diffFileN"></span><button class="icon-btn" id="fileeNext" title="Próximo arquivo (Alt+→)"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></span>';
+    $('#diffInfo').innerHTML = `<span id="diffStat"></span><button class="icon-btn" id="diffPrev" title="Alteração anterior (Alt+↑)">${svg('M6 15l6-6 6 6')}</button><button class="icon-btn" id="diffNext" title="Próxima alteração (Alt+↓)">${I.chevDown}</button><span id="diffFile"><button class="icon-btn" id="fileePrev" title="Arquivo anterior (Alt+←)">${I.chevLeft}</button><span id="diffFileN"></span><button class="icon-btn" id="fileeNext" title="Próximo arquivo (Alt+→)">${I.chevRight}</button></span>`;
     $('#diffPrev').onclick = () => goDiff('previous'); $('#diffNext').onclick = () => goDiff('next');
     $('#fileePrev').onclick = () => stepFile(-1); $('#fileeNext').onclick = () => stepFile(1);
     BS.hooks.run('editor:ready', editor, diffEditor); // plugins acrescentam comandos e ações aos dois editores
@@ -131,7 +131,7 @@ function updateDiffInfo() {
   const el = $('#diffInfo'); if (!S.active || S.active.mode !== 'diff') { el.hidden = true; return; }
   el.hidden = false; const ch = diffEditor.getLineChanges() || [];
   let add = 0, del = 0; ch.forEach(c => { if (c.modifiedEndLineNumber) add += c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1; if (c.originalEndLineNumber) del += c.originalEndLineNumber - c.originalStartLineNumber + 1; });
-  $('#diffStat').innerHTML = `${statHtml({ add, del })} <span>${ch.length} ${ch.length === 1 ? 'alteração' : 'alterações'}</span>`;
+  $('#diffStat').innerHTML = `${statHtml({ add, del })} <span>${plural(ch.length, 'alteração', 'alterações')}</span>`;
   const list = tabInList() ? chgList() : []; const fi = list.findIndex(c => c.path === S.active.path);
   $('#diffFile').hidden = fi < 0; if (fi >= 0) $('#diffFileN').textContent = `arquivo ${fi + 1}/${list.length}`;
 }

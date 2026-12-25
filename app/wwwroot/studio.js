@@ -36,13 +36,13 @@ function studioMode() {
   const first = new URLSearchParams(location.search).get('studio');
   if (first && first !== '1') studioOpen(first);
 }
-const SD_HOME = '<svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h4v-5h4v5h4v-9"/></svg>';
+const SD_HOME = svg('M4 11l8-7 8 7M6 10v9h4v-5h4v5h4v-9');
 /** Volta para o início do Estúdio. O que está aberto continua aberto, só sai da frente. */
 function studioHome() { SD.home = true; renderBare(); }
 /** Abre um plugin do Estúdio pelo id (tela, janela ou painel). Se a tela dele já está aberta, só volta para ela. */
 function studioOpen(id) {
   const it = studioItems().find(x => x.id === id), t = BS.tools.get(id);
-  if (it && it.big) {
+  if (it?.big) {
     SD.home = false;
     if (t && BS.pages.isActive(t.page)) { $('#app').classList.remove('no-tool'); S.tool = id; btnState(); renderTool(); } else it.go();
   } else if (it) it.go();
@@ -50,7 +50,7 @@ function studioOpen(id) {
   renderBare();
 }
 /** O Estúdio pede para a IDE abrir um projeto (path), o seletor de pasta (pick) ou só vir para a frente. */
-const openIde = (ask = {}) => api('ide/open', {}, { method: 'POST', body: JSON.stringify(ask) }).catch((e) => toast(e.message || 'A IDE não respondeu.', 'err'));
+const openIde = (ask = {}) => apiPost('ide/open', ask).catch((e) => toast(e.message || 'A IDE não respondeu.', 'err'));
 // a IDE busca o pedido quando a janela volta para a frente (e, por garantia, de tempos em tempos)
 const samePath = (a, b) => a.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase() === b.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
 async function ideInbox() {
@@ -59,12 +59,12 @@ async function ideInbox() {
     const r = await api('ide/open', {}, { quiet: true });
     if (!r.pick && !r.path) return;
     // o pedido veio do Estúdio: quando o projeto abrir aqui, o Estúdio fecha (a tela muda, em vez de sobrar uma janela)
-    const before = S.project && S.project.path;
+    const before = S.project?.path;
     // o BlueScreen foi aberto de novo com uma pasta: vem para cá se não há projeto; senão, ganha uma janela
-    if (r.other) return !before || samePath(before, r.path) ? await openProject(r.path) : await api('ide/window', {}, { method: 'POST', body: JSON.stringify({ path: r.path }) });
+    if (r.other) return !before || samePath(before, r.path) ? await openProject(r.path) : await apiPost('ide/window', { path: r.path });
     if (r.pick) await openProjectDialog(); else await openProject(r.path);
-    const now = S.project && S.project.path;
-    if (now && (now !== before || r.path)) api('studio', {}, { method: 'POST', body: JSON.stringify({ close: true }), quiet: true }).catch(() => {});
+    const now = S.project?.path;
+    if (now && (now !== before || r.path)) apiPost('studio', { close: true }, {}, { quiet: true }).catch(() => {});
   } catch { /* fica para a próxima */ }
 }
 window.addEventListener('focus', ideInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) ideInbox(); }); setInterval(ideInbox, 15000);
@@ -82,18 +82,18 @@ const FOOTER = {
 // área do editor vira a vitrine do que dá para usar sem projeto: as telas e as janelas dos plugins.
 const STUDIO_HUES = ['#4C8DFF', '#8B5CF6', '#1FB5A3', '#F0A030', '#E85D9A', '#34C77B', '#E0685E', '#5BC0EB'];
 function studioItems() {
-  const about = (id) => { const p = BS.plugins && BS.plugins.list.find(x => x.id === id); return p && p.enabled !== false ? (p.description || '') : ''; };
+  const about = (id) => { const p = BS.plugins?.list.find(x => x.id === id); return p && p.enabled !== false ? (p.description || '') : ''; };
   // a descrição do plugin é longa; o cartão fica com a primeira frase, sem o parêntese de detalhes
   const brief = (d) => { d = String(d || '').replace(/\s*\([^)]*\)/g, '').trim(); const m = d.match(/^.*?[.:;](\s|$)/); return (m ? m[0] : d).replace(/[.:;]\s*$/, ''); };
   return [
     ...BS.tools.list().filter(t => t.page && t.plugin).map(t => ({ id: t.id, icon: t.icon, title: t.title, desc: brief(about(t.plugin || t.id)), big: true, go: () => setTool(t.id) })),
-    ...(BS.bubble && BS.bubble.list ? BS.bubble.list().filter(w => !w.footer).map(w => ({ id: w.id, icon: w.icon, title: w.title, desc: brief(about(w.plugin || w.id)), go: () => BS.bubble.open(w.id) })) : []),
+    ...(BS.bubble?.list ? BS.bubble.list().filter(w => !w.footer).map(w => ({ id: w.id, icon: w.icon, title: w.title, desc: brief(about(w.plugin || w.id)), go: () => BS.bubble.open(w.id) })) : []),
   ].map((it, i) => ({ ...it, hue: STUDIO_HUES[i % STUDIO_HUES.length] }));
 }
 async function enterBare(app) {
   // no navegador (--web) não há janela para abrir: o Estúdio vai para outra aba
   if (!window.BS_DESKTOP) { window.open('/?studio=' + encodeURIComponent(app || '1'), '_blank'); return; }
-  try { await api('studio', {}, { method: 'POST', body: JSON.stringify({ app: app || '' }) }); if (document.body.classList.contains('welcome')) desktop({ type: 'hide' }); }
+  try { await apiPost('studio', { app: app || '' }); if (document.body.classList.contains('welcome')) desktop({ type: 'hide' }); }
   catch (e) { toast('Não deu para abrir o Estúdio: ' + e.message, 'err'); }
 }
 function renderBare() {
@@ -113,7 +113,7 @@ function renderBare() {
   // a saudação, um cartão por plugin e os projetos recentes, que abrem na janela da IDE
   const today = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   const recents = store.get('recents', []).slice(0, 5);
-  const base = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+  const base = (p) => fileName(p.replace(/[\\/]+$/, '')) || p;
   el.innerHTML = `<div class="sd">
     <header class="sd-top"><h1 class="sd-hello">${hello}</h1><p class="sd-date">${esc(today)}</p></header>
     <section class="sd-sec"><h2 class="sd-h">Plugins</h2>
@@ -128,8 +128,8 @@ function renderBare() {
         <button class="sd-proj ghost" id="sdAll">${I.open}<b>Ver todos os projetos</b></button></div>
     </section>
   </div>`;
-  el.querySelectorAll('.sd-card').forEach(b => b.onclick = () => studioOpen(items[+b.dataset.i].id));
-  el.querySelectorAll('.sd-proj[data-p]').forEach(b => b.onclick = () => openIde({ path: recents[+b.dataset.p] }));
+  onClick(el, '.sd-card', (b) => studioOpen(items[+b.dataset.i].id));
+  onClick(el, '.sd-proj[data-p]', (b) => openIde({ path: recents[+b.dataset.p] }));
   $('#sdPick').onclick = () => openIde({ pick: true });
   $('#sdAll').onclick = () => openIde();
   if ($('#bareNone')) $('#bareNone').onclick = () => openTool('plugins');

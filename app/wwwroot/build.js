@@ -15,21 +15,21 @@
 (function (bs) {
 
 const BC = { info: null, infoFor: null, loading: false, err: null, run: null, view: 'all', timer: null, last: null, runs: [], q: '', fold: new Set(store.get('buildFold', [])) };
-const HAMMER = '<svg class="i" viewBox="0 0 24 24"><path d="M14 6l4 4M3 21l9-9M15.5 3.5l5 5-3 3-5-5z"/></svg>';
-const PLAY = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>';
+const HAMMER = svg('M14 6l4 4M3 21l9-9M15.5 3.5l5 5-3 3-5-5z');
+const PLAY = I.play;
 const bcPref = () => (S.project ? store.get('buildPref:' + S.project.path, {}) : {});
 const bcSet = (k, v) => { const p = bcPref(); p[k] = v; store.set('buildPref:' + S.project.path, p); };
 const bcDur = (ms) => { if (!ms && ms !== 0) return ''; const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; };
 
 // painel embaixo do editor: tarefas (recolhíveis) à esquerda e o console à direita
-const SIDE = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>';
+const SIDE = svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>');
 bs.ui.panel(`<div id="buildCon" hidden>
   <div id="bcResize" title="Arraste para ajustar a altura"></div>
   <div class="head"><button class="icon-btn" id="bcSideBtn" title="Mostrar/esconder as tarefas">${SIDE}</button><span class="ttl" id="bcTitle">Build</span><span id="bcState"></span><span class="sub" id="bcSub"></span><span class="spacer"></span>
     <div class="seg" id="bcSeg"><button data-v="all" class="on">Tudo</button><button data-v="issues">Erros e avisos</button></div>
     <a class="icon-btn" id="bcLink" target="_blank" title="Abrir no navegador" hidden>${I.ext}</a>
     <button class="icon-btn" id="bcRerun" title="Rodar de novo (Ctrl+F9)">${I.refresh}</button>
-    <button class="icon-btn" id="bcStop" title="Parar" hidden><svg class="i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+    <button class="icon-btn" id="bcStop" title="Parar" hidden>${svg('<rect x="6" y="6" width="12" height="12" rx="1.5"/>')}</button>
     <button class="icon-btn" id="bcCopy" title="Copiar a saída inteira">${I.copy}</button>
     <button class="icon-btn" id="bcClose" title="Fechar">${I.x}</button></div>
   <div class="bc-main">
@@ -58,7 +58,7 @@ async function bcLoadInfo(fresh) {
   if (!S.project) return null;
   if (BC.info && BC.infoFor === S.project.path && !fresh) return BC.info;
   const proj = S.project.path; BC.loading = true; BC.err = null; if (bcOpen()) renderBuild();
-  try { const i = await api('build/info', { project: proj, fresh: fresh ? '1' : null }); if (S.project && S.project.path === proj) { BC.info = i; BC.infoFor = proj; } }
+  try { const i = await api('build/info', { project: proj, fresh: fresh ? '1' : null }); if (S.project?.path === proj) { BC.info = i; BC.infoFor = proj; } }
   catch (e) { BC.err = e.message; }
   BC.loading = false;
   try { BC.runs = await api('build/runs', { project: proj }); } catch {}
@@ -72,7 +72,7 @@ function renderBuild() {
     body.innerHTML = BC.err ? `<div class="errbox"><b>Não deu para ler o build.</b><div>${esc(BC.err)}</div></div>` : '<div class="empty"><span class="spin"></span> Lendo a estrutura do build…</div>';
     if (!BC.loading && !BC.err) bcLoadInfo(); return;
   }
-  const i = BC.info; const p = bcPref(); const running = BC.run && BC.run.kind === 'local' && BC.run.status === 'running';
+  const i = BC.info; const p = bcPref(); const running = BC.run?.kind === 'local' && BC.run.status === 'running';
   const mvnSel = p.mvn && i.mavens.some(m => m.home === p.mvn) ? p.mvn : i.mvnDefault; const jdkSel = p.jdk && i.jdks.some(j => j.home === p.jdk) ? p.jdk : i.jdkDefault;
   const repos = i.repos || []; const repoSel = repos.some(r => r.id === p.repo) || p.repo === 'user' ? p.repo : i.repoDefault;
   // tarefa principal (de um plugin) fica destacada e mostra a descrição; detail lista os passos
@@ -85,15 +85,15 @@ function renderBuild() {
   const group = (sy) => {
     const ts = i.tasks.filter(t => t.system === sy.id && match(t)); if (!ts.length) return '';
     const fold = BC.fold.has(sy.id) && !q;
-    return `<div class="bsys ${fold ? 'fold' : ''} ${sy.available ? '' : 'missing'}" data-sys="${esc(sy.id)}" title="${esc(sy.file || '')}"><svg class="i arr" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span class="nm">${esc(sy.name)}</span><span class="fl">${esc(sy.file || '')}</span>${sy.available ? '' : bs.sdk && bs.sdk.forProgram(sy.tool) ? `<span class="tag warn link" data-sdk="${esc(bs.sdk.forProgram(sy.tool))}" title="${esc((sy.note || sy.tool + ' não encontrado no PATH') + '. Clique para baixar pela IDE.')}">sem ${esc(sy.tool)} · baixar</span>` : `<span class="tag warn" title="${esc(sy.note || sy.tool + ' não encontrado no PATH')}">sem ${esc(sy.tool || 'ferramenta')}</span>`}<span class="cnt">${ts.length}</span></div>${fold ? '' : ts.map(task).join('')}`;
+    return `<div class="bsys ${fold ? 'fold' : ''} ${sy.available ? '' : 'missing'}" data-sys="${esc(sy.id)}" title="${esc(sy.file || '')}"><svg class="i arr" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span class="nm">${esc(sy.name)}</span><span class="fl">${esc(sy.file || '')}</span>${sy.available ? '' : bs.sdk?.forProgram(sy.tool) ? `<span class="tag warn link" data-sdk="${esc(bs.sdk.forProgram(sy.tool))}" title="${esc((sy.note || sy.tool + ' não encontrado no PATH') + '. Clique para baixar pela IDE.')}">sem ${esc(sy.tool)} · baixar</span>` : `<span class="tag warn" title="${esc(sy.note || sy.tool + ' não encontrado no PATH')}">sem ${esc(sy.tool || 'ferramenta')}</span>`}<span class="cnt">${ts.length}</span></div>${fold ? '' : ts.map(task).join('')}`;
   };
   const systems = i.systems || [];
-  const canFile = S.active && S.active.project === S.project.path;
+  const canFile = S.active?.project === S.project.path;
   const runRow = (r) => `<div class="brun" data-run="${esc(r.id)}"><span class="st ${r.status}">${r.status === 'running' ? '<span class="spin"></span>' : r.status === 'ok' ? '✓' : r.status === 'stopped' ? '■' : '✕'}</span><span class="nm">${esc(r.title)}</span><span class="meta">${r.ended ? bcDur(r.ended - r.started) : ''} · ${esc(ago(r.started))}</span></div>`;
   body.innerHTML = `
-    <div class="bhead"><div class="t">${HAMMER}<span>${esc(i.root.split(/[\\/]/).pop())}</span>${i.aggregator ? `<code title="pom agregador">${esc(i.aggregator)}</code>` : ''}<button class="icon-btn" id="bReload" title="Ler o build de novo">${I.refresh}</button></div>
+    <div class="bhead"><div class="t">${HAMMER}<span>${esc(fileName(i.root))}</span>${i.aggregator ? `<code title="pom agregador">${esc(i.aggregator)}</code>` : ''}<button class="icon-btn" id="bReload" title="Ler o build de novo">${I.refresh}</button></div>
       <div class="m">${i.rel ? `pasta aberta é o módulo <b>${esc(i.rel)}</b>; o build roda na raiz do checkout` : 'build na raiz do checkout'}</div></div>
-    <div class="bquick"><button class="chip" id="bcFile" ${canFile ? '' : 'disabled'} title="Executa o arquivo aberto pela linguagem (Ctrl+Shift+F10)">${PLAY}Executar ${canFile ? esc(S.active.path.split('/').pop()) : 'arquivo'}</button>${i.tasks.length > 10 ? `<div class="bfilter"><input id="bcQ" placeholder="Filtrar tarefas" value="${esc(BC.q)}" spellcheck="false"></div>` : ''}</div>
+    <div class="bquick"><button class="chip" id="bcFile" ${canFile ? '' : 'disabled'} title="Executa o arquivo aberto pela linguagem (Ctrl+Shift+F10)">${PLAY}Executar ${canFile ? esc(fileName(S.active.path)) : 'arquivo'}</button>${i.tasks.length > 10 ? `<div class="bfilter"><input id="bcQ" placeholder="Filtrar tarefas" value="${esc(BC.q)}" spellcheck="false"></div>` : ''}</div>
     ${i.tasks.length ? '' : '<div class="empty">Nenhum sistema de build reconhecido nesta pasta (Maven, Gradle, npm, Cargo, Go, .NET, Python, CMake, Make...).</div>'}
     ${i.tasks.length ? `<div class="bsec">Tarefas<span class="meta">${running ? 'rodando…' : systems.length + (systems.length === 1 ? ' sistema' : ' sistemas')}</span></div>${systems.map(group).join('')}
     ${i.aggregator ? `<div class="bcmd"><span>mvn</span><input id="bcCmd" placeholder="-f ${esc(i.aggregator)} clean install" spellcheck="false" value="${esc(p.cmd || '')}"><button class="icon-btn" id="bcCmdGo" title="Rodar (Enter)">${PLAY}</button></div>` : ''}` : ''}
@@ -106,8 +106,8 @@ function renderBuild() {
     </div>` : ''}
     ${BC.runs.length ? `<div class="bsec">Execuções nesta sessão</div>${BC.runs.map(runRow).join('')}` : ''}`;
   $('#bReload').onclick = () => bcLoadInfo(true);
-  body.querySelectorAll('.btask').forEach(el => el.onclick = () => { if (running) return toast('Já tem um build rodando. Pare antes de iniciar outro.'); bcRun(el.dataset.task); });
-  body.querySelectorAll('.bsys').forEach(el => el.onclick = () => { const k = el.dataset.sys; BC.fold.has(k) ? BC.fold.delete(k) : BC.fold.add(k); store.set('buildFold', [...BC.fold]); renderBuild(); });
+  onClick(body, '.btask', (el) => { if (running) return toast('Já tem um build rodando. Pare antes de iniciar outro.'); bcRun(el.dataset.task); });
+  onClick(body, '.bsys', (el) => { const k = el.dataset.sys; BC.fold.has(k) ? BC.fold.delete(k) : BC.fold.add(k); store.set('buildFold', [...BC.fold]); renderBuild(); });
   $('#bcFile')?.addEventListener('click', () => bcRunFile());
   const fq = $('#bcQ'); if (fq) { fq.oninput = () => { BC.q = fq.value; renderBuild(); const n = $('#bcQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }; fq.onkeydown = (e) => { if (e.key === 'Escape') { BC.q = ''; renderBuild(); } }; }
   const cmd = $('#bcCmd'); if (cmd) { const go = () => { const v = cmd.value.trim(); if (!v) return; bcSet('cmd', v); bcRun(null, v); }; cmd.onkeydown = (e) => e.key === 'Enter' && go(); $('#bcCmdGo').onclick = go; }
@@ -115,8 +115,8 @@ function renderBuild() {
   $('#bcJdk')?.addEventListener('change', (e) => bcSet('jdk', e.target.value));
   $('#bcRepo')?.addEventListener('change', (e) => bcSet('repo', e.target.value));
   $('#bcOff')?.addEventListener('change', (e) => bcSet('offline', e.target.checked));
-  body.querySelectorAll('[data-run]').forEach(el => el.onclick = () => bcOpenLocal(el.dataset.run));
-  body.querySelectorAll('[data-sdk]').forEach(el => el.onclick = (e) => { e.stopPropagation(); bs.sdk && bs.sdk.open(el.dataset.sdk); });
+  onClick(body, '[data-run]', (el) => bcOpenLocal(el.dataset.run));
+  onClick(body, '[data-sdk]', (el, e) => { e.stopPropagation(); bs.sdk?.open(el.dataset.sdk); });
   bs.hooks.run('build:render', body, i); // plugins acrescentam seções e avisos
 }
 function bcSelected() {
@@ -128,11 +128,11 @@ function bcSelected() {
 }
 async function bcRun(task, custom) {
   if (!S.project) return;
-  if (BC.run && BC.run.kind === 'local' && BC.run.status === 'running') return toast('Já tem um build rodando');
+  if (BC.run?.kind === 'local' && BC.run.status === 'running') return toast('Já tem um build rodando');
   const p = bcPref(); const i = BC.info || await bcLoadInfo();
   if (!i) return;
   try {
-    const r = await api('build/run', {}, { method: 'POST', body: JSON.stringify({ project: S.project.path, task, custom, mvn: p.mvn || i.mvnDefault, jdk: p.jdk || i.jdkDefault, repo: bcSelected().repo, offline: !!p.offline }) });
+    const r = await apiPost('build/run', { project: S.project.path, task, custom, mvn: p.mvn || i.mvnDefault, jdk: p.jdk || i.jdkDefault, repo: bcSelected().repo, offline: !!p.offline });
     BC.last = { task, custom }; store.set('buildLast:' + S.project.path, BC.last);
     bcOpenLocal(r.id, true);
   } catch (e) { toast(e.message); }
@@ -143,7 +143,7 @@ async function bcRunFile() {
   if (S.active.dirty) await save();
   const p = bcPref(); const i = BC.info || await bcLoadInfo();
   try {
-    const r = await api('build/run', {}, { method: 'POST', body: JSON.stringify({ project: S.project.path, file: S.active.path, jdk: p.jdk || (i && i.jdkDefault) }) });
+    const r = await apiPost('build/run', { project: S.project.path, file: S.active.path, jdk: p.jdk || (i?.jdkDefault) });
     BC.last = { file: S.active.path }; store.set('buildLast:' + S.project.path, BC.last);
     bcOpenLocal(r.id, true);
   } catch (e) { toast(e.message); }
@@ -151,12 +151,12 @@ async function bcRunFile() {
 // passos prontos de um plugin (ex.: runtimes executando um main): rodam no console, com entrada para o programa
 async function bcRunSteps(o) {
   if (!S.project) return;
-  if (BC.run && BC.run.kind === 'local' && BC.run.status === 'running') {
+  if (BC.run?.kind === 'local' && BC.run.status === 'running') {
     // o programa anterior ainda roda: como no IntelliJ, para e roda de novo
-    try { await api('build/stop', { id: BC.run.id }, { method: 'POST' }); } catch {}
+    try { await apiPost('build/stop', null, { id: BC.run.id }); } catch {}
   }
   try {
-    const r = await api('build/run', {}, { method: 'POST', body: JSON.stringify({ project: S.project.path, title: o.title, steps: o.steps, jdk: o.jdk || bcSelected().jdk }) });
+    const r = await apiPost('build/run', { project: S.project.path, title: o.title, steps: o.steps, jdk: o.jdk || bcSelected().jdk });
     BC.last = { steps: o.steps, title: o.title, jdk: o.jdk }; store.set('buildLast:' + S.project.path, BC.last);
     bcOpenLocal(r.id, true);
     return r.id;
@@ -196,7 +196,7 @@ async function bcCheckRefs(run) {
   if (!run || !BC.info) return;
   const set = new Set();
   for (const l of run.lines) { BC_FILE.lastIndex = 0; let m; while ((m = BC_FILE.exec(l))) { const t = bcMap(m[1]); if (t) set.add(t.rr); } }
-  try { run.exists = new Set(await api('build/exists', {}, { method: 'POST', body: JSON.stringify({ root: BC.info.root, paths: [...set] }) })); } catch { run.exists = new Set(); }
+  try { run.exists = new Set(await apiPost('build/exists', { root: BC.info.root, paths: [...set] })); } catch { run.exists = new Set(); }
 }
 function bcShow() { const was = bcOpen(); $('#buildCon').hidden = false; bcStrip(); if (!was) renderBuild(); bcRenderAll(); }
 function bcRenderAll() { bcEmpty(); bcHeader(); $('#bcOut').innerHTML = ''; bcAppend(0); bcSummary(); bcInputRow(); }
@@ -204,7 +204,7 @@ function bcRenderAll() { bcEmpty(); bcHeader(); $('#bcOut').innerHTML = ''; bcAp
 // a linha ("Digite seu nome: ") aparece no fim da saída
 function bcInputRow() {
   const r = BC.run, row = $('#bcIn'), out = $('#bcOut'); if (!row || !out) return;
-  const on = !!(r && r.kind === 'local' && r.status === 'running' && r.interactive);
+  const on = !!(r?.kind === 'local' && r.status === 'running' && r.interactive);
   const had = !row.hidden; row.hidden = !on;
   $('#bcInput').disabled = !(on && r.input);
   let p = $('#bcPrompt');
@@ -221,7 +221,7 @@ function bcInputRow() {
 $('#bcIn').addEventListener('submit', async (e) => {
   e.preventDefault(); const r = BC.run, inp = $('#bcInput'); if (!r || r.kind !== 'local') return;
   const text = inp.value; inp.value = '';
-  try { const x = await api('build/input', {}, { method: 'POST', body: JSON.stringify({ id: r.id, text }) }); if (!x.ok) toast('O programa não está lendo a entrada agora'); } catch (er) { toast(er.message); }
+  try { const x = await apiPost('build/input', { id: r.id, text }); if (!x.ok) toast('O programa não está lendo a entrada agora'); } catch (er) { toast(er.message); }
   clearTimeout(BC.timer); bcPoll();
 });
 function bcHeader() {
@@ -230,7 +230,7 @@ function bcHeader() {
   $('#bcTitle').textContent = (r.kind === 'local' ? 'Build · ' : r.prefix || '') + (r.title || '');
   $('#bcState').innerHTML = st;
   const el = r.ended ? r.ended - r.started : r.started ? Date.now() - r.started : 0;
-  $('#bcSub').textContent = [r.steps && r.steps.length > 1 ? 'passo ' + (r.step || 1) + '/' + r.steps.length : '', el ? bcDur(el) : '', r.lines.length + ' linhas'].filter(Boolean).join(' · ');
+  $('#bcSub').textContent = [r.steps?.length > 1 ? 'passo ' + (r.step || 1) + '/' + r.steps.length : '', el ? bcDur(el) : '', r.lines.length + ' linhas'].filter(Boolean).join(' · ');
   $('#bcStop').hidden = !(r.kind === 'local' && r.status === 'running');
   $('#bcRerun').hidden = r.kind !== 'local' || r.status === 'running';
   $('#bcLink').hidden = !r.url; if (r.url) { $('#bcLink').href = r.url; $('#bcLink').title = r.urlTitle || 'Abrir no navegador'; }
@@ -250,14 +250,14 @@ function bcClass(l) {
 // caminho do console -> arquivo do projeto aberto ou do checkout (plugins mapeiam caminhos de outras máquinas: 'build:path')
 function bcMap(p) {
   const n = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '');
-  const f = n(p), proj = n(S.project && S.project.path), root = n(BC.info && BC.info.root);
+  const f = n(p), proj = n(S.project?.path), root = n(BC.info?.root);
   const low = f.toLowerCase();
-  if (proj && low.startsWith(proj.toLowerCase() + '/')) { const rel = f.slice(proj.length + 1); return { rel, rr: BC.info && BC.info.rel ? BC.info.rel + '/' + rel : rel }; }
+  if (proj && low.startsWith(proj.toLowerCase() + '/')) { const rel = f.slice(proj.length + 1); return { rel, rr: BC.info?.rel ? BC.info.rel + '/' + rel : rel }; }
   let relRoot = null;
   if (root && low.startsWith(root.toLowerCase() + '/')) relRoot = f.slice(root.length + 1);
   if (!relRoot) relRoot = bs.hooks.apply('build:path', null, f);
   if (!relRoot) return null;
-  const mod = BC.info && BC.info.rel; // pasta aberta é um módulo dentro do checkout
+  const mod = BC.info?.rel; // pasta aberta é um módulo dentro do checkout
   if (mod && relRoot.toLowerCase().startsWith(mod.toLowerCase() + '/')) return { rel: relRoot.slice(mod.length + 1), rr: relRoot };
   if (!mod) return { rel: relRoot, rr: relRoot };
   return { outside: { root: BC.info.root, rel: relRoot }, rr: relRoot };
@@ -265,7 +265,7 @@ function bcMap(p) {
 function bcLineHtml(l, idx) {
   const cls = bcClass(l);
   let html = esc(l).replace(BC_FILE, (m, file, a, b, c) => {
-    const t = bcMap(file.replace(/&amp;/g, '&')); if (!t || (BC.run && BC.run.exists && !BC.run.exists.has(t.rr))) return m;
+    const t = bcMap(file.replace(/&amp;/g, '&')); if (!t || (BC.run?.exists && !BC.run.exists.has(t.rr))) return m;
     const line = +(a || c || 0);
     return `<a class="fref" data-rel="${esc(t.rel || '')}" data-root="${esc(t.outside ? t.outside.root : '')}" data-orel="${esc(t.outside ? t.outside.rel : '')}" data-line="${line}">${m}</a>`;
   });
@@ -311,7 +311,7 @@ function bcAppend(from) {
     let m;
     if ((m = BC_STEP.exec(l))) {
       bcFoldDone(F, F.g); flush();
-      const label = m[3], prog = (label.split(/\s+/)[0] || '').split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, '');
+      const label = m[3], prog = fileName(label.split(/\s+/)[0] || '').replace(/\.(exe|cmd|bat)$/i, '');
       // último passo é o programa: recolhe só o comando; os de antes (compilar, empacotar) recolhem inteiros
       F.g = F.last = bcFold(out, +m[1] === +m[2] ? 'head' : 'step', `<span class="gp">passo ${m[1]}/${m[2]}</span><b>${esc(prog)}</b><span class="gl">${esc(label.slice(label.indexOf(prog) + prog.length).replace(/^\.(exe|cmd|bat)/i, ''))}</span>`, label);
       F.began = true; tgt = F.g.body; continue;
@@ -352,7 +352,7 @@ function bcSummary() {
   if (tests) chips.push(`<span class="bchip ${+tests[2] + +tests[3] ? 'bad' : 'ok'}">testes: ${tests[1]} · falhas ${tests[2]} · erros ${tests[3]}</span>`);
   if (deps.size) chips.push(`<span class="bchip bad" title="${esc([...deps].join('\n'))}">${deps.size} dependência(s) não encontrada(s): ${esc([...deps][0])}${deps.size > 1 ? '…' : ''}</span><span class="bhint">${bcDepsHint()}</span>`);
   const errs = [...comp.values()];
-  el.innerHTML = chips.join('') + (errs.length ? `<div class="berrs"><b>${errs.length} erro(s) de compilação</b>${errs.slice(0, 30).map(e => { const t = bcMap(e.file); return `<a class="fref" data-rel="${esc(t && t.rel || '')}" data-root="${esc(t && t.outside ? t.outside.root : '')}" data-orel="${esc(t && t.outside ? t.outside.rel : '')}" data-line="${e.line}" title="${esc(e.file)}"><span>${esc(e.file.split(/[\\/]/).pop())}:${e.line}</span> ${esc(e.msg)}</a>`; }).join('')}</div>` : '');
+  el.innerHTML = chips.join('') + (errs.length ? `<div class="berrs"><b>${errs.length} erro(s) de compilação</b>${errs.slice(0, 30).map(e => { const t = bcMap(e.file); return `<a class="fref" data-rel="${esc(t?.rel || '')}" data-root="${esc(t?.outside ? t.outside.root : '')}" data-orel="${esc(t?.outside ? t.outside.rel : '')}" data-line="${e.line}" title="${esc(e.file)}"><span>${esc(fileName(e.file))}:${e.line}</span> ${esc(e.msg)}</a>`; }).join('')}</div>` : '');
   el.hidden = !el.innerHTML;
 }
 function bcDepsHint() {
@@ -369,24 +369,19 @@ document.addEventListener('click', (e) => {
   else if (a.dataset.root) openOutside(a.dataset.root, a.dataset.orel, line || 1);
 });
 $('#bcClose').onclick = () => { $('#buildCon').hidden = true; bcStrip(); };
-$('#bcStop').onclick = async () => { const r = BC.run; if (r && r.kind === 'local') { try { await api('build/stop', { id: r.id }, { method: 'POST' }); } catch (e) { toast(e.message); } } };
-$('#bcRerun').onclick = () => { const l = BC.last || store.get('buildLast:' + (S.project && S.project.path), null); if (l && l.steps) bcRunSteps(l); else if (l && l.file) bcRunFile(); else if (l) bcRun(l.task, l.custom); };
+$('#bcStop').onclick = async () => { const r = BC.run; if (r?.kind === 'local') { try { await apiPost('build/stop', null, { id: r.id }); } catch (e) { toast(e.message); } } };
+$('#bcRerun').onclick = () => { const l = BC.last || store.get('buildLast:' + (S.project?.path), null); if (l?.steps) bcRunSteps(l); else if (l?.file) bcRunFile(); else if (l) bcRun(l.task, l.custom); };
 $('#bcCopy').onclick = () => BC.run && copyText(BC.run.lines.join('\n'));
-$('#bcSeg').querySelectorAll('button').forEach(b => b.onclick = () => { BC.view = b.dataset.v; $('#bcSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); bcAppend(0); });
+onClick($('#bcSeg'), 'button', (b) => { BC.view = b.dataset.v; $('#bcSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); bcAppend(0); });
 // altura do console: arrastar a borda de cima
-$('#bcResize').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return; e.preventDefault(); const con = $('#buildCon'); const y0 = e.clientY, h0 = con.offsetHeight; document.body.classList.add('resizing-v');
-  const move = (ev) => { const h = Math.max(120, Math.min(innerHeight - 160, h0 + (y0 - ev.clientY))); con.style.height = h + 'px'; };
-  const up = () => { document.body.classList.remove('resizing-v'); store.set('bcH', con.offsetHeight); };
-  pointerDrag(e, move, up);
-});
+dragHeight($('#bcResize'), $('#buildCon'), 'bcH', 120);
 $('#buildCon').style.height = store.get('bcH', 280) + 'px';
 // Ctrl+F9 (Build Project no IntelliJ): repete o último build deste projeto, ou compila
 function bcBuildShortcut() {
   if (!S.project) return;
   const l = BC.last || store.get('buildLast:' + S.project.path, null);
-  if (l && l.steps) return bcRunSteps(l);
-  if (l && l.file) return bcRunFile();
+  if (l?.steps) return bcRunSteps(l);
+  if (l?.file) return bcRunFile();
   if (l) bcRun(l.task, l.custom);
   else { const i = BC.info; const t = i && (i.tasks.find(x => x.id === 'compile') || i.tasks.find(x => /^(Build|Compilar)$/.test(x.label))); if (t) bcRun(t.id); else openTool('build'); }
 }

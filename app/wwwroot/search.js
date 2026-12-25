@@ -8,11 +8,11 @@ async function seIndex(fresh) {
   if (!S.project) return [];
   if (SE.index && SE.indexFor === S.project.path && !fresh) return SE.index;
   const proj = S.project.path;
-  if (SE.loading && SE.loading.proj === proj && !fresh) return SE.loading.pr;
+  if (SE.loading?.proj === proj && !fresh) return SE.loading.pr;
   // meta=1: { files, truncated, limit } (sem ele a rota devolve só a lista, o formato que os plugins usam)
   const pr = api('index', { project: proj, fresh: fresh ? '1' : null, meta: '1' }).catch(() => []).then(r => {
     const idx = Array.isArray(r) ? r : (r.files || []);
-    if (S.project && S.project.path === proj) { SE.index = idx; SE.indexFor = proj; SE.indexCut = !Array.isArray(r) && r.truncated ? r.limit : 0; }
+    if (S.project?.path === proj) { SE.index = idx; SE.indexFor = proj; SE.indexCut = !Array.isArray(r) && r.truncated ? r.limit : 0; }
     SE.loading = null; return idx;
   });
   SE.loading = { proj, pr }; return pr;
@@ -64,12 +64,12 @@ function seRemember(p) { if (!S.project) return; const k = 'recentFiles:' + S.pr
 function seFind(kind, raw, limit) {
   const idx = SE.index || []; const { q, line, col, dir, pkg } = seParse(raw); const rec = seRecent(); const out = [];
   if (!q && !dir) {
-    if (kind === 'files') return rec.map(p => idx.find(f => f.p === p) || { p }).slice(0, limit).map(f => ({ type: 'file', f, nm: f.p.split('/').pop(), m: { idx: [] }, recent: true }));
+    if (kind === 'files') return rec.map(p => idx.find(f => f.p === p) || { p }).slice(0, limit).map(f => ({ type: 'file', f, nm: fileName(f.p), m: { idx: [] }, recent: true }));
     return [];
   }
   for (const f of idx) {
     if (kind === 'classes' && !f.cls) continue;
-    const name = kind === 'classes' ? f.cls : f.p.split('/').pop();
+    const name = kind === 'classes' ? f.cls : fileName(f.p);
     if (dir && !f.p.toLowerCase().slice(0, f.p.lastIndexOf('/')).includes(dir)) continue;
     if (pkg && !(f.pkg || f.p.replace(/\//g, '.')).toLowerCase().includes(pkg)) continue;
     const m = q ? seMatch(q, name) : { score: 0, idx: [] }; if (!m) continue;
@@ -88,7 +88,7 @@ function seActions() {
     A('Selecionar arquivo aberto na árvore', 'Alt+F1', () => treeLocate(), TI.locate), A('Recolher árvore', '', () => { if (!S.project) return; S.treeOpen = new Set(['']); saveTreeOpen(); openTool('project'); }, TI.collapse),
     A('Salvar', 'Ctrl+S', () => save(), I.edit), A('Salvar todos', 'Ctrl+Shift+S', () => saveAll(), I.edit), A('Salvamento automático (liga/desliga)', '', () => setAutoSave(!S.autoSave), I.edit), A('Lint do arquivo', 'Ctrl+Alt+L', () => runLint(), I.lint), A('Lint das alterações', '', () => lintAll(), I.lint), A('Lint do projeto inteiro', '', () => lintProject(), I.lint),
     A('Ver diff / editor do arquivo atual', '', () => $('#btnView').click(), I.diff), A('Diff lado a lado / em linha', '', () => $('#btnInline').click(), I.diff), A('Quebra de linha', '', () => $('#btnWrap').click(), I.edit),
-    A('Apresentar (tela cheia)', 'F11', () => present(true), I.present), A('Tema claro / escuro', '', () => BS.appearance && BS.appearance.toggle(), I.edit), A('Modo leve (menos efeitos, para PC fraco): ligar / desligar', '', () => setLite(!isLite()), I.edit),
+    A('Apresentar (tela cheia)', 'F11', () => present(true), I.present), A('Tema claro / escuro', '', () => BS.appearance?.toggle(), I.edit), A('Modo leve (menos efeitos, para PC fraco): ligar / desligar', '', () => setLite(!isLite()), I.edit),
     A('Atualizar projeto', 'F5', () => refreshAll(), I.refresh), A('Mostrar projeto no Explorer', '', () => S.project && reveal(S.project.path), I.explorer),
     A('Fechar todas as abas', '', () => askClose(S.tabs.slice()), I.x), A('Compactar pacotes intermediários (liga/desliga)', '', () => { S.compact = !S.compact; store.set('compact', S.compact); S.tree = {}; renderTool(); }, I.pkg),
     ...BS.actions.list().map(a => A(a.label, a.k || '', a.run, a.icon)),
@@ -133,21 +133,21 @@ function seBuild() {
   const sel = items.findIndex((x, i) => i >= SE.sel && seSelectable(x)); SE.sel = sel >= 0 ? sel : items.findIndex(seSelectable);
 }
 const seSelectable = (x) => x && x.type !== 'sec' && x.type !== 'note';
-const seTextKey = () => [S.project && S.project.path, SE.q, SE.case, SE.regex].join('|');
+const seTextKey = () => [S.project?.path, SE.q, SE.case, SE.regex].join('|');
 function seRow(x, i) {
   const on = i === SE.sel ? ' on' : '';
   if (x.type === 'sec') return `<div class="se-sec"><span>${esc(x.title)}</span>${x.more ? `<a data-tab="${x.tab}">mais ${x.more}</a>` : ''}</div>`;
   if (x.type === 'note') return `<div class="se-note">${x.spin ? '<span class="spin"></span> ' : ''}${esc(x.text)}</div>`;
   if (x.type === 'gotext') return `<div class="se-row${on}" data-i="${i}">${SEARCH_ICO}<span class="nm">Buscar <b>${esc(x.text)}</b> no texto dos arquivos</span><span class="kb" style="margin-left:auto">Ctrl+Shift+F</span></div>`;
   if (x.type === 'sym' && x.s.ext) { const s = x.s, k = SE_KIND[s.kind] || ['•', 'sym'];
-    return `<div class="se-row${on}" data-i="${i}" title="${esc((() => { try { return decodeURIComponent(s.uri); } catch { return s.uri; } })())}"><span class="se-kind k-${k[1]}">${k[0]}</span><span class="nm">${seHl(s.name, x.m && x.m.idx)}</span>${s.container ? `<span class="kb">${esc(s.container)}</span>` : ''}<span class="loc">${esc(s.lib)}</span></div>`; }
+    return `<div class="se-row${on}" data-i="${i}" title="${esc((() => { try { return decodeURIComponent(s.uri); } catch { return s.uri; } })())}"><span class="se-kind k-${k[1]}">${k[0]}</span><span class="nm">${seHl(s.name, x.m?.idx)}</span>${s.container ? `<span class="kb">${esc(s.container)}</span>` : ''}<span class="loc">${esc(s.lib)}</span></div>`; }
   if (x.type === 'sym') { const s = x.s, k = SE_KIND[s.kind] || ['•', 'sym'];
     return `<div class="se-row${on}" data-i="${i}" title="${esc(s.p)}:${s.line}"><span class="se-kind k-${k[1]}">${k[0]}</span><span class="nm">${esc(s.name)}</span>${s.container ? `<span class="kb">${esc(s.container)}</span>` : ''}<span class="loc">${esc(s.p)}:${s.line}</span></div>`; }
   if (x.type === 'action') return `<div class="se-row${on}" data-i="${i}">${x.a.icon || ''}<span class="nm">${seHl(x.a.label, x.m.idx)}</span>${x.a.k ? `<span class="kb">${esc(x.a.k)}</span>` : ''}</div>`;
   if (x.type === 'hit') { const h = x.h; const t = h.text; const a = h.off, b = h.off + h.len;
-    return `<div class="se-row hit${on}" data-i="${i}"><span class="code">${h.cut ? '…' : ''}${esc(t.slice(0, a).trimStart())}<b class="hl">${esc(t.slice(a, b))}</b>${esc(t.slice(b))}</span><span class="loc" title="${esc(h.p)}">${esc(h.p.split('/').pop())}:${h.line}</span></div>`; }
-  const f = x.f; const dir = f.p.includes('/') ? f.p.slice(0, f.p.lastIndexOf('/')) : '';
-  const icon = treeIcon({ name: f.p.split('/').pop(), java: f.java, test: f.test });
+    return `<div class="se-row hit${on}" data-i="${i}"><span class="code">${h.cut ? '…' : ''}${esc(t.slice(0, a).trimStart())}<b class="hl">${esc(t.slice(a, b))}</b>${esc(t.slice(b))}</span><span class="loc" title="${esc(h.p)}">${esc(fileName(h.p))}:${h.line}</span></div>`; }
+  const f = x.f; const dir = dirName(f.p);
+  const icon = treeIcon({ name: fileName(f.p), java: f.java, test: f.test });
   const where = x.type === 'class' ? (f.pkg || dir) : dir;
   const line = x.line ? `<span class="kb">:${x.line}</span>` : '';
   return `<div class="se-row${on}${seThird(f.p) ? ' dim' : ''}" data-i="${i}" title="${esc(f.p)}">${icon}<span class="nm">${seHl(x.nm, x.m.idx)}</span>${line}<span class="loc">${esc(where)}</span></div>`;
@@ -161,8 +161,8 @@ function seRender(keepScroll) {
   list.innerHTML = SE.items.map(seRow).join('');
   if (keepScroll) list.scrollTop = st;
   list.querySelector('.se-row.on')?.scrollIntoView({ block: 'nearest' });
-  $('#seTabs').querySelectorAll('button').forEach(b => b.onclick = () => seTab(b.dataset.tab));
-  list.querySelectorAll('.se-sec a[data-tab]').forEach(a => a.onclick = () => seTab(a.dataset.tab));
+  onClick($('#seTabs'), 'button', (b) => seTab(b.dataset.tab));
+  onClick(list, '.se-sec a[data-tab]', (a) => seTab(a.dataset.tab));
   list.querySelectorAll('.se-row').forEach(r => { r.onmousemove = () => { const i = +r.dataset.i; if (SE.sel !== i) { SE.sel = i; list.querySelectorAll('.se-row.on').forEach(x => x.classList.remove('on')); r.classList.add('on'); } }; r.onclick = () => seGo(+r.dataset.i); });
   $('#seCase')?.addEventListener('click', () => { SE.case = !SE.case; store.set('seCase', SE.case); seTextSearch(); });
   $('#seRegex')?.addEventListener('click', () => { SE.regex = !SE.regex; store.set('seRegex', SE.regex); seTextSearch(); });
@@ -211,7 +211,7 @@ function seSymSearch() {
   clearTimeout(seSymT);
   const q = SE.q.trim(); if (!q || SE.tab === 'files' || SE.tab === 'actions' || !BS.lsp || !BS.lsp.workspaceSymbols) return;
   seSymT = setTimeout(async () => {
-    const proj = S.project && S.project.path, r = await BS.lsp.workspaceSymbols(q);
+    const proj = S.project?.path, r = await BS.lsp.workspaceSymbols(q);
     if (!r || SE.q.trim() !== q) return;
     SE.sym = r; SE.symQ = SE.q; SE.symFor = proj;
     if (!$('#se').hidden) { seBuild(); seRender(true); }
@@ -249,7 +249,7 @@ async function openSearch(tab) {
   box.hidden = false; $('#seBack').hidden = false;
   const inp = $('#seIn');
   // texto selecionado no editor vira a busca (como no IntelliJ)
-  const selText = editor && S.active && S.active.mode === 'editor' && document.activeElement && document.activeElement.closest('#mon') ? editor.getModel().getValueInRange(editor.getSelection()) : '';
+  const selText = editor && S.active?.mode === 'editor' && document.activeElement?.closest('#mon') ? editor.getModel().getValueInRange(editor.getSelection()) : '';
   if (selText && !selText.includes('\n') && selText.length < 120) inp.value = selText;
   SE.q = inp.value; inp.focus(); inp.select();
   if (SE.tab === 'text') seTextSearch(); else { seBuild(); seRender(); }

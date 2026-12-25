@@ -13,7 +13,7 @@ if (window.BS_DESKTOP) {
   const free = (e) => e.button === 0 && !e.target.closest('button, input, a, select, .chip, #seBtn, .winctl');
   $('#top').addEventListener('mousedown', (e) => { if (free(e) && e.detail === 1) desktop({ type: 'drag' }); });
   $('#top').addEventListener('dblclick', (e) => { if (free(e)) desktop({ type: 'max' }); });
-  $('#winCtl').querySelectorAll('button').forEach(b => b.onclick = () => DOC && b.dataset.w === 'close' ? BS_DOC_CLOSE() : desktop({ type: b.dataset.w }));
+  onClick($('#winCtl'), 'button', (b) => DOC && b.dataset.w === 'close' ? BS_DOC_CLOSE() : desktop({ type: b.dataset.w }));
   document.querySelectorAll('.rz').forEach(r => r.addEventListener('mousedown', (e) => { e.preventDefault(); desktop({ type: 'resize', dir: r.dataset.r }); }));
   window.BS_WIN = { max(on) { document.documentElement.classList.toggle('maxed', !!on); const b = $('#winCtl [data-w="max"]'); if (b) b.title = on ? 'Restaurar' : 'Maximizar'; } };
   BS_WIN.max(window.BS_MAX);
@@ -33,7 +33,7 @@ window.addEventListener('wheel', (e) => {
   if (Math.abs(wheelAcc) < 50) return;
   const step = wheelAcc < 0 ? 1 : -1; wheelAcc = 0;
   // sobre uma área com zoom próprio (o terminal: data-zoom="terminal" + BS.zoom.terminal), muda só a letra dela
-  const own = e.target.closest && e.target.closest('[data-zoom]'), fn = own && BS.zoom && BS.zoom[own.dataset.zoom];
+  const own = e.target.closest?.('[data-zoom]'), fn = own && BS.zoom && BS.zoom[own.dataset.zoom];
   if (fn) fn(step); else codeFont(S.fontSize + step);
 }, { passive: false, capture: true });
 
@@ -51,16 +51,16 @@ $('#present-exit').onclick = () => present(false);
 
 // ===== Rede =====
 // a tela da rede é uma seção das Configurações (settings.js); o item do rodapé leva até ela
-$('#stNet').onclick = () => BS.settings && BS.settings.open('rede');
-$('#netToggle').onclick = async () => { try { S.net = await api('network', {}, { method: 'POST', body: JSON.stringify({ enable: !S.net.enabled }) }); renderNet(); toast(S.net.enabled ? 'Rede ligada' : 'Rede desligada'); } catch (e) { toast(e.message); } };
-$('#netPlain').onclick = async () => { try { S.net = await api('network', {}, { method: 'POST', body: JSON.stringify({ enable: true, plain: !S.net.plain }) }); renderNet(); } catch (e) { toast(e.message); } };
+$('#stNet').onclick = () => BS.settings?.open('rede');
+$('#netToggle').onclick = async () => { try { S.net = await apiPost('network', { enable: !S.net.enabled }); renderNet(); toast(S.net.enabled ? 'Rede ligada' : 'Rede desligada'); } catch (e) { toast(e.message); } };
+$('#netPlain').onclick = async () => { try { S.net = await apiPost('network', { enable: true, plain: !S.net.plain }); renderNet(); } catch (e) { toast(e.message); } };
 function renderNet() {
   const n = S.net || { enabled: false, urls: [] };
   $('#netToggle').classList.toggle('on', n.enabled); $('#netInfo').hidden = !n.enabled;
   $('#btnSettings').classList.toggle('net-on', !!n.enabled); // ponto na engrenagem: este PC está aberto para a rede
   $('#stNet').textContent = n.enabled ? `rede · ${n.urls[0]?.url || ''}` : ''; $('#stNet').className = 's ' + (n.enabled ? 'net-on' : '');
-  $('#netUrls').innerHTML = n.urls.map(u => `<div class="url"><span title="${esc(u.iface)}">${esc(u.url)}</span><button class="icon-btn" data-c="${esc(u.url)}" title="Copiar"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>`).join('');
-  $('#netUrls').querySelectorAll('button').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.c).then(() => toast('Copiado')).catch(() => {}));
+  $('#netUrls').innerHTML = n.urls.map(u => `<div class="url"><span title="${esc(u.iface)}">${esc(u.url)}</span><button class="icon-btn" data-c="${esc(u.url)}" title="Copiar">${I.copy}</button></div>`).join('');
+  onClick($('#netUrls'), 'button', (b) => navigator.clipboard.writeText(b.dataset.c).then(() => toast('Copiado')).catch(() => {}));
   // QR code da página de instalação (/instalar): a câmera do celular abre e ela guia o resto (iPhone ou Android)
   const inst = n.enabled && n.urls[0] ? n.urls[0].url + '/instalar' : '';
   $('#netApp').hidden = !inst || !window.BS_QR;
@@ -86,6 +86,15 @@ function renderNet() {
 // Arrastar com mouse, caneta ou dedo (Pointer Events): move(ev) a cada passo, done(ev) ao soltar ou cancelar.
 // O ponteiro fica preso à alça (setPointerCapture): passar por cima de um iframe (preview) não perde o arraste.
 // A alça precisa de touch-action: none no CSS, senão o dedo rola a página em vez de arrastar.
+// a borda de cima de um painel de baixo muda a altura dele, guardada em store(key)
+function dragHeight(grip, panel, key, min, done) {
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); const y0 = e.clientY, h0 = panel.offsetHeight; document.body.classList.add('resizing-v');
+    pointerDrag(e, (ev) => { panel.style.height = Math.max(min, Math.min(innerHeight - 160, h0 + (y0 - ev.clientY))) + 'px'; },
+      () => { document.body.classList.remove('resizing-v'); store.set(key, panel.offsetHeight); done?.(); });
+  });
+}
 function pointerDrag(e, move, done) {
   const el = e.currentTarget; try { el.setPointerCapture(e.pointerId); } catch {}
   const mv = (ev) => { if (ev.pointerId === e.pointerId) move(ev); };
@@ -103,7 +112,7 @@ function pointerDrag(e, move, done) {
 // esconde o painel. Toque único abre arquivo na árvore; segurar o dedo (toque longo) abre o menu de contexto.
 function narrow() { return matchMedia('(max-width: 640px)').matches; }
 var lastPointer = 'mouse'; // tipo do último ponteiro: 'touch' muda o clique na árvore
-function hideToolIfNarrow() { if (narrow() && !$('#app').classList.contains('no-tool')) { $('#app').classList.add('no-tool'); btnState(); } }
+function hideToolIfNarrow() { if (narrow() && !toolHidden()) hideTool(); }
 (() => {
   let t = 0, x0 = 0, y0 = 0, firedAt = 0, target = null;
   const clear = () => { clearTimeout(t); t = 0; };
@@ -117,7 +126,7 @@ function hideToolIfNarrow() { if (narrow() && !$('#app').classList.contains('no-
     t = setTimeout(() => {
       t = 0; firedAt = Date.now();
       target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x0, clientY: y0, button: 2 }));
-      try { navigator.vibrate && navigator.vibrate(12); } catch {}
+      try { navigator.vibrate?.(12); } catch {}
     }, 550);
   }, true);
   addEventListener('pointermove', (e) => { if (t && Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) clear(); }, true);
@@ -128,8 +137,8 @@ function hideToolIfNarrow() { if (narrow() && !$('#app').classList.contains('no-
   for (const ev of ['click', 'mousedown']) addEventListener(ev, (e) => { if (recent()) { e.preventDefault(); e.stopPropagation(); } }, true);
 })();
 $('#btnPanel').onclick = () => {
-  if ($('#app').classList.contains('no-tool')) openTool(S.tool || 'project');
-  else { $('#app').classList.add('no-tool'); btnState(); }
+  if (toolHidden()) openTool(S.tool || 'project');
+  else hideTool();
 };
 
 // ===== Sidebar redimensionável =====

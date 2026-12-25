@@ -24,7 +24,7 @@ function entryOf(n, into) {
   return p;
 }
 function own(kind, item, id) {
-  const cur = id || (BS.plugins && BS.plugins.current); if (!cur) return item;
+  const cur = id || (BS.plugins?.current); if (!cur) return item;
   const o = BS.plugins.owned[cur] = BS.plugins.owned[cur] || {};
   (o[kind] = o[kind] || []).push(item);
   return item;
@@ -62,7 +62,7 @@ const BS = window.BS = {
     list: () => {
       const o = store.get('stripOrder', null), pos = o ? [...o.top, ...o.bottom] : [];
       const rank = (d) => { const i = pos.indexOf(d.id); return i >= 0 ? i : 1000 + (d.order ?? 100); };
-      return [...BS.tools.defs.values()].sort((a, b) => o ? rank(a) - rank(b) : (a.order ?? 100) - (b.order ?? 100));
+      return [...BS.tools.defs.values()].sort((a, b) => o ? rank(a) - rank(b) : byOrder(a, b));
     },
   },
   // teclas: add('Ctrl+F9', fn); o fn devolve false para não tratar
@@ -121,7 +121,7 @@ const BS = window.BS = {
     // recarrega um plugin sem recarregar a página: relê a lista no núcleo, desfaz o que ele tinha registrado e roda
     // o ui.js novo. Devolve a entrada da lista ({ loaded, error, ... })
     async reload(id) {
-      const r = await api('plugins', {}, { method: 'POST', body: JSON.stringify({ reload: true }) });
+      const r = await apiPost('plugins', { reload: true });
       // atualiza as entradas da lista no lugar (os outros plugins guardam a referência); erro da página só sai do recarregado
       for (const n of r.plugins || []) {
         const cur = BS.plugins.list.find(x => x.id === n.id);
@@ -134,8 +134,8 @@ const BS = window.BS = {
       const p = BS.plugins.list.find(x => x.id === id);
       if (p) p.loaded = false;
       const old = BS.plugins.dispose(id);
-      let dash = !!(old.cards && old.cards.length);
-      if (p && p.enabled && !p.error && p.ui) {
+      let dash = !!(old.cards?.length);
+      if (p?.enabled && !p.error && p.ui) {
         await new Promise((ok) => { const s = document.createElement('script'); s.src = door.url('/plugins/' + encodeURIComponent(id) + '.js?v=' + encodeURIComponent(p.version || '') + '&t=' + Date.now()); s.onload = () => { s.remove(); ok(); }; s.onerror = () => { s.remove(); p.error = 'o script da interface não carregou'; ok(); }; document.head.appendChild(s); });
         const fn = BS.plugins.defs.get(id);
         if (fn && !p.error) {
@@ -182,7 +182,7 @@ BS.footer = FOOTER;
 // Tudo fica em ~/.bluescreen-lychee/plugin-data/<id>, que sobrevive a atualizar e reinstalar o plugin.
 function pluginApi(id) {
   const q = (extra) => ({ plugin: id, ...extra });
-  const post = (path, body, extra) => api(path, q(extra), { method: 'POST', body: JSON.stringify(body || {}) });
+  const post = (path, body, extra) => apiPost(path, body || {}, q(extra));
   const fileUrl = (path) => door.url('/api/plugin/files?plugin=' + encodeURIComponent(id) + '&path=' + encodeURIComponent(path));
   const data = {
     get: async (key, def) => { const v = (await api('plugin/data', q({ key }))).value; return v == null ? def : v; },
@@ -243,9 +243,9 @@ function pluginApi(id) {
         try { r = await fetch('/api/plugin/proc?' + new URLSearchParams({ plugin: id, id: pid, since, wait: 25000 })).then(x => x.json()); }
         catch { await new Promise(ok => setTimeout(ok, 1000)); continue; }
         if (r.error) throw new Error(r.error);
-        for (const c of r.chunks || []) { try { opt.onData && opt.onData(c.t, c.s); } catch (e) { console.error(e); } }
+        for (const c of r.chunks || []) { try { opt.onData?.(c.t, c.s); } catch (e) { console.error(e); } }
         since = r.next;
-        if (r.done) { try { opt.onExit && opt.onExit(r.code); } catch (e) { console.error(e); } return r.code; }
+        if (r.done) { try { opt.onExit?.(r.code); } catch (e) { console.error(e); } return r.code; }
       }
     })();
     return h;

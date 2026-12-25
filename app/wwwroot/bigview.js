@@ -196,7 +196,7 @@ function bvSelect(t, i) {
 }
 // coluna (base 1) do ponto clicado numa linha
 function bvColAt(row, e) {
-  const tx = row.querySelector('.tx'), r = document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY);
+  const tx = row.querySelector('.tx'), r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
   if (!tx || !r || !tx.contains(r.startContainer)) return 1;
   const pre = document.createRange(); pre.setStart(tx, 0); pre.setEnd(r.startContainer, r.startOffset);
   return pre.toString().length + 1;
@@ -237,7 +237,7 @@ function bvHitList(t) {
       html += `<div class="bv-hit${i === b.cur ? ' on' : ''}" data-i="${i}" style="top:${i * H}px"><span class="ln">${bvN(h.line + 1)}</span><span class="tx">${esc(pre)}<mark>${esc(hit)}</mark>${esc(post)}</span></div>`;
     }
     hs.innerHTML = html;
-    hs.querySelectorAll('.bv-hit').forEach(r => r.onclick = () => { b.cur = +r.dataset.i; bvShowHit(t); });
+    onClick(hs, '.bv-hit', (r) => { b.cur = +r.dataset.i; bvShowHit(t); });
   };
   list.onscroll = paint; b.paintHits = paint; paint();
 }
@@ -246,7 +246,7 @@ function bvShowHit(t) {
   bvGoto(t, h.line + 1, false, h.col + 1, h.len);
   const list = b.ui.hitlist, y = b.cur * 22;
   if (y < list.scrollTop || y > list.scrollTop + list.clientHeight - 22) list.scrollTop = y - list.clientHeight / 2;
-  b.paintHits && b.paintHits();
+  b.paintHits?.();
   b.ui.count.textContent = `${bvN(b.cur + 1)} / ${bvN(b.hits.length)}`;
 }
 function bvStep(t, d) {
@@ -275,12 +275,12 @@ async function bvEdit(t, line, o = {}) {
       try { r = await bvApi(t, 'lines', { from: v0, count: 100, full: '1' }); } catch (e2) { return toast(e2.message, 'err'); }
     }
     if (t.bv !== b) return;
-    const old = b.seg && b.seg.model;
+    const old = b.seg?.model;
     const model = monaco.editor.createModel(r.lines.join('\n'), langOf(t.path));
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     b.seg = { id: Date.now().toString(36), v0, v1: v0 + r.lines.length, model, ver0: model.getAlternativeVersionId(), base: r.lines };
     const ed = bvEditor(t);
-    ed.setModel(model); old && old.dispose();
+    ed.setModel(model); old?.dispose();
     b.ui.scroll.hidden = true; b.ui.edit.hidden = false;
     bvSegHead(t);
     ed.layout();
@@ -302,7 +302,7 @@ function bvEditor(t) {
   ed.addCommand(K.CtrlCmd | C.KeyF, () => { b.ui.q.focus(); b.ui.q.select(); });
   ed.addCommand(K.CtrlCmd | C.KeyG, () => b.ui.go.focus());
   // desfazer: primeiro dentro do trecho; acabou, desfaz os trechos já entregues ao núcleo
-  ed.addCommand(K.CtrlCmd | C.KeyZ, () => { const m = b.seg && b.seg.model; if (m && (m.canUndo ? m.canUndo() : true)) ed.trigger('bs', 'undo'); else bvHistory(t, 'undo'); });
+  ed.addCommand(K.CtrlCmd | C.KeyZ, () => { const m = b.seg?.model; if (m && (m.canUndo ? m.canUndo() : true)) ed.trigger('bs', 'undo'); else bvHistory(t, 'undo'); });
   ed.onDidChangeModelContent(() => bvDirty(t));
   ed.onDidChangeCursorPosition((e) => { if (b.seg && S.active === t) $('#stPos').textContent = `${bvN(b.seg.v0 + e.position.lineNumber)}:${e.position.column}`; });
   // perto da borda do trecho: entrega o que mudou e desloca o trecho para continuar dali
@@ -316,7 +316,7 @@ function bvSegHead(t) {
 }
 const bvSegTop = (t) => { const b = t.bv, r = b.ed.getVisibleRanges()[0]; return b.seg.v0 + (r ? r.startLineNumber - 1 : 0); };
 function bvEdge(t) {
-  const b = t.bv, s = b && b.seg; if (!s || b.opening || S.active !== t) return;
+  const b = t.bv, s = b?.seg; if (!s || b.opening || S.active !== t) return;
   const r = b.ed.getVisibleRanges()[0]; if (!r) return;
   const n = s.model.getLineCount(), totalNow = b.total - (s.v1 - s.v0) + n;
   if (!((r.startLineNumber < BV_SEG.edge && s.v0 > 0) || (r.endLineNumber > n - BV_SEG.edge && s.v0 + n < totalNow))) return;
@@ -334,7 +334,7 @@ function bvEdge(t) {
 }
 // entrega o trecho ao núcleo (se mudou); os pedidos vão em fila, na ordem
 function bvCommit(t) {
-  const b = t.bv, s = b && b.seg; if (!s) return Promise.resolve(true);
+  const b = t.bv, s = b?.seg; if (!s) return Promise.resolve(true);
   const ver = s.model.getAlternativeVersionId();
   if (ver === s.ver0) return b.chain;
   // o texto é pego já (o modelo pode sumir: aba fechando); o trecho passa a valer como entregue.
@@ -407,7 +407,7 @@ async function bvSave(t, auto) {
     if (r.saved) b.savedMsg = `salvo em ${r.ms < 1000 ? r.ms + ' ms' : (r.ms / 1000).toFixed(1).replace('.', ',') + ' s'}`;
     clearTimeout(b.savedT); b.savedT = setTimeout(() => { b.savedMsg = ''; if (t.bv === b) bvInfo(t); }, 6000);
     refreshProject();
-  } catch (e) { toast('Erro ao salvar ' + t.path.split('/').pop() + ': ' + e.message, 'err'); }
+  } catch (e) { toast('Erro ao salvar ' + fileName(t.path) + ': ' + e.message, 'err'); }
   finally { b.saving = false; }
   if (t.bv === b) { bvForget(t); await bvInfo(t); }
 }
@@ -418,10 +418,10 @@ BS.fileViewer.custom.big = {
   // o arquivo mudou (log crescendo, ou o próprio salvar): o índice continua de onde parou
   reload: (t) => { if (t.bv && !t.bv.saving) bvInfo(t); },
   // fechar sem salvar: joga fora o trecho aberto e as edições guardadas no núcleo
-  discard: async (t) => { const b = t.bv; if (!b) return; if (b.seg) { b.ed && b.ed.setModel(null); b.seg.model.dispose(); b.seg = null; } try { await bvApi(t, 'history', { a: 'discard' }, { method: 'POST' }); } catch {} },
+  discard: async (t) => { const b = t.bv; if (!b) return; if (b.seg) { b.ed?.setModel(null); b.seg.model.dispose(); b.seg = null; } try { await bvApi(t, 'history', { a: 'discard' }, { method: 'POST' }); } catch {} },
   // fechar a aba: o trecho aberto é entregue (as edições continuam no núcleo até salvar ou descartar)
-  close: (t) => { const b = t.bv; if (!b) return; clearTimeout(b.infoT); if (b.seg) { bvCommit(t); b.seg.model.dispose(); } b.ed && b.ed.dispose(); t.bv = null; },
-  goto: (t, line) => { if (t.bv && t.bv.total >= line) bvGoto(t, line); else t.goLine = line; },
+  close: (t) => { const b = t.bv; if (!b) return; clearTimeout(b.infoT); if (b.seg) { bvCommit(t); b.seg.model.dispose(); } b.ed?.dispose(); t.bv = null; },
+  goto: (t, line) => { if (t.bv?.total >= line) bvGoto(t, line); else t.goLine = line; },
   save: bvSave,
 };
-window.addEventListener('resize', () => { const t = S.active; if (t && t.kind === 'big' && t.bv && !t.bv.seg) bvLayout(t); });
+window.addEventListener('resize', () => { const t = S.active; if (t?.kind === 'big' && t.bv && !t.bv.seg) bvLayout(t); });

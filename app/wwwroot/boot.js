@@ -27,7 +27,7 @@ async function start() {
   const asked = new URLSearchParams(location.search).get('projeto'); // janela aberta já com uma pasta
   const lastProj = asked || store.get('project', null);
   await loadProjects(false, lastProj);
-  if (lastProj) splash('Abrindo ' + lastProj.split(/[\\/]/).pop() + '…');
+  if (lastProj) splash('Abrindo ' + fileName(lastProj) + '…');
   if (S.project) { /* usuário já escolheu enquanto carregava */ }
   else if (asked) await openProject(asked, false);
   else if (lastProj && S.projects.find(p => p.path === lastProj)) await selectProject(lastProj, false);
@@ -45,7 +45,7 @@ function docMode(file) {
   document.body.classList.add('doc-mode');
   const i = file.search(/[\\/][^\\/]*$/), name = file.slice(i + 1);
   const dir = /^[A-Za-z]:$/.test(file.slice(0, i)) ? file.slice(0, i + 1) : file.slice(0, i); // C:\planilha.csv: a pasta é C:\, não C:
-  S.project = { path: dir, name: dir.split(/[\\/]/).pop() || dir, vcs: null };
+  S.project = { path: dir, name: fileName(dir) || dir, vcs: null };
   $('#projName').textContent = name; $('#projChip').title = file;
   welcomeMode(false); syncUnsaved();
   // sem nada a perder, a janela fecha direto (até no meio da leitura do arquivo, quando a aba ainda nem terminou de abrir)
@@ -56,7 +56,7 @@ function docMode(file) {
 // neste PC não há PIN: um 401 quer dizer que o BlueScreen foi aberto de novo e esta aba é a de antes
 function showLogin() {
   if (S.remote === undefined) return; // um 401 antes de /api/session responder: é boot() que diz se há PIN
-  if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>Abra pelo BlueScreen</h3><p>O programa foi aberto de novo depois desta aba, ou ela não entrou por ele. Copie o que não salvou e abra a IDE pelo atalho.</p></div></div>`); return; }
+  if (!S.remote) { if (!$('#oldTab')) dialog('oldTab', dlgHead(I.open, 'Abra pelo BlueScreen', 'O programa foi aberto de novo depois desta aba, ou ela não entrou por ele. Copie o que não salvou e abra a IDE pelo atalho.')); return; }
   $('#login').hidden = false; $('#loginPin').focus();
 }
 $('#loginBtn').onclick = async () => {

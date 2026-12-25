@@ -17,9 +17,8 @@ const welColor = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCode
 const welInitials = (n) => { const w = n.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[\s\-_.]+/).filter(Boolean); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
 const welPinned = () => store.get('pinned', []);
 function welPin(p) { const l = welPinned(); store.set('pinned', l.includes(p.path) ? l.filter(x => x !== p.path) : [p.path, ...l]); renderHome(); }
-const welChanges = (p) => (p.summary && p.summary.dirty) || 0;
-const welPlural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-async function welOpenWith(p, then) { await openProject(p.path); if (S.project && S.project.path === p.path) then(); }
+const welChanges = (p) => (p.summary?.dirty) || 0;
+async function welOpenWith(p, then) { await openProject(p.path); if (S.project?.path === p.path) then(); }
 function renderHome() {
   const el = $('#welList'); if (!el) return;
   $('#welVer').textContent = BS.version || '';
@@ -35,22 +34,22 @@ function renderHome() {
   // sem recentes ainda, a aba Recentes mostra todos (sem trocar a escolha guardada)
   const view = WEL.view === 'recent' && !sets.recent.length ? 'all' : WEL.view;
   $('#welSeg').innerHTML = [['recent', 'Recentes'], ['all', 'Todos'], ['dirty', 'Com alterações']].map(([k, t]) => `<button role="tab" data-v="${k}" class="${view === k ? 'on' : ''}" aria-selected="${view === k}">${t}<span>${sets[k].length}</span></button>`).join('');
-  $('#welSeg').querySelectorAll('button').forEach(b => b.onclick = () => { WEL.view = b.dataset.v; store.set('welView', WEL.view); WEL.sel = 0; renderHome(); $('#welList').focus(); });
+  onClick($('#welSeg'), 'button', (b) => { WEL.view = b.dataset.v; store.set('welView', WEL.view); WEL.sel = 0; renderHome(); $('#welList').focus(); });
   const q = $('#welQ').value.trim().toLowerCase();
-  const match = (p) => !q || (p.name + ' ' + p.path + ' ' + ((p.summary && p.summary.branch) || '')).toLowerCase().includes(q);
+  const match = (p) => !q || (p.name + ' ' + p.path + ' ' + ((p.summary?.branch) || '')).toLowerCase().includes(q);
   let list = (q ? all : sets[view]).filter(match);
   // fixados sempre no topo da lista
   list = [...list.filter(p => pins.includes(p.path)).sort((a, b) => pins.indexOf(a.path) - pins.indexOf(b.path)), ...list.filter(p => !pins.includes(p.path))];
   WEL.items = list; WEL.sel = Math.min(WEL.sel, Math.max(0, list.length - 1));
   el.innerHTML = list.map((p, k) => {
-    const s = p.summary; const l = s && s.last; const n = welChanges(p); const pin = pins.includes(p.path);
+    const s = p.summary; const l = s?.last; const n = welChanges(p); const pin = pins.includes(p.path);
     return `<div class="wel-row${k === WEL.sel ? ' sel' : ''}" role="option" aria-selected="${k === WEL.sel}" data-k="${k}" title="${esc(p.path)}">
       <span class="av" style="background:${welColor(p.name)}">${esc(welInitials(p.name))}</span>
       <div class="tx"><b>${esc(p.name)}${pin ? '<svg class="pinned" viewBox="0 0 24 24" aria-label="fixado"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z"/></svg>' : ''}</b><span class="pa">${esc(p.path)}</span></div>
-      <div class="wm">${s && s.branch ? `<code class="br">${esc(s.branch)}</code>` : p.vcs ? `<span class="pill ${p.vcs}">${p.vcs}</span>` : '<span class="novcs">sem Git/SVN</span>'}${n ? `<span class="dirty">${welPlural(n, 'alteração', 'alterações')}</span>` : ''}<span class="wh">${l ? esc(l.when) : esc(ago(p.mtime))}</span></div>
+      <div class="wm">${s?.branch ? `<code class="br">${esc(s.branch)}</code>` : p.vcs ? `<span class="pill ${p.vcs}">${p.vcs}</span>` : '<span class="novcs">sem Git/SVN</span>'}${n ? `<span class="dirty">${plural(n, 'alteração', 'alterações')}</span>` : ''}<span class="wh">${l ? esc(l.when) : esc(ago(p.mtime))}</span></div>
       <div class="wa">
         <button class="icon-btn" data-a="pin" title="${pin ? 'Desafixar' : 'Fixar no topo'}"><svg class="i" viewBox="0 0 24 24"${pin ? ' style="fill:currentColor"' : ''}><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 20.9l1.6-7L2 9.2l7.1-.6z"/></svg></button>
-        <button class="icon-btn" data-a="term" title="Abrir com terminal"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></button>
+        <button class="icon-btn" data-a="term" title="Abrir com terminal">${I.terminal}</button>
         ${rec.includes(p.path) ? `<button class="icon-btn" data-a="forget" title="Tirar dos recentes">${I.x}</button>` : ''}
       </div></div>`;
   }).join('') || (q ? `<div class="wel-empty">Nenhum projeto com “${esc(q)}”. <a id="welClear">Limpar o filtro</a></div>`
@@ -63,7 +62,7 @@ function renderHome() {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (a === 'pin') return welPin(p);
       if (a === 'forget') { forgetProject(p.path); return renderHome(); }
-      if (a === 'term') return welOpenWith(p, () => BS.terminal && BS.terminal.open());
+      if (a === 'term') return welOpenWith(p, () => BS.terminal?.open());
       openProject(p.path);
     };
     r.oncontextmenu = (e) => projectMenu(e, p);
@@ -79,19 +78,19 @@ function renderResume(p, total) {
       <div class="rs-act">${S.remote ? '' : '<button class="rs-btn primary" data-r="new">Novo projeto</button>'}<button class="rs-btn" data-r="open">Abrir pasta</button></div>`;
   } else {
     box.classList.remove('first');
-    const s = p.summary; const l = s && s.last; const n = welChanges(p);
+    const s = p.summary; const l = s?.last; const n = welChanges(p);
     box.innerHTML = `<div class="rs-main"><span class="rs-k">Continuar de onde parou</span>
       <h1 title="${esc(p.path)}">${esc(p.name)}</h1>
-      <div class="rs-meta">${s && s.branch ? `<span class="rs-br"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg><code>${esc(s.branch)}</code></span>` : ''}
-        ${n ? `<span class="rs-dirty">${welPlural(n, 'alteração não commitada', 'alterações não commitadas')}</span>` : s ? '<span>nada pendente</span>' : ''}</div>
+      <div class="rs-meta">${s?.branch ? `<span class="rs-br">${svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/>')}<code>${esc(s.branch)}</code></span>` : ''}
+        ${n ? `<span class="rs-dirty">${plural(n, 'alteração não commitada', 'alterações não commitadas')}</span>` : s ? '<span>nada pendente</span>' : ''}</div>
       ${l ? `<p class="rs-last"><span class="rs-subj">${esc(l.subject)}</span><span class="rs-by">${esc(l.author)}, ${esc(l.when)}</span></p>` : `<p class="rs-last"><span class="rs-by">${esc(p.path)}</span></p>`}</div>
       <div class="rs-act"><button class="rs-btn primary" data-r="go">Abrir</button><button class="rs-btn" data-r="term">Abrir com terminal</button>${n ? '<button class="rs-btn" data-r="chg">Ver alterações</button>' : ''}</div>`;
   }
-  box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+  onClick(box, '[data-r]', (b) => {
     const r = b.dataset.r;
     if (r === 'new') newProjectDialog(); else if (r === 'open') openProjectDialog();
     else if (r === 'go') openProject(p.path);
-    else if (r === 'term') welOpenWith(p, () => BS.terminal && BS.terminal.open());
+    else if (r === 'term') welOpenWith(p, () => BS.terminal?.open());
     else if (r === 'chg') welOpenWith(p, () => setTool('changes'));
   });
 }
@@ -115,19 +114,19 @@ $('#wel').addEventListener('keydown', (e) => {
 $('#welBare').onclick = (e) => enterBare(e.target.closest('[data-app]')?.dataset.app);
 $('#welNew').onclick = () => newProjectDialog();
 $('#welOpen').onclick = () => openProjectDialog();
-$('#welTheme').onclick = () => BS.appearance && BS.appearance.toggle();
-$('#welLook').onclick = () => BS.settings && BS.settings.open('aparencia');
-const welRoot = () => dialog('rootDlg', `<div class="dlg-hd"><span class="dlg-ic">${I.open}</span><div><h3>Pasta de projetos</h3><p>Cada pasta dentro dela aparece na lista de projetos.</p></div></div>
+$('#welTheme').onclick = () => BS.appearance?.toggle();
+$('#welLook').onclick = () => BS.settings?.open('aparencia');
+const welRoot = () => dialog('rootDlg', `${dlgHead(I.open, 'Pasta de projetos', 'Cada pasta dentro dela aparece na lista de projetos.')}
     <label class="fld">Pasta<span class="line"><input id="rdIn" spellcheck="false" autocomplete="off" value="${esc(S.root || '')}">${S.remote ? '' : '<button class="chip" id="rdPick" type="button">Procurar…</button>'}</span></label>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="rdOk">Usar esta pasta</button></div>`, (el) => {
+    ${dlgActions('rdOk', 'Usar esta pasta')}`, (el) => {
   const go = async () => { const v = $('#rdIn').value.trim(); if (!v) return; el.hidden = true; S.root = v; await loadProjects(); };
-  $('#rdOk').onclick = go; $('#rdIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; $('#rdIn').focus();
-  $('#rdPick')?.addEventListener('click', async () => { try { const r = await api('project/pick', { start: $('#rdIn').value.trim(), title: 'Pasta de projetos' }, { method: 'POST' }); if (r.path) $('#rdIn').value = r.path; } catch (e) { toast(e.message); } });
+  $('#rdOk').onclick = go; onEnter($('#rdIn'), go); $('#rdIn').focus();
+  $('#rdPick')?.addEventListener('click', async () => { try { const r = await apiPost('project/pick', null, { start: $('#rdIn').value.trim(), title: 'Pasta de projetos' }); if (r.path) $('#rdIn').value = r.path; } catch (e) { toast(e.message); } });
 });
-$('#welRoot').onclick = welRoot; $('#welRoot').onkeydown = (e) => { if (e.key === 'Enter') welRoot(); };
+$('#welRoot').onclick = welRoot; onEnter($('#welRoot'), welRoot);
 if (window.BS_DESKTOP) {
   $('#welCtl').hidden = false;
-  $('#welCtl').querySelectorAll('button').forEach(b => b.onclick = () => desktop({ type: b.dataset.w }));
+  onClick($('#welCtl'), 'button', (b) => desktop({ type: b.dataset.w }));
   // a barra de cima arrasta a janela
   $('#wel').querySelector('.wel-top').addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail === 1 && !e.target.closest('button')) desktop({ type: 'drag' }); });
 }

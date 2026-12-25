@@ -3,7 +3,7 @@
 // a chave leva o projeto: o mesmo caminho em dois projetos são abas (e arquivos) diferentes
 function tabKey(path, mode, project = S.project?.path) { return (project || '') + '|' + path + '::' + (mode === 'diff' ? S.changeMode + ':' + (S.rev || '') + (S.changeMode === 'range' ? '<' + (S.base || '') : '') : 'editor'); }
 // URI do modelo: única por aba e terminando no nome real do arquivo (o worker do TypeScript decide .ts/.js pela extensão)
-const tabUri = (tab) => monaco.Uri.parse('bs:/' + encodeURIComponent(tab.key) + '/' + encodeURIComponent(tab.path.split('/').pop()));
+const tabUri = (tab) => monaco.Uri.parse('bs:/' + encodeURIComponent(tab.key) + '/' + encodeURIComponent(fileName(tab.path)));
 // preview: aberta pela lista de Alterações; ao andar para o próximo arquivo, ela é trocada em vez de empilhar
 // project: o da aba que pede (reabrir uma aba de outro projeto); sem ele, o projeto aberto
 // OPENING: aberturas em andamento por chave (o mesmo arquivo pedido duas vezes espera a primeira, em vez de criar o
@@ -16,7 +16,7 @@ async function openFile(path, mode, line, preview, project) {
   // diff de outro projeto: o Git/SVN e as Alterações são do projeto aberto
   if (mode === 'diff' && proj !== S.project.path) return toast('O arquivo é de outro projeto: abra o projeto para ver o diff');
   // imagens, PDF, áudio, vídeo, fontes e binários conhecidos abrem no visualizador (viewer.js)
-  const vk = mode !== 'diff' && proj === S.project.path && BS.fileViewer && BS.fileViewer.kind(path);
+  const vk = mode !== 'diff' && proj === S.project.path && BS.fileViewer?.kind(path);
   if (vk) return BS.fileViewer.open(path, vk, line);
   const key = tabKey(path, mode, proj);
   const my = ++openSeq;
@@ -83,7 +83,7 @@ function activate(tab) {
 }
 function renderTabs() {
   $('#editor').classList.toggle('no-tabs', !S.tabs.length);
-  $('#tabs').innerHTML = S.tabs.map(t => `<div class="tab ${t === S.active ? 'on' : ''} ${t.dirty ? 'dirty' : ''} ${t.conflict || t.gone ? 'ext-c' : ''} ${t.virtual && !t.page ? 'virtual' : ''} ${t.pinned ? 'pinned' : ''}" data-k="${esc(t.key)}" title="${esc(t.page ? t.title : t.virtual ? t.title + ' (só leitura)' : t.path)}" draggable="${!t.pinned}" role="tab">${t.page ? `<span class="pg-ic">${BS.pages.icon(t.page)}</span>` : treeIcon({ name: t.path.split('/').pop() })}${t.mode === 'diff' ? `<span class="mode${t.owner ? ' ext' : ''}">${t.owner ? (t.cmpLabel || 'EXTERNO') : t.changeMode === 'working' ? 'DIFF' : t.changeMode === 'range' ? 'COMPARAR' : 'COMMIT'}</span>` : ''}<span class="nm${t.project === S.project?.path ? codeCls(t.path) : ''}">${esc(t.path.split('/').pop())}</span>${t.pinned ? (t.dirty ? '<span class="pin-dot" title="Não salvo"></span>' : '') : `<button class="x" title="${t.dirty ? 'Não salvo. Fechar' : 'Fechar'}"><svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`}</div>`).join('');
+  $('#tabs').innerHTML = S.tabs.map(t => `<div class="tab ${t === S.active ? 'on' : ''} ${t.dirty ? 'dirty' : ''} ${t.conflict || t.gone ? 'ext-c' : ''} ${t.virtual && !t.page ? 'virtual' : ''} ${t.pinned ? 'pinned' : ''}" data-k="${esc(t.key)}" title="${esc(t.page ? t.title : t.virtual ? t.title + ' (só leitura)' : t.path)}" draggable="${!t.pinned}" role="tab">${t.page ? `<span class="pg-ic">${BS.pages.icon(t.page)}</span>` : treeIcon({ name: fileName(t.path) })}${t.mode === 'diff' ? `<span class="mode${t.owner ? ' ext' : ''}">${t.owner ? (t.cmpLabel || 'EXTERNO') : t.changeMode === 'working' ? 'DIFF' : t.changeMode === 'range' ? 'COMPARAR' : 'COMMIT'}</span>` : ''}<span class="nm${t.project === S.project?.path ? codeCls(t.path) : ''}">${esc(fileName(t.path))}</span>${t.pinned ? (t.dirty ? '<span class="pin-dot" title="Não salvo"></span>' : '') : `<button class="x" title="${t.dirty ? 'Não salvo. Fechar' : 'Fechar'}"><svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`}</div>`).join('');
   $('#tabs').querySelectorAll('.tab').forEach(el => {
     const t = S.tabs.find(x => x.key === el.dataset.k);
     el.onclick = (e) => e.shiftKey ? askClose(t) : activate(t);
@@ -110,7 +110,7 @@ function closeTab(t) {
   // fechar = salvar (o texto vai junto: o modelo é descartado já); espera a gravação que estiver em curso
   const pend = S.autoSave && t.dirty && !t.owner && !t.conflict && !t.gone ? closeSave(t, t.model?.getValue()) : null;
   const i = S.tabs.indexOf(t); S.tabs.splice(i, 1);
-  if (t.original && diffEditor && diffEditor.getModel()?.original === t.original) diffEditor.setModel(null); // o Monaco reclama de modelo descartado ainda em uso
+  if (t.original && diffEditor?.getModel()?.original === t.original) diffEditor.setModel(null); // o Monaco reclama de modelo descartado ainda em uso
   if (!t.owner) { BS.hooks.run('tab:close', t); t.model?.dispose(); }
   t.original?.dispose();
   if (S.active === t) { const n = S.tabs[i] || S.tabs[i - 1]; if (n) activate(n); else { S.active = null; viewer = null; $('#welcome').hidden = false; $('#ed').style.display = 'none'; $('#dd').style.display = 'none'; $('#vw').style.display = 'none'; $('#diffInfo').hidden = true; $('#stLang').textContent = ''; $('#stPos').textContent = ''; renderTabs(); renderCrumbs(); renderDashboard(); } }
@@ -125,11 +125,11 @@ async function closeSave(t, body) {
   while (t.saving) await new Promise(r => setTimeout(r, 30));
   await saveTab(t, t.mode === 'view' ? true : 'close', body);
   if (t.mode === 'view' || t.saved === body) return;
-  toast(`${t.path.split('/').pop()} não foi salvo: o texto voltou para uma aba`, 'err');
+  toast(`${fileName(t.path)} não foi salvo: o texto voltou para uma aba`, 'err');
   if (!S.project || S.project.path !== t.project) return;
   await openFile(t.path, 'editor', undefined, undefined, t.project);
   const n = S.tabs.find(x => x.key === tabKey(t.path, 'editor', t.project));
-  if (n && n.model && n.model.getValue() !== body) n.model.setValue(body);
+  if (n?.model && n.model.getValue() !== body) n.model.setValue(body);
 }
 // fechar pelo usuário (X, Ctrl+W, menu): se alguma aba perderia alterações, pergunta antes.
 // Com o salvamento automático, fechar já salva; só pergunta quando ele não pode gravar (conflito, arquivo apagado).
@@ -152,8 +152,8 @@ function askClose(list) {
   list = [].concat(list).filter(t => t && S.tabs.includes(t) && !t.pinned); // a aba fixa sai quando o painel dela sai
   const risky = list.filter(losesWork);
   if (!risky.length) return list.forEach(t => S.tabs.includes(t) && closeTab(t));
-  const one = risky.length === 1, name = one ? risky[0].path.split('/').pop() : '';
-  dialog('closeDlg', `<div class="dlg-hd"><span class="dlg-ic warn">${SAVE_ICO}</span><div><h3>${one ? `Fechar "${esc(name)}" sem salvar?` : `Fechar ${risky.length} arquivos sem salvar?`}</h3><p>${one ? esc(risky[0].page ? (BS.pages.get(risky[0].page)?.unsaved?.() || '') : risky[0].path) : risky.map(t => esc(t.path.split('/').pop())).join(', ')}</p></div></div>
+  const one = risky.length === 1, name = one ? fileName(risky[0].path) : '';
+  dialog('closeDlg', `${dlgHead(SAVE_ICO, `${one ? `Fechar "${esc(name)}" sem salvar?` : `Fechar ${risky.length} arquivos sem salvar?`}`, one ? esc(risky[0].page ? (BS.pages.get(risky[0].page)?.unsaved?.() || '') : risky[0].path) : risky.map(t => esc(fileName(t.path))).join(', '), 'warn')}
     <p class="del-msg">${one ? (risky[0].page ? 'Há alterações que ainda não foram salvas.' : 'O arquivo tem alterações que ainda não foram salvas.') : 'Esses arquivos têm alterações que ainda não foram salvas.'} Se fechar sem salvar, elas serão perdidas.</p>
     <div class="actions"><button class="chip" data-close>Cancelar</button><span class="spacer"></span><button class="chip danger" id="clsDrop">Fechar sem salvar</button><button class="chip primary" id="clsSave">Salvar e fechar</button></div>`, (el) => {
     const go = $('#clsSave'), drop = $('#clsDrop');
@@ -176,13 +176,13 @@ function askClose(list) {
 }
 function renderCrumbs() {
   const el = $('#crumbPath');
-  $('#editor').classList.toggle('pg-on', !!(S.active && S.active.page)); // tela de plugin: sem a trilha do arquivo, a tela fica com a altura toda
+  $('#editor').classList.toggle('pg-on', !!(S.active?.page)); // tela de plugin: sem a trilha do arquivo, a tela fica com a altura toda
   if (!S.active) { el.innerHTML = ''; return; }
   if (S.active.page) { el.innerHTML = ''; $('#btnView').classList.remove('on'); return; }
   // trilha clicável: cada pasta abre a árvore naquele ponto
   const segs = S.active.path.split('/'); const parts = [S.project?.name, ...segs];
   el.innerHTML = parts.map((p, i) => `<span class="cr ${i === parts.length - 1 ? 'last' : ''}" data-i="${i}">${esc(p)}</span>`).join('<span class="sep">›</span>');
-  el.querySelectorAll('.cr').forEach(c => c.onclick = () => { const i = +c.dataset.i; if (i === parts.length - 1) return treeLocate(); treeReveal(segs.slice(0, i).join('/')); });
+  onClick(el, '.cr', (c) => { const i = +c.dataset.i; if (i === parts.length - 1) return treeLocate(); treeReveal(segs.slice(0, i).join('/')); });
   $('#btnView').classList.toggle('on', S.active.mode === 'diff');
 }
 function markDirty(model) {
@@ -205,7 +205,7 @@ async function saveAll() {
 // auto: salvamento automático (sem aviso, não grava por cima de conflito com o disco)
 // body: texto já capturado (a aba está sendo fechada e o modelo vai ser descartado)
 async function saveTab(t, auto, body) {
-  if (t && t.mode === 'view') return BS.fileViewer.save(t, auto); // arquivo grande: o núcleo grava as edições
+  if (t?.mode === 'view') return BS.fileViewer.save(t, auto); // arquivo grande: o núcleo grava as edições
   if (!t || !t.editable || t.owner) return;
   if (auto === true && (t.conflict || t.gone || !t.dirty || t.saving)) return;
   // o arquivo mudou fora da IDE desde a última leitura? confere (e mescla) antes de gravar por cima
@@ -229,8 +229,8 @@ async function saveTab(t, auto, body) {
     refreshProject();
   } catch (e) {
     // mudou fora da IDE entre a conferência e a gravação: o sync.js lê o disco e mostra o conflito (diff EXTERNO)
-    if (e.status === 409 && e.data && e.data.conflict && BS.ext) { t.pending = null; t.saving = false; await BS.ext.check(t); toast(`${t.path.split('/').pop()} mudou fora da IDE: confira o diff antes de salvar`, 'err', 'ext:' + t.key); return; }
-    toast('Erro ao salvar ' + t.path.split('/').pop() + ': ' + e.message, 'err');
+    if (e.status === 409 && e.data?.conflict && BS.ext) { t.pending = null; t.saving = false; await BS.ext.check(t); toast(`${fileName(t.path)} mudou fora da IDE: confira o diff antes de salvar`, 'err', 'ext:' + t.key); return; }
+    toast('Erro ao salvar ' + fileName(t.path) + ': ' + e.message, 'err');
   }
   finally { t.pending = null; t.saving = false; }
 }
@@ -254,7 +254,7 @@ function renderSaveBtn() {
   b.title = S.autoSave ? 'Salvamento automático ligado · clique para salvar o arquivo atual agora (Ctrl+S)' : 'Salvar arquivo atual (Ctrl+S)';
   b.querySelector('span').textContent = S.autoSave ? 'Auto' : 'Salvar';
 }
-const SAVE_ICO = '<svg class="i" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>';
+const SAVE_ICO = svg('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>');
 function saveMenu(e) {
   e.preventDefault(); e.stopPropagation();
   if ($('#ctx')?.dataset.menu === 'save') return closeMenu();

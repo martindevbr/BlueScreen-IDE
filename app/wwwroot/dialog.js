@@ -13,14 +13,20 @@ function dialog(id, html, bind) {
   if (kids[0] && kids[0].classList.contains('dlg-hd')) kids.shift();
   if (kids.length && kids[kids.length - 1].classList.contains('actions')) kids.pop();
   if (kids.length) { const sc = document.createElement('div'); sc.className = 'dlg-scroll'; kids[0].before(sc); sc.append(...kids); }
-  el.querySelectorAll('[data-close]').forEach(b => b.onclick = () => { el.hidden = true; });
-  bind && bind(el);
+  onClick(el, '[data-close]', () => { el.hidden = true; });
+  bind?.(el);
   return el;
 }
 
+// o cabeçalho de sempre (kind: 'del' ou 'warn' muda a cor do ícone) e os botões Cancelar + o que faz (kind: 'danger')
+const dlgHead = (icon, title, text, kind = '') => `<div class="dlg-hd"><span class="dlg-ic ${kind}">${icon}</span><div><h3>${title}</h3><p>${text}</p></div></div>`;
+const dlgActions = (id, label, kind = 'primary') => `<div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip ${kind}" id="${id}">${label}</button></div>`;
+
 // ===== Menu de contexto =====
+// e: o evento, ou só o ponto { clientX, clientY } (menuBelow: logo abaixo de um botão)
+const menuBelow = (el) => { const r = el.getBoundingClientRect(); return { clientX: r.left, clientY: r.bottom + 4 }; };
 function showMenu(e, items, header) {
-  e.preventDefault(); e.stopPropagation(); closeMenu();
+  e.preventDefault?.(); e.stopPropagation?.(); closeMenu();
   const m = menuEl('ctx', items, header);
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px'; m.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
