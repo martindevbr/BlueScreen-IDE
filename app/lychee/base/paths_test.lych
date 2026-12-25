@@ -1,0 +1,20 @@
+import "github.com/martindevbr/guarana/sys"
+import "../win"
+
+extern "kernel32.dll" "GetShortPathNameW" fn _short(path ptr, out ptr, size int) i32
+
+test "o mesmo arquivo pelo nome curto" {
+	d := win.temp_dir("nome-bem-comprido")
+	file := d + "\\programa de nome comprido.txt"
+	write_file(file, "1")?
+	b := make([]byte, 1000, 0)
+	n := int(_short(sys.wide(file), b, 500))
+	short := sys.narrow(b, n)
+	// nem todo disco guarda nomes curtos
+	if n > 0 && !same(short, file) {
+		assert contains(short, "~") && same_file(short, file) && within_real(d, short) && !same_file(short, d)
+	} else { println("este disco não guarda nomes curtos") }
+	win.erase(file)
+	assert same_file(file, upper(file)) && !same_file(file, d)
+	win.delete_all(d)
+}
