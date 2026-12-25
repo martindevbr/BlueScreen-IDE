@@ -8,6 +8,8 @@ import "pagina_apoio.lych"
 const _GO = "package a\n\nfunc f() {\n\tg()\n}\n"
 const _JAVA = "class A { int y = \"s\"; }\n"
 const _FOUND = "(S.active.problems || []).map(p => p.line + ':' + p.rule).join(' ')"
+const _LIST = "[...document.querySelectorAll('#probList .prob')].map(e => (e.querySelector('.file')?.textContent || '') + ' ' + e.querySelector('.rule').textContent).join('|')"
+const _PROJECT = "b.kt unreachable|c.lua duplicate-key|d.ts unused-import"
 
 fn linting(p longan.Page) ! { with_ide(p, _linting)? }
 
@@ -41,14 +43,23 @@ fn _linting(x Ide) ! {
 		_becomes(x, _JAVA)?
 	}
 
+	open_file(x, "src/a.go")?
 	longan.eval(p, "lintProject().then(() => 1)")?
 	longan.wait_for(p, "#probList .prob")?
-	list := longan.get[str](p, "[...document.querySelectorAll('#probList .prob')].map(e => e.querySelector('.file').textContent + ' ' + e.querySelector('.rule').textContent).join('|')")?
-	assert list == "b.kt unreachable|c.lua duplicate-key|d.ts unused-import"
+	assert longan.get[str](p, _LIST)? == _PROJECT
+	// A conferência de um arquivo que chega depois troca só o que é dele.
+	longan.eval(p, "liveLint(S.active).then(() => 1)")?
+	assert longan.get[str](p, _LIST)? == _PROJECT
+	_becomes(x, "package a\n\nfunc f() {\n\tg(]\n}\n")?
+	longan.until(p, "o erro novo na lista do projeto", "${_LIST} === 'a.go syntax|a.go syntax|${_PROJECT}'")?
+	_becomes(x, _GO)?
+	longan.until(p, "a lista sem ele", "${_LIST} === '${_PROJECT}'")?
 	longan.shot(p, "projeto")?
 	longan.click(p, "#probList .prob")?
 	longan.until(p, "o arquivo do primeiro problema", "S.active.path === 'src/b.kt'")?
 	assert longan.refused(p)? == []
+	longan.eval(p, "S.tabs.forEach(t => t.dirty = false); 1")?
+	_leave(p)?
 }
 
 fn _becomes(x Ide, text str) ! { longan.eval(x.p, "S.active.model.setValue(${json_quote(text)})")? }
@@ -71,23 +82,45 @@ fn _fixing(x Ide) ! {
 	longan.until(p, "os achados sem o TypeScript do editor", "${_FOUND} === '1:focused-test 2:debugger'")?
 	longan.eval(p, "window.tsDiagnostics = ts0; void runLint(S.active, true)")?
 	longan.until(p, "os mesmos com ele", "${_FOUND}.replace(/ \\d+:TS\\d+/g, '') === '1:focused-test 2:debugger'")?
-	_fix(p, 1, "Desfocar o teste")?
-	longan.until(p, "o teste sem foco", "!S.active.model.getValue().includes('.only')")?
-	_fix(p, 2, "Remover")?
-	fixed := replace(replace(_TS, ".only", ""), "  debugger;\n", "  \n")
-	longan.until(p, "o texto consertado", "S.active.model.getValue() === ${json_quote(fixed)}")?
+	unfocused := replace(_TS, ".only", "")
+	_fix(p, 1, "Desfocar o teste", unfocused)?
+	_fix(p, 2, "Remover", replace(unfocused, "  debugger;\n", "  \n"))?
 	longan.eval(p, "S.active.dirty = false; closeTab(S.active); 1")?
 	assert longan.refused(p)? == []
-	// o Monaco diz "Canceled" quando fecha com a lâmpada ainda procurando
+	_leave(p)?
+}
+
+const _ROW = "document.querySelector('.action-widget .monaco-list-row.focused')?.textContent || ''"
+
+// O editor refaz o menu quando chega uma sugestão do servidor de linguagem, e pode pôr a dele antes: vai com as setas
+// até a nossa e, se o menu fechou no meio, pede de novo.
+fn _fix(p longan.Page, line int, title str, want str) ! {
+	before := longan.get[str](p, "S.active.model.getValue()")?
+	for try in 0..8 {
+		longan.eval(p, "editor.setPosition({ lineNumber: ${line}, column: 3 }); editor.focus(); editor.trigger('t', 'editor.action.quickFix'); 1")?
+		for step in 0..12 {
+			sleep(150)
+			row := longan.get[str](p, _ROW)?
+			if contains(row, title) {
+				longan.shot(p, "conserto-${line}")?
+				longan.press(p, "Enter")?
+				break
+			}
+			if row != "" { longan.press(p, "ArrowDown")? }
+		}
+		sleep(300)
+		now := longan.get[str](p, "S.active.model.getValue()")?
+		if now == want { return }
+		// o menu mudou debaixo da tecla: desfaz a sugestão do outro
+		if now != before { longan.eval(p, "S.active.model.setValue(${json_quote(before)})")? }
+		longan.press(p, "Escape")?
+	}
+	fail "o conserto ${title} não veio"
+}
+
+fn _leave(p longan.Page) ! {
+	// o Monaco diz "Canceled" quando fecha com um pedido ainda no ar
 	longan.open(p, "about:blank")?
 	left := filter(longan.errors(p)?, e => find(e, "Canceled") < 0)
 	if len(left) > 0 { fail "erros na página:\n${join(left, "\n")}" }
-}
-
-// Enquanto o servidor de linguagem ainda chega, o Monaco cancela o pedido e diz que não há conserto: pede-se de novo.
-fn _fix(p longan.Page, line int, title str) ! {
-	longan.eval(p, "editor.setPosition({ lineNumber: ${line}, column: 3 }); editor.focus(); window.asked = 0; 1")?
-	longan.until(p, "o conserto ${title}", "(() => { if (Date.now() - asked > 3000) { asked = Date.now(); editor.trigger('t', 'editor.action.quickFix'); } return [...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e => e.textContent.includes(${json_quote(title)})); })()")?
-	longan.shot(p, "conserto-${line}")?
-	longan.press(p, "Enter")?
 }
