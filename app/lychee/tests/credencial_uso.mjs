@@ -12,7 +12,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms)); let bad = 0; const chec
 const until = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch { } await sleep(50); } return false; };
 const api = (n, b) => fetch(`http://127.0.0.1:${PORT}/api/${n}`, { headers: { 'x-bluescreen-token': KEY }, ...(b ? { method: 'POST', body: JSON.stringify(b) } : {}) }).then(async r => ({ status: r.status, text: await r.text() }));
 const run = (f, ...a) => execFileSync('python', [here(f), ...a.map(String)], { encoding: 'utf8' }).trim();
-const box = () => { const l = run('janela.py', p.pid, 'lista').split('\n').find(x => x.includes('BlueScreenDialogo')); return l && l.split('|')[0]; };
+const box = () => { const l = run('janela.py', p.pid, 'lista').split('\n').find(x => x.includes('GuaranaForm')); return l && l.split('|')[0]; };
 const parts = h => run('janela.py', p.pid, 'filhos', h).split('\n').map(l => { const [id, c, t] = l.trim().split('|'); return { id, c, t }; });
 const wait = async () => { let h; await until(() => (h = box())); await sleep(300); return h; };
 const click = (h, n) => run('janela.py', p.pid, 'posta', parts(h).find(x => x.t === n).id, 0xF5, 0, 0);

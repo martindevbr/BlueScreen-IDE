@@ -3,6 +3,8 @@
 
 import "std/fs"
 import "std/proc"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/sys"
 import "../atualizar"
 import "../base"
 import "../nativo"
@@ -20,7 +22,7 @@ struct Places { menu str  desktop str  classes str  uninstall str }
 fn places() Places {
 	t := env("BLUESCREEN_INSTALAR_TESTE") or ""
 	if t != "" { return Places{menu: t + "\\menu", desktop: t + "\\mesa", classes: "Software\\BlueScreenCiclo\\Classes", uninstall: "Software\\BlueScreenCiclo\\Uninstall\\${_KEY}"} }
-	return Places{menu: nativo.special_folder(2), desktop: nativo.special_folder(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
+	return Places{menu: shell.folder(2), desktop: shell.folder(16), classes: "Software\\Classes", uninstall: "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${_KEY}"}
 }
 
 fn default_dir() str { return "${env("LOCALAPPDATA") or "C:\\"}\\Programs\\${TITLE}" }
@@ -78,20 +80,9 @@ fn make_dir(dir str) ! {
 	fail why
 }
 
-fn shortcut(path str, exe str) bool {
-	win.com_start()
-	l := win.com_create("00021401-0000-0000-c000-000000000046", "000214f9-0000-0000-c000-000000000046") or 0
-	nativo.com_text(l, 20, exe)
-	nativo.com_text(l, 9, base.parent(exe))
-	nativo.com_text(l, 7, "BlueScreen IDE")
-	f := nativo.com_as(l, "0000010b-0000-0000-c000-000000000046")
-	p := nativo.held(path)
-	win.make_dirs(base.parent(path)) catch e { }
-	ok := win.com_call(f, 6, [p, 1]) == 0
-	win.release(p)
-	win.com_free(f)
-	win.com_free(l)
-	return ok
+fn _shortcut(dir str, exe str) ! {
+	win.make_dirs(dir)?
+	shell.shortcut("${dir}\\${TITLE}.lnk", exe, "BlueScreen IDE")?
 }
 
 struct Choices { dir str  desktop bool  open_with bool  version str }
@@ -100,45 +91,29 @@ struct Choices { dir str  desktop bool  open_with bool  version str }
 fn announce(c Choices) ! {
 	w := places()
 	exe := "${c.dir}\\${atualizar.EXE}"
-	if !shortcut("${w.menu}\\${TITLE}.lnk", exe) { fail "não deu para criar o atalho no menu Iniciar" }
-	if c.desktop { shortcut("${w.desktop}\\${TITLE}.lnk", exe) }
-	if c.open_with { register_types(exe) }
+	_shortcut(w.menu, exe) catch e { fail "não deu para criar o atalho no menu Iniciar: ${e}" }
+	if c.desktop { _shortcut(w.desktop, exe) catch e { } }
+	if c.open_with { shell.offer(_sheets(exe)) }
 	size := 0
 	for f in atualizar.installed(c.dir) {
 		if e := win.stat("${c.dir}\\${f}") { size += e.size }
 	}
 	ok := true
-	for p in [["DisplayName", TITLE], ["DisplayVersion", c.version], ["Publisher", "Martin Hartfelder"], ["DisplayIcon", "${exe},0"], ["InstallLocation", c.dir], ["UninstallString", "\"${exe}\" --desinstalar"], ["QuietUninstallString", "\"${exe}\" --desinstalar --silencioso"]] { ok = nativo.reg_text(w.uninstall, p[0], p[1]) && ok }
-	for n in ["NoModify", "NoRepair"] { nativo.reg_number(w.uninstall, n, 1) }
-	nativo.reg_number(w.uninstall, "EstimatedSize", size / 1024)
+	for p in [["DisplayName", TITLE], ["DisplayVersion", c.version], ["Publisher", "Martin Hartfelder"], ["DisplayIcon", "${exe},0"], ["InstallLocation", c.dir], ["UninstallString", "\"${exe}\" --desinstalar"], ["QuietUninstallString", "\"${exe}\" --desinstalar --silencioso"]] { ok = sys.reg_put(w.uninstall, p[0], p[1]) && ok }
+	for n in ["NoModify", "NoRepair"] { sys.reg_put_number(w.uninstall, n, 1) }
+	sys.reg_put_number(w.uninstall, "EstimatedSize", size / 1024)
 	if !ok { fail "não deu para registrar em Configurações > Aplicativos" }
 }
 
 // Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
 fn note_version(dir str, version str) {
 	w := places()
-	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) && win.reg_text(win.REG_USER, w.uninstall, "DisplayVersion") != version { nativo.reg_text(w.uninstall, "DisplayVersion", version) }
+	if base.same(sys.reg_text(sys.USER, w.uninstall, "InstallLocation"), dir) && sys.reg_text(sys.USER, w.uninstall, "DisplayVersion") != version { sys.reg_put(w.uninstall, "DisplayVersion", version) }
 }
 
 // O BlueScreen aparece em "Abrir com" para planilhas. Não vira o programa padrão: isso quem escolhe é a pessoa.
-fn register_types(exe str) {
-	c := places().classes
-	nativo.reg_text("${c}\\${_PROGID}", "", "Planilha (BlueScreen)")
-	nativo.reg_text("${c}\\${_PROGID}", "FriendlyTypeName", "Planilha")
-	nativo.reg_text("${c}\\${_PROGID}\\DefaultIcon", "", "\"${exe}\",0")
-	nativo.reg_text("${c}\\${_PROGID}\\shell\\open", "FriendlyAppName", TITLE)
-	nativo.reg_text("${c}\\${_PROGID}\\shell\\open\\command", "", "\"${exe}\" --doc \"%1\"")
-	for e in EXTENSIONS { nativo.reg_text("${c}\\${e}\\OpenWithProgids", _PROGID, "") }
-	nativo.shell_changed()
-}
-
-// Só sai o que aponta para esta instalação: outra pasta com o mesmo programa pode ter registrado por último.
-fn unregister_types(exe str) {
-	c := places().classes
-	if !contains(win.reg_text(win.REG_USER, "${c}\\${_PROGID}\\shell\\open\\command", ""), "\"${exe}\"") { return }
-	nativo.reg_drop_tree("${c}\\${_PROGID}")
-	for e in EXTENSIONS { nativo.reg_drop_value("${c}\\${e}\\OpenWithProgids", _PROGID) }
-	nativo.shell_changed()
+fn _sheets(exe str) shell.Kind {
+	return shell.Kind{id: _PROGID, name: "Planilha", program: TITLE, exe: exe, command: "--doc \"%1\"", extensions: EXTENSIONS, root: places().classes}
 }
 
 // Um programa não apaga a si mesmo: uma cópia em TEMP faz o trabalho e fica lá, para a limpeza do Windows.
@@ -158,10 +133,10 @@ fn remove_all(dir str) {
 		sleep(100)
 	}
 	exe := "${dir}\\${atualizar.EXE}"
-	unregister_types(exe)
+	shell.withdraw(_sheets(exe))
 	w := places()
 	for p in [w.menu, w.desktop] { win.erase("${p}\\${TITLE}.lnk") }
-	if base.same(win.reg_text(win.REG_USER, w.uninstall, "InstallLocation"), dir) { nativo.reg_drop_tree(w.uninstall) }
+	if base.same(sys.reg_text(sys.USER, w.uninstall, "InstallLocation"), dir) { sys.reg_drop(w.uninstall) }
 	atualizar.remove_installed(dir, files)
 }
 

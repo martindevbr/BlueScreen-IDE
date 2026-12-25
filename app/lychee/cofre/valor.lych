@@ -3,6 +3,7 @@
 
 import "std/encoding"
 import "std/json"
+import "github.com/martindevbr/guarana/clipboard"
 import "../base"
 import "../nativo"
 
@@ -143,8 +144,8 @@ fn seal_out(o Out) !str {
 	// a parte escrita vai para um bloco do tamanho dela, que também é apagado
 	part := o.b[..o.n]
 	sealed := nativo.seal_bytes(part, _SALT)
-	nativo.wipe(part)
-	nativo.wipe(o.b)
+	clipboard.wipe(part)
+	clipboard.wipe(o.b)
 	s := sealed or fail base.oops(500, "não deu para cifrar")
 	return base64_encode(s)
 }
@@ -169,10 +170,10 @@ fn _field_text(b []byte, s Span) str {
 fn value_of(e Entry, field str) !str {
 	b := open_value(e)?
 	v := _value(e, b, field) catch why {
-		nativo.wipe(b)
+		clipboard.wipe(b)
 		fail why
 	}
-	nativo.wipe(b)
+	clipboard.wipe(b)
 	return v
 }
 

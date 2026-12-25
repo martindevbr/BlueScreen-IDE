@@ -1,7 +1,9 @@
 // As duas caixas do cofre: a que pergunta e a em que se digita. São do Windows, não da página: nenhum script lê o que se
 // digita nem aperta "Sim". Não aparecem em gravações de tela.
 
-import "../nativo"
+import "github.com/martindevbr/guarana/clipboard"
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/frame"
 
 // Um campo da caixa. `keep`: já tem valor, e vazio o mantém.
 struct Ask { label str  secret bool  optional bool  kind str  prefill str  keep bool }
@@ -10,8 +12,8 @@ const _CAPTION = "BlueScreen · Cofre"
 const _FIELDS = 100
 const _SHOW = 50
 
-fn confirm_box(title str, text str, yes str, look nativo.Look) bool {
-	return nativo.ask(nativo.Form{caption: _CAPTION, title: title, parts: [nativo.Part{text: text}], yes: yes, no: "Não", careful: true, secret: true, look: look})
+fn confirm_box(title str, text str, yes str, look forms.Look) bool {
+	return forms.ask(forms.Form{caption: _CAPTION, title: title, parts: [forms.Part{text: text}], yes: yes, no: "Não", careful: true, secret: true, look: look})
 }
 
 // O que está errado no que se digitou, pelo formato do campo; "" quando serve.
@@ -47,17 +49,17 @@ fn _starts(w []byte, m Wide, s str) bool {
 	return true
 }
 
-fn _part(f Ask, id int) nativo.Part {
+fn _part(f Ask, id int) forms.Part {
 	label := f.label
 	if f.keep && f.secret { label += " (em branco: mantém o atual)" } else if f.optional { label += " (opcional)" }
-	kind := nativo.FIELD
-	if f.kind == "multiline" { kind = nativo.TALL }
-	return nativo.Part{kind: kind, id: id, text: label, value: f.prefill, hidden: f.secret}
+	kind := forms.FIELD
+	if f.kind == "multiline" { kind = forms.TALL }
+	return forms.Part{kind: kind, id: id, text: label, value: f.prefill, hidden: f.secret}
 }
 
-// Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com nativo.wipe.
-fn type_box(title str, text str, fields []Ask, look nativo.Look) ?[][]byte {
-	parts := [nativo.Part{text: text}]
+// Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com clipboard.wipe.
+fn type_box(title str, text str, fields []Ask, look forms.Look) ?[][]byte {
+	parts := [forms.Part{text: text}]
 	hidden := make([]int, 0)
 	first := _FIELDS
 	for i, f in fields {
@@ -65,43 +67,43 @@ fn type_box(title str, text str, fields []Ask, look nativo.Look) ?[][]byte {
 		if f.secret && f.kind != "multiline" { append(hidden, _FIELDS + i) }
 		if f.prefill == "" && fields[first - _FIELDS].prefill != "" { first = _FIELDS + i }
 	}
-	if len(hidden) > 0 { append(parts, nativo.Part{kind: nativo.CHECK, id: _SHOW, text: "Mostrar o que eu digito"}) }
-	d := nativo.dialog_open(nativo.Form{caption: _CAPTION, title: title, parts: parts, yes: "Guardar", no: "Cancelar", tells: true, secret: true, look: look}) or return none
-	nativo.SetFocus(d.at[first] or 0)
-	nativo.timer(d.h, nativo.T_GIVE_UP, nativo.PATIENCE)
+	if len(hidden) > 0 { append(parts, forms.Part{kind: forms.CHECK, id: _SHOW, text: "Mostrar o que eu digito"}) }
+	d := forms.open(forms.Form{caption: _CAPTION, title: title, parts: parts, yes: "Guardar", no: "Cancelar", tells: true, secret: true, look: look}) or return none
+	forms.SetFocus(d.at[first] or 0)
+	frame.timer(d.h, forms.GIVE_UP, forms.PATIENCE)
 	edits := map(range_of(len(fields)), i => (d.at[_FIELDS + i] or 0))
 	out := make([][]byte, 0)
 	done := false
-	while e := nativo.dialog_next(d, nativo.DLG_OK) {
-		if e.kind == nativo.EV_TIMER || e.a == nativo.DLG_CANCEL { break }
+	while e := forms.next(d, forms.YES) {
+		if e.kind == frame.EV_TIMER || e.a == forms.NO { break }
 		if e.a == _SHOW {
-			for i in hidden { nativo.hide_letters(d.at[i] or 0, !nativo.is_checked(d, _SHOW)) }
+			for i in hidden { forms.hide_letters(d.at[i] or 0, !forms.is_checked(d, _SHOW)) }
 		}
 		// quem está digitando não esqueceu a caixa aberta
-		if e.a >> 16 == 0x300 { nativo.timer(d.h, nativo.T_GIVE_UP, nativo.PATIENCE) }
-		if e.a != nativo.DLG_OK { continue }
-		out = map(edits, h => nativo.field_wide(h))
+		if e.a >> 16 == 0x300 { frame.timer(d.h, forms.GIVE_UP, forms.PATIENCE) }
+		if e.a != forms.YES { continue }
+		out = map(edits, h => forms.field_wide(h))
 		why := ""
 		for i, f in fields {
 			if why != "" { break }
 			why = wrong(f, out[i], measure(out[i]))
-			if why != "" { nativo.SetFocus(edits[i]) }
+			if why != "" { forms.SetFocus(edits[i]) }
 		}
 		if why == "" {
 			done = true
 			break
 		}
 		wipe_all(out)
-		nativo.dialog_say(d, why)
+		forms.say(d, why)
 	}
-	for h in edits { nativo.field_wipe(h) }
-	nativo.dialog_close(d)
+	for h in edits { forms.field_wipe(h) }
+	forms.dismiss(d)
 	if !done { return none }
 	return out
 }
 
 fn wipe_all(list [][]byte) {
-	for w in list { nativo.wipe(w) }
+	for w in list { clipboard.wipe(w) }
 }
 
 fn range_of(n int) []int {

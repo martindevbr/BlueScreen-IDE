@@ -1,7 +1,7 @@
 // O que só o próprio Automator chama: o processo de um fluxo contando o que fez, e o relógio da agenda. Cada processo tem
 // uma senha que só vale para a execução dele, e nenhuma página nem projeto a vê.
+import "github.com/martindevbr/guarana/shell"
 import "../base"
-import "../win"
 
 fn _secret_ok(a str, b str) bool {
 	if len(a) != len(b) || a == "" { return false }
@@ -65,7 +65,7 @@ fn _help(d Desk, l Live, v Val) !Val {
 			if f.id == word(v, "want") || f.name == word(v, "want") { return f.v }
 		}
 	} else if what == "vault" { return vault_help(d, l, v)? } else if what == "vault_fetch" { return core_fetch(d, get(v, "request"))? } else if what == "count" { return Int(count_call(d, "${l.flow}/${word(v, "key")}", int_at(v, "window"), int_at(v, "limit"))?) } else if what == "notice" { show_notice(d, word(v, "title"), word(v, "text")) } else if what == "open" {
-		if !win.open_with_shell(word(v, "target"), "") { fail oops(422, "o Windows não abriu ${word(v, "target")}: confira o endereço ou o caminho") }
+		if !shell.open(word(v, "target")) { fail oops(422, "o Windows não abriu ${word(v, "target")}: confira o endereço ou o caminho") }
 	} else if what == "alarm" { launch_alarm(d, get(v, "setup")) catch e { fail oops(500, "o alarme não abriu: ${e}") } } else if what == "browser" {
 		// já se sabe de quem ele é antes de a aba existir: se pararem o fluxo agora, ele também fecha
 		profile := word(v, "profile")

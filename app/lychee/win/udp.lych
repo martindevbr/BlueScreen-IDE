@@ -1,5 +1,7 @@
 // Recados curtos para a rede (UDP), para um BlueScreen achar os outros. As funções de std/net não mandam para todos.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "ws2_32.dll" "WSAStartup" fn _udp_start(version int, data ptr) i32
 extern "ws2_32.dll" "socket" fn _udp_new(family int, kind int, protocol int) int
 extern "ws2_32.dll" "bind" fn _udp_bind(s int, addr ptr, n int) i32
@@ -41,7 +43,7 @@ fn udp_new(ip str, port int) int {
 	_udp_set(s, 0xffff, 0x20, on, 4)
 	// quem escuta acorda de dois em dois segundos, para poder parar
 	wait_ := make([]byte, 4, 0)
-	put32(wait_, 0, 2000)
+	sys.put32(wait_, 0, 2000)
 	_udp_set(s, 0xffff, 0x1006, wait_, 4)
 	if port > 0 && _udp_bind(s, _address(ip, port), 16) != 0 {
 		_udp_close(s)

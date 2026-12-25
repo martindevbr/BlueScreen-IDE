@@ -1,5 +1,7 @@
 // Pseudoconsole do Windows (ConPTY): um shell de verdade ligado a dois canos, com cores, tamanho e Ctrl+C.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "kernel32.dll" "CreatePipe" fn _create_pipe(r ptr, w ptr, sec int, size int) int
 extern "kernel32.dll" "CreatePseudoConsole" fn _create_pty(size int, input int, output int, flags int, out ptr) i32
 extern "kernel32.dll" "ResizePseudoConsole" fn _resize_pty(h int, size int) i32
@@ -31,16 +33,16 @@ fn pty_open(program str, args []str, dir str, vars map[str]str, cols int, rows i
 	r := make([]byte, 8, 0)
 	w := make([]byte, 8, 0)
 	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
-	in_r := get64(r, 0)
-	in_w := get64(w, 0)
+	in_r := sys.get64(r, 0)
+	in_w := sys.get64(w, 0)
 	if _create_pipe(r, w, 0, 0) == 0 {
 		code := error_code()
 		close_handle(in_r)
 		close_handle(in_w)
 		fail "não deu para criar o cano: ${why(code)}"
 	}
-	out_r := get64(r, 0)
-	out_w := get64(w, 0)
+	out_r := sys.get64(r, 0)
+	out_w := sys.get64(w, 0)
 	h := make([]byte, 8, 0)
 	res := _create_pty(_size(cols, rows), in_r, out_w, PTY_FLAGS, h)
 	// o pseudoconsole tem cópias próprias destas pontas
@@ -51,7 +53,7 @@ fn pty_open(program str, args []str, dir str, vars map[str]str, cols int, rows i
 		close_handle(out_r)
 		fail "não deu para abrir o pseudoconsole (0x${_hex(res)})"
 	}
-	p := Pty{console: get64(h, 0), input: in_w, output: out_r}
+	p := Pty{console: sys.get64(h, 0), input: in_w, output: out_r}
 	_spawn(p, program, args, dir, vars) catch e {
 		_close_pty(p.console)
 		close_handle(in_w)
@@ -70,29 +72,29 @@ fn _hex(v int) str {
 fn _spawn(p Pty, program str, args []str, dir str, vars map[str]str) ! {
 	size := make([]byte, 8, 0)
 	_attr_init(0, 1, 0, size)
-	list := reserve(get64(size, 0))
+	list := sys.reserve(sys.get64(size, 0))
 	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, PTY_ATTRIBUTE, p.console, 8, 0, 0) == 0 {
 		code := error_code()
-		release(list)
+		sys.release(list)
 		fail why(code)
 	}
 	start := make([]byte, 112, 0)
-	put32(start, 0, 112)
+	sys.put32(start, 0, 112)
 	// sem isto o filho herdaria a saída da própria IDE quando ela foi aberta com a saída desviada
-	put32(start, 60, 0x100)
-	for at in [80, 88, 96] { put64(start, at, -1) }
-	put64(start, 104, list)
+	sys.put32(start, 60, 0x100)
+	for at in [80, 88, 96] { sys.put64(start, at, -1) }
+	sys.put64(start, 104, list)
 	info := make([]byte, 24, 0)
 	// "ignorar Ctrl+C" passa de pai para filho: aberta por um programa assim, a IDE teria terminais surdos ao Ctrl+C
 	_ctrl(0, 0)
-	ok := _create_process(wide(program), wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), wide(replace(dir, "/", "\\")), start, info)
+	ok := _create_process(sys.wide(program), sys.wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), sys.wide(replace(dir, "/", "\\")), start, info)
 	code := error_code()
 	_attr_end(list)
-	release(list)
+	sys.release(list)
 	if ok == 0 { fail why(code) }
-	p.process = get64(info, 0)
-	close_handle(get64(info, 8))
-	p.pid = get32(info, 16)
+	p.process = sys.get64(info, 0)
+	close_handle(sys.get64(info, 8))
+	p.pid = sys.get32(info, 16)
 }
 
 // A próxima leva da saída; "" quando o pseudoconsole fechou. Espera: é para uma thread própria.
@@ -100,7 +102,7 @@ fn pty_read(output int) str {
 	b := make([]byte, 32768, 0)
 	got := make([]byte, 4, 0)
 	if _read(output, b, len(b), got, 0) == 0 { return "" }
-	return str(b[..get32(got, 0)])
+	return str(b[..sys.get32(got, 0)])
 }
 
 fn pty_write(p Pty, text str) bool { return write_pipe(p.input, text) }
@@ -111,7 +113,7 @@ fn write_pipe(pipe int, text str) bool {
 	while at < len(text) {
 		part := bytes(text[at..min(len(text), at + 16384)])
 		if _write(pipe, part, len(part), got, 0) == 0 { return false }
-		at += get32(got, 0)
+		at += sys.get32(got, 0)
 	}
 	return true
 }
@@ -123,7 +125,7 @@ fn process_wait(process int) int {
 	_wait(process, 0xffffffff)
 	code := make([]byte, 4, 0)
 	if _exit_code(process, code) == 0 { return 1 }
-	return get32(code, 0)
+	return sys.get32(code, 0)
 }
 
 // Fecha o pseudoconsole: o Windows avisa e encerra tudo que está ligado a ele. O shell que não sair é encerrado.

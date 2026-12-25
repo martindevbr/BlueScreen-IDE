@@ -1,9 +1,9 @@
 // A conferência de um arquivo: o que vale para qualquer texto, as regras do formato, a ferramenta da linguagem quando
 // ela existe, ou um plugin que se ofereceu (gancho "lint").
 
+import "github.com/martindevbr/guarana/sys"
 import "../base"
 import "../hub"
-import "../win"
 
 // O que o plugin respondeu; none quando nenhum quis este arquivo. O argumento é o texto, no lint ao vivo.
 struct Asker { ask fn(?str) ?Result }
@@ -63,7 +63,7 @@ fn _utf16(data str) str {
 	if !little {
 		for i in 0..len(b) / 2 { swap(b, 2 * i, 2 * i + 1) }
 	}
-	return win.narrow(b, len(b) / 2)
+	return sys.narrow(b, len(b) / 2)
 }
 
 // O arquivo como está no disco.

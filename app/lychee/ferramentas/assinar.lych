@@ -6,6 +6,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/hash"
+import "github.com/martindevbr/guarana/clipboard"
 import "../atualizar"
 import "../nativo"
 import "../win"
@@ -23,7 +24,7 @@ fn main() ! {
 		k := random_bytes(32)
 		public := ecdsa_public("P-256", k)?
 		win.save(a[1], base64_encode(nativo.seal_bytes(k, _SALT) or fail "não deu para cifrar"))?
-		nativo.wipe(k)
+		clipboard.wipe(k)
 		println(hex_encode(public))
 		return
 	}
@@ -32,7 +33,7 @@ fn main() ! {
 		k := _key(a[3])?
 		sum := hex_encode(sha256(bytes(win.read_all_of(a[1])?)))
 		s := ecdsa_sign("P-256", k, sha256(bytes(atualizar.signed_text(a[2], sum))))?
-		nativo.wipe(k)
+		clipboard.wipe(k)
 		win.save("${a[1]}.assinatura", base64_encode(s) + "\n")?
 		println("${a[1]}.assinatura  ${a[2]}  ${sum}")
 		return

@@ -1,9 +1,10 @@
-// Põe ícone, versão e manifesto num programa pronto:   lychee run selar.lych <programa.exe> <ícone.ico> <versão> <descrição>
+// Põe ícone, versão e manifesto num programa pronto, e tira o console dele:
+//   lychee run selar.lych <programa.exe> <ícone.ico> <versão> <descrição>
 
-import "../nativo"
+import "github.com/martindevbr/guarana/stamp"
 
 fn main() ! {
 	a := args()
-	nativo.stamp_program(a[0], a[1], nativo.About{name: "BlueScreen", description: a[3], company: "Martin Hartfelder", copyright: "© Martin Hartfelder. Todos os direitos reservados.", version: a[2], file: "BlueScreen.exe"}, true)?
+	stamp.program(a[0], stamp.About{name: "BlueScreen", description: a[3], company: "Martin Hartfelder", copyright: "© Martin Hartfelder. Todos os direitos reservados.", version: a[2], icon: a[1]})?
 	println("${a[0]}: ${a[3]} ${a[2]}")
 }

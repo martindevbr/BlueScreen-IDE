@@ -2,34 +2,45 @@
 // dois canais.
 
 import "std/math"
+import "github.com/martindevbr/guarana/sys"
 import "../win"
 
 struct Sound { client int  capture int  rate int  channels int  bits int  real bool }
 
-fn _int_at(p int) int { return win.signed32(win.read64(p)) }
+fn _int_at(p int) int { return sys.signed32(sys.read64(p)) }
+
+// Um método que quer saber por qual interface se pede a resposta.
+fn _ask(obj int, slot int, iid str, more []int) int {
+	id := sys.held_bytes(sys.guid(iid))
+	list := [id]
+	append(list, more...)
+	r := sys.com_out(obj, slot, list)
+	sys.release(id)
+	return r
+}
 
 fn sound_open() !Sound {
-	list := win.com_create("bcde0395-e52f-467c-8e3d-c4579291692e", "a95664d2-9614-4f35-a746-de8db63617e6")?
-	device := win.com_out(list, 4, [0, 0])
-	win.com_free(list)
+	list := sys.com_create("bcde0395-e52f-467c-8e3d-c4579291692e", "a95664d2-9614-4f35-a746-de8db63617e6")?
+	device := sys.com_out(list, 4, [0, 0])
+	sys.com_free(list)
 	if device == 0 { fail "nenhuma saída de som" }
-	client := com_ask(device, 3, "1cb9ad4c-dbfa-4c32-b178-c2f568a703b2", [23, 0])
-	win.com_free(device)
+	client := _ask(device, 3, "1cb9ad4c-dbfa-4c32-b178-c2f568a703b2", [23, 0])
+	sys.com_free(device)
 	if client == 0 { fail "a saída de som não respondeu" }
-	format := win.com_out(client, 8, [])
+	format := sys.com_out(client, 8, [])
 	if format == 0 {
-		win.com_free(client)
+		sys.com_free(client)
 		fail "a saída de som não disse o formato"
 	}
-	f := win.peek(format, 18)
-	kind := win.get32(f, 0) & 0xffff
-	s := Sound{client: client, channels: max(1, win.get32(f, 0) >> 16), rate: win.get32(f, 4), bits: win.get32(f, 14) & 0xffff}
+	f := sys.peek(format, 18)
+	kind := sys.get32(f, 0) & 0xffff
+	s := Sound{client: client, channels: max(1, sys.get32(f, 0) >> 16), rate: sys.get32(f, 4), bits: sys.get32(f, 14) & 0xffff}
 	// 0xfffe: o tipo de verdade vem depois, e só o primeiro número muda
 	s.real = kind == 3 || (kind == 0xfffe && _int_at(format + 24) == 3)
-	code := win.com_call(client, 3, [0, 0x20000, 2000000, 0, format, 0])
-	win.com_mem_free(format)
-	if code == 0 { s.capture = com_ask(client, 14, "c8adbd64-e71e-48a0-a4de-185c395cd317", []) }
-	if s.capture == 0 || win.com_call(client, 10, []) != 0 {
+	code := sys.com_call(client, 3, [0, 0x20000, 2000000, 0, format, 0])
+	sys.com_mem_free(format)
+	if code == 0 { s.capture = _ask(client, 14, "c8adbd64-e71e-48a0-a4de-185c395cd317", []) }
+	if s.capture == 0 || sys.com_call(client, 10, []) != 0 {
 		sound_close(s)
 		fail "o Windows não deixou ouvir a saída de som: ${win.why(code)}"
 	}
@@ -37,29 +48,29 @@ fn sound_open() !Sound {
 }
 
 fn sound_close(s Sound) {
-	win.com_call(s.client, 11, [])
-	win.com_free(s.capture)
-	win.com_free(s.client)
+	sys.com_call(s.client, 11, [])
+	sys.com_free(s.capture)
+	sys.com_free(s.client)
 }
 
 // O que tocou desde a última vez; "" quando nada. Falha quando a saída sumiu (fone desligado).
 fn sound_read(s Sound) !str {
 	out := make([]byte, 0)
-	at := win.reserve(24)
+	at := sys.reserve(24)
 	while true {
-		if win.com_call(s.capture, 5, [at]) != 0 {
-			win.release(at)
+		if sys.com_call(s.capture, 5, [at]) != 0 {
+			sys.release(at)
 			fail "a saída de som mudou"
 		}
 		if _int_at(at) == 0 { break }
-		if win.com_call(s.capture, 3, [at, at + 8, at + 16, 0, 0]) != 0 { break }
-		data := win.read64(at)
+		if sys.com_call(s.capture, 3, [at, at + 8, at + 16, 0, 0]) != 0 { break }
+		data := sys.read64(at)
 		frames := _int_at(at + 8)
 		quiet := _int_at(at + 16) & 2 != 0
-		if quiet || data == 0 { append_zeros(out, 8 * frames) } else { push(out, str(_stereo(s, win.peek(data, frames * s.channels * s.bits / 8), frames))) }
-		win.com_call(s.capture, 4, [frames])
+		if quiet || data == 0 { append_zeros(out, 8 * frames) } else { push(out, str(_stereo(s, sys.peek(data, frames * s.channels * s.bits / 8), frames))) }
+		sys.com_call(s.capture, 4, [frames])
 	}
-	win.release(at)
+	sys.release(at)
 	return str(out)
 }
 
@@ -77,7 +88,7 @@ fn _stereo(s Sound, b []byte, frames int) []byte {
 			} else if size >= 2 && size <= 4 {
 				v := 0
 				for k in 0..size { v = v | int(b[from + k]) << (8 * (4 - size + k)) }
-				win.put32(out, 8 * i + 4 * c, float32_bits(float(win.signed32(v)) / 2147483648.0))
+				sys.put32(out, 8 * i + 4 * c, float32_bits(float(sys.signed32(v)) / 2147483648.0))
 			}
 		}
 	}

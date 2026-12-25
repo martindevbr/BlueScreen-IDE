@@ -10,6 +10,10 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/url"
+import "github.com/martindevbr/guarana/forms"
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/sys"
 import "atualizar"
 import "automator"
 import "base"
@@ -124,7 +128,7 @@ struct Start { home str  dir str  root str  port int  devtools bool }
 
 // `ticket`: a entrada da página (entry/).
 fn _window(x Start, h hub.Hub, mode str, title str, query str, ticket str) janela.Options {
-	return janela.Options{url: entry.with_ticket("http://127.0.0.1:${x.port}/${query}", ticket), home: x.home, loader: base.parent(base.absolute(exe_path(), x.dir)) + "\\WebView2Loader.dll", data: x.home + "\\WebView2", devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
+	return janela.Options{url: entry.with_ticket("http://127.0.0.1:${x.port}/${query}", ticket), home: x.home, devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
 }
 
 // Um documento aberto pelo Windows: um processo à parte, numa porta livre qualquer, sem mexer na IDE que estiver aberta.
@@ -193,7 +197,7 @@ fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
 	if dir != "" { query = "?projeto=${url_encode(dir)}" }
 	o := _window(x, hub.hub_start(), "ide", "BlueScreen", query, _ticket_from(x, t))
 	o.guest = true
-	if !window || janela.run(o) != "" { win.open_with_shell(o.url, "") }
+	if !window || janela.run(o) != "" { shell.open(o.url) }
 	exit(0)
 	return true
 }
@@ -236,7 +240,7 @@ fn _ide(x Start, window bool, web bool) {
 		if problem != "" { janela.run_browser(o, problem) }
 		exit(0)
 	}
-	if web { win.open_with_shell(o.url, "") }
+	if web { shell.open(o.url) }
 	while !stopping() { sleep(500) }
 }
 
@@ -256,7 +260,7 @@ fn _uninstall(silent bool) {
 	dir := base.parent(base.absolute(exe_path(), "C:\\"))
 	if len(atualizar.installed(dir)) == 0 { _fatal(_home(dir), "Este BlueScreen não foi instalado: basta apagar a pasta dele.") }
 	if !silent {
-		yes := nativo.ask(nativo.Form{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", parts: [nativo.Part{text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}."}], yes: "Desinstalar", no: "Cancelar", look: nativo.Look{dark: true}})
+		yes := forms.ask(forms.Form{caption: instalar.TITLE, title: "Desinstalar o BlueScreen?", parts: [forms.Part{text: "Saem o programa, os atalhos e o \"Abrir com\".\n\nSuas configurações, o cofre e os dados dos plugins ficam em ${_home(dir)}."}], yes: "Desinstalar", no: "Cancelar", look: forms.Look{dark: true}})
 		if !yes { return }
 	}
 	instalar.start_removal(dir) catch e { _fatal(_home(dir), "Não deu para desinstalar: ${e}") }
@@ -288,8 +292,8 @@ fn _settle(home str, a []str) {
 fn main() {
 	nativo.system_dlls_only()
 	if automator.helper() { return }
-	nativo.console()
-	nativo.dpi_aware()
+	sys.console()
+	frame.dpi_aware()
 	here := win.current_dir()
 	a := args()
 	if len(a) > 0 && a[0] == atualizar.GUARD {

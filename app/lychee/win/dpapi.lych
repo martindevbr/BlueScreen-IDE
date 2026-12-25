@@ -1,14 +1,16 @@
 // A cifra do Windows para guardar senhas: só este usuário, neste PC, decifra. `purpose` amarra o que foi cifrado ao uso:
 // o mesmo texto cifrado para outra coisa não abre.
 
+import "github.com/martindevbr/guarana/sys"
+
 extern "crypt32.dll" "CryptProtectData" fn _protect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
 extern "crypt32.dll" "CryptUnprotectData" fn _unprotect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
 extern "kernel32.dll" "LocalFree" fn _local_free(p int) int
 
 fn _blob(n int, p int) []byte {
 	b := make([]byte, 16, 0)
-	put32(b, 0, n)
-	put64(b, 8, p)
+	sys.put32(b, 0, n)
+	sys.put64(b, 8, p)
 	return b
 }
 
@@ -17,21 +19,21 @@ fn seal(plain str, purpose str) !str { return _crypt(plain, purpose, true)? }
 fn unseal(sealed str, purpose str) !str { return _crypt(sealed, purpose, false)? }
 
 fn _crypt(data str, purpose str, on bool) !str {
-	d := reserve(len(data) + 1)
-	poke(d, bytes(data))
-	e := reserve(len(purpose) + 1)
-	poke(e, bytes(purpose))
+	d := sys.reserve(len(data) + 1)
+	sys.poke(d, bytes(data))
+	e := sys.reserve(len(purpose) + 1)
+	sys.poke(e, bytes(purpose))
 	out := make([]byte, 16, 0)
 	// 1: nunca abrir uma janela
 	ok := 0
 	if on { ok = _protect(_blob(len(data), d), 0, _blob(len(purpose), e), 0, 0, 1, out) } else { ok = _unprotect(_blob(len(data), d), 0, _blob(len(purpose), e), 0, 0, 1, out) }
 	code := error_code()
-	poke(d, make([]byte, len(data) + 1, 0))
-	release(d)
-	release(e)
+	sys.poke(d, make([]byte, len(data) + 1, 0))
+	sys.release(d)
+	sys.release(e)
 	if ok == 0 { fail why(code) }
-	p := get64(out, 8)
-	got := str(peek(p, get32(out, 0)))
+	p := sys.get64(out, 8)
+	got := str(sys.peek(p, sys.get32(out, 0)))
 	_local_free(p)
 	return got
 }

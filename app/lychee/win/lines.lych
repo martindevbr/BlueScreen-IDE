@@ -1,6 +1,9 @@
 // A saída de um programa em linhas, como os do Windows escrevem de verdade: `\r` sozinho também quebra (barra de
 // progresso), linha sem fim vem em pedaços, e o que não é UTF-8 é lido pela página de código do console ou do sistema.
 
+import "github.com/martindevbr/guarana/sys"
+
+extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
 extern "kernel32.dll" "GetLocaleInfoW" fn _locale(id int, what int, buf ptr, n int) i32
 
 const MAX_LINE = 65536
@@ -70,18 +73,18 @@ fn whole_letters(s str) str { return s[.._whole_letters(s, 0, len(s))] }
 
 fn _utf8(s str) bool {
 	if s == "" { return true }
-	return _to_wide(UTF8, 8, s, len(s), make([]byte, 2 * len(s), 0), len(s)) > 0
+	return _to_wide(65001, 8, s, len(s), make([]byte, 2 * len(s), 0), len(s)) > 0
 }
 
 fn _code_page(what int) int {
 	b := make([]byte, 32, 0)
 	n := _locale(0x0800, what, b, 16)
-	return parse_int(narrow(b, max(0, n - 1))) or 1252
+	return parse_int(sys.narrow(b, max(0, n - 1))) or 1252
 }
 
 fn _from_page(s str, page int) str {
 	b := make([]byte, 2 * len(s), 0)
-	return narrow(b, _to_wide(page, 0, s, len(s), b, len(s)))
+	return sys.narrow(b, _to_wide(page, 0, s, len(s), b, len(s)))
 }
 
 // Bytes de um programa como texto. Entre a página do console (850) e a do sistema (1252) fica a que dá mais letras: a

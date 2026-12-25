@@ -4,6 +4,7 @@
 import "std/encoding"
 import "std/http"
 import "std/json"
+import "github.com/martindevbr/guarana/sys"
 import "../base"
 import "../hub"
 import "../kits"
@@ -227,7 +228,7 @@ fn bundle_hash(items []Item) !str {
 	d := win.digest_new("SHA256")?
 	for x in list {
 		size := make([]byte, 8, 0)
-		win.put64(size, 0, len(x.data))
+		sys.put64(size, 0, len(x.data))
 		win.digest_add(d, x.path + "\x00" + str(size))
 		win.digest_add(d, x.data)
 	}

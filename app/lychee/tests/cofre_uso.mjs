@@ -6,7 +6,7 @@ const here = f => fileURLToPath(new URL('./' + f, import.meta.url));
 const run = (f, ...a) => execFileSync('python', [here(f), ...a.map(String)], { encoding: 'utf8' }).trim();
 await fresh(HOME);
 const o = open(['--no-open']); const pid = () => o.p.pid;
-const box = () => { const l = run('janela.py', pid(), 'lista').split('\n').find(x => x.includes('BlueScreenDialogo')); return l && l.split('|')[0]; };
+const box = () => { const l = run('janela.py', pid(), 'lista').split('\n').find(x => x.includes('GuaranaForm')); return l && l.split('|')[0]; };
 const parts = h => run('janela.py', pid(), 'filhos', h).split('\n').map(l => { const [id, c, t] = l.trim().split('|'); return { id, c, t }; });
 const wait = async () => { let h; await until(() => (h = box()), 5000); await sleep(250); return h; };
 const post = b => api('vault', b).then(async r => ({ status: r.status, text: await r.text() }));

@@ -7,8 +7,8 @@
 //   delete    { name }
 
 import "std/json"
+import "github.com/martindevbr/guarana/clipboard"
 import "../base"
-import "../nativo"
 
 const _BAD_NAME = "nome inválido: use letras, números, _ . - (até 64)"
 
@@ -127,7 +127,7 @@ fn _hint(w []byte, m Wide) str {
 	}
 	put_wide(o, w, Wide{from: m.from, to: end}, false)
 	t := str(o.b[..o.n])
-	nativo.wipe(o.b)
+	clipboard.wipe(o.b)
 	maker := contains(["AKIA", "ASIA", "eyJh"], t) || (is_letter(t[0]) && contains(["_", "-"], t[len(t) - 1..]) && all(bytes(t), c => (is_letter(c) || is_digit(c) || c == '_' || c == '-')))
 	if maker { return t }
 	return ""
@@ -136,13 +136,13 @@ fn _hint(w []byte, m Wide) str {
 fn _paste(v Vault, b Json, name str) ! {
 	cur := entry_of(_read(v)?, name)
 	r := _reach(b, cur)?
-	number := nativo.GetClipboardSequenceNumber()
-	w := nativo.clipboard_wide()
+	number := clipboard.version()
+	w := clipboard.read()
 	_paste_text(v, b, name, cur != none, r, w, number) catch e {
-		nativo.wipe(w)
+		clipboard.wipe(w)
 		fail e
 	}
-	nativo.wipe(w)
+	clipboard.wipe(w)
 }
 
 fn _paste_text(v Vault, b Json, name str, exists bool, r _Reach, w []byte, number int) ! {
@@ -162,7 +162,7 @@ fn _paste_text(v Vault, b Json, name str, exists bool, r _Reach, w []byte, numbe
 	put_wide(o, w, m, false)
 	_store(v, b, name, r, seal_out(o)?, [], hint, m.letters)?
 	// se a pessoa copiou outra coisa enquanto a caixa estava aberta, a cópia nova é dela
-	if clear && nativo.GetClipboardSequenceNumber() == number { nativo.clipboard_clear() }
+	if clear && clipboard.version() == number { clipboard.clear() }
 }
 
 fn _enter(v Vault, b Json, name str) ! {
@@ -181,10 +181,10 @@ fn _enter(v Vault, b Json, name str) ! {
 	}
 	if len(fields) == 0 { fields = preset("token") }
 	_type(v, b, name, cur, r, fields, was, old) catch e {
-		nativo.wipe(old)
+		clipboard.wipe(old)
 		fail e
 	}
-	nativo.wipe(old)
+	clipboard.wipe(old)
 }
 
 fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, was []Field, old []byte) ! {
@@ -251,7 +251,7 @@ fn _typed(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, at ma
 	}
 	_plain_text(o, "}")
 	if !some {
-		nativo.wipe(o.b)
+		clipboard.wipe(o.b)
 		fail base.oops(400, "nada digitado")
 	}
 	_store(v, b, name, r, seal_out(o)?, fields, hint, letters)?
@@ -259,7 +259,7 @@ fn _typed(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, at ma
 
 // O que foi colado na caixa e ainda está na área de transferência sai de lá.
 fn _forget_copy(typed [][]byte, fields []Field) {
-	c := nativo.clipboard_wide()
+	c := clipboard.read()
 	m := measure(c)
 	for i, w in typed {
 		k := measure(w)
@@ -267,11 +267,11 @@ fn _forget_copy(typed [][]byte, fields []Field) {
 		same := true
 		for j in 0..2 * (k.to - k.from) { same = same && w[2 * k.from + j] == c[2 * m.from + j] }
 		if same {
-			nativo.clipboard_clear()
+			clipboard.clear()
 			break
 		}
 	}
-	nativo.wipe(c)
+	clipboard.wipe(c)
 }
 
 fn _alias(j Json, name str, old str) str {

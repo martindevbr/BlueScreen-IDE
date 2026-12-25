@@ -1,20 +1,11 @@
-// O que é do Explorer: mostrar um arquivo, mandar para a Lixeira, abrir um endereço, escolher uma pasta.
+// A Lixeira e a pasta em que o programa está.
 
-extern "shell32.dll" "ShellExecuteW" fn _execute(owner int, verb ptr, what ptr, args ptr, dir int, show int) int
+import "github.com/martindevbr/guarana/sys"
+
 extern "shell32.dll" "SHFileOperationW" fn _file_operation(op ptr) i32
-extern "shell32.dll" "SHCreateItemFromParsingName" fn _shell_item(path ptr, bind int, iid ptr, out ptr) i32
 extern "kernel32.dll" "SetCurrentDirectoryW" fn _set_dir(path ptr) i32
 
-fn enter(dir str) bool { return _set_dir(wide(dir)) != 0 }
-
-// Abre com o programa que o Windows usa para isso. `args` só faz sentido para programas.
-fn open_with_shell(what str, args str) bool { return _execute(0, wide("open"), wide(what), wide(args), 0, 1) > 32 }
-
-// Mostra a pasta, ou a pasta do arquivo com ele escolhido.
-fn reveal(path str) bool {
-	if folder(path) { return open_with_shell(path, "") }
-	return open_with_shell("explorer.exe", "/select,\"${path}\"")
-}
+fn enter(dir str) bool { return _set_dir(sys.wide(dir)) != 0 }
 
 // Os testes dizem em BLUESCREEN_SEM_LIXEIRA qual é a pasta deles: só o que está dentro dela some de vez, para não encher
 // a Lixeira da pessoa.
@@ -34,54 +25,20 @@ fn to_trash(paths []str) ! {
 		return
 	}
 	from := make([]byte, 0)
-	for p in paths { push(from, str(wide(replace(p, "/", "\\")))) }
+	for p in paths { push(from, str(sys.wide(replace(p, "/", "\\")))) }
 	append(from, byte(0))
 	append(from, byte(0))
-	list := reserve(len(from))
-	poke(list, from)
+	list := sys.reserve(len(from))
+	sys.poke(list, from)
 	op := make([]byte, 56, 0)
-	put32(op, 8, 3)
-	put64(op, 16, list)
+	sys.put32(op, 8, 3)
+	sys.put64(op, 16, list)
 	// com Lixeira, sem perguntas nem janelas; sem Lixeira (rede, pendrive) o Windows pergunta antes de apagar de vez
-	put32(op, 32, 0x4454)
+	sys.put32(op, 32, 0x4454)
 	code := _file_operation(op)
-	release(list)
+	sys.release(list)
 	if code != 0 { fail "o Windows recusou (código ${code}); o arquivo pode estar aberto em outro programa" }
-	if get32(op, 36) != 0 { fail "a exclusão foi cancelada" }
-}
-
-// A janela de escolher pasta do Windows; `none` quando se cancela. `owner` é a janela por cima da qual ela fica (0: nenhuma).
-fn pick_folder(title str, start str, owner int) !?str {
-	com_start()
-	d := com_create("dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7", "d57c7288-d4ad-4768-be02-9d969532d960")?
-	// só pastas, e só as que têm caminho
-	com_call(d, 9, [0x60])
-	name := wide(title)
-	text := reserve(len(name))
-	poke(text, name)
-	com_call(d, 17, [text])
-	at := make([]byte, 8, 0)
-	if _shell_item(wide(start), 0, guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), at) == 0 {
-		com_call(d, 12, [get64(at, 0)])
-		com_free(get64(at, 0))
-	}
-	picked := _picked(d, owner)
-	release(text)
-	com_free(d)
-	return picked
-}
-
-fn _picked(d int, owner int) ?str {
-	if com_call(d, 3, [owner]) != 0 { return none }
-	item := com_out(d, 20, [])
-	if item == 0 { return none }
-	name := com_out(item, 5, [0x80058000])
-	com_free(item)
-	if name == 0 { return none }
-	n := _length(name)
-	path := narrow(peek(name, 2 * n), n)
-	com_mem_free(name)
-	return path
+	if sys.get32(op, 36) != 0 { fail "a exclusão foi cancelada" }
 }
 
 test "sem Lixeira só na pasta do teste" {
