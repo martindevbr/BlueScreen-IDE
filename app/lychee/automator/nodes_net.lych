@@ -2,16 +2,6 @@
 import "std/encoding"
 import "std/url"
 
-fn net_nodes(t map[str]fn(Job) !Val) {
-	t["http.request"] = _request
-	t["http.download"] = _download
-	t["mcp.call"] = _mcp
-	t["notify.chat"] = _chat
-	t["dynatrace.problems"] = _problems
-	t["dynatrace.metric"] = _metric
-	t["dynatrace.event"] = _event
-}
-
 fn headers_of(v Val) map[str]str {
 	h := make(map[str]str)
 	for k, x in fields(json_in(v)) {
@@ -47,13 +37,13 @@ fn _request(j Job) !Val {
 	q := _ask_of(j.p)?
 	h := headers_of(get(j.p, "headers"))
 	_login(j.p, h)?
-	return out(body_val(_good(fetch_for(j.w, q.method, word(j.p, "url"), h, q.body, whole(get(j.p, "timeout")) or 30000)?, "o servidor", 500)?))
+	return body_val(_good(fetch_for(j.w, q.method, word(j.p, "url"), h, q.body, whole(get(j.p, "timeout")) or 30000)?, "o servidor", 500)?)
 }
 
 fn _download(j Job) !Val {
 	path := path_of(j.p, "path")?
 	save_file(path, _good(fetch_for(j.w, "GET", word(j.p, "url"), make(map[str]str), "", 120000)?, "o servidor", 0)?.body)?
-	return out(Txt(path))
+	return Txt(path)
 }
 
 // Manda um valor como JSON.
@@ -105,7 +95,7 @@ fn _mcp(j Job) !Val {
 	}, () => call(2, "tools/call", Obj({"name": Txt(tool), "arguments": args}))?)?
 	v := _rpc_result(answer, 2)?
 	if flag(v, "isError") { fail oops(422, "ferramenta MCP falhou: ${val_text(v)}") }
-	return out(v)
+	return v
 }
 
 // ---------- integrações ----------
@@ -116,7 +106,7 @@ fn _chat(j Job) !Val {
 	text := text_of(j.p, "text")
 	body := pick(word(j.p, "service") == "discord", {"content": Txt(_cut(text, 2000))}, {"text": Txt(text)})
 	_good(send_json(j.w, url, make(map[str]str), Obj(body), 30000)?, "o serviço", 200)?
-	return out(j.input)
+	return j.input
 }
 
 fn _dynatrace(j Job, method str, path str, body str) !Val {
@@ -141,7 +131,7 @@ fn problem_rows(v Val) Val {
 
 fn _problems(j Job) !Val {
 	which := pick(word(j.p, "status") == "closed", "closed", "open")
-	return out(problem_rows(_dynatrace(j, "GET", "/api/v2/problems?pageSize=${int_in(j.p, "limit", 50, 1, 500)}${pick(word(j.p, "status") == "all", "", "&problemSelector=status(%22${which}%22)")}", "")?))
+	return problem_rows(_dynatrace(j, "GET", "/api/v2/problems?pageSize=${int_in(j.p, "limit", 50, 1, 500)}${pick(word(j.p, "status") == "all", "", "&problemSelector=status(%22${which}%22)")}", "")?)
 }
 
 fn metric_series(v Val) Val {
@@ -161,7 +151,7 @@ fn metric_series(v Val) Val {
 fn _metric(j Job) !Val {
 	selector := needed(j.p, "selector", "informe a métrica")?
 	v := _dynatrace(j, "GET", "/api/v2/metrics/query?metricSelector=${url_encode(selector)}&from=${url_encode(either(trimmed(j.p, "from"), "now-1h"))}", "")?
-	return out(Obj({"metric": Txt(selector), "series": metric_series(v)}))
+	return Obj({"metric": Txt(selector), "series": metric_series(v)})
 }
 
 fn _event(j Job) !Val {
@@ -170,7 +160,7 @@ fn _event(j Job) !Val {
 	more := nothing()
 	for k, v in fields(get(j.p, "properties")) { put(more, k, Txt(shown(v))) }
 	if more != nothing() { put(body, "properties", more) }
-	return out(_dynatrace(j, "POST", "/api/v2/events/ingest", val_text(body))?)
+	return _dynatrace(j, "POST", "/api/v2/events/ingest", val_text(body))?
 }
 
 test "respostas de MCP e do Dynatrace" {

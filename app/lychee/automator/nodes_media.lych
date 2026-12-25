@@ -3,18 +3,6 @@
 import "../base"
 import "../win"
 
-fn media_nodes(t map[str]fn(Job) !Val) {
-	for k in ["resize", "convert", "crop", "rotate", "info"] { t["image.${k}"] = _image }
-	t["audio.convert"] = _sound_only
-	t["video.audio"] = _sound_only
-	t["audio.trim"] = _trim
-	t["video.trim"] = _trim
-	t["audio.volume"] = _volume
-	t["video.convert"] = _video
-	t["video.frame"] = _frame
-	t["media.info"] = _media_info
-}
-
 fn _media_in(p Val) !str {
 	if bare_path(text_of(p, "file")) == "" { fail wrong("informe o arquivo") }
 	f := path_of(p, "file")?
@@ -47,7 +35,7 @@ fn _image(j Job) !Val {
 	vars := {"BS_IN": input, "BS_OUT": to, "BS_OP": op, "BS_Q": str(min(100, max(1, _amount(j.p, "quality")))), "BS_TURN": _choice(j.p, "turn", "Rotate90FlipNone Rotate270FlipNone Rotate180FlipNone RotateNoneFlipX RotateNoneFlipY")}
 	for name, key in ({"BS_W": "width", "BS_H": "height", "BS_X": "x", "BS_Y": "y"}) { vars[name] = str(_amount(j.p, key)) }
 	r := powershell_or(j.w, embed("scripts/imagem.ps1"), 120000, vars, "a imagem não pôde ser tratada: ")?
-	return out(pick(op == "info", val_parse(clean(r)) or Txt(r), Txt(to)))
+	return pick(op == "info", val_parse(clean(r)) or Txt(r), Txt(to))
 }
 
 fn _ff(program str, args []str) !str {
@@ -62,7 +50,7 @@ fn _ff(program str, args []str) !str {
 fn _ffmpeg(input str, args str, to str) !Val {
 	all := map(split(args, " "), a => replace(a, "{{entrada}}", input))
 	_ff("ffmpeg", plus(["-hide_banner", "-loglevel", "error", "-y"], plus(filter(all, a => a != ""), [to])))?
-	return out(Txt(to))
+	return Txt(to)
 }
 
 // Uma opção de tempo em segundos (90, 1.5) ou hh:mm:ss; sem o campo, nada.
@@ -123,7 +111,7 @@ fn media_summary(v Val) Val {
 
 fn _media_info(j Job) !Val {
 	raw := _ff("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", _media_in(j.p)?])?
-	return out(media_summary(val_parse(raw) or fail oops(422, "o FFmpeg não reconheceu o arquivo")))
+	return media_summary(val_parse(raw) or fail oops(422, "o FFmpeg não reconheceu o arquivo"))
 }
 
 test "mídia" {

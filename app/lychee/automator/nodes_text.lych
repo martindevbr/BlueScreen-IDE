@@ -2,17 +2,6 @@
 import "../base"
 import "../rx"
 
-fn text_nodes(t map[str]fn(Job) !Val) {
-	t["util.text"] = j => out(get(j.p, "text"))
-	t["text.replace"] = _replace_text
-	t["text.extract"] = _extract
-	t["text.split"] = _split_text
-	t["text.join"] = _join_list
-	t["text.case"] = _change_case
-	t["text.count"] = j => out(Obj({"chars": Int(base.rune_count(text_of(j.p, "text"))), "words": Int(len(split_words(text_of(j.p, "text")))), "lines": Int(len(lines(text_of(j.p, "text"))))}))
-	t["text.number"] = _write_number
-}
-
 fn _user_regex(pattern str) !rx.Prog { return regex(pattern) catch e { fail wrong("expressão regular inválida: ${e}") } }
 
 fn matches(pattern str, s str) !bool { return rx.captures(_user_regex(pattern)?, s, 0)? != none }
@@ -44,8 +33,8 @@ fn _replace_text(j Job) !Val {
 	what := text_of(j.p, "find")
 	to := text_of(j.p, "replace")
 	if what == "" { fail wrong("informe o que procurar") }
-	if word(j.p, "regex") == "yes" { return out(Txt(replace_all(_user_regex(what)?, text, to)?)) }
-	return out(Txt(replace(text, what, to)))
+	if word(j.p, "regex") == "yes" { return Txt(replace_all(_user_regex(what)?, text, to)?) }
+	return Txt(replace(text, what, to))
 }
 
 fn _escape_rx(s str) str { return base.literal(clean(s)) }
@@ -85,7 +74,7 @@ fn _pattern_of(p Val) !str {
 fn _extract(j Job) !Val {
 	// com um grupo na expressão, é ele que sai
 	found := map(every_match(_user_regex(_pattern_of(j.p)?)?, text_of(j.p, "text"))?, h => Txt(clean(either(nth(h.groups, 1) or "", h.text))))
-	return out(pick(word(j.p, "all") == "all", Arr(found), first(found) or Txt("")))
+	return pick(word(j.p, "all") == "all", Arr(found), first(found) or Txt(""))
 }
 
 fn _separator(p Val, comma str) str { return {"comma": comma, "semicolon": ";", "space": " ", "custom": text_of(p, "separator")}[word(p, "by")] or "\n" }
@@ -93,7 +82,7 @@ fn _separator(p Val, comma str) str { return {"comma": comma, "semicolon": ";", 
 fn _split_text(j Job) !Val {
 	sep := _separator(j.p, ",")
 	if sep == "" { fail wrong("informe o separador") }
-	return out(strs(filter(map(split(text_of(j.p, "text"), sep), x => clean(x)), x => x != "")))
+	return strs(filter(map(split(text_of(j.p, "text"), sep), x => clean(x)), x => x != ""))
 }
 
 // A lista pode chegar como lista de verdade ou como texto em JSON; um valor só fica como está.
@@ -101,10 +90,10 @@ fn _join_list(j Job) !Val {
 	v := get(j.p, "list")
 	if is_txt(v) {
 		x := val_parse(txt(v)) or Nil
-		if !is_arr(x) { return out(v) }
+		if !is_arr(x) { return v }
 		v = x
 	}
-	return out(Txt(pick(is_arr(v), join(map(items(v), x => shown(x)), _separator(j.p, ", ")), shown(v))))
+	return Txt(pick(is_arr(v), join(map(items(v), x => shown(x)), _separator(j.p, ", ")), shown(v)))
 }
 
 fn upper_text(s str) str { return upper(replace(replace(s, "ß", "SS"), "µ", "Μ")) }
@@ -118,8 +107,8 @@ fn _title(s str) !str {
 fn _change_case(j Job) !Val {
 	t := text_of(j.p, "text")
 	m := word(j.p, "mode")
-	if m == "title" { return out(Txt(_title(t)?)) }
-	return out(Txt({"upper": upper_text(t), "lower": folded(t), "lines": join(filter(map(lines(t), l => trim_end(l)), l => clean(l) != ""), "\n")}[m] or clean(t)))
+	if m == "title" { return Txt(_title(t)?) }
+	return Txt({"upper": upper_text(t), "lower": folded(t), "lines": join(filter(map(lines(t), l => trim_end(l)), l => clean(l) != ""), "\n")}[m] or clean(t))
 }
 
 // ---------- números escritos ----------
@@ -158,23 +147,21 @@ fn decimals_of(p Val) int { return int_in(p, "decimals", 2, 0, 10) }
 
 fn _write_number(j Job) !Val {
 	s := br_format(need_number(j.p, "value", "número")?, decimals_of(j.p))
-	return out(Txt({"money": "R\$ ${s}", "percent": s + "%"}[either(word(j.p, "style"), "money")] or s))
+	return Txt({"money": "R\$ ${s}", "percent": s + "%"}[either(word(j.p, "style"), "money")] or s)
 }
 
 fn _test_node(kind str, params str) Node { return Node{v: Nil, id: "n", kind: kind, params: _j(params)} }
 
 fn _test_worker() Worker { return Worker{fresh: nothing(), link: Link{notes: make(chan str), done: make(chan int)}, flow: no_flow(), specs: Specs{}, tmp: env("TEMP") or "."} }
 
-fn _test_job(params str) Job { return Job{node: _test_node("", ""), p: _j(params), input: Nil, w: _test_worker()} }
-
-fn _run_test(t map[str]fn(Job) !Val, kind str, params str) str {
-	run := t[kind]
-	return val_text(run(_test_job(params)) catch e { return "ERRO ${reason(e)}" })
+fn _run_test(kind str, params str) str {
+	w := _test_worker()
+	w.nodes = all_nodes()
+	w.specs = specs_of([], [])
+	return val_text(run_node(Job{node: _test_node(kind, ""), p: _j(params), input: Nil, w: w}) catch e { return "ERRO ${reason(e)}" })
 }
 
 test "nós de texto" {
-	t := make(map[str]fn(Job) !Val)
-	text_nodes(t)
 	cases := [
 		["text.replace", "{\"text\":\"a.b.c\",\"find\":\".\",\"replace\":\"-\"}", "{\"out\":\"a-b-c\"}"],
 		["text.replace", "{\"text\":\"João 12, Ana 7\",\"find\":\"(\\\\w+) (\\\\d+)\",\"replace\":\"\$2:\${1}\$\$\",\"regex\":\"yes\"}", "{\"out\":\"12:João\$, 7:Ana\$\"}"],
@@ -192,7 +179,7 @@ test "nós de texto" {
 		["text.replace", "{\"text\":\"a\",\"find\":\"(\",\"regex\":\"yes\"}", "ERRO expressão regular inválida"]
 	]
 	for c in cases {
-		got := _run_test(t, c[0], c[1])
+		got := _run_test(c[0], c[1])
 		assert starts_with(got, c[2])
 	}
 	assert _fixed(0.125, 2) == "0.12" && _fixed(2.5, 0) == "2" && _fixed(3.5, 0) == "4" && _fixed(0.375, 2) == "0.38" && _fixed(0.5, 0) == "0" && _fixed(1.25, 0) == "1"

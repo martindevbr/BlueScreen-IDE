@@ -165,7 +165,7 @@ fn _as_items(rows [][]Val, header bool) Val {
 	return Arr(list)
 }
 
-fn _read_sheet(j Job) !Val { return out(read_xlsx(path_of(j.p, "path")?, text_of(j.p, "sheet"), word(j.p, "header") != "no")?) }
+fn _read_sheet(j Job) !Val { return read_xlsx(path_of(j.p, "path")?, text_of(j.p, "sheet"), word(j.p, "header") != "no")? }
 
 // ---------- gravar ----------
 
@@ -213,7 +213,7 @@ fn _write_sheet(j Job) !Val {
 	path := path_of(j.p, "path")?
 	if base.extension(path) == "" { path += ".xlsx" }
 	write_xlsx(path, list_of(get(j.p, "list")), text_of(j.p, "sheet"))?
-	return out(Txt(path))
+	return Txt(path)
 }
 
 test "planilha vai e volta" {

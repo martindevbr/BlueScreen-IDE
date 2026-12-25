@@ -15,16 +15,16 @@ Pacote `app/lychee/automator`. A ponte com o servidor é `srv/flows.lych`.
 |---|---|
 | `val`, `expr`, `when` | o dado que passa entre os nós, as expressões, datas e horários |
 | `flow`, `check`, `catalog` | o fluxo e a conferência |
-| `nos.json`, `formas.json`, `dicas.json`, `tabelas.json`, `planilha.json` | o que a página mostra de cada nó; os campos de um fluxo gravado; as mensagens de ajuda; servidores, erros e nomes conhecidos; as partes fixas de um xlsx |
+| `nos.txt`, `formas.json`, `dicas.json`, `tabelas.json`, `planilha.json` | o que a página mostra de cada nó; os campos de um fluxo gravado; as mensagens de ajuda; servidores, erros e nomes conhecidos; as partes fixas de um xlsx |
 | `store`, `history`, `events`, `folders`, `creds` | o que fica em disco |
 | `desk`, `start`, `inner`, `tick`, `hook`, `routes` | o lado do núcleo |
 | `engine`, `run`, `loops` | o lado do fluxo |
-| `nodes_*`, `sheets`, `mail`, `database`, `browser*`, `site`, `scripts/` | os nós |
+| `nodes`, `nodes_*`, `sheets`, `mail`, `database`, `browser*`, `site`, `scripts/` | os nós |
 | `plugins`, `recorder` | os nós que um plugin traz e a gravação de passos |
 | `generate`, `secrets` | criar e ajustar com IA; senhas tiradas do pedido antes de ele sair do PC |
 | `memory` | o que passa de uma execução para outra: o último valor visto e a falha de um fluxo |
 
-**Um nó novo** são uma linha em `nos.json` (nome, campos, portas) e uma função `fn(Job) !Val`, posta na tabela do arquivo da categoria: `t["texto.novo"] = _novo`. Ela recebe os parâmetros já resolvidos em `j.p` e devolve `out(valor)`, ou `way(sim, valor)` para as duas saídas.
+**Um nó novo** são um trecho em `nos.txt` (nome, campos e só o que foge do costume; o formato está no alto do arquivo) e uma linha na tabela de `nodes.lych`: `"texto.novo": _novo,`. A função, `fn(Job) !Val`, recebe os parâmetros já resolvidos em `j.p` e devolve o valor, que sai em `out`; com duas saídas, devolve `way(sim, valor)`. Um nó de uma conta só cabe na própria linha: `"texto.novo": j => Txt(...),`.
 
 ## Estado
 
