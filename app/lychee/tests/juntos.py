@@ -22,6 +22,9 @@ def limpo(**more):
     return dict({k: v for k, v in os.environ.items() if k.upper() in KEEP or k.upper().startswith("BLUESCREEN_")}, **more)
 
 
+# Os pacotes baixados ficam ao lado de LOCALAPPDATA, que sai do ambiente.
+if os.environ.get("LOCALAPPDATA"):
+    os.environ.setdefault("LYCHEE_PKG", os.path.join(os.environ["LOCALAPPDATA"], "lychee", "pkg"))
 for name in list(os.environ):
     if name.upper() not in KEEP + PARAMS and not name.upper().startswith("BLUESCREEN_"):
         del os.environ[name]

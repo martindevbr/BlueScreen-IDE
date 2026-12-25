@@ -63,6 +63,9 @@ o = a.parse_args()
 lab = os.path.join(os.path.dirname(app), "target", "lab")
 os.makedirs(os.path.join(lab, "bin"), exist_ok=True)
 subprocess.run([o.lychee, "build", os.path.join(here, "svn_falso.lych"), "-o", os.path.join(lab, "bin", "svn.exe")], check=True, stdout=subprocess.DEVNULL)
+# sempre o programa de agora: comparar um que já estava compilado não diz nada do código
+mine = os.path.join(app, "target", "lychee", "comparado.exe")
+subprocess.run([o.lychee, "build", os.path.join(os.path.dirname(here), "main.lych"), "-o", mine], check=True, stdout=subprocess.DEVNULL)
 # datas fixas: o mesmo commit tem o mesmo hash nos dois
 env = juntos.limpo(PATH=os.path.join(lab, "bin") + ";" + os.environ["PATH"], GIT_AUTHOR_DATE="2026-02-03T04:05:06Z", GIT_COMMITTER_DATE="2026-02-03T04:05:06Z")
 # a loja de plugins é uma pasta: nenhum dos dois pede nada ao GitHub
@@ -76,7 +79,7 @@ running = []
 code = 1
 try:
     running.append(start(o.rust, o.porta, os.path.join(lab, "home-rust"), lab, env))
-    running.append(start(os.path.join(app, "target", "lychee", "bluescreen.exe"), o.porta + 2, os.path.join(lab, "home-lychee"), lab, env))
+    running.append(start(mine, o.porta + 2, os.path.join(lab, "home-lychee"), lab, env))
     if o.deixar:
         input(f"Rust em http://127.0.0.1:{o.porta}, Lychee em http://127.0.0.1:{o.porta + 2}. Enter encerra os dois. ")
     code = subprocess.run([o.lychee, "run", os.path.join(here, "comparar.lych"), f"http://127.0.0.1:{o.porta}", f"http://127.0.0.1:{o.porta + 2}", lab] + (["--tudo"] if o.tudo else [])).returncode
