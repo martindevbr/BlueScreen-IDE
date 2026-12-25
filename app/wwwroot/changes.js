@@ -86,7 +86,7 @@ function commitHtml(c) {
     <div class="cx-ch">${avatar(c.author)}
       <div class="cx-ct"><div class="subj" title="${esc(c.subject)}">${esc(c.subject)}</div>
         <div class="m"><code>${esc(c.hash)}</code>${multi() ? `<span class="cx-repo" title="${esc(c.repo.rel || c.repo.name)}">${midName(c.repo.name)}</span>` : ''}${c.place === 'local' ? '<span class="cx-place up" title="Commit só no seu PC: ainda não foi enviado (push)">↑ não enviado</span>' : c.place === 'remote' ? '<span class="cx-place dn" title="Commit que está no origin e ainda não foi baixado (pull)">↓ só no origin</span>' : ''}<span class="who">${esc(c.author)}</span><time title="${esc(absTime(c.ts))}">${esc(c.when)}</time>${tag.map(t => `<span class="cx-tagc" title="Tag">${esc(t)}</span>`).join('')}${c.files.length ? `<span class="nf">${plural(c.files.length, 'arquivo')}</span>${statHtml(tot)}${statBar(tot)}` : c.merge ? '<span class="nf">merge</span>' : ''}</div>
-</div>${IC.svg(open)}</div>${files}</article>`;
+</div>${IC.chev(open)}</div>${files}</article>`;
 }
 function listHtml(list) {
   const fil = CX.q || CX.repo || CX.where;
