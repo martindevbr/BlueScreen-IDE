@@ -27,8 +27,6 @@ const IC = {
 };
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
-// tamanho no cartão: instalado, o espaço que ele ocupa no disco (medido ao instalar); na loja, o tamanho do pacote
-const sizeOf = (p) => p.installed && p.disk ? `<span title="Espaço ocupado no disco, medido na instalação">${size(p.disk)} no disco</span>` : p.size ? `<span title="Tamanho do pacote">${size(p.size)}</span>` : '';
 // quem fez: o autor do primeiro commit da pasta do plugin (quem publicou) e, menor, quem editou por último
 const when = (iso) => { const t = Date.parse(iso || ''); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d < 1 ? 'hoje' : d === 1 ? 'ontem' : d < 30 ? `há ${d} dias` : d < 60 ? 'há 1 mês' : d < 365 ? `há ${Math.floor(d / 30)} meses` : new Date(t).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }); };
 const day = (iso) => { const t = Date.parse(iso || ''); return t ? new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };

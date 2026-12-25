@@ -142,7 +142,6 @@ function elemOf(t, lang) {
 // ---------- leitura do arquivo ----------
 const CTRL = new Set(['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'using', 'lock', 'foreach', 'else', 'do', 'try', 'finally', 'return', 'new', 'sizeof', 'when', 'match', 'loop', 'unsafe', 'select', 'defer', 'go', 'fixed', 'checked', 'static', 'get', 'set', 'init', 'case', 'default', 'async', 'await', 'elif', 'except', 'with', 'repeat', 'until']);
 const NOT_TYPE = new Set(['return', 'new', 'else', 'throw', 'case', 'goto', 'package', 'import', 'using', 'namespace', 'yield', 'await', 'delete', 'typeof', 'sizeof', 'instanceof', 'in', 'is', 'as', 'and', 'or', 'not', 'echo', 'print', 'extends', 'implements', 'throws', 'from', 'class', 'struct', 'enum', 'interface', 'record', 'if', 'while', 'for', 'switch', 'catch', 'do', 'def', 'fn', 'func', 'fun', 'let', 'val', 'var', 'const', 'type', 'public', 'private', 'protected', 'static', 'final', 'abstract', 'override', 'virtual', 'readonly', 'async', 'export', 'default', 'lambda', 'struct', 'union', 'typedef', 'friend', 'operator', 'template', 'go', 'defer', 'select', 'chan', 'pub', 'mut', 'ref', 'out', 'params', 'this', 'super', 'self']);
-const KIND = { var: 1, param: 1, field: 2, fn: 3, class: 4, module: 5, global: 3, kw: 6, type: 4, tpl: 7, word: 9 };
 const CACHE = new WeakMap();
 
 function analyze(model) {
@@ -402,7 +401,7 @@ function readDecls(A, lines, lang) {
       if ((m = /\.each(?:_with_index)?\s+do\s*\|\s*(\w+)/.exec(ln)) || (m = /\{\s*\|\s*(\w+)/.exec(ln))) put(i, m[1], null);
     }
     if (lang === 'lua' && (m = /\blocal\s+([\w, ]+?)\s*(?:=\s*(.+))?$/.exec(ln)) && !/\blocal\s+function\b/.test(ln)) m[1].split(',').forEach((n, k) => put(i, n.trim(), null, k === 0 && m[2] ? m[2] : null));
-    if (lang === 'shell' && (m = /^\s*(?:export\s+|local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?([A-Za-z_]\w*)=/.exec(ln))) put(i, m[1], null, null, { shellVar: true });
+    if (lang === 'shell' && (m = /^\s*(?:export\s+|local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?([A-Za-z_]\w*)=/.exec(ln))) put(i, m[1]);
     if (lang === 'shell' && (m = /^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?/.exec(ln))) addSym(A, { name: m[1], kind: 'fn', params: '', line: i });
     if (lang === 'powershell') for (const x of ln.matchAll(/\$(\w+)\s*=(?!=)\s*(.*)$/g)) put(i, '$' + x[1], null, initOf(x[2]));
     if (['sql', 'mysql', 'pgsql'].includes(lang)) readSql(A, ln, i);
@@ -421,7 +420,6 @@ function readSql(A, ln, i) {
 }
 // import: módulos visíveis (Python, Go, Java, C++)
 function readImports(A, clean, lang) {
-  let m;
   if (lang === 'python') {
     for (const x of clean.matchAll(/^\s*import\s+([\w., ]+)$/gm)) for (const part of x[1].split(',')) { const [mod, as] = part.trim().split(/\s+as\s+/); A.imports.set(as || mod.split('.')[0], '@' + (as ? mod : mod.split('.')[0])); if (!as && mod.includes('.')) A.imports.set(mod, '@' + mod); }
     for (const x of clean.matchAll(/^\s*from\s+([\w.]+)\s+import\s+(.+)$/gm)) for (const part of x[2].replace(/[()]/g, '').split(',')) { const [n, as] = part.trim().split(/\s+as\s+/); if (n && n !== '*') A.imports.set(as || n, { from: '@' + x[1], name: n }); }
@@ -429,7 +427,6 @@ function readImports(A, clean, lang) {
     const blk = /\bimport\s*\(([^)]*)\)/.exec(clean); const list = blk ? [...blk[1].matchAll(/(\w+\s+)?"([^"]+)"/g)] : [...clean.matchAll(/\bimport\s+(\w+\s+)?"([^"]+)"/g)];
     // os caminhos estão em strings, que a limpeza apagou: lê do texto original quando preciso
     for (const x of list) { const p = x[2].trim(); A.imports.set((x[1] || '').trim() || p.split('/').pop(), '@' + p.split('/').pop()); }
-    A.goImport = blk ? { block: true, at: blk.index } : (m = /\bimport\s+"/.exec(clean)) ? { block: false, at: m.index } : null;
   } else if (lang === 'java' || lang === 'kotlin' || lang === 'groovy') {
     for (const x of clean.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+?)(?:\.\*)?;?\s*$/gm)) A.imports.set(x[1].split('.').pop(), x[1]);
   } else if (lang === 'cpp') A.usingStd = /\busing\s+namespace\s+std\s*;/.test(clean);

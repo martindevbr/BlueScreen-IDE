@@ -96,8 +96,7 @@ function stripDrag(e, b) {
 }
 // ordem atual da barra (lida da tela) e os atalhos na hora, enquanto arrasta
 function stripSave() {
-  const el = $('#strip'), ids = (sel) => [...el.querySelectorAll(sel)].map(n => n.dataset.tool);
-  const all = [...el.children], g = all.findIndex(n => n.classList.contains('grow'));
+  const all = [...$('#strip').children], g = all.findIndex(n => n.classList.contains('grow'));
   store.set('stripOrder', { top: all.slice(0, g).filter(n => n.dataset.tool).map(n => n.dataset.tool), bottom: all.slice(g + 1).filter(n => n.dataset.tool).map(n => n.dataset.tool) });
 }
 function stripKeys() { toolKeys(); document.querySelectorAll('#strip [data-tool]').forEach(n => { const d = BS.tools.get(n.dataset.tool); let k = n.querySelector('.k'); if (d && d.key) { if (!k) { k = document.createElement('kbd'); k.className = 'k'; n.querySelector('.lbl').after(k); } k.textContent = d.key; } else if (k) k.remove(); }); }

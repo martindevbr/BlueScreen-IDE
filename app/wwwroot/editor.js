@@ -25,33 +25,15 @@ function semRules(c) {
 const VS = location.origin + '/vendor/monaco/vs';
 window.MonacoEnvironment = { getWorkerUrl: () => VS + '/base/worker/workerMain.js' };
 require.config({ paths: { vs: VS } });
-require(['vs/editor/editor.main'], () => {
+require(['vs/editor/editor.main'], async () => {
+  if (document.readyState === 'loading') await new Promise(ok => document.addEventListener('DOMContentLoaded', ok)); // os arquivos que vêm depois deste
   monaco = window.monaco;
   // temas de partida, até a Aparência (theme.js) aplicar o do usuário: as predefinições BlueScreen e BlueScreen Claro
-  if (window.bsPresetMonaco) { monaco.editor.defineTheme('bs-dark', bsPresetMonaco('bluescreen')); monaco.editor.defineTheme('bs-light', bsPresetMonaco('bluescreen-claro')); } else {
-  monaco.editor.defineTheme('bs-dark', { base: 'vs-dark', inherit: true, rules: [
-    { token: '', foreground: 'BCBEC4' }, { token: 'comment', foreground: '7A7E85', fontStyle: 'italic' }, { token: 'keyword', foreground: 'CF8E6D' },
-    { token: 'string', foreground: '6AAB73' }, { token: 'number', foreground: '2AACB8' }, { token: 'type', foreground: 'BCBEC4' }, { token: 'type.identifier', foreground: 'C77DBB' },
-    { token: 'identifier', foreground: 'BCBEC4' }, { token: 'delimiter', foreground: 'BCBEC4' }, { token: 'tag', foreground: 'D5B778' }, { token: 'attribute.name', foreground: 'BCBEC4' }, { token: 'attribute.value', foreground: '6AAB73' },
-    { token: 'annotation', foreground: 'B3AE60' }, { token: 'metatag', foreground: 'B3AE60' }, { token: 'variable', foreground: 'C77DBB' },
-    ...semRules({ fn: '#56A8F5', type: '#C77DBB', field: '#C77DBB', konst: '#C77DBB', macro: '#B3AE60', lifetime: '#20999D', kw: '#CF8E6D', comment: '#7A7E85', str: '#6AAB73', num: '#2AACB8', delim: '#BCBEC4' }),
-  ], colors: {
-    'editor.background': '#191B21', 'editor.foreground': '#BCBEC4', 'editorLineNumber.foreground': '#4B5059', 'editorLineNumber.activeForeground': '#A1A3AB',
-    'editor.lineHighlightBackground': '#20232B', 'editor.selectionBackground': '#24467F', 'editorCursor.foreground': '#CED0D6', 'editorGutter.background': '#191B21',
-    'editorIndentGuide.background1': '#313438', 'editorIndentGuide.activeBackground1': '#4B5059', 'diffEditor.insertedTextBackground': '#294436', 'diffEditor.removedTextBackground': '#4a2b2b',
-    'diffEditor.insertedLineBackground': '#2a3b2d80', 'diffEditor.removedLineBackground': '#3f2a2a80', 'editorWidget.background': '#23262F', 'editorWidget.border': '#343A47', 'editorSuggestWidget.background': '#23262F', 'editorHoverWidget.background': '#23262F', 'editorHoverWidget.border': '#343A47', 'scrollbarSlider.background': '#343A4799', 'scrollbarSlider.hoverBackground': '#4A5263aa',
-    'minimap.background': '#191B21', 'editorOverviewRuler.background': '#191B21', 'editorOverviewRuler.border': '#191B21', 'diffEditor.border': '#2A2F3A',
-  }});
-  monaco.editor.defineTheme('bs-light', { base: 'vs', inherit: true, rules: [
-    { token: 'comment', foreground: '8C8C8C', fontStyle: 'italic' }, { token: 'keyword', foreground: '0033B3' }, { token: 'string', foreground: '067D17' }, { token: 'number', foreground: '1750EB' },
-    { token: 'type.identifier', foreground: '871094' }, { token: 'tag', foreground: '0033B3' }, { token: 'attribute.value', foreground: '067D17' },
-    ...semRules({ fn: '#00627A', type: '#000000', field: '#871094', konst: '#871094', macro: '#9E880D', lifetime: '#20999D', kw: '#0033B3' }),
-  ], colors: { 'editor.background': '#FFFFFF', 'editor.lineHighlightBackground': '#F5F8FE', 'editor.selectionBackground': '#A6D2FF', 'editorLineNumber.foreground': '#AEB3C2', 'editorGutter.background': '#FFFFFF', 'diffEditor.insertedTextBackground': '#BEE6BE80', 'diffEditor.removedTextBackground': '#FFD5CC80' } });
-  }
+  monaco.editor.defineTheme('bs-dark', bsPresetMonaco('bluescreen')); monaco.editor.defineTheme('bs-light', bsPresetMonaco('bluescreen-claro'));
   try { const ts = monaco.languages.typescript; const co = { allowJs: true, checkJs: false, allowNonTsExtensions: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.NodeJs, experimentalDecorators: true, noEmit: true, jsx: ts.JsxEmit.Preserve }; ts.typescriptDefaults.setCompilerOptions(co); ts.javascriptDefaults.setCompilerOptions(co); ts.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false }); } catch {}
   registerJsp();
   registerGherkin();
-  window.registerSmartTokens?.(); // antes do servidor de linguagem, que tem prioridade quando liga
+  registerSmartTokens(); // antes do servidor de linguagem, que tem prioridade quando liga
   applyTheme();
   // falha ao abrir (servidor fora, resposta estranha): a mensagem aparece em vez da tela em branco
   boot().catch((e) => { splash(); if (e.message !== 'login') toast('Não foi possível abrir o BlueScreen: ' + e.message, 'err'); console.error(e); });
@@ -97,12 +79,6 @@ function setEditorPref(k, v) {
   store.set('editorPrefs', p); applyEditorPrefs(); BS.hooks.run('editor:prefs', editorPrefs());
 }
 const themeName = () => window.BS_MONACO_THEME || (document.documentElement.dataset.theme === 'light' ? 'bs-light' : 'bs-dark');
-// tema: Monaco + barra de título da janela nativa (cor do fundo azul)
-function applyTheme() {
-  if (monaco) monaco.editor.setTheme(themeName());
-  const dark = themeName() === 'bs-dark';
-  desktop({ type: 'theme', dark, caption: getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() });
-}
 // janela do aplicativo (WebView2): mensagens para a parte nativa; no navegador não faz nada
 const desktop = (msg) => { try { if (window.BS_DESKTOP && window.ipc) window.ipc.postMessage(JSON.stringify(msg)); } catch {} };
 

@@ -22,7 +22,7 @@ async function selectProject(p, waitVcs = true) {
   welcomeMode(false); store.set('bare', false);
   S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: p.split(/[\\/]/).pop(), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
   store.set('project', p);
-  S.rev = null; S.logN = 0; S.chgFilter = ''; S.chgPick = false; S.tree = {}; S.walk = {}; S.treeSel = null; S.showProjects = false;
+  S.rev = null; S.logN = 0; S.chgFilter = ''; S.tree = {}; S.walk = {}; S.treeSel = null; S.showProjects = false;
   S.changeMode = 'working'; store.set('changeMode', 'working'); S.changes = []; S.workFiles = []; S.lastFiles = []; S.log = []; S.summary = null;
   const rec = store.get('recents', []).filter(x => x !== p); rec.unshift(p); store.set('recents', rec.slice(0, 12));
   rememberProject(S.project);

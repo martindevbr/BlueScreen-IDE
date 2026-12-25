@@ -269,4 +269,3 @@ const modalOpen = () => !$('#login').hidden || !!document.querySelector('.dlg.sc
   }, true);
   window.addEventListener('mousedown', () => { last = 0; clean = false; }, true);
 })();
-function quickOpen() { openSearch('files'); }

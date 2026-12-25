@@ -81,7 +81,7 @@ async function loadChanges() {
   renderTool(); vcPrefetch();
 }
 function setMode(mode, rev = null, base) {
-  S.changeMode = mode; store.set('changeMode', mode); S.rev = rev; S.chgPick = false;
+  S.changeMode = mode; store.set('changeMode', mode); S.rev = rev;
   if (base !== undefined) S.base = base;
   if (mode !== 'last') S.revInfo = null;
 }

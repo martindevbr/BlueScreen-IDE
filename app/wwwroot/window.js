@@ -20,15 +20,8 @@ if (window.BS_DESKTOP) {
 }
 
 // ===== Zoom da fonte do código: Ctrl + roda do mouse (Ctrl+0 volta, Ctrl+= / Ctrl+- também) =====
-const FONT = { min: 9, max: 36, def: 13 };
-function codeFont(size, quiet) {
-  const n = Math.max(FONT.min, Math.min(FONT.max, Math.round(size)));
-  S.fontSize = n; store.set('fontSize', n);
-  const o = { fontSize: n, lineHeight: Math.round(n * 1.7) };
-  editor?.updateOptions(o); diffEditor?.updateOptions(o); BS.hooks.run('codefont', n);
-  if (!quiet) toast(`Fonte do código: ${n}px`, null, 'font');
-}
-S.fontSize = store.get('fontSize', FONT.def);
+const FONT_DEF = 13;
+S.fontSize = store.get('fontSize', FONT_DEF);
 let wheelAcc = 0, wheelT = null;
 window.addEventListener('wheel', (e) => {
   if (!e.ctrlKey) return;

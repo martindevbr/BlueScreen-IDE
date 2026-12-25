@@ -17,7 +17,6 @@ const welColor = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCode
 const welInitials = (n) => { const w = n.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[\s\-_.]+/).filter(Boolean); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
 const welPinned = () => store.get('pinned', []);
 function welPin(p) { const l = welPinned(); store.set('pinned', l.includes(p.path) ? l.filter(x => x !== p.path) : [p.path, ...l]); renderHome(); }
-const welKnown = (path) => S.projects.find(x => x.path === path) || S.outside.get(path);
 const welChanges = (p) => (p.summary && p.summary.dirty) || 0;
 const welPlural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 async function welOpenWith(p, then) { await openProject(p.path); if (S.project && S.project.path === p.path) then(); }

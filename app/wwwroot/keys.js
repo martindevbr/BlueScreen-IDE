@@ -14,7 +14,7 @@ BS.keys.add('F11', () => present(!$('#app').classList.contains('present')));
 BS.keys.add('F5', () => refreshAll());
 BS.keys.add('Alt+F1', () => treeLocate());
 BS.keys.add('Ctrl+=', () => codeFont(S.fontSize + 1)); BS.keys.add('Ctrl++', () => codeFont(S.fontSize + 1)); BS.keys.add('Ctrl+Shift+=', () => codeFont(S.fontSize + 1));
-BS.keys.add('Ctrl+-', () => codeFont(S.fontSize - 1)); BS.keys.add('Ctrl+0', () => codeFont(FONT.def));
+BS.keys.add('Ctrl+-', () => codeFont(S.fontSize - 1)); BS.keys.add('Ctrl+0', () => codeFont(FONT_DEF));
 BS.keys.add('Escape', () => { seClose(); if ($('#app').classList.contains('present')) present(false); const pp = $('#ppal'); if (pp) pp.hidden = true; document.querySelectorAll('.dlg').forEach(d => { d.hidden = true; }); closeMenu(); BS.hooks.run('escape'); return false; });
 BS.keys.add('Alt+P', () => quickProject());
 BS.keys.add('Ctrl+W', () => { if (!S.active) return false; askClose(S.active); });

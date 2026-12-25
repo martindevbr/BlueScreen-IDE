@@ -6,7 +6,7 @@
    Erros típicos de pacote faltando no editor ("Cannot find module", "Type annotations can only be used in TypeScript
    files.", "No module named"...) fazem o aviso voltar mesmo depois de "Depois". */
 (function (bs) {
-const { $, esc, store, api, toast } = bs;
+const { esc, store, api, toast } = bs;
 
 const DEP_RX = /cannot find module|could not find a declaration file|type annotations can only be used in typescript|cannot find name '(?:require|process|module|describe|it|expect)'|no module named|import ".*" could not be resolved|unresolved import|is not resolved|package .* is not in (?:goroot|std)|could not import|class ".*" not found|the type or namespace name .* could not be found/i;
 const ICO = {
