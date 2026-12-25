@@ -7,9 +7,11 @@ import "std/ws"
 import "../base"
 import "../win"
 
-fn find_js() str { return embed("scripts/achar.js") }
+fn with_common(script str) str { return replace(script, "  // comum.js\n", embed("scripts/comum.js")) }
 
-fn all_js() str { return embed("scripts/todos.js") }
+fn find_js() str { return with_common(embed("scripts/achar.js")) }
+
+fn all_js() str { return with_common(embed("scripts/todos.js")) }
 
 const TEXT_OF = "String(/^(INPUT|TEXTAREA|SELECT)\$/.test(el.tagName) ? el.value : el.innerText || el.textContent || '').trim()"
 

@@ -103,8 +103,8 @@ fn _bump(h Hub, key str, by int) int {
 	return recv(reply) or 0
 }
 
-// Quanto pode passar por esta thread antes de ela passar o lugar.
-const WORN = 524288
+// Quanto texto pode entrar e sair desta thread antes de ela passar o lugar.
+const WORN = 131072
 
 // A memória de uma thread só volta ao Windows quando ela acaba. Depois de muito texto, e no primeiro segundo sem pedido,
 // outra continua com o que ainda vale; os pedidos esperam no canal, que é o mesmo.
@@ -160,6 +160,7 @@ fn _find(s _State, key str, renew bool) ?str {
 fn _forget(s _State, key str) {
 	k := s.kept[key] or return
 	s.size -= len(key) + len(k.value)
+	s.passed += len(k.value)
 	delete(s.kept, key)
 }
 

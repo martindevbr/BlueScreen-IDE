@@ -4,18 +4,6 @@ import "../base"
 import "../trust"
 import "../win"
 
-fn windows_nodes(t map[str]fn(Job) !Val) {
-	t["windows.command"] = _command
-	t["windows.powershell"] = _script
-	t["windows.notify"] = j => _by_the_core(j, "notice", {"title": Txt(either(word(j.p, "title"), "BlueScreen")), "text": Txt(text_of(j.p, "message"))})?
-	t["windows.open"] = j => _by_the_core(j, "open", {"target": Txt(needed(j.p, "target", "informe o que abrir")?)})?
-	t["windows.clipboard"] = _clipboard
-	t["windows.alarm"] = _alarm
-	t["windows.screenshot"] = _screenshot
-	t["sys.info"] = _health
-	t["sys.process"] = _is_running
-}
-
 // A pasta em que o nó roda. Uma que veio de fora pode trazer, na configuração dela, programas que rodariam junto: só vale
 // a que a pessoa disse, ao abri-la na IDE, que confia.
 fn work_dir(w Worker, p Val) !str {
@@ -37,14 +25,14 @@ fn needed(p Val, key str, why str) !str {
 
 fn _by_the_core(j Job, what str, more map[str]Val) !Val {
 	ask_core(j.w, what, more)?
-	return out(j.input)
+	return j.input
 }
 
 fn _command(j Job) !Val {
 	program := needed(j.p, "program", "program obrigatório")?
 	args := map(list_at(j.p, "args"), a => shown(a))
 	if any(args, a => has_any(a, ["{{vault:", "{{secret:"])) { fail wrong("segredos vão em env (variáveis de ambiente) ou stdin, não nos argumentos") }
-	return out(Txt(said(execute(program, args, Exec{dir: work_dir(j.w, j.p)?, ms: millis(get(j.p, "timeout"), 60000)})?)?))
+	return Txt(said(execute(program, args, Exec{dir: work_dir(j.w, j.p)?, ms: millis(get(j.p, "timeout"), 60000)})?)?)
 }
 
 // As credenciais de um texto de script viram variáveis de ambiente: o valor não fica escrito no arquivo.
@@ -57,14 +45,14 @@ fn _script(j Job) !Val {
 	for mark, name in x.names { script = replace(script, mark, "\${env:${name}}") }
 	x.vars["BS_INPUT"] = shown(j.input)
 	r := powershell(j.w, script, dir, millis(get(j.p, "timeout"), 60000), x.vars) catch e { fail hide_text(e, secrets) }
-	return out(Txt(hide_text(r, secrets)))
+	return Txt(hide_text(r, secrets))
 }
 
 fn _clipboard(j Job) !Val {
 	run := fn(script str) !str { return said(execute("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], Exec{ms: 15000, vars: {"BS_TEXT": text_of(j.p, "text")}})?)? }
-	if word(j.p, "op") != "write" { return out(Txt(run("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw")?)) }
+	if word(j.p, "op") != "write" { return Txt(run("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw")?) }
 	run("Set-Clipboard -Value \$env:BS_TEXT")?
-	return out(j.input)
+	return j.input
 }
 
 fn _sound_path(p Val) !str {
@@ -98,7 +86,7 @@ fn _alarm(j Job) !Val {
 	seconds := int_at(setup, "seconds")
 	r := powershell_or(j.w, embed("scripts/alarme.ps1"), pick(seconds > 0, seconds * 1000 + 20000, HOUR), {"BS_ALARM": val_text(setup)}, "o alarme não abriu: ")?
 	v := val_parse(last(lines(clean(r))) or "") or Obj({"closed": Txt("timeout")})
-	return out(Obj({"closed": get(v, "closed"), "title": get(setup, "title")}))
+	return Obj({"closed": get(v, "closed"), "title": get(setup, "title")})
 }
 
 // Do lado do núcleo: abre o alarme e o deixa por conta dele.
@@ -121,12 +109,12 @@ fn _screenshot(j Job) !Val {
 	if base.extension(file) == "" { file += ".png" }
 	win.make_dirs(base.parent(file))?
 	powershell_or(j.w, embed("scripts/tela.ps1"), 30000, {"BS_OUT": file}, "não deu para capturar a tela: ")?
-	return out(Txt(file))
+	return Txt(file)
 }
 
 fn _health(j Job) !Val {
 	r := powershell(j.w, embed("scripts/saude.ps1"), "", 30000, make(map[str]str))?
-	return out(val_parse(r) or Txt(r))
+	return val_parse(r) or Txt(r)
 }
 
 fn _is_running(j Job) !Val {
@@ -138,12 +126,10 @@ fn _is_running(j Job) !Val {
 }
 
 test "nós do Windows que não mexem em nada" {
-	t := make(map[str]fn(Job) !Val)
-	windows_nodes(t)
-	assert _run_test(t, "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo a b\"]}") == "{\"out\":\"a b\"}"
-	assert starts_with(_run_test(t, "windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"exit 4\"]}"), "ERRO o programa falhou: saiu com código 4")
-	assert contains(_run_test(t, "sys.process", "{\"name\":\"SVCHOST.exe\"}"), "\"running\":true") && contains(_run_test(t, "sys.process", "{\"name\":\"nada-disso\"}"), "{\"false\":{\"count\":0")
-	assert starts_with(_run_test(t, "sys.process", "{\"name\":\"a|b\"}"), "ERRO informe")
+	assert _run_test("windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"echo a b\"]}") == "{\"out\":\"a b\"}"
+	assert starts_with(_run_test("windows.command", "{\"program\":\"cmd\",\"args\":[\"/c\",\"exit 4\"]}"), "ERRO o programa falhou: saiu com código 4")
+	assert contains(_run_test("sys.process", "{\"name\":\"SVCHOST.exe\"}"), "\"running\":true") && contains(_run_test("sys.process", "{\"name\":\"nada-disso\"}"), "{\"false\":{\"count\":0")
+	assert starts_with(_run_test("sys.process", "{\"name\":\"a|b\"}"), "ERRO informe")
 	s := alarm_setup(_j("{\"title\":\" \",\"seconds\":0,\"button\":\"\",\"level\":\"ok\",\"width\":5000,\"sound\":\"\"}"))?
 	assert word(s, "title") == "Alarme" && word(s, "button") == "OK" && word(s, "color") == "#2EA66B" && get(s, "width") == Int(900)
 	assert error_of(alarm_setup(_j("{\"color\":\"vermelho\"}"))) != none && error_of(alarm_setup(_j("{\"sound\":\"..\\\\x.wav\"}"))) != none

@@ -60,7 +60,7 @@ fn hushed(x Code, list []Problem) []Problem {
 	for n in x.notes { _noticed(q, x, n, starts, fs) }
 	for i, t in x.toks {
 		if t.kind == 'p' && x.g.id == "cs" && contains(t.text, "pragma") { _noticed(q, x, Note{at: t.at, end: t.end}, starts, fs) }
-		if t.kind == 'o' && (t.text == "#" || t.text == "@" || t.text == "[") { _attribute(q, x, i, starts) }
+		if t.kind == 'o' && _is("# @ [", t.text) { _attribute(q, x, i, starts) }
 	}
 	if len(q) == 0 { return list }
 	return filter(list, p => !any(q, k => p.line >= k.from && p.line <= k.to && _silences(k.names, p.rule)))
@@ -87,7 +87,6 @@ fn _silences(names []str, rule str) bool {
 
 fn _noticed(q []_Quiet, x Code, n Note, starts []int, fs []Func) {
 	s := x.s[n.at..n.end]
-	if !any(_HINTS, h => contains(s, h)) && !contains(s, "enable") && !contains(s, "restore") && !contains(s, "NOLINTEND") && !contains(s, "biome") && !contains(s, "todo") { return }
 	mark := filter(_MARKS, m => contains(s, m[..find(m, "|")]))
 	if len(mark) == 0 { return }
 	p := split(mark[0], "|")
@@ -140,7 +139,7 @@ fn _named_rules(s str) []str {
 		at := find_from(s, m, from)
 		if at >= 0 && at < end { end = at }
 	}
-	return filter(map(words(replace(s[from..end], ",", " ")), w => trim_marks(w)), w => w != "" && w != "-" && w != "--")
+	return filter(map(words(replace(s[from..end], ",", " ")), w => trim_marks(w)), w => w != "" && !_is("- --", w))
 }
 
 fn trim_marks(w str) str {
@@ -173,14 +172,14 @@ fn _attribute(q []_Quiet, x Code, i int, starts []int) {
 		end = pick(inner, i + 2, i + 1)
 		if _word(x, end) != "[" { return }
 		end = x.toks[end].mate
-	} else if t == "@" && (id == "java" || id == "kt") {
+	} else if t == "@" && _is("java kt", id) {
 		inner = _word(x, i + 1) == "file"
 		k := pick(inner, i + 3, i + 1)
 		while _word(x, k + 1) == "." { k += 2 }
 		if !contains(_word(x, k), "uppress") { return }
 		end = pick(_word(x, k + 1) == "(", x.toks[min(k + 1, len(x.toks) - 1)].mate, k)
 	} else if t == "[" && id == "cs" { end = x.toks[i].mate } else { return }
-	if end <= i || (i > 0 && id == "cs" && !contains(["{", "}", ";", "]", "(", ","], _word(x, i - 1))) { return }
+	if end <= i || (i > 0 && id == "cs" && !_at(x, i - 1, "{ } ; ] ( ,")) { return }
 	said := x.s[x.toks[i].at..x.toks[end].end]
 	names := make([]str, 0)
 	if id == "rs" {
@@ -224,7 +223,7 @@ fn _item_end(x Code, i int) int {
 		return _block_end(list, n) - 1
 	}
 	k := i
-	if contains(["lua", "rb", "sh"], id) {
+	if _is("lua rb sh", id) {
 		while k < len(x.toks) {
 			if to := x.ends[k] { return to }
 			if k + 1 >= len(x.toks) || x.toks[k + 1].nl { return k }
@@ -235,37 +234,32 @@ fn _item_end(x Code, i int) int {
 	// outras anotações no meio do caminho
 	while k + 1 < len(x.toks) && ((id == "rs" && _word(x, k) == "#") || (id == "cs" && _word(x, k) == "[")) && x.toks[k + pick(id == "rs", 1, 0)].mate > k { k = x.toks[k + pick(id == "rs", 1, 0)].mate + 1 }
 	first := min(k, len(x.toks) - 1)
-	while _word(x, first) == "pub" || _word(x, first) == "unsafe" || _word(x, first) == "async" { first = _next(x, first) }
-	list := id == "rs" && !_is(_RUST_ITEMS, _word(x, first))
-	loose := !contains(_SEMIS, id) || contains(_SCRIPT, id)
+	while _at(x, first, "pub unsafe async") { first = _next(x, first) }
+	list := id == "rs" && !_at(x, first, _RUST_ITEMS)
+	loose := !contains(_SEMIS, id) || x.g.script
 	while k < len(x.toks) {
 		t := x.toks[k]
 		if t.text == ";" || (list && t.text == ",") { return k }
-		if t.kind == 'o' && contains([")", "]", "}"], t.text) { return max(i, k - 1) }
+		if t.kind == 'o' && _is(") ] }", t.text) { return max(i, k - 1) }
 		if loose && k > i && t.nl && !_goes_on(x.toks[k - 1], t) { return k - 1 }
-		if t.text == "{" && t.mate > k && !contains(["else", "catch", "finally", "while", ")", ",", ".", ";", "?", "=", "||", "&&", "from"], _word(x, t.mate + 1)) { return t.mate }
+		if t.text == "{" && t.mate > k && !_at(x, t.mate + 1, "else catch finally while ) , . ; ? = || && from") { return t.mate }
 		k = _next(x, k)
 	}
 	return len(x.toks) - 1
 }
 
+fn _rules_only(name str, text str) str { return join(map((code(name, text) or Result{}).problems, p => p.rule), " ") }
+
 test "calar uma regra só" {
-	wrong := make([]str, 0)
-	for x in [
-		"a.py|import os  # noqa\n|", "a.py|import os  # noqa: F401\n|", "a.py|import os  # noqa: E501,W0611\n|", "a.py|import os  # noqa: F841\n|unused-import", "a.py|# ruff: noqa: F401\nimport os\nx = {'a': 1, 'a': 2}\n|duplicate-key",
-		"a.py|def f():\n  # pylint: disable=unused-variable\n  a = 1\n  b = 2\ndef g():\n  c = 3\n|unused-variable", "a.py|def f():\n  a = 1  # pylint: disable=W0612\n  b = 2\n|unused-variable", "a.py|x = (1  # noqa: E999\n|",
-		"a.js|// eslint-disable-next-line no-debugger -- por ora\ndebugger;\ndebugger;|debugger", "a.js|/* eslint-disable no-debugger */\ndebugger;\n/* eslint-enable no-debugger */\ndebugger;|debugger", "a.js|debugger; // eslint-disable-line no-empty|debugger",
-		"a.js|// unilint-disable\ndebugger;\n// unilint-enable\ndebugger;|debugger", "a.ts|// eslint-disable-next-line @typescript-eslint/no-unused-vars\nimport { a } from 'x';|",
-		"a.rs|#[allow(unused_variables)]\nfn f() {\n    let a = 1;\n}\nfn g() {\n    let b = 1;\n}|unused-variable", "a.rs|#![allow(clippy::all)]\nfn f() { dbg!(1); }|", "a.rs|#[allow(dead_code)]\nfn f() { dbg!(1); }|debugger",
-		"a.java|class A {\n @SuppressWarnings(\"unused\")\n void f() {\n  int a = 1;\n }\n void g() { int b = 1; }\n}|unused-variable", "a.java|class A { @SuppressWarnings({\"PMD.EmptyCatchBlock\", \"x\"}) void f() { try { a(); } catch (E e) { } } }|",
-		"a.kt|@file:Suppress(\"UNUSED_VARIABLE\")\nfun f() {\n val a = 1\n}|", "a.cs|#pragma warning disable CS0219\nclass A { void F() { int a = 1; } }\n#pragma warning restore CS0219\nclass B { void F() { int a = 1; } }|unused-variable",
-		"a.cs|class A { [SuppressMessage(\"Style\", \"IDE0059:Remover\")] void F() { int a = 1; } }|", "a.c|void f(void) {\n  // NOLINTBEGIN\n  int a = 1;\n  // NOLINTEND\n  int b = 1;\n}|unused-variable",
-		"a.go|package a\n\n//nolint:unusedvariable\nfunc f() {\n\ta := 1\n}\n|", "a.rb|# rubocop:disable Lint/UselessAssignment\ndef a\n  b = 1\n  nil\nend\n# rubocop:enable Lint/UselessAssignment\ndef c\n  d = 1\n  nil\nend|unused-variable", "a.lua|---@diagnostic disable-next-line: duplicate-key\nt = { a = 1, a = 2 }|"
-	] {
-		at := split(x, "|")
-		r := code(at[0], at[1]) or Result{}
-		said := join(map(r.problems, p => p.rule), " ")
-		if said != at[2] { append(wrong, "${x} => ${said}") }
-	}
-	assert join(wrong, "\n") == ""
+	assert _misses([
+		"a.py¦import os  # noqa\n¦", "a.py¦import os  # noqa: F401\n¦", "a.py¦import os  # noqa: E501,W0611\n¦", "a.py¦import os  # noqa: F841\n¦unused-import", "a.py¦# ruff: noqa: F401\nimport os\nx = {'a': 1, 'a': 2}\n¦duplicate-key",
+		"a.py¦def f():\n  # pylint: disable=unused-variable\n  a = 1\n  b = 2\ndef g():\n  c = 3\n¦unused-variable", "a.py¦def f():\n  a = 1  # pylint: disable=W0612\n  b = 2\n¦unused-variable", "a.py¦x = (1  # noqa: E999\n¦",
+		"a.js¦// eslint-disable-next-line no-debugger -- por ora\ndebugger;\ndebugger;¦debugger", "a.js¦/* eslint-disable no-debugger */\ndebugger;\n/* eslint-enable no-debugger */\ndebugger;¦debugger", "a.js¦debugger; // eslint-disable-line no-empty¦debugger",
+		"a.js¦// unilint-disable\ndebugger;\n// unilint-enable\ndebugger;¦debugger", "a.ts¦// eslint-disable-next-line @typescript-eslint/no-unused-vars\nimport { a } from 'x';¦",
+		"a.rs¦#[allow(unused_variables)]\nfn f() {\n    let a = 1;\n}\nfn g() {\n    let b = 1;\n}¦unused-variable", "a.rs¦#![allow(clippy::all)]\nfn f() { dbg!(1); }¦", "a.rs¦#[allow(dead_code)]\nfn f() { dbg!(1); }¦debugger",
+		"a.java¦class A {\n @SuppressWarnings(\"unused\")\n void f() {\n  int a = 1;\n }\n void g() { int b = 1; }\n}¦unused-variable", "a.java¦class A { @SuppressWarnings({\"PMD.EmptyCatchBlock\", \"x\"}) void f() { try { a(); } catch (E e) { } } }¦",
+		"a.kt¦@file:Suppress(\"UNUSED_VARIABLE\")\nfun f() {\n val a = 1\n}¦", "a.cs¦#pragma warning disable CS0219\nclass A { void F() { int a = 1; } }\n#pragma warning restore CS0219\nclass B { void F() { int a = 1; } }¦unused-variable",
+		"a.cs¦class A { [SuppressMessage(\"Style\", \"IDE0059:Remover\")] void F() { int a = 1; } }¦", "a.c¦void f(void) {\n  // NOLINTBEGIN\n  int a = 1;\n  // NOLINTEND\n  int b = 1;\n}¦unused-variable",
+		"a.go¦package a\n\n//nolint:unusedvariable\nfunc f() {\n\ta := 1\n}\n¦", "a.rb¦# rubocop:disable Lint/UselessAssignment\ndef a\n  b = 1\n  nil\nend\n# rubocop:enable Lint/UselessAssignment\ndef c\n  d = 1\n  nil\nend¦unused-variable", "a.lua¦---@diagnostic disable-next-line: duplicate-key\nt = { a = 1, a = 2 }¦"
+	], _rules_only) == ""
 }

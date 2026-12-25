@@ -95,7 +95,7 @@ fn _tag(c Check, at int, html bool) int {
 		return k + 1
 	}
 	if loose && !html { bad(c, at, "Atributo sem aspas em <${name}>") }
-	if (s[k] == '>' && s[k - 1] == '/') || (html && contains(_VOID, " ${name} ")) { return k + 1 }
+	if (s[k] == '>' && s[k - 1] == '/') || (html && _is(_VOID, name)) { return k + 1 }
 	if html && (name == "script" || name == "style") {
 		// o que há dentro é texto até o fechamento
 		end := find_from(s, "</", k)
@@ -116,7 +116,7 @@ fn _with_rule(c Check, rule str, at int, msg str) {
 
 fn html(s str, ext str) []Problem {
 	out := markup(s, true)
-	if ext != "jsp" && ext != "jspf" { return out }
+	if !_is("jsp jspf", ext) { return out }
 	c := Check{s: s, rule: "jsp", out: out}
 	depth := 0
 	for t in tokens("\\$\\{|\\}", s) {

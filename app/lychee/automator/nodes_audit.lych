@@ -4,14 +4,6 @@ import "std/net"
 import "std/url"
 import "../base"
 
-fn audit_nodes(t map[str]fn(Job) !Val) {
-	t["audit.http"] = _site_up
-	t["audit.headers"] = j => out(headers_report(_page_of(j.p)?))
-	t["audit.tls"] = _certificate
-	t["audit.port"] = _port_open
-	t["audit.links"] = _broken_links
-}
-
 // O endereço do campo; sem http:// na frente vale https://.
 fn site_url(p Val) !str {
 	t := trimmed(p, "url")
@@ -70,7 +62,7 @@ fn _certificate(j Job) !Val {
 	r := powershell_or(j.w, embed("scripts/certificado.ps1"), 30000, {"BS_HOST": host, "BS_PORT": str(pick(n < 1 || n > 65535, 443, n))}, "não deu para ler o certificado: ")?
 	v := val_parse(clean(r)) or fail oops(502, "resposta ilegível ao ler o certificado")
 	put(v, "expired", Yes(int_at(v, "days") < 0))
-	return out(v)
+	return v
 }
 
 fn _knock(host str, n int, done chan bool) {
@@ -115,7 +107,7 @@ fn _broken_links(j Job) !Val {
 	for i, why in faults {
 		if why != "" { append(bad, Obj({"url": Txt(links[i]), "reason": Txt(why)})) }
 	}
-	return out(Obj({"url": Txt(page.url), "checked": Int(len(faults)), "broken": Arr(bad), "ok": Yes(len(bad) == 0)}))
+	return Obj({"url": Txt(page.url), "checked": Int(len(faults)), "broken": Arr(bad), "ok": Yes(len(bad) == 0)})
 }
 
 test "auditoria" {

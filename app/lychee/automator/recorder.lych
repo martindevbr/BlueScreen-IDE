@@ -91,7 +91,7 @@ fn _follow(file str, r Recording, url str) ! {
 	port := open_profile(browser_dir(file) + "\\perfil", false, device(""), v => open_browser(file, v)?)?
 	n := new_tab(port)?
 	t := n.tab
-	source := "(${embed("scripts/gravador.js")})()"
+	source := "(${with_common(embed("scripts/gravador.js"))})()"
 	cdp(t, "Runtime.addBinding", {"name": Txt("bsRec")})?
 	cdp(t, "Page.addScriptToEvaluateOnNewDocument", {"source": Txt(source)})?
 	try_cdp(t, "Page.bringToFront")

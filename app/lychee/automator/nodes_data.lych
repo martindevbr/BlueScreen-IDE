@@ -1,23 +1,9 @@
 // Os nós de dados: listas, contas, CSV e tabelas. As planilhas do Excel estão em sheets.lych.
 import "std/time"
 
-fn data_nodes(t map[str]fn(Job) !Val) {
-	t["data.set"] = j => out(get(j.p, "value"))
-	t["data.datetime"] = _date_now
-	t["data.csv"] = _read_csv
-	t["data.filter"] = _filter_list
-	t["data.stats"] = _stats
-	t["data.table"] = _table
-	t["math.calc"] = _calc
-	t["list.dedupe"] = _dedupe
-	t["list.lookup"] = _lookup
-	t["data.excel"] = _read_sheet
-	t["data.xlsx"] = _write_sheet
-}
-
 fn _date_now(j Job) !Val {
 	f := either(text_of(j.p, "format"), "%d/%m/%Y %H:%M")
-	return out(Txt(strftime(f, now_ms() + int_in(j.p, "offset_days", 0, -36500, 36500) * DAY) or fail wrong("formato de data inválido: ${f}")))
+	return Txt(strftime(f, now_ms() + int_in(j.p, "offset_days", 0, -36500, 36500) * DAY) or fail wrong("formato de data inválido: ${f}"))
 }
 
 fn _zeros(n int, size int) str { return repeat("0", max(0, size - len(str(n)))) + str(n) }
@@ -73,7 +59,7 @@ fn _read_csv(j Job) !Val {
 		for i, h in rows[0] { put(o, clean(h), Txt(clean(nth(r, i) or ""))) }
 		append(list, o)
 	}
-	return out(Arr(list))
+	return Arr(list)
 }
 
 // O da biblioteca recusa aspas no meio de um campo, que as planilhas de verdade têm.
@@ -101,7 +87,7 @@ fn csv_rows(s str, sep byte) [][]str {
 	return rows
 }
 
-fn _filter_list(j Job) !Val { return out(Arr(filter(list_of(get(j.p, "list")), x => compare(at_path(x, trimmed(j.p, "field")), either(word(j.p, "op"), "eq"), get(j.p, "equals")) or false))) }
+fn _filter_list(j Job) !Val { return Arr(filter(list_of(get(j.p, "list")), x => compare(at_path(x, trimmed(j.p, "field")), either(word(j.p, "op"), "eq"), get(j.p, "equals")) or false)) }
 
 // Quantos, soma, média, menor e maior; sem número nenhum, os três últimos são nulos.
 fn _sums(list []Val) map[str]Val {
@@ -112,7 +98,7 @@ fn _sums(list []Val) map[str]Val {
 	return {"count": Int(len(xs)), "sum": Num(total), "avg": Num(total / float(len(xs))), "min": Num(min_of(xs)), "max": Num(max_of(xs))}
 }
 
-fn _stats(j Job) !Val { return out(Obj(_sums(map(list_of(get(j.p, "list")), v => at_path(v, trimmed(j.p, "field")))))) }
+fn _stats(j Job) !Val { return Obj(_sums(map(list_of(get(j.p, "list")), v => at_path(v, trimmed(j.p, "field"))))) }
 
 fn html_text(s str) str { return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
 
@@ -135,11 +121,11 @@ fn _table(j Job) !Val {
 	each_row := (r []str, open str, between str, close str, f fn(str) str) => open + join(map(r, x => f(x)), between) + close
 	if kind == "csv" {
 		cell := (s str) => pick(has_any(s, [";", "\"", "\n"]), "\"${replace(s, "\"", "\"\"")}\"", s)
-		return out(Txt(join(map(plus([cols], table), r => each_row(r, "", ";", "", cell)), "\r\n")))
+		return Txt(join(map(plus([cols], table), r => each_row(r, "", ";", "", cell)), "\r\n"))
 	}
-	if kind == "html" { return out(Txt("<table>\n<thead>${each_row(cols, "<tr><th>", "</th><th>", "</th></tr>", html_text)}</thead>\n<tbody>\n${join(map(table, r => each_row(r, "<tr><td>", "</td><td>", "</td></tr>", html_text)), "\n")}\n</tbody>\n</table>")) }
+	if kind == "html" { return Txt("<table>\n<thead>${each_row(cols, "<tr><th>", "</th><th>", "</th></tr>", html_text)}</thead>\n<tbody>\n${join(map(table, r => each_row(r, "<tr><td>", "</td><td>", "</td></tr>", html_text)), "\n")}\n</tbody>\n</table>") }
 	rows_text := map(plus([cols], table), r => each_row(r, "| ", " | ", " |", _md_cell))
-	return out(Txt(join(plus([rows_text[0], "|${repeat("---|", len(cols))}"], rows_text[1..]), "\n")))
+	return Txt(join(plus([rows_text[0], "|${repeat("---|", len(cols))}"], rows_text[1..]), "\n"))
 }
 
 fn _calc(j Job) !Val {
@@ -153,7 +139,7 @@ fn _calc(j Job) !Val {
 	for i in 0..decimals_of(j.p) { k *= 10.0 }
 	// acima disso o número já não tem casas para arredondar
 	if abs(v * k) < 9.0e15 { v = float(round(v * k)) / k }
-	return out(number_val(v))
+	return number_val(v)
 }
 
 fn _item_key(x Val, field str) str { return folded(clean(shown(at_path(x, field)))) }
@@ -166,7 +152,7 @@ fn _dedupe(j Job) !Val {
 		if !has(seen, k) { append(list, x) }
 		seen[k] = true
 	}
-	return out(Arr(list))
+	return Arr(list)
 }
 
 fn _lookup(j Job) !Val {
@@ -182,8 +168,6 @@ fn _lookup(j Job) !Val {
 }
 
 test "nós de dados" {
-	t := make(map[str]fn(Job) !Val)
-	data_nodes(t)
 	cases := [
 		["data.csv", "{\"text\":\"nome;valor\\r\\nAna;\\\"1;2 \\\"\\\"x\\\"\\\"\\\"\\n\\n Bia ;\"}", "{\"out\":[{\"nome\":\"Ana\",\"valor\":\"1;2 \\\"x\\\"\"},{\"nome\":\"Bia\",\"valor\":\"\"}]}"],
 		["data.csv", "{\"text\":\"a,b\\n1,2\"}", "{\"out\":[{\"a\":\"1\",\"b\":\"2\"}]}"],
@@ -198,7 +182,7 @@ test "nós de dados" {
 		["list.lookup", "{\"list\":[{\"c\":\"10\"}],\"field\":\"c\",\"equals\":\"10,0\"}", "{\"true\":{\"c\":\"10\"}}"]
 	]
 	for c in cases {
-		got := _run_test(t, c[0], c[1])
+		got := _run_test(c[0], c[1])
 		assert starts_with(got, c[2])
 	}
 	assert strftime("%d/%m/%Y %-d %B %%", _when("05/01/2026 08:09"))? == "05/01/2026 5 January %" && error_of(strftime("%Q", 0)) != none

@@ -92,6 +92,8 @@ fn _feed(c win.Child, text str, done chan int) {
 struct _Executed { ok bool  code int  out str  err str  timedOut bool }
 
 // Tudo que sai do programa, até ele acabar. `hold`: vive enquanto precisar, sem prazo.
+// Não usa o `run` da linguagem (0.40): com ele o programa e o que ele abriu continuam vivos depois que a IDE fecha ou
+// cai, e uma variável com null chega vazia em vez de sumir.
 fn exec_json(who Caller, b Json) !str {
 	f := Fill{who: who}
 	x := _command(b, f)?

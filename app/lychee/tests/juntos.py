@@ -1,7 +1,6 @@
 """Quem importa isto leva consigo tudo o que abriu: se o teste acabar de qualquer jeito, até morto de fora, o Windows
 encerra os filhos dele. Um programa esquecido aberto deixa o computador da pessoa lento."""
 import ctypes as C
-import os
 
 k = C.WinDLL("kernel32", use_last_error=True)
 k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = C.c_void_p
@@ -15,7 +14,7 @@ if not k.SetInformationJobObject(C.c_void_p(job), 9, C.byref(info), 144) or not 
 # PARAMS são dos próprios testes e não chegam ao núcleo.
 import os
 
-KEEP = ("PATH", "SYSTEMROOT", "TEMP", "USERPROFILE")
+KEEP = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE")
 PARAMS = ("LAB", "LYCHEE_HOST", "PROVA", "AGENTE", "WV", "LISTA")
 
 

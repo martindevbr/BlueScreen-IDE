@@ -20,14 +20,31 @@
 <link rel="preload" href="vendor/monaco/vs/editor/editor.main.css" as="style">
 <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="vendor/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="project.css">
+<link rel="stylesheet" href="dock.css">
+<link rel="stylesheet" href="dialogs.css">
+<link rel="stylesheet" href="search.css">
+<link rel="stylesheet" href="plugins.css">
+<link rel="stylesheet" href="vault.css">
+<link rel="stylesheet" href="plugstore.css">
+<link rel="stylesheet" href="welcome.css">
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="deps.css">
+<link rel="stylesheet" href="update.css">
+<link rel="stylesheet" href="changes.css">
+<link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="build.css">
 <link rel="stylesheet" href="bubble.css">
+<link rel="stylesheet" href="devices.css">
 <link rel="stylesheet" href="vendor/xterm/xterm.css">
 <script>/* pinta o tema salvo antes de tudo (sem piscar); a Aparência (theme.js) confirma depois */
 try { if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone'); } catch {}
 try { const r = document.documentElement; r.dataset.theme = JSON.parse(localStorage.getItem('bs.theme')) || 'dark'; if (JSON.parse(localStorage.getItem('bs.lite') || 'false')) r.classList.add('lite'); const v = JSON.parse(localStorage.getItem('bs.themeCache') || 'null'); if (v) for (const k in v) r.style.setProperty('--' + k, v[k]); } catch {}</script>
-<style>/* tela de abertura: CSS aqui mesmo para pintar no primeiro quadro, antes do app.css, das fontes e do Monaco */
+<style>/* tela de abertura: CSS aqui mesmo para pintar no primeiro quadro, antes dos estilos, das fontes e do Monaco */
 #splash { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: var(--canvas, #0F1A2E); color: var(--canvas-fg, #9FB0CE);
   font: 13px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; transition: opacity .18s ease-out, visibility 0s .18s; }
 :root[data-theme="light"] #splash { background: var(--canvas, #D9E3F5); color: var(--canvas-fg, #3D4F72); }

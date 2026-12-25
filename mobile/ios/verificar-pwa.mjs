@@ -58,7 +58,7 @@ for (const pag of ['index.html', 'instalar.html']) {
   for (const [re, nome] of TAGS) ok(re.test(h), `${pag}: falta ${nome}`);
   ok(/<script src="qr\.js"><\/script>/.test(h), `${pag}: falta qr.js`);
 }
-ok(/env\(safe-area-inset-top/.test(ler('app/wwwroot/app.css')), 'app.css sem as margens seguras (safe-area-inset)');
+ok(/env\(safe-area-inset-top/.test(ler('app/wwwroot/devices.css')), 'devices.css sem as margens seguras (safe-area-inset)');
 ok(/id="netQr"/.test(ler('app/wwwroot/index.html')), 'index.html: falta o QR code da Rede local');
 
 // ---- servidor ----

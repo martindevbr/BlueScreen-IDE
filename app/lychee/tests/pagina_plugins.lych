@@ -1,0 +1,44 @@
+// Plugins e servidores de linguagem: os de mentira de falsos/, a corrente de eventos, um programa longo, o servidor do
+// TypeScript de verdade e a janela de Plugins.
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "../base"
+import "pagina_apoio.lych"
+
+fn plugins_page(p longan.Page) ! { with_ide(p, _plugins)? }
+
+fn _plugins(x Ide) ! {
+	p := x.p
+	put(x, "a.ts", "export function soma(a: number, b: number) { return a + b; }\nconst x: string = soma(1, 2);\n")?
+	put(x, "tsconfig.json", "{\"compilerOptions\":{\"strict\":true}}")?
+	put(x, "x.eco", "um\ndois\n")?
+	new_repo(x)?
+	trust_it(x)?
+	longan.until(p, "as telas dos plugins", "window.SO_UI === 'ação' && window.DEP === 1")?
+	open_project(x)?
+
+	longan.eval(p, "window.got = []; window.E = new EventSource('/api/corrente/eventos'); E.onmessage = m => got.push(m.data); 1")?
+	longan.until(p, "três eventos", "got.length >= 3")?
+	assert longan.get[[]str](p, "got.slice(0, 3)")? == ["ação 0", "ação 1", "ação 2"]
+	longan.until(p, "uma corrente aberta", "api('corrente/abertas').then(r => r.abertas === 1)")?
+	longan.eval(p, "E.close()")?
+	longan.until(p, "a corrente fechada", "api('corrente/abertas').then(r => r.abertas === 0)")?
+
+	seen := api_with(x, "lint", "{file: 'x.eco'}", "")?
+	assert base.text_at(seen, "tool") == "eco" && len(base.items_at(seen, "problems")) == 2
+
+	id := longan.get[int](p, "api('plugin/proc', {plugin: 'p1'}, {method: 'POST', body: JSON.stringify({program: 'node', args: ['-e', 'setInterval(() => console.log(\"tic ação\"), 50)']})}).then(r => r.id)")?
+	longan.until(p, "o que o programa diz", "api('plugin/proc', {plugin: 'p1', id: ${id}, since: 0, wait: 500}).then(r => r.chunks.map(c => c.t).join('').startsWith('tic ação\\ntic ação\\n'))")?
+	longan.eval(p, "api('plugin/proc', {plugin: 'p1'}, {method: 'POST', body: JSON.stringify({action: 'kill', id: ${id}})})")?
+	longan.until(p, "o fim do programa", "api('plugin/proc', {plugin: 'p1', id: ${id}, since: 1e9, wait: 500}).then(r => r.done)")?
+
+	longan.eval(p, "openFile('a.ts', 'editor').then(() => 1)")?
+	longan.until(p, "o servidor do TypeScript ligado", "document.querySelector('#stLsp')?.textContent.includes('TypeScript')")?
+	longan.until(p, "o erro de tipo no arquivo", "monaco.editor.getModelMarkers({}).some(m => m.message.includes(\"'number' is not assignable\"))")?
+	longan.wait_for(p, ".squiggly-error")?
+	longan.shot(p, "typescript")?
+	longan.click(p, "[data-tool=\"plugins\"]")?
+	longan.wait_text(p, "Instalados")?
+	longan.shot(p, "plugins")?
+}

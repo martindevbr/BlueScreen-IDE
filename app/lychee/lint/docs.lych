@@ -170,7 +170,7 @@ fn dockerfile(s str) []Problem {
 		if !more {
 			w := words(t)
 			up := upper(w[0])
-			if !contains(_DOCKER, " ${up} ") { bad(c, n, "Instrução desconhecida: ${w[0]}") } else {
+			if !_is(_DOCKER, up) { bad(c, n, "Instrução desconhecida: ${w[0]}") } else {
 				if up == "MAINTAINER" { warn(c, n, "MAINTAINER está obsoleto: use LABEL maintainer=\"...\"") }
 				if up != "FROM" && up != "ARG" && !from { bad(c, n, "${up} antes do primeiro FROM") }
 				from = from || up != "ARG"
@@ -207,7 +207,7 @@ fn makefile(s str) []Problem {
 		}
 		if l[0] == '\t' || t[0] == '#' { continue }
 		if w[0] == '-' { w = w[1..] }
-		if contains(["ifeq", "ifneq", "ifdef", "ifndef", "if"], w) { opens(c, "if", n) } else if w == "else" {
+		if _is("ifeq ifneq ifdef ifndef if", w) { opens(c, "if", n) } else if w == "else" {
 			if len(c.open) == 0 { bad(c, n, "else sem if") }
 		} else if w == "endif" { closes_last(c, n, "endif sem if") } else if w == "define" { define = n } else if w == "endef" { bad(c, n, "endef sem define") } else if l[0] == ' ' {
 			if in_rule && !regex_match(assigns, l) { bad(c, n, "Receita recuada com espaços: o make exige TAB (\"missing separator\")") }

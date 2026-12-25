@@ -101,7 +101,7 @@ fn gherkin(s str) []Problem {
 	// nas primeiras linhas, só entre comentários
 	for m in tokens("^(?:\\s*(?:#.*)?\\n)*?\\s*#\\s*language[ \t]*:[ \t]*([\\w-]*)", s) {
 		id := lower(m.groups[0])
-		if contains(["pt-br", "pt_br", "pt-pt"], id) { id = "pt" }
+		if _is("pt-br pt_br pt-pt", id) { id = "pt" }
 		f.words = _dialect(id)
 		if len(f.words) == 0 { put(f.out, spot(s, m.end).line, 1, INFO, "Idioma \"${id}\" sem dicionário no lint embutido: só tabelas, docstrings e tags são conferidas", "gherkin") }
 	}

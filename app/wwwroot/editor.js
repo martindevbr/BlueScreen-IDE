@@ -32,7 +32,7 @@ require(['vs/editor/editor.main'], async () => {
   monaco.editor.defineTheme('bs-dark', bsPresetMonaco('bluescreen')); monaco.editor.defineTheme('bs-light', bsPresetMonaco('bluescreen-claro'));
   try { const ts = monaco.languages.typescript; const co = { allowJs: true, checkJs: false, allowNonTsExtensions: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.NodeJs, experimentalDecorators: true, noEmit: true, jsx: ts.JsxEmit.Preserve }; ts.typescriptDefaults.setCompilerOptions(co); ts.javascriptDefaults.setCompilerOptions(co); ts.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false }); } catch {}
   registerJsp();
-  registerGherkin();
+  registerGherkin(); registerLintFixes();
   registerSmartTokens(); // antes do servidor de linguagem, que tem prioridade quando liga
   applyTheme();
   // falha ao abrir (servidor fora, resposta estranha): a mensagem aparece em vez da tela em branco

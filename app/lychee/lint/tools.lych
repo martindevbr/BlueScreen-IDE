@@ -17,15 +17,15 @@ fn _first_line(s str) str { return split(trim(s) + "\n", "\n")[0] }
 
 fn check_with_tool(p Place, ext str, text str) Result {
 	if ext == "java" { return _java(p, text) }
-	if contains(["js", "mjs", "cjs", "jsx", "ts", "tsx", "vue"], ext) { return _javascript(p, ext) }
-	if ext == "py" || ext == "pyw" { return _python(p) }
-	if contains(["ps1", "psm1", "psd1"], ext) { return _powershell(p) }
-	if contains(["sh", "bash", "ksh"], ext) { return _bash(p) }
+	if _is("js mjs cjs jsx ts tsx vue", ext) { return _javascript(p, ext) }
+	if _is("py pyw", ext) { return _python(p) }
+	if _is("ps1 psm1 psd1", ext) { return _powershell(p) }
+	if _is("sh bash ksh", ext) { return _bash(p) }
 	if ext == "zsh" { return _by_itself(p, "zsh", "-n") }
 	if ext == "fish" { return _by_itself(p, "fish", "--no-execute") }
-	if contains(["pl", "pm", "cgi", "psgi"], ext) { return _by_itself(p, "perl", "-c") }
+	if _is("pl pm cgi psgi", ext) { return _by_itself(p, "perl", "-c") }
 	if ext == "sass" { return Result{tool: "sass"} }
-	if contains(["bat", "cmd", "btm"], ext) {
+	if _is("bat cmd btm", ext) {
 		c := Check{rule: "bat"}
 		for i, l in rows(text) {
 			if len(split(l, "\"")) % 2 == 0 { warn(c, i + 1, "Aspas não fechadas") }
@@ -115,7 +115,7 @@ fn _javascript(p Place, ext str) Result {
 		if starts_with(trim(r.out), "[") { return _eslint(trim(r.out)) }
 	}
 	node := win.which("node")
-	if node == "" || !contains(["js", "mjs", "cjs"], ext) { return Result{tool: "typescript (editor)", client: "ts"} }
+	if node == "" || !_is("js mjs cjs", ext) { return Result{tool: "typescript (editor)", client: "ts"} }
 	out := Result{tool: "node --check", client: "ts"}
 	r := _run([node, "--check", p.file], p.project, 30000)
 	if r.code == 0 { return out }
@@ -156,7 +156,7 @@ fn _look_java(x _Path, dir str, depth int) {
 			if ends_with(lower(e.name), ".jar") { append(x.jars, at) }
 			continue
 		}
-		if contains([".svn", ".git", "node_modules", "target", "build"], e.name) || e.link { continue }
+		if _is(".svn .git node_modules target build", e.name) || e.link { continue }
 		if e.name == "src" || e.name == "java" { append(x.sources, at) }
 		if e.name == "classes" { append(x.classes, at) }
 		_look_java(x, at, depth + 1)

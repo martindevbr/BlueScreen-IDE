@@ -1,0 +1,35 @@
+// Os testes da página de verdade, num navegador só, escondido, com vários de cada vez.
+//   lychee build app/lychee/tests/pagina.lych -o target/pagina.exe
+//   python app/lychee/tests/estacao.py target\pagina.exe [partes de nomes]     na raiz do repositório, depois de montar
+// BLUESCREEN_EXE: outro programa que não app/target/lychee/bluescreen.exe. Os prints ficam em target/shots.
+
+import "github.com/martindevbr/longan"
+import "pagina_automator.lych"
+import "pagina_conferencia.lych"
+import "pagina_confianca.lych"
+import "pagina_entrada.lych"
+import "pagina_git_build.lych"
+import "pagina_memoria.lych"
+import "pagina_plugins.lych"
+import "pagina_rede.lych"
+import "pagina_uso.lych"
+
+// Os mais longos primeiro: o fim não espera por um só.
+fn main() ! {
+	tests := [
+		longan.Test{name: "build", do: building},
+		longan.Test{name: "git", do: git_page},
+		longan.Test{name: "memória", do: remembering},
+		longan.Test{name: "automator", do: automating},
+		longan.Test{name: "terminal", do: terminals},
+		longan.Test{name: "rede", do: network},
+		longan.Test{name: "editar", do: editing},
+		longan.Test{name: "busca", do: searching},
+		longan.Test{name: "conferência", do: linting},
+		longan.Test{name: "conserto", do: fixing},
+		longan.Test{name: "entrada", do: entering},
+		longan.Test{name: "confiança", do: trust_question},
+		longan.Test{name: "plugins", do: plugins_page},
+	]
+	exit(longan.run(tests, longan.Options{at_once: 4, wait_ms: 20000})?)
+}

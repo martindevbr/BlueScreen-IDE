@@ -3,13 +3,6 @@ import "std/crypto"
 import "std/encoding"
 import "../base"
 
-fn qa_nodes(t map[str]fn(Job) !Val) {
-	t["qa.api"] = _api_test
-	t["qa.data"] = _people
-	t["qa.load"] = _load
-	t["qa.report"] = _report
-}
-
 // ---------- testar uma API ----------
 
 // Uma conferência da resposta: o que é, o que veio e se bate.
@@ -115,7 +108,7 @@ fn _people(j Job) !Val {
 	if len(list) == 0 { fail wrong("escolha pelo menos um dado para gerar") }
 	all := make([]Val, 0)
 	for i in 0..int_in(j.p, "count", 1, 1, 500) { append(all, _person(list)) }
-	return out(pick(len(all) == 1, all[0], Arr(all)))
+	return pick(len(all) == 1, all[0], Arr(all))
 }
 
 // ---------- carga leve ----------
@@ -218,7 +211,7 @@ fn _report(j Job) !Val {
 	path := full(either(bare_path(text_of(j.p, "path")), usual))
 	save_file(path, pick(ext == "xml", _junit, pick(ext == "md", _markdown, _html))(all, title))?
 	bad := _count_went(all, 0)
-	return out(Obj({"path": Txt(path), "ok": Yes(bad == 0), "passed": Int(_count_went(all, 1)), "failed": Int(bad), "skipped": Int(_count_went(all, -1)), "total": Int(len(all))}))
+	return Obj({"path": Txt(path), "ok": Yes(bad == 0), "passed": Int(_count_went(all, 1)), "failed": Int(bad), "skipped": Int(_count_went(all, -1)), "total": Int(len(all))})
 }
 
 test "QA" {

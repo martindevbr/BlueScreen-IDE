@@ -9,7 +9,7 @@ fn _database(j Job) !Val {
 	secs := secs_of(j.p, 60)
 	most := int(_num(j.p, "max_rows", 1000.0, 1.0, 100000.0))
 	values := list_of(get(j.p, "values"))
-	if kind == "postgres" { return out(_postgres(j.p, sql, values, secs, most)?) }
+	if kind == "postgres" { return _postgres(j.p, sql, values, secs, most)? }
 	vars := {"BS_KIND": kind, "BS_SQL": sql, "BS_TIMEOUT": str(secs), "BS_MAX": str(most)}
 	// número que parece número vai como número; o resto, como texto
 	if len(values) > 0 { vars["BS_VALUES"] = val_text(Arr(map(values, v => _sql_value(v)))) }
@@ -19,7 +19,7 @@ fn _database(j Job) !Val {
 		for name, key in ({"BS_DB": "database", "BS_USER": "user", "BS_PASS": "password"}) { vars[name] = trimmed(j.p, key) }
 	} else { vars["BS_CONN"] = replace(replace(needed(j.p, "connection", "informe o texto de conexão ODBC")?, "\r", ""), "\n", "") }
 	r := powershell_or(j.w, embed("scripts/banco.ps1"), (secs + 30) * 1000, vars, "o banco recusou: ")?
-	return out(val_parse(clean(r)) or fail oops(422, "o banco respondeu algo que não entendi"))
+	return val_parse(clean(r)) or fail oops(422, "o banco respondeu algo que não entendi")
 }
 
 fn _sql_value(v Val) Val {

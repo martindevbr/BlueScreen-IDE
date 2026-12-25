@@ -1,5 +1,5 @@
-// O que a página mostra de cada nó: nome, campos, portas, o que entra e o que sai. Uma linha por nó em nos.json, na
-// ordem da paleta. A função de cada nó está em nodes_*.lych.
+// O que a página mostra de cada nó: nome, campos, portas, o que entra e o que sai. Os daqui estão em nos.txt, que diz
+// como se escreve um; a função de cada nó está em nodes_*.lych.
 import "../win"
 
 // Um plugin ligado: de onde vêm os nós do automator.json dele.
@@ -45,55 +45,125 @@ fn sounds_dir() str { return "${env("WINDIR") or "C:\\Windows"}\\Media" }
 
 fn _option(value str, label str) Val { return Obj({"value": Txt(value), "label": Txt(label)}) }
 
-// As listas que dependem deste PC: os agentes cadastrados e os sons do Windows.
-fn _with_choices(line str, clis []Cli) str {
-	n := val_parse(line) or Nil
-	choices := map(clis, c => _option(c.id, c.name))
-	if word(n, "type") == "windows.alarm" {
-		choices = [_option("", "Sem som")]
-		add_all(choices, map(system_sounds(), s => _option(s, s[..len(s) - 4])))
-		append(choices, _option("custom", "Outro arquivo…"))
-	}
-	for f in list_at(n, "fields") {
-		if get(f, "options") == Arr([]) { put(f, "options", Arr(choices)) }
-	}
-	return val_text(n)
+// ---------- nos.txt ----------
+
+// Um valor de lá: JSON, ou o próprio texto.
+fn _meant(s str) Val {
+	if s == "" || !(contains("[{\"-0123456789", chr(s[0])) || contains(["true", "false", "null"], s)) { return Txt(s) }
+	return val_parse(s) or Txt(s)
 }
 
-// O catálogo inteiro, um texto por nó: montar os 119 na memória custaria uns 2 MB a cada thread que o pedisse. As
-// categorias novas, de plugins, vêm depois das de sempre.
-fn _catalog(plugins []Plugin, clis []Cli, wanted fn(str) bool) []str {
-	out := map(filter(lines(embed("nos.json")), l => (len(l) > 2 && wanted(l))), l => strip_end(trim(l), ","))
-	for i, l in out {
-		if contains(l, "\"options\":[]") { out[i] = _with_choices(l, clis) }
+// O que vem antes do primeiro " | "; os ajustes seguintes entram em `into`.
+fn _adjust(row str, into Val) str {
+	parts := split(row, " | ")
+	for x in parts[1..] {
+		h := cut_at(x, " ")
+		v := pick(h.found, _meant(h.right), Yes(true))
+		if h.left == "show" || h.left == "hide" {
+			v = nothing()
+			for rule in split(h.right, " ") { put(v, cut_at(rule, "=").left, strs(split(cut_at(rule, "=").right, ","))) }
+		}
+		put(into, h.left, v)
 	}
-	add_all(out, filter(map(plugin_nodes(plugins), n => val_text(n)), wanted))
-	// a categoria é o primeiro campo de cada linha
-	seen := make(map[str]int)
-	for l in out {
-		if !has(seen, cut_at(l, ",").left) { seen[cut_at(l, ",").left] = len(seen) }
+	return parts[0]
+}
+
+fn _read_option(row str) Val {
+	o := nothing()
+	h := cut_at(_adjust(row, o), " ")
+	if !h.found { return Txt(row) }
+	put_all(o, {"value": _meant(h.left), "label": Txt(h.right)})
+	return o
+}
+
+// Um campo, ou a coluna de um; as linhas de dentro começam com `inside`. O valor de sempre fica em "usual".
+fn _field(text str, inside str) Val {
+	columns := split(text, inside + "- ")
+	rows := split(columns[0], inside)
+	f := nothing()
+	h := cut_at(cut_at(rows[0], " | ").left, ": ")
+	usual := cut_at(h.left, " = ")
+	name := cut_at(usual.left, " ")
+	put(f, "name", Txt(name.left))
+	if name.found { put(f, "kind", Txt(name.right)) }
+	if h.found { put(f, "label", Txt(h.right)) }
+	if usual.found { put(f, "usual", _meant(usual.right)) }
+	_adjust(rows[0], f)
+	if len(rows) > 1 { put(f, "options", Arr(map(rows[1..], _read_option))) }
+	if len(columns) > 1 { put(f, "columns", Arr(map(columns[1..], c => _field(c, inside + "\t")))) }
+	return f
+}
+
+// Um nó de nos.txt; `shared` são os campos comuns.
+fn _node(text str, category str, shared map[str]str, clis []Cli) Val {
+	// "+ campo | ajuste" é o campo comum com esse ajuste a mais, na primeira linha dele
+	parts := map(split(replace(text, "\n+ ", "\n- +"), "\n- "), fn(part str) str {
+		if !starts_with(part, "+") { return part }
+		name := cut_at(part[1..], " | ")
+		usual := cut_at(shared[name.left] or "", "\n")
+		return usual.left + pick(name.found, " | " + name.right, "") + pick(usual.found, "\n" + usual.right, "")
+	})
+	rows := split(parts[0], "\n")
+	about := split(rows[0], " | ")
+	n := Obj({"category": Txt(category), "type": Txt(about[0]), "name": Txt(about[1]), "desc": Txt(about[2]), "takes": Txt("any"), "gives": Txt("object"), "inputs": strs(["in"]), "outputs": strs(["out"]), "params": nothing()})
+	for r in rows[1..] {
+		h := cut_at(r, " ")
+		put(n, h.left, _meant(h.right))
+		if h.right == "null" { delete(fields(n), h.left) }
 	}
-	sort_by(out, l => seen[cut_at(l, ",").left])
+	put(n, "fields", Arr(map(parts[1..], fn(part str) Val {
+		f := _field(part, "\n\t")
+		if !has_key(f, "kind") { put(f, "kind", Txt("text")) }
+		empty := {"lines": Arr([]), "rows": Arr([]), "checks": Arr([]), "json": nothing()}[word(f, "kind")] or Txt("")
+		put(get(n, "params"), word(f, "name"), fields(f)["usual"] or empty)
+		delete(fields(f), "usual")
+		if get(f, "options") == Arr([]) { put(f, "options", Arr(_choices_here(about[0], clis))) }
+		return f
+	})))
+	return n
+}
+
+// As listas que dependem deste PC: os sons do Windows e os agentes cadastrados.
+fn _choices_here(kind str, clis []Cli) []Val {
+	if kind != "windows.alarm" { return map(clis, c => _option(c.id, c.name)) }
+	return plus([_option("", "Sem som")], plus(map(system_sounds(), s => _option(s, s[..len(s) - 4])), [_option("custom", "Outro arquivo…")]))
+}
+
+// Cada nó que `wanted` aceita, por `use`: na memória fica só o que ele devolve (os 119 inteiros custariam uns 2 MB a
+// cada thread que os pedisse). As categorias novas, de plugins, vêm depois das de sempre.
+fn _catalog[T](plugins []Plugin, clis []Cli, wanted fn(str) bool, use fn(Val) T) []T {
+	groups := split(embed("nos.txt"), "\n# ")
+	shared := make(map[str]str)
+	for f in split(trim_end(groups[0]), "\n- ")[1..] { shared[split(replace(f, ":", " "), " ")[0]] = f }
+	more := filter(plugin_nodes(plugins), n => wanted(word(n, "type")))
+	out := make([]T, 0)
+	for g in plus(groups[1..], map(more, n => word(n, "category"))) {
+		h := cut_at(g, "\n")
+		for text in split(trim_end(h.right), "\n\n") {
+			if text != "" && wanted(cut_at(text, " ").left) { append(out, use(_node(text, h.left, shared, clis))) }
+		}
+		add_all(out, map(filter(more, n => word(n, "category") == h.left), use))
+		more = filter(more, n => word(n, "category") != h.left)
+	}
 	return out
 }
 
-fn catalog_text(plugins []Plugin, clis []Cli) str { return "[${join(_catalog(plugins, clis, l => true), ",")}]" }
+fn catalog_text(plugins []Plugin, clis []Cli) str { return "[${join(_catalog(plugins, clis, k => true, val_text), ",")}]" }
 
 // O catálogo por tipo de nó, na ordem da paleta.
 struct Specs { of map[str]Val  order []str }
 
-fn specs_of(plugins []Plugin, clis []Cli) Specs { return _specs(_catalog(plugins, clis, l => true)) }
+fn specs_of(plugins []Plugin, clis []Cli) Specs { return _specs(_catalog(plugins, clis, k => true, n => n)) }
 
 // Só os tipos que o fluxo usa: o resto do catálogo nem chega à memória de quem salva, confere ou começa um fluxo.
 fn specs_for(f Flow, plugins []Plugin, clis []Cli) Specs {
-	kinds := _unique(map(f.nodes, n => "\"type\":${json_encode(n.kind)}"), 1000)
-	return _specs(_catalog(plugins, clis, l => any(kinds, k => contains(l, k))))
+	kinds := map(f.nodes, n => n.kind)
+	return _specs(_catalog(plugins, clis, k => contains(kinds, k), n => n))
 }
 
-fn _specs(list []str) Specs {
+fn _specs(list []Val) Specs {
 	x := Specs{of: make(map[str]Val)}
-	for l in list {
-		n := val_parse(l) or continue
+	for n in list {
 		append(x.order, word(n, "type"))
 		x.of[word(n, "type")] = n
 	}

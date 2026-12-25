@@ -12,7 +12,7 @@ fn _in_python(x Code, i int) int {
 	from := i
 	while from > 0 && word_byte(x.s[from - 1]) { from -= 1 }
 	mark := lower(x.s[from..i])
-	if contains(["f", "rf", "fr", "t", "rt", "tr"], mark) {
+	if _is("f rf fr t rt tr", mark) {
 		// se o que há entre { } não se entende, o texto é lido como outro qualquer
 		holes := len(x.holes)
 		notes := len(x.notes)
@@ -22,7 +22,7 @@ fn _in_python(x Code, i int) int {
 		x.notes = x.notes[..notes]
 	}
 	if has_at(x.s, i, q) { return _three(x, i, i + 3, q, true, "") }
-	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+	return 0
 }
 
 // O fim de f"a {b["c"]:>{d}} e": dentro de { } vai código, com as aspas que quiser. -1 se não fecha.
@@ -64,8 +64,6 @@ fn _hole_end(x Code, i int) int {
 fn _in_script(x Code, i int) int {
 	s := x.s
 	c := s[i]
-	if c == '"' || c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
-	if c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["\${"]) }
 	if c == '/' && !_after_value(x) {
 		e := _pattern(s, i + 1)
 		if e > 0 { return _add(x, 's', i, e) }
@@ -139,7 +137,6 @@ fn _element(x Code, i int) int {
 // r#"..."# e parentes; o ' de um tempo de vida ('a) não abre nada.
 fn _in_rust(x Code, i int) int {
 	s := x.s
-	if s[i] == '"' { return _quotes(x, i, i + 1, '"', '\\', true, false, []) }
 	if s[i] == '\'' { return _letter(x, i) }
 	for p in ["r", "br", "cr"] {
 		if s[i] != p[0] || !has_at(s, i, p) || (i > 0 && word_byte(s[i - 1])) { continue }
@@ -169,17 +166,14 @@ fn _in_java(x Code, i int) int {
 	s := x.s
 	c := s[i]
 	kt := x.g.id == "kt"
-	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
 	if c == '`' && x.g.id != "java" {
 		e := find_from(s, "`", i + 1)
 		if e < 0 { return _broken(x, i, "Texto não fechado") }
 		// no Kotlin a crase dá um nome
 		return _add(x, byte(pick(kt, 'w', 's')), i, e + 1)
 	}
-	if c != '"' { return 0 }
 	if x.g.id != "go" && has_at(s, i, "\"\"\"") { return _three(x, i, i + 3, "\"\"\"", !kt, pick(kt, "\${", "")) }
-	if kt { return _quotes(x, i, i + 1, c, '\\', false, false, ["\${"]) }
-	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+	return 0
 }
 
 // C, C++ e C#.
@@ -187,7 +181,6 @@ fn _in_c(x Code, i int) int {
 	s := x.s
 	c := s[i]
 	if c == '#' && (x.nl || len(x.toks) == 0) { return _directive(x, i) }
-	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', false, false, []) }
 	if x.g.id == "cs" && (c == '"' || c == '$' || c == '@') {
 		k := i
 		while k < len(s) && (s[k] == '$' || s[k] == '@') { k += 1 }
@@ -200,12 +193,11 @@ fn _in_c(x Code, i int) int {
 		if held { return _quotes(x, i, k + 1, '"', 0, true, true, []) }
 		return _quotes(x, i, k + 1, '"', '\\', false, false, [])
 	}
-	if c != '"' { return 0 }
-	if x.g.id == "cpp" && _word_before(s, i, "R") {
+	if c == '"' && x.g.id == "cpp" && _word_before(s, i, "R") {
 		open := find_from(s, "(", i)
 		if open > 0 && open - i <= 17 { return _raw(x, i, open + 1, ")${s[i + 1..open]}\"") }
 	}
-	return _quotes(x, i, i + 1, c, '\\', false, false, [])
+	return 0
 }
 
 // $"a {valor} b": {{ é uma chave só; dentro de { } vai código.
@@ -224,7 +216,7 @@ fn _holes(x Code, at int, from int, held bool) int {
 			k += 2
 		} else if c == '\n' && !held { break } else { k += 1 }
 	}
-	append(x.bad, Bad{at: at, msg: "Texto não fechado"})
+	_accuse(x, at, "Texto não fechado")
 	return _add(x, 's', at, _line_end(s, at))
 }
 
@@ -298,8 +290,6 @@ fn _in_php(x Code, i int) int {
 		x.toks[len(x.toks) - 1].text = ";"
 		return _outside(x, i + 2)
 	}
-	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
-	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["{$"]) }
 	if !has_at(s, i, "<<<") { return 0 }
 	from := skip_blank(s, i + 3)
 	if from < len(s) && (s[from] == '"' || s[from] == '\'') { from += 1 }
@@ -363,8 +353,6 @@ fn _in_ruby(x Code, i int) int {
 		return _noted(x, i, _line_end(s, e + 1))
 	}
 	if start && has_at(s, i, "__END__") { return len(s) }
-	if c == '\'' { return _quotes(x, i, i + 1, c, '\\', true, false, []) }
-	if c == '"' || c == '`' { return _quotes(x, i, i + 1, c, '\\', true, false, ["#{"]) }
 	if c == '$' && i + 1 < len(s) && !word_byte(s[i + 1]) { return _add(x, 'w', i, i + 2) }
 	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
 	// depois de um nome e um espaço, sem espaço em seguida: puts /a/, puts %w[a]
@@ -411,7 +399,6 @@ fn _in_shell(x Code, i int) int {
 	c := s[i]
 	next := pick(i + 1 < len(s), s[min(len(s) - 1, i + 1)], ' ')
 	if c == '\'' { return _raw(x, i, i + 1, "'") }
-	if c == '"' { return _quotes(x, i, i + 1, c, '\\', true, false, ["$(", "\${"]) }
 	if c == '`' { return i + 1 }
 	if c == '$' {
 		if next == '\'' { return _quotes(x, i, i + 2, '\'', '\\', true, false, []) }
@@ -433,7 +420,7 @@ fn _in_shell(x Code, i int) int {
 		}
 		return _add(x, 'o', i, i + 2)
 	}
-	if one_of(";&|<>()", c) { return 0 }
+	if one_of("\";&|<>()", c) { return 0 }
 	k := i
 	while k < len(s) && !blank(s[k]) && !one_of("'\"`\\$;&|<>()", s[k]) { k += 1 }
 	_add(x, 'w', i, k)
@@ -444,7 +431,7 @@ fn _in_shell(x Code, i int) int {
 		while len(x.open) > 0 {
 			o := x.toks[pop(x.open)]
 			if o.text == "case" { break }
-			append(x.bad, Bad{at: o.at, msg: "'(' não fechado ('esac' veio antes)"})
+			_accuse(x, o.at, "'(' não fechado ('esac' veio antes)")
 		}
 	}
 	return k
@@ -457,8 +444,6 @@ fn _in_power(x Code, i int) int {
 	if c == '`' { return i + pick(has_at(s, i + 1, "\r\n"), 3, 2) }
 	if c == '@' && next == '\'' { return _raw(x, i, i + 2, "\n'@") }
 	if c == '@' && next == '"' { return _three(x, i, i + 2, "\n\"@", false, "$(") }
-	if c == '\'' { return _quotes(x, i, i + 1, c, 0, true, true, []) }
-	if c == '"' { return _quotes(x, i, i + 1, c, '`', true, true, ["$("]) }
 	if c == '$' {
 		if next == '{' { return _raw(x, i, i + 2, "}") }
 		if next == '(' { return i + 1 }
