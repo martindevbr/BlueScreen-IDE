@@ -92,6 +92,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 | `win/` | tudo que fala com o Windows (`extern`): arquivos, ConPTY, vigia, processos, COM, Explorer |
 | `nativo/`, `janela/`, `cofre/`, `captura/`, `atualizar/`, `instalar/`, `ferramentas/` | tudo em volta da janela: [LYCHEE-JANELA.md](LYCHEE-JANELA.md). Só `win/` e `nativo/` usam `extern` |
 | `base/` | caminhos, codificação, JSON, erros com código HTTP, datas, registro |
+| `guard/` | segura um erro de programa na thread em que ele aconteceu e o registra |
 | `hub/` | a única memória comum: textos com validade, contadores e filas de espera, numa thread só |
 | `rx/` | expressões regulares para o que a biblioteca não faz |
 | `work/` | modelo do projeto, árvore, índice, busca, visão geral |
@@ -109,7 +110,7 @@ A decisão é do Martin; até lá, essas partes ficam só marcadas.
 
 Duas regras que a linguagem impõe:
 
-- **Conta se faz no pedido, não nas threads de apoio.** Um erro dentro de um pedido vira um 500; numa thread solta, encerra o programa inteiro. Por isso `hub/` e `watch/` são pequenos e só guardam.
+- **Nenhuma thread começa sem proteção.** Um erro dentro de um pedido vira um 500; numa thread solta, encerraria o programa. A função que vai para `spawn` põe o trabalho em `guard.safe("o que é", () => ...)` e, se ele falhar, avisa quem espera: fecha o canal ou manda a resposta de falha. O erro fica em `bluescreen.log` com os lugares do código, sem os valores. Quem guarda algo comum (`hub/`, a vigia, as execuções) protege cada recado, e segue com o próximo.
 - **Threads não dividem memória.** O que passa de uma para outra é copiado. Valor grande vai como um texto só, já pronto.
 
 ## Segurança
@@ -167,7 +168,7 @@ Comparação de respostas (`tests/comparar.lych`): 620 pedidos, execuções e co
 
 ## Riscos
 
-1. **Erro numa thread solta derruba a IDE.** São assim o hub, a vigia, a leitura do terminal e dos servidores de plugin, a varredura do projeto, as threads do índice e da busca, as consultas ao Git e o índice de arquivo grande. São trechos curtos e testados, mas a proteção certa é da linguagem.
+1. **O que `guard` não segura:** falta de memória, um erro dentro de uma DLL e as threads da própria biblioteca. O que uma thread permanente usava na hora do erro só volta ao Windows quando ela acaba.
 2. **Memória.** Cada thread do servidor guarda até 64 MB do que já usou. As partes grandes foram para threads que acabam, mas o núcleo novo ainda gasta cinco vezes o do Rust.
 3. **`localStorage`.** Abas, projeto atual e tamanhos de painel vivem no navegador, presos ao endereço e ao perfil. A versão nova só os encontra se usar a mesma porta e a mesma pasta do WebView2 da atual; senão é preciso exportá-los pela versão antiga.
 4. **Defender.** Um programa novo e sem assinatura pode ser barrado. Nenhum aviso até aqui.
