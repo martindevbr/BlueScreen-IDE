@@ -161,7 +161,8 @@ fn main() ! {
 	_tool([args_lychee(), "build", "${here}\\lychee\\tests\\mentira_https.lych", "-o", dir + "\\https.exe"])?
 	server := proc_start([dir + "\\https.exe", str(TLS), dir + "\\site.pem", dir + "\\site.key", dir + "\\recebido.txt"], RunOptions{env: {"LYCHEE_HOST": "127.0.0.1"}, output: dir + "\\https.log"})?
 	openssl := proc_start(["openssl", "s_server", "-accept", "127.0.0.1:${PLAIN_TLS}", "-cert", dir + "\\site.pem", "-key", dir + "\\site.key", "-www", "-quiet"], RunOptions{output: dir + "\\openssl.log"})?
-	a := App{exe: exe, dir: dir + "\\app", port: 4894, url: "http://127.0.0.1:4894", env: {"BLUESCREEN_PROVA_CA": dir + "\\ca.pem", "BLUESCREEN_PROVA_KNOWN_HOSTS": dir + "\\conhecidos", "BLUESCREEN_PROVA_NAVEGADOR": "1", "BLUESCREEN_TELEGRAM_API": "https://localhost:${TLS}", "BLUESCREEN_OPENROUTER_API": "https://localhost:${TLS}/ia"}}
+	// o ssh do Windows sai com 255 sem ProgramData; o valor é fixo, não vem de quem roda o teste
+	a := App{exe: exe, dir: dir + "\\app", port: 4894, url: "http://127.0.0.1:4894", env: {"ProgramData": "C:\\ProgramData", "BLUESCREEN_PROVA_CA": dir + "\\ca.pem", "BLUESCREEN_PROVA_KNOWN_HOSTS": dir + "\\conhecidos", "BLUESCREEN_PROVA_NAVEGADOR": "1", "BLUESCREEN_TELEGRAM_API": "https://localhost:${TLS}", "BLUESCREEN_OPENROUTER_API": "https://localhost:${TLS}/ia"}}
 	win.make_dirs(a.dir)?
 	t := Tally{}
 	p := start_app(a)?
