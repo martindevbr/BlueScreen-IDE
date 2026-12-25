@@ -40,9 +40,9 @@ fn _rules(k str, ext str, s str) []Problem {
 	if k == "template" { return _both(html(s, ext), template_blocks(s)) }
 	if k == "gotpl" && contains(s, "</") { return _both(go_template(s), html(s, ext)) }
 	if k == "xml" && ext != "dtd" { return markup(s, false) }
-	if k == "ini" || k == "ini+" { return ini(s, k == "ini+") }
-	if k == "css" || k == "scss" || k == "less" { return css(s, k) }
-	if k == "srt" || k == "vtt" { return subtitles(s, k == "vtt") }
+	if _is("ini ini+", k) { return ini(s, k == "ini+") }
+	if _is("css scss less", k) { return css(s, k) }
+	if _is("srt vtt", k) { return subtitles(s, k == "vtt") }
 	rules := {"gotpl": go_template, "json": json, "jsonc": jsonc, "jsonl": jsonl, "yaml": yaml, "toml": toml, "env": dotenv, "properties": properties, "sql": sql, "md": markdown, "docker": dockerfile, "make": makefile, "latex": latex, "vb": vb, "manifest": manifest, "po": po, "diff": diff, "gherkin": gherkin}
 	rule := rules[k] or return []
 	return rule(s)
@@ -53,7 +53,7 @@ fn _both(a []Problem, b []Problem) []Problem {
 	return a
 }
 
-fn _jsp(ext str) bool { return contains(["jsp", "jspf", "tag"], ext) }
+fn _jsp(ext str) bool { return _is("jsp jspf tag", ext) }
 
 // UTF-16 com a marca no começo, comum em .reg e .ps1 do Windows; "" quando não é.
 fn _utf16(data str) str {
@@ -90,7 +90,7 @@ fn lint_file(p Place, rel str, data str, plugin Asker) Result {
 	return r
 }
 
-fn _is_script(ext str) bool { return contains(["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"], ext) }
+fn _is_script(ext str) bool { return _is("js mjs cjs jsx ts mts cts tsx", ext) }
 
 // As 16 linguagens de code.lych: o que se vê pelo texto e o que diz a ferramenta, quando há uma. As regras que o time pôs
 // no ESLint valem mais que as nossas.

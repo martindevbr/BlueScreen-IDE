@@ -36,7 +36,7 @@ fn go_template(s str) []Problem {
 		from := skip_blank(piece, int(has_at(piece, 0, "-")))
 		word := piece[from..word_end(piece, from, "")]
 		if at > 0 && word == "end" { closes_last(c, at - 2, "{{end}} sem abertura") }
-		if at > 0 && contains(["if", "range", "with", "define", "block"], word) { opens(c, word, at - 2) }
+		if at > 0 && _is("if range with define block", word) { opens(c, word, at - 2) }
 		at += len(piece) + 2
 	}
 	left_open(c, "{{{}}} sem {{end}}")

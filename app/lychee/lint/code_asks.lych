@@ -16,7 +16,7 @@ fn _same_tests(f _Found) {
 	} else if id != "sh" {
 		i := 0
 		while i < len(x.toks) {
-			if (x.toks[i].text == "if" || x.toks[i].text == "unless") && x.toks[i].kind == 'w' && _plain(x, i) && _weight(x, i) == 2 { _asked(f, pick(id == "lua" || id == "rb", _words_asked(x, i), _braces_asked(x, i))) }
+			if (_is("if unless", x.toks[i].text)) && x.toks[i].kind == 'w' && _plain(x, i) && _weight(x, i) == 2 { _asked(f, pick(_is("lua rb", id), _words_asked(x, i), _braces_asked(x, i))) }
 			i = max(i, macro_end(x, i)) + 1
 		}
 	}
@@ -31,7 +31,7 @@ fn _asked(f _Found, list []_Branch) {
 		if b.from < 0 || b.to <= b.from || b.binds { continue }
 		said := _text(x, b.from, b.to)
 		at := x.toks[b.from].at
-		if contains(["true", "false", "True", "False", "\$true", "\$false"], said) && !contains(["go", "c", "cpp", "rs"], id) { _warn(f, at, "Condição sempre ${pick(contains(lower(said), "true"), "verdadeira", "falsa")}", "constant-condition") }
+		if _is("true false True False \$true \$false", said) && !_is("go c cpp rs", id) { _warn(f, at, "Condição sempre ${pick(contains(lower(said), "true"), "verdadeira", "falsa")}", "constant-condition") }
 		if has(seen, said) { _warn(f, at, "Condição repetida: este ramo nunca roda", "duplicate-condition") }
 		if !_may_change(x, b.from, b.to) { seen[said] = true }
 	}
@@ -54,7 +54,7 @@ fn _may_change(x Code, from int, to int) bool {
 	if to - from > 2 && _word(x, from) == "(" && x.toks[from].mate == to - 1 { return _may_change(x, from + 1, to - 1) }
 	// <-canal do Go tira outro valor a cada vez
 	if x.g.id == "go" && contains(x.s[x.toks[from].at..x.toks[to - 1].end], "<-") { return true }
-	return any(x.toks[from..to], t => (t.kind == 'o' && contains(["(", "++", "--", "=", ":=", "{", "!"], t.text) && !(t.text == "!" && x.g.id != "rs")) || (t.kind == 'w' && (t.text == "await" || t.text == "yield")) || (t.kind == 's' && contains(t.text, "{")))
+	return any(x.toks[from..to], t => (t.kind == 'o' && _is("( ++ -- = := { !", t.text) && !(t.text == "!" && x.g.id != "rs")) || (t.kind == 'w' && (_is("await yield", t.text))) || (t.kind == 's' && contains(t.text, "{")))
 }
 
 fn _braces_asked(x Code, i int) []_Branch {
@@ -91,7 +91,7 @@ fn _words_asked(x Code, i int) []_Branch {
 			if _word(x, k) == "then" { k += 1 }
 		}
 		b.a = k
-		while k < end && !(contains(["elseif", "elsif", "else"], _word(x, k)) && _plain(x, k)) { k = _over(x, k) }
+		while k < end && !(_at(x, k, "elseif elsif else") && _plain(x, k)) { k = _over(x, k) }
 		b.b = k
 		append(out, b)
 	}
@@ -106,7 +106,7 @@ fn _lines_asked(x Code, list []Line, i int) []_Branch {
 	while k < len(list) {
 		l := list[k]
 		w := _word(x, l.from)
-		if l.indent != list[i].indent || (k > i && w != "elif" && w != "else") { break }
+		if l.indent != list[i].indent || (k > i && !_is("elif else", w)) { break }
 		colon := l.from + 1
 		while colon < l.to && _word(x, colon) != ":" { colon = _next(x, colon) }
 		end := _block_end(list, k)
@@ -125,24 +125,24 @@ fn _binds(x Code, i int) int {
 	if t.kind == 'n' || t.kind == 's' { return 9 }
 	if id == "ps1" && ((t.text == "-" && i + 1 < len(x.toks) && x.toks[i + 1].kind == 'w' && x.toks[i + 1].at == t.end) || (t.kind == 'w' && _word(x, i - 1) == "-" && x.toks[i - 1].end == t.at)) {
 		w := lower(pick(t.text == "-", _word(x, i + 1), t.text))
-		return pick(w == "or", 1, pick(w == "and", 2, pick(w == "eq" || w == "ne", 4, -1)))
+		return pick(w == "or", 1, pick(w == "and", 2, pick(_is("eq ne", w), 4, -1)))
 	}
 	if t.kind == 'w' {
 		if t.text == "or" { return 1 }
 		if t.text == "and" { return 2 }
 		if t.text == "not" { return 3 }
 		if t.text == "in" || (id == "py" && t.text == "is") || t.text == "instanceof" { return 4 }
-		if _is(" return if elif elsif elseif while unless until case when assert of do then else print puts echo lambda raise throw match let const var from select is as ", t.text) { return 0 }
+		if _is("return if elif elsif elseif while unless until case when assert of do then else print puts echo lambda raise throw match let const var from select is as", t.text) { return 0 }
 		return 9
 	}
 	if t.text == "||" { return 1 }
 	if t.text == "&&" { return 2 }
 	// >> e << vêm em dois pedaços
-	if (t.text == "<" || t.text == ">") && ((_word(x, i + 1) == t.text && x.toks[i + 1].at == t.end) || (_word(x, i - 1) == t.text && x.toks[i - 1].end == t.at)) { return -1 }
-	if contains(["==", "!=", "===", "!==", "<=", ">=", "<", ">", "=~", "<=>", "~="], t.text) { return 4 }
-	if contains([".", "?.", "->", "::", "+", "-", "*", "/", "%", "!", "[", "]", "(", ")", "++", "--"], t.text) { return 9 }
+	if (_is("< >", t.text)) && ((_word(x, i + 1) == t.text && x.toks[i + 1].at == t.end) || (_word(x, i - 1) == t.text && x.toks[i - 1].end == t.at)) { return -1 }
+	if _is("== != === !== <= >= < > =~ <=> ~=", t.text) { return 4 }
+	if _is(". ?. -> :: + - * / % ! [ ] ( ) ++ --", t.text) { return 9 }
 	if t.text == "&" && !(i > 0 && _ends_value(x, i - 1)) { return 9 }
-	return pick(contains(["|", "&", "^", "??", "<<", ">>", "~", "@", "#", "\$", "{", "}", ".."], t.text), -1, 0)
+	return pick(_is("| & ^ ?? << >> ~ @ # \$ { } ..", t.text), -1, 0)
 }
 
 // a == a, a && a.
@@ -155,13 +155,13 @@ fn _same_answer(f _Found, i int) {
 		_same_choice(f, i)
 		return
 	}
-	if !(t.kind == 'o' && one_of("&|=!<>", t.text[0])) && !(t.kind == 'w' && contains(["and", "or", "is", "eq", "ne"], lower(t.text))) { return }
+	if !(t.kind == 'o' && one_of("&|=!<>", t.text[0])) && !(t.kind == 'w' && _is("and or is eq ne", lower(t.text))) { return }
 	p := _binds(x, i)
-	if !contains([1, 2, 4], p) || contains(["=~", "<=>", "~=", "instanceof", "in"], t.text) { return }
+	if !contains([1, 2, 4], p) || _is("=~ <=> ~= instanceof in", t.text) { return }
 	left := pick(id == "ps1" && t.kind == 'w', i - 1, i)
 	if left == 0 || !_ends_value(x, left - 1) || (id == "ps1" && t.kind == 'o') { return }
 	// T<T> e T&& não são contas
-	if contains(["<", ">", "&&"], t.text) && (x.toks[i - 1].end == t.at || x.toks[i + 1].at == t.end) { return }
+	if _is("< > &&", t.text) && (x.toks[i - 1].end == t.at || x.toks[i + 1].at == t.end) { return }
 	from := i + 1
 	if t.text == "is" && _word(x, from) == "not" { from += 1 }
 	k := from
@@ -179,7 +179,7 @@ fn _same_answer(f _Found, i int) {
 	// o lado esquerdo acaba ali mesmo?
 	if a > 0 && !(x.toks[a].nl && !_goes_on(x.toks[a - 1], x.toks[a])) {
 		b := _binds(x, a - 1)
-		if (b >= p && !(b == 9 && contains(["(", "["], _word(x, a - 1)))) || (b < 0 && !contains(["{", "}"], _word(x, a - 1))) { return }
+		if (b >= p && !(b == 9 && _at(x, a - 1, "( ["))) || (b < 0 && !_at(x, a - 1, "{ }")) { return }
 	}
 	// x != x é como se pergunta por um NaN: quem o diz ao lado sabe o que faz
 	if p == 4 && contains(lower(x.s[x.toks[a].at.._line_end(x.s, x.toks[k - 1].end)]), "nan") { return }
@@ -195,40 +195,34 @@ fn _same_choice(f _Found, i int) {
 		q := i - 1
 		while q > 0 && !(_word(x, q) == "if" && x.toks[q].kind == 'w') {
 			if (x.toks[q].kind == 'o' && x.toks[q].mate > q) || x.toks[q].text == "else" { return }
-			q = pick(x.toks[q].mate >= 0, x.toks[q].mate, q) - 1
+			q = _back(x, q)
 		}
 		if q <= 0 { return }
 		e := i + 1
-		while e < len(x.toks) && !(x.toks[e].nl && !_goes_on(x.toks[e - 1], x.toks[e])) && !contains([")", "]", "}", ",", ":", "=", "if", "for", "else"], _word(x, e)) { e = _next(x, e) }
+		while e < len(x.toks) && !(x.toks[e].nl && !_goes_on(x.toks[e - 1], x.toks[e])) && !_at(x, e, ") ] } , : = if for else") { e = _next(x, e) }
 		n := e - i - 1
-		if n < 1 || q - n < 1 || _word(x, e) == "if" || !_said_same(x, q - n, i + 1, n) || !contains(["(", "[", "{", ",", ":", "=", "return", "lambda"], _word(x, q - n - 1)) { return }
+		if n < 1 || q - n < 1 || _word(x, e) == "if" || !_said_same(x, q - n, i + 1, n) || !_at(x, q - n - 1, "( [ { , : = return lambda") { return }
 		_warn(f, x.toks[q - n].at, "Os dois lados do if são iguais", "identical-branches")
 		return
 	}
 	if !_chooses(x, i) { return }
 	k := i + 1
 	while k < len(x.toks) && _word(x, k) != ":" {
-		if contains([";", ")", "]", "}", ",", "?", "=>"], _word(x, k)) { return }
+		if _at(x, k, "; ) ] } , ? =>") { return }
 		k = _next(x, k)
 	}
 	e := k + 1
-	while e < len(x.toks) && !contains([";", ")", "]", "}", ",", ":", "?"], _word(x, e)) && !(x.toks[e].nl && !_goes_on(x.toks[e - 1], x.toks[e])) { e = _next(x, e) }
+	while e < len(x.toks) && !_at(x, e, "; ) ] } , : ?") && !(x.toks[e].nl && !_goes_on(x.toks[e - 1], x.toks[e])) { e = _next(x, e) }
 	if _word(x, e) != "?" && k > i + 1 && e - k == k - i && _said_same(x, i + 1, k + 1, k - i - 1) { _warn(f, x.toks[i].at, "Os dois lados do ? são iguais", "identical-branches") }
 }
 
 test "a mesma pergunta duas vezes, a que tem uma resposta só" {
-	wrong := make([]str, 0)
-	for x in [
+	assert _misses([
 		"a.js¦if (a === a) b();¦1:self-compare", "a.js¦if (a.b[1] > 0 && a.b[1] > 0) c();¦1:self-compare", "a.js¦if (f() === f()) c();¦", "a.js¦if (a - b === b - a) c();¦", "a.js¦if (a && b && a) c();¦", "a.js¦if (a === b || c === b) d();¦", "a.js¦const a = b >>> 0 === b ? 1 : 2;¦",
 		"a.js¦if (x !== x /* NaN */) y();¦", "a.py¦if a is a or b == 1 or b == 1:\n  c()\n¦1:self-compare", "a.go¦func f() bool { return x != x>>8 }¦", "a.go¦func f() bool { return x != x }¦1:self-compare", "a.go¦func f() bool { return 0 == <-c || 0 == <-c }¦", "a.ps1¦if (\$a -eq \$a) { b }¦1:self-compare", "a.cpp¦void f(A&& a, B<T> b);¦",
 		"a.js¦if (true) a();¦1:constant-condition", "a.js¦while (true) a();¦", "a.py¦if False:\n  a()\n¦1:constant-condition", "a.go¦func f() { if false { a() } }¦", "a.ps1¦if (\$true) { b }¦1:constant-condition", "a.lua¦if true then a() end¦1:constant-condition",
 		"a.js¦if (a) {}¦1:empty-block", "a.js¦if (a) { /* depois */ }¦", "a.js¦if (a) {} else { b(); }¦", "a.rs¦fn f() { if a {} }¦1:empty-block", "a.go¦func f() {\n\tif a {\n\t}\n}¦2:empty-block",
 		"a.js¦if (a) { b(1); } else { b(1); }¦1:identical-branches", "a.js¦if (a) b(); else b();¦1:identical-branches", "a.js¦x = a ? b : b;¦1:identical-branches", "a.py¦x = b if a else b\n¦1:identical-branches", "a.py¦if a:\n  b()\nelse:\n  b()\n¦1:identical-branches", "a.rb¦if a\n  b\nelse\n  b\nend¦1:identical-branches", "a.rs¦fn f() { if let Some(a) = b { c(a) } else { c(a) } }¦",
 		"a.py¦if a:\n  b()\nelif c:\n  d()\nelif a:\n  e()\n¦5:duplicate-condition", "a.lua¦if a then b() elseif a then c() end¦1:duplicate-condition", "a.go¦func f() { if x := a(); x > 0 { b() } else if x := c(); x > 0 { d() } }¦", "a.js¦if (a()) b(); else if (a()) c();¦"
-	] {
-		at := split(x, "¦")
-		said := _measured(at[0], at[1])
-		if said != at[2] { append(wrong, "${x} => ${said}") }
-	}
-	assert join(wrong, "\n") == ""
+	], _lines_and_rules) == ""
 }

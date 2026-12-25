@@ -48,7 +48,7 @@ fn read_code(s str, g Tongue) Code {
 	if g.id == "php" { i = _outside(x, 0) }
 	if starts_with(s, "#!") && !starts_with(s, "#![") { i = _line_end(s, 0) }
 	while i < len(s) { i = _step(x, i) }
-	for l in x.late { append(x.bad, Bad{at: l.at, msg: "<<${l.id} não fechado"}) }
+	for l in x.late { _accuse(x, l.at, "<<${l.id} não fechado") }
 	sort_by(x.notes, n => n.at)
 	return x
 }
@@ -70,6 +70,8 @@ fn _add(x Code, kind byte, at int, end int) int {
 	append(x.toks, Tok{kind: kind, at: at, end: end, nl: x.nl, mate: -1, text: x.s[at..end]})
 	return end
 }
+
+fn _accuse(x Code, at int, msg str) { append(x.bad, Bad{at: at, msg: msg}) }
 
 fn _broken(x Code, at int, msg str) int {
 	x.eaten = true
@@ -118,10 +120,10 @@ fn _put_at(out []Problem, s str, at int, sev str, msg str, rule str) {
 // O pedaço anterior acaba um valor? Então / divide e < compara; senão, começam outra coisa.
 fn _after_value(x Code) bool {
 	t := last_tok(x)
-	if t.kind == 'w' { return !contains(_BEFORE_VALUE, " ${t.text} ") }
+	if t.kind == 'w' { return !_is(_BEFORE_VALUE, t.text) }
 	if t.text == "}" { return !x.nl }
-	if t.text == ")" && t.mate > 0 { return !contains(["if", "while", "for"], x.toks[t.mate - 1].text) }
-	return t.kind != 'o' || t.text == "]" || t.text == ")" || t.text == "++" || t.text == "--"
+	if t.text == ")" && t.mate > 0 { return !_is("if while for", x.toks[t.mate - 1].text) }
+	return t.kind != 'o' || _is("] ) ++ --", t.text)
 }
 
 // Um texto entre aspas. `esc`: o sinal que escapa, 0 se nenhum. `into`: o que abre código dentro do texto.
@@ -143,7 +145,7 @@ fn _quotes(x Code, at int, from int, q byte, esc byte, lines bool, twice bool, i
 			continue
 		}
 		if c == '\n' && !lines {
-			append(x.bad, Bad{at: at, msg: "Texto não fechado nesta linha"})
+			_accuse(x, at, "Texto não fechado nesta linha")
 			return _add(x, 's', at, k)
 		}
 		jump := 0
@@ -221,15 +223,15 @@ fn _one(x Code, i int) int {
 		}
 		return _noted(x, i, e)
 	}
-	if c == '\\' && !contains(["php", "ps1", "lua"], id) {
+	if c == '\\' && !_is("php ps1 lua", id) {
 		if has_at(s, i + 1, "\r\n") { return i + 3 }
 		return i + 2
 	}
 	e := 0
-	if id == "py" { e = _in_python(x, i) } else if id == "js" || id == "ts" || id == "tsx" { e = _in_script(x, i) } else if id == "rs" { e = _in_rust(x, i) } else if id == "c" || id == "cpp" || id == "cs" { e = _in_c(x, i) } else if id == "kt" || id == "java" || id == "go" { e = _in_java(x, i) } else if id == "php" { e = _in_php(x, i) } else if id == "rb" { e = _in_ruby(x, i) } else if id == "sh" { e = _in_shell(x, i) } else if id == "ps1" { e = _in_power(x, i) } else if c == '"' || c == '\'' { e = _quotes(x, i, i + 1, c, '\\', false, false, []) }
+	if id == "py" { e = _in_python(x, i) } else if _is("js ts tsx", id) { e = _in_script(x, i) } else if id == "rs" { e = _in_rust(x, i) } else if _is("c cpp cs", id) { e = _in_c(x, i) } else if _is("kt java go", id) { e = _in_java(x, i) } else if id == "php" { e = _in_php(x, i) } else if id == "rb" { e = _in_ruby(x, i) } else if id == "sh" { e = _in_shell(x, i) } else if id == "ps1" { e = _in_power(x, i) } else if c == '"' || c == '\'' { e = _quotes(x, i, i + 1, c, '\\', false, false, []) }
 	if e != 0 { return e }
 	if is_digit(c) { return _add(x, 'n', i, _digits_end(s, i, id)) }
-	if word_byte(c) || (c == '$' && id != "rs") || (c == '@' && (id == "rb" || id == "cs")) {
+	if word_byte(c) || (c == '$' && id != "rs") || (c == '@' && (_is("rb cs", id))) {
 		k := i + 1
 		while k < len(s) && (word_byte(s[k]) || (s[k] == '$' && id != "rb")) { k += 1 }
 		return _add(x, 'w', i, k)
@@ -243,7 +245,7 @@ fn _noted(x Code, at int, end int) int {
 }
 
 fn _comment_here(s str, i int, id str) bool {
-	if id == "sh" || id == "ps1" { return i == 0 || blank(s[i - 1]) || one_of(";(){}|&,=", s[i - 1]) }
+	if _is("sh ps1", id) { return i == 0 || blank(s[i - 1]) || one_of(";(){}|&,=", s[i - 1]) }
 	return id != "php" || !has_at(s, i, "#[")
 }
 
@@ -251,7 +253,7 @@ fn _digits_end(s str, i int, id str) int {
 	k := i + 1
 	while k < len(s) {
 		more := word_byte(s[k])
-		if k + 1 < len(s) && !more { more = (s[k] == '.' && is_digit(s[k + 1])) || (s[k] == '\'' && (id == "c" || id == "cpp") && word_byte(s[k + 1])) }
+		if k + 1 < len(s) && !more { more = (s[k] == '.' && is_digit(s[k + 1])) || (s[k] == '\'' && (_is("c cpp", id)) && word_byte(s[k + 1])) }
 		if !more { break }
 		k += 1
 	}
@@ -284,12 +286,12 @@ fn _shut_pair(x Code, i int) int {
 	_add(x, 'o', i, i + 1)
 	if at < 0 {
 		if len(x.ifs) > 0 { x.uneven = true }
-		if !x.inner { append(x.bad, Bad{at: i, msg: "'${chr(c)}' sem '${chr(want)}' correspondente"}) }
+		if !x.inner { _accuse(x, i, "'${chr(c)}' sem '${chr(want)}' correspondente") }
 		return i + 1
 	}
 	while len(x.open) > at + 1 {
 		o := x.toks[x.open[len(x.open) - 1]]
-		append(x.bad, Bad{at: o.at, msg: "'${o.text}' não fechado (fechou '${chr(c)}' antes)"})
+		_accuse(x, o.at, "'${o.text}' não fechado (fechou '${chr(c)}' antes)")
 		remove(x.open, len(x.open) - 1)
 	}
 	x.toks[me].mate = x.open[at]

@@ -102,6 +102,17 @@ fn tokens(pattern str, s str) []Match { return regex_find_all(base.re(pattern), 
 
 fn words(s str) []str { return filter(split(replace(replace(s, "\t", " "), "\r", " "), " "), w => w != "") }
 
+// `w` é uma das palavras de `list`, separadas por espaço?
+fn _is(list str, w str) bool {
+	at := find(list, w)
+	while at >= 0 && w != "" {
+		end := at + len(w)
+		if (at == 0 || list[at - 1] == ' ') && (end == len(list) || list[end] == ' ') { return true }
+		at = find_from(list, w, end)
+	}
+	return false
+}
+
 // Para ler letra por letra. Um arquivo grande tem centenas de milhares de pedaços, e uma expressão com grupos custa cerca
 // de 0,3 microssegundo em cada um: o que se confere em cada pedaço, ou em cada linha, usa estas.
 fn one_of(set str, c byte) bool {

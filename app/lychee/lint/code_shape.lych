@@ -11,17 +11,26 @@ const _SCRIPT = ["js", "ts", "tsx"]
 // Antes de um ( estas não dão nome a uma função.
 const _NOT_NAMES = " if for while switch try catch with return synchronized using lock fixed foreach unchecked checked when until elseif new typeof sizeof throw case else do in of not and or declare await "
 
-fn _is(list str, w str) bool { return contains(list, " ${w} ") }
 
 fn _next(x Code, i int) int { return max(i, x.toks[i].mate) + 1 }
 
+// O pedaço de antes, sem entrar no par que acaba ali.
+fn _back(x Code, i int) int { return pick(x.toks[i].mate >= 0, min(i, x.toks[i].mate), i) - 1 }
+
+// O primeiro destas palavras a partir de `i`, sem entrar nos pares; o fim se não há.
+fn _seek(x Code, i int, list str) int {
+	k := i
+	while k < len(x.toks) && !_at(x, k, list) { k = _next(x, k) }
+	return k
+}
+
 // O que esta palavra tem antes a torna um nome (a.if) ou um rótulo?
-fn _plain(x Code, i int) bool { return x.toks[i].kind == 'w' && !contains([".", "?.", "->", "::"], _word(x, i - 1)) && (_word(x, i + 1) != ":" || x.g.id == "py" || x.toks[i].text == "else" || x.toks[i].text == "default") }
+fn _plain(x Code, i int) bool { return x.toks[i].kind == 'w' && !_at(x, i - 1, ". ?. -> ::") && (_word(x, i + 1) != ":" || x.g.id == "py" || _is("else default", x.toks[i].text)) }
 
 fn functions(x Code) []Func {
 	id := x.g.id
 	out := make([]Func, 0)
-	if id == "py" { _in_lines(x, out) } else if contains(["lua", "rb", "sh"], id) { _in_words(x, out) } else {
+	if id == "py" { _in_lines(x, out) } else if _is("lua rb sh", id) { _in_words(x, out) } else {
 		i := 0
 		while i < len(x.toks) {
 			if f := _func_at(x, i) { append(out, f) }
@@ -87,7 +96,7 @@ fn _in_words(x Code, out []Func) {
 		}
 		if t.text != pick(id == "lua", "function", "def") { continue }
 		k := i + 1
-		while contains([".", ":"], _word(x, k + 1)) { k += 2 }
+		while _at(x, k + 1, ". :") { k += 2 }
 		if _word(x, k) == "(" { append(out, Func{head: i, from: i, to: to, args: _args(x, k)}) } else { append(out, Func{head: k, name: _word(x, k), from: i, to: to, args: pick(_word(x, k + 1) == "(", _args(x, k + 1), 0)}) }
 	}
 }
@@ -110,11 +119,11 @@ fn _args(x Code, open int) int {
 // O último pedaço da expressão que começa em `i`.
 fn _value_end(x Code, i int) int {
 	k := i
-	generic := contains(["ts", "tsx", "java", "cs", "kt"], x.g.id)
-	loose := contains(["js", "ts", "tsx", "kt"], x.g.id)
+	generic := _is("ts tsx java cs kt", x.g.id)
+	loose := _is("js ts tsx kt", x.g.id)
 	while k < len(x.toks) {
 		t := x.toks[k]
-		if contains([",", ";", ")", "]", "}"], t.text) && t.kind == 'o' { break }
+		if _is(", ; ) ] }", t.text) && t.kind == 'o' { break }
 		if loose && t.nl && k > i && !_goes_on(x.toks[k - 1], t) { break }
 		if generic && t.text == "<" && k > i { k = _types_end(x, k) }
 		k = _next(x, k)
@@ -131,8 +140,8 @@ fn _types_end(x Code, i int) int {
 		t := x.toks[k]
 		if t.text == "<" { depth += 1 } else if t.text == ">" {
 			depth -= 1
-			if depth == 0 { return pick(contains(["(", ")", ";", ",", "{", "}", "]", ">", ".", "|", "&", "="], _word(x, k + 1)) || k + 1 >= len(x.toks) || x.toks[k + 1].nl, k, i) }
-		} else if t.kind == 'n' || contains([";", ")", "}", "]", "&&", "||", "="], t.text) { return i }
+			if depth == 0 { return pick(_at(x, k + 1, "( ) ; , { } ] > . | & =") || k + 1 >= len(x.toks) || x.toks[k + 1].nl, k, i) }
+		} else if t.kind == 'n' || _is("; ) } ] && || =", t.text) { return i }
 		k = _next(x, k)
 	}
 	return i
@@ -155,7 +164,7 @@ fn _start_of(x Code, i int) int {
 	k := i
 	while k > 0 {
 		p := x.toks[k - 1]
-		if p.kind == 'p' || (p.kind == 'o' && contains(["{", "}", ";", "(", ",", "=", ":", "=>", "->", "&&", "||", "?"], p.text) && !(p.text == ":" && x.g.id == "cpp")) { break }
+		if p.kind == 'p' || (p.kind == 'o' && _is("{ } ; ( , = : => -> && || ?", p.text) && !(p.text == ":" && x.g.id == "cpp")) { break }
 		k = pick(p.mate >= 0 && p.mate < k - 1, p.mate, k - 1)
 	}
 	return k
@@ -165,16 +174,16 @@ fn _func_at(x Code, i int) ?Func {
 	t := x.toks[i]
 	id := x.g.id
 	if t.kind == 'w' {
-		if (t.text == "function" && contains(["js", "ts", "tsx", "php", "ps1"], id)) || (t.text == "fn" && (id == "rs" || id == "php")) || (t.text == "func" && id == "go") || (t.text == "fun" && id == "kt") || (t.text == "delegate" && id == "cs") {
+		if (t.text == "function" && _is("js ts tsx php ps1", id)) || (t.text == "fn" && (_is("rs php", id))) || (t.text == "func" && id == "go") || (t.text == "fun" && id == "kt") || (t.text == "delegate" && id == "cs") {
 			if _word(x, i - 1) == "." || _word(x, i + 1) == ":" { return none }
 			return _with_word(x, i)
 		}
 		return none
 	}
 	if t.kind != 'o' { return none }
-	if t.text == "=>" && contains(["js", "ts", "tsx", "cs"], id) || t.text == "->" && id == "java" { return _arrow(x, i) }
-	if t.text == "(" && t.mate > 0 && contains(["js", "ts", "tsx", "java", "cs", "c", "cpp"], id) { return _method(x, i) }
-	if id == "rs" && (t.text == "|" || t.text == "||") { return _closure(x, i) }
+	if t.text == "=>" && _is("js ts tsx cs", id) || t.text == "->" && id == "java" { return _arrow(x, i) }
+	if t.text == "(" && t.mate > 0 && _is("js ts tsx java cs c cpp", id) { return _method(x, i) }
+	if id == "rs" && (_is("| ||", t.text)) { return _closure(x, i) }
 	if id == "cpp" && t.text == "[" && t.mate > 0 { return _cpp_lambda(x, i) }
 	if id == "kt" && t.text == "{" && t.mate > 0 && _kt_lambda(x, i) { return Func{head: i, from: i, to: t.mate} }
 	return none
@@ -183,8 +192,7 @@ fn _func_at(x Code, i int) ?Func {
 // function nome(a) {, fn nome<T>(a) -> B {, func (r T) nome(a) B {, fun T.nome(a) = b
 fn _with_word(x Code, i int) ?Func {
 	id := x.g.id
-	k := i + 1
-	while k < len(x.toks) && !contains(["(", "{", ";", "}", ")"], _word(x, k)) { k += 1 }
+	k := _seek(x, i + 1, "( { ; } )")
 	if id == "ps1" {
 		if _word(x, k) == "(" { k = x.toks[k].mate + 1 }
 		if _word(x, k) != "{" || x.toks[k].mate < 0 { return none }
@@ -217,14 +225,14 @@ fn _body_end(x Code, i int) ?int {
 			if x.toks[k].mate < 0 { return none }
 			// struct{} e { a: b } num tipo; a{b} antes do corpo de um construtor do C++
 			member := init && x.toks[k - 1].kind == 'w'
-			if (id == "go" && (p == "struct" || p == "interface")) || (contains(_SCRIPT, id) && contains([":", "|", "<", "&", "=>"], p)) || member {
+			if (id == "go" && (_is("struct interface", p))) || (contains(_SCRIPT, id) && _is(": | < & =>", p)) || member {
 				k = x.toks[k].mate + 1
 				continue
 			}
 			return x.toks[k].mate
 		}
-		if (w == "=>" && (id == "php" || id == "cs")) || (w == "=" && id == "kt") { return _value_end(x, k + 1) }
-		if x.toks[k].kind == 'p' || contains([";", "=", "}", ")", "]"], w) || (w == "," && !(init || contains(["java", "cs", "ts", "tsx", "rs"], id))) || _is(" return if for while case ", w) { return none }
+		if (w == "=>" && (_is("php cs", id))) || (w == "=" && id == "kt") { return _value_end(x, k + 1) }
+		if x.toks[k].kind == 'p' || _is("; = } ) ]", w) || (w == "," && !(init || _is("java cs ts tsx rs", id))) || _is("return if for while case", w) { return none }
 		if id == "go" && x.toks[k].nl { return none }
 		if w == ":" && id == "cpp" { init = true }
 		k = _next(x, k)
@@ -238,10 +246,10 @@ fn _arrow(x Code, i int) ?Func {
 	from := i - 1
 	if from < 0 { return none }
 	p := x.toks[from]
-	if p.text == ")" && p.mate >= 0 { from = p.mate } else if contains(["ts", "tsx"], id) && _word(x, from - 1) != "(" {
+	if p.text == ")" && p.mate >= 0 { from = p.mate } else if _is("ts tsx", id) && _word(x, from - 1) != "(" {
 		k := from
 		while k > 0 && !(_word(x, k) == ":" && _word(x, k - 1) == ")") {
-			if contains([";", "{", "(", ",", "=", "=>"], _word(x, k)) {
+			if _at(x, k, "; { ( , = =>") {
 				k = 0
 				break
 			}
@@ -251,19 +259,19 @@ fn _arrow(x Code, i int) ?Func {
 		if k > 0 { from = x.toks[k - 1].mate } else if p.kind != 'w' { return none }
 	} else if p.kind != 'w' { return none }
 	if from < 0 { return none }
-	if id != "js" && id != "ts" && id != "tsx" {
+	if !_is("js ts tsx", id) {
 		// case A -> { } e A => b dentro de um switch
 		k := from - 1
-		while k >= 0 && !contains(["{", ";", "}", "(", "=", "->", "=>"], _word(x, k)) {
-			if x.toks[k].text == "case" || x.toks[k].text == "default" { return none }
-			k = pick(x.toks[k].mate >= 0 && x.toks[k].mate < k, x.toks[k].mate, k) - 1
+		while k >= 0 && !_at(x, k, "{ ; } ( = -> =>") {
+			if _is("case default", x.toks[k].text) { return none }
+			k = _back(x, k)
 		}
-		if p.text == "default" || (id == "cs" && contains(["{", ","], _word(x, from - 1)) && !_in_call(x, from)) { return none }
+		if p.text == "default" || (id == "cs" && _at(x, from - 1, "{ ,") && !_in_call(x, from)) { return none }
 		// int F(int a) => a; fica com _method
-		if id == "cs" && p.text == ")" && x.toks[max(0, from - 1)].kind == 'w' && !_is(" async static return in ", _word(x, from - 1)) { return none }
+		if id == "cs" && p.text == ")" && x.toks[max(0, from - 1)].kind == 'w' && !_at(x, from - 1, "async static return in") { return none }
 	}
 	args := pick(_word(x, from) == "(", _args(x, from), 1)
-	if contains(["async", "static"], _word(x, from - 1)) { from -= 1 }
+	if _at(x, from - 1, "async static") { from -= 1 }
 	head := from
 	name := ""
 	to := i + 1
@@ -276,7 +284,7 @@ fn _in_call(x Code, i int) bool {
 	k := i - 1
 	while k >= 0 {
 		if x.toks[k].mate > k { return x.toks[k].text == "(" }
-		k = pick(x.toks[k].mate >= 0, x.toks[k].mate, k) - 1
+		k = _back(x, k)
 	}
 	return false
 }
@@ -288,33 +296,33 @@ fn _method(x Code, i int) ?Func {
 	h := i - 1
 	if _word(x, h) == ">" && id != "c" {
 		// nome<T>(
-		while h > 0 && _word(x, h) != "<" && !contains([";", "{", "}", "("], _word(x, h)) { h -= 1 }
+		while h > 0 && _word(x, h) != "<" && !_at(x, h, "; { } (") { h -= 1 }
 		h -= 1
 		if h < 0 { return none }
 	}
 	t := x.toks[h]
 	named := t.kind == 'w' || (contains(_SCRIPT, id) && (t.kind == 's' || t.text == "]")) || (id == "cpp" && (_word(x, h - 1) == "operator" || _word(x, h - 2) == "operator"))
-	if !named || (_is(_NOT_NAMES, t.text) && !(contains(_SCRIPT, id) && !_is(" if for while switch catch with ", t.text))) || t.text == "function" || _word(x, h - 1) == "function" || _word(x, h - 2) == "function" || (id == "cs" && t.text == "delegate") { return none }
+	if !named || (_is(_NOT_NAMES, t.text) && !(contains(_SCRIPT, id) && !_is("if for while switch catch with", t.text))) || t.text == "function" || _word(x, h - 1) == "function" || _word(x, h - 2) == "function" || (id == "cs" && t.text == "delegate") { return none }
 	next := _word(x, x.toks[i].mate + 1)
 	// abstract, native, de uma interface: sem corpo
-	bare := next == ";" && (id == "java" || id == "cs") && _typed(x, i)
-	if !bare && !contains(["{", ":", "throws", "=>", "where", "const", "noexcept", "override", "final", "->", "try", "&", "&&", "__attribute__"], next) { return none }
-	if id != "cpp" && contains(["->", "const", "final"], next) || (next == "=>" && id != "cs") || (next == ":" && !contains(["ts", "tsx", "cs", "cpp"], id)) { return none }
+	bare := next == ";" && (_is("java cs", id)) && _typed(x, i)
+	if !bare && !_is("{ : throws => where const noexcept override final -> try & && __attribute__", next) { return none }
+	if id != "cpp" && _is("-> const final", next) || (next == "=>" && id != "cs") || (next == ":" && !_is("ts tsx cs cpp", id)) { return none }
 	// a ponta de a.b.c<T>: new A.B() { } é uma classe sem nome
 	from := h
-	while from > 1 && contains([".", "::"], _word(x, from - 1)) { from -= 2 }
-	if _is(" new case return ", _word(x, from - 1)) { return none }
+	while from > 1 && _at(x, from - 1, ". ::") { from -= 2 }
+	if _at(x, from - 1, "new case return") { return none }
 	if contains(_SCRIPT, id) {
-		if contains([".", "?."], _word(x, h - 1)) { return none }
-		if next == ":" && contains(["?", "{"], _word(x, x.toks[i].mate + 2)) { return none }
+		if _at(x, h - 1, ". ?.") { return none }
+		if next == ":" && _at(x, x.toks[i].mate + 2, "? {") { return none }
 	} else {
-		if _word(x, h - 1) == "." || (id == "cs" && next == ":" && !contains(["base", "this"], _word(x, x.toks[i].mate + 2))) { return none }
+		if _word(x, h - 1) == "." || (id == "cs" && next == ":" && !_at(x, x.toks[i].mate + 2, "base this")) { return none }
 		from = _start_of(x, h)
-		if from == h && id != "cpp" && id != "c" && x.toks[i].mate > i + 1 && !_typed(x, i) { return none }
+		if from == h && !_is("cpp c", id) && x.toks[i].mate > i + 1 && !_typed(x, i) { return none }
 		if (id != "cs" && next == "=>") || (bare && from == h) { return none }
-		if _is(" return throw new else ", _word(x, from)) { return none }
+		if _at(x, from, "return throw new else") { return none }
 	}
-	to := _body_end(x, x.toks[i].mate + 1) or pick(next == ";" || next == "throws", x.toks[i].mate, -1)
+	to := _body_end(x, x.toks[i].mate + 1) or pick(_is("; throws", next), x.toks[i].mate, -1)
 	if to < 0 { return none }
 	return Func{head: h, name: t.text, from: from, to: to, args: _args(x, i)}
 }
@@ -322,13 +330,13 @@ fn _method(x Code, i int) ?Func {
 // (Tipo nome, ...: há duas palavras seguidas?
 fn _typed(x Code, i int) bool {
 	for k in i + 1..x.toks[i].mate {
-		if x.toks[k].kind == 'w' && (x.toks[k - 1].kind == 'w' || contains([">", "]", "...", "?"], x.toks[k - 1].text)) { return true }
+		if x.toks[k].kind == 'w' && (x.toks[k - 1].kind == 'w' || _is("> ] ... ?", x.toks[k - 1].text)) { return true }
 	}
 	return false
 }
 
 fn _cpp_lambda(x Code, i int) ?Func {
-	if i > 0 && (x.toks[i - 1].kind != 'o' || contains(["]", ")", "["], x.toks[i - 1].text)) && _word(x, i - 1) != "return" { return none }
+	if i > 0 && (x.toks[i - 1].kind != 'o' || _is("] ) [", x.toks[i - 1].text)) && _word(x, i - 1) != "return" { return none }
 	k := x.toks[i].mate + 1
 	args := 0
 	if _word(x, k) == "(" {
@@ -342,7 +350,7 @@ fn _cpp_lambda(x Code, i int) ?Func {
 // |a, b| c. Depois de um valor, | é uma conta.
 fn _closure(x Code, i int) ?Func {
 	p := pick(i > 0, x.toks[max(0, i - 1)], Tok{kind: 'o', text: "("})
-	if !(contains(["(", ",", "=", "{", ";", "=>", ":", "&", "[", "}"], p.text) || _is(" move return static async else in ", p.text)) { return none }
+	if !(_is("( , = { ; => : & [ }", p.text) || _is("move return static async else in", p.text)) { return none }
 	k := i + 1
 	args := 0
 	if x.toks[i].text == "|" {
@@ -350,7 +358,7 @@ fn _closure(x Code, i int) ?Func {
 		angle := 0
 		while k < len(x.toks) && _word(x, k) != "|" {
 			w := _word(x, k)
-			if contains([";", "=>", "}", "{"], w) { return none }
+			if _is("; => } {", w) { return none }
 			if w == "<" { angle += 1 } else if w == ">" { angle -= 1 }
 			if w == "," && angle <= 0 && _word(x, k + 1) != "|" { args += 1 }
 			k = _next(x, k)
@@ -370,7 +378,7 @@ fn _kt_lambda(x Code, i int) bool {
 	if i == 0 { return false }
 	p := x.toks[i - 1]
 	if p.nl || x.toks[i].nl || p.text != ")" { return !_is(_KT_BLOCKS, p.text) && !_kt_head(x, i) }
-	return !_is(" if while for when catch ", _word(x, p.mate - 1)) && !_kt_head(x, i)
+	return !_at(x, p.mate - 1, "if while for when catch") && !_kt_head(x, i)
 }
 
 // O { é o corpo de uma classe ou de uma função?
@@ -378,9 +386,9 @@ fn _kt_head(x Code, i int) bool {
 	k := i - 1
 	while k >= 0 {
 		t := x.toks[k]
-		if _is(" class interface object fun get set constructor ", t.text) && _plain(x, k) { return true }
-		if contains(["{", "}", ";", "(", "=", "->"], t.text) || (t.nl && t.mate < 0) { return false }
-		k = pick(t.mate >= 0 && t.mate < k, t.mate, k) - 1
+		if _is("class interface object fun get set constructor", t.text) && _plain(x, k) { return true }
+		if _is("{ } ; ( = ->", t.text) || (t.nl && t.mate < 0) { return false }
+		k = _back(x, k)
 	}
 	return false
 }
@@ -397,7 +405,7 @@ fn macro_end(x Code, i int) int {
 fn _reach(x Code, i int) int {
 	id := x.g.id
 	if at := x.ends[i] { return at }
-	if contains(["lua", "rb", "sh"], id) {
+	if _is("lua rb sh", id) {
 		k := i
 		while k < len(x.toks) && !(_word(x, k) == "do" && has(x.ends, k)) { k += 1 }
 		return x.ends[k] or i
@@ -423,26 +431,26 @@ struct Head { from int  to int  body int  binds bool }
 fn head_of(x Code, i int) Head {
 	id := x.g.id
 	k := i + 1
-	if id == "go" || id == "rs" {
+	if _is("go rs", id) {
 		h := Head{from: k}
 		while k < len(x.toks) && !(_word(x, k) == "{" && x.toks[k].kind == 'o') {
 			if _word(x, k) == ";" {
 				h.binds = true
 				h.from = k + 1
 			}
-			if _word(x, k) == "let" || _word(x, k) == ":=" { h.binds = true }
+			if _at(x, k, "let :=") { h.binds = true }
 			k = _next(x, k)
 		}
 		h.to = k
 		h.body = k
 		return h
 	}
-	if _word(x, k) == "await" || _word(x, k) == "constexpr" { k += 1 }
+	if _at(x, k, "await constexpr") { k += 1 }
 	if _word(x, k) != "(" || x.toks[k].mate < 0 { return Head{from: k, to: k, body: k} }
 	h := Head{from: k + 1, to: x.toks[k].mate, body: x.toks[k].mate + 1}
 	if _word(x, h.body) == "when" && id == "cs" { h.body = x.toks[h.body + 1].mate + 1 }
 	for n in h.from..h.to {
-		if (_word(x, n) == "is" && id == "cs") || (_word(x, n) == "instanceof" && id == "java") || (id == "cpp" && contains([";", "="], _word(x, n))) { h.binds = true }
+		if (_word(x, n) == "is" && id == "cs") || (_word(x, n) == "instanceof" && id == "java") || (id == "cpp" && _at(x, n, "; =")) { h.binds = true }
 	}
 	return h
 }
