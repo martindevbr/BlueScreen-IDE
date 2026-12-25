@@ -1,7 +1,7 @@
 // A conferência embutida pela página: o erro aparece enquanto se digita, some quando se conserta, o que só a ferramenta
 // diz fica até o próximo salvar, e o projeto inteiro. Mesmos argumentos do uso.mjs.
 import fs from 'node:fs';
-import { LAB, trust, js, shot, until, sleep, errs, failed, W, port, end } from './cdp.mjs';
+import { LAB, trust, js, key, shot, until, sleep, errs, failed, W, port, end } from './cdp.mjs';
 const P=`${LAB}/uso-lint-${port}-${W}`; fs.rmSync(P,{recursive:true,force:true}); fs.mkdirSync(P+'/src',{recursive:true});
 const files={'src/a.go':'package a\n\nfunc f() {\n\tg()\n}\n','src/b.kt':'fun f(): Int {\n  return 1\n  g()\n}\n','src/c.lua':'t = { a = 1, a = 2 }\n','src/d.ts':"import { x } from './y';\n",'src/A.java':'class A { int y = "s"; }\n'};
 for(const [f,t] of Object.entries(files))fs.writeFileSync(P+'/'+f,t);
@@ -16,6 +16,13 @@ await text('package a\n\nfunc f() {\n\tg(]\n}\n'); let x=await wait(p=>p!==''); 
 await text(files['src/a.go']); x=await wait(p=>p===''); check('some quando se conserta',x==='',x);
 await js(`openFile('src/A.java','editor').then(()=>runLint(S.active,true)).then(()=>1)`); x=await problems();
 if(x){ await text('// oi\n'+files['src/A.java']); await sleep(1500); check('o que o javac disse fica enquanto se digita',await problems()===x,[x,await problems()]); await text(files['src/A.java']); } else console.log('sem JDK: parte do javac pulada');
+await js(`openFile('src/d.ts','editor').then(()=>1)`); await sleep(500);
+const T="it.only('a', () => {\n  debugger;\n});\n// eslint-disable-next-line no-debugger\ndebugger;\n";
+fs.writeFileSync(P+'/src/e.test.ts',T);
+await js(`openFile('src/e.test.ts','editor').then(()=>runLint(S.active,true)).then(()=>1)`); x=await problems(); check('um comentário cala só a regra e a linha dele',x==='1:focused-test 2:debugger',x);
+const fix=async(line,title)=>{ await js(`editor.setPosition({lineNumber:${line},column:3}); editor.focus(); editor.trigger('t','editor.action.quickFix')`); for(let i=0;i<40;i++){ if(await js(`[...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e=>e.textContent.includes(${JSON.stringify(title)}))`))break; await sleep(100); } await shot('l3-conserto-'+line); await key('Enter','Enter',13); await sleep(500); };
+await fix(1,'Desfocar o teste'); await fix(2,'Remover'); x=await js('S.active.model.getValue()'); check('a lâmpada conserta',x===T.replace('.only','').replace('  debugger;\n','  \n'),x);
+await js(`S.active.dirty=false; closeTab(S.active)`); fs.rmSync(P+'/src/e.test.ts');
 await js(`lintProject().then(()=>1)`); await sleep(500);
 const list=await js(`[...document.querySelectorAll('#probList .prob')].map(e=>e.querySelector('.file').textContent+' '+e.querySelector('.rule').textContent).join('|')`);
 check('projeto inteiro',list==='b.kt unreachable|c.lua duplicate-key|d.ts unused-import',list); await shot('l2-projeto');

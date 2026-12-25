@@ -115,7 +115,7 @@ require(['vs/editor/editor.main'], () => {
   }
   try { const ts = monaco.languages.typescript; const co = { allowJs: true, checkJs: false, allowNonTsExtensions: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.NodeJs, experimentalDecorators: true, noEmit: true, jsx: ts.JsxEmit.Preserve }; ts.typescriptDefaults.setCompilerOptions(co); ts.javascriptDefaults.setCompilerOptions(co); ts.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false }); } catch {}
   registerJsp();
-  registerGherkin();
+  registerGherkin(); registerLintFixes();
   window.registerSmartTokens?.(); // antes do servidor de linguagem, que tem prioridade quando liga
   applyTheme();
   // falha ao abrir (servidor fora, resposta estranha): a mensagem aparece em vez da tela em branco
@@ -1838,6 +1838,16 @@ function lintMarkers(tab) {
   const b = $('#badge-problems'); if (b) { b.hidden = !p.length; b.textContent = p.length; }
   if (tab === S.active) lintStatus(p.length);
   renderProblems(tab);
+}
+// o que o verificador sabe consertar aparece na lâmpada (Ctrl+.) em cima do problema
+function registerLintFixes() {
+  monaco.languages.registerCodeActionProvider('*', { provideCodeActions(model, range) {
+    const actions = ((model._tab && model._tab.problems) || []).flatMap(p => (p.fixes || []).map(f => ({ f, at: new monaco.Range(f.line, f.col, f.end_line, f.end_col) })))
+      // o texto pode ter mudado desde a conferência
+      .filter(({ f, at }) => range.startLineNumber <= f.end_line && range.endLineNumber >= f.line && model.getValueInRange(at) === f.was)
+      .map(({ f, at }) => ({ title: f.title, kind: 'quickfix', isPreferred: true, edit: { edits: [{ resource: model.uri, versionId: model.getVersionId(), textEdit: { range: at, text: f.text } }] } }));
+    return { actions, dispose() {} };
+  } }, { providedCodeActionKinds: ['quickfix'] });
 }
 function renderProblems(tab) {
   const p = tab.problems || [];
