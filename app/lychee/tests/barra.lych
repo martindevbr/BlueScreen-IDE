@@ -1,0 +1,64 @@
+// Uma barra de tarefas de mentira, para a área de trabalho dos testes, que não tem nenhuma: aceita os ícones que os
+// programas põem na bandeja, guarda o último de cada um e sabe clicar neles.
+
+import "github.com/martindevbr/guarana/frame"
+import "github.com/martindevbr/guarana/sys"
+
+extern "user32.dll" "FindWindowW" fn _find(class ptr, title int) int
+extern "user32.dll" "PostMessageW" fn _post(h int, msg int, a int, b int) i32
+
+const _COPYDATA = 0x4a
+
+// Onde a mensagem do Windows deixa o que recebeu: a janela do ícone, a mensagem dele e se ele ainda está lá.
+fn _on_message(h int, what int, a int, b int) int {
+	s := frame.GetWindowLongPtrW(h, frame.OURS)
+	if s == 0 || what & 0xffffffff != _COPYDATA { return frame.on_basic(s, h, what, a, b) }
+	head := sys.peek(b, 24)
+	if sys.get32(head, 0) != 1 || sys.get32(head, 8) < 40 { return 0 }
+	d := sys.peek(sys.get64(head, 16), 40)
+	kind := sys.get32(d, 4)
+	if kind > 2 { return 0 }
+	frame.push_event(s, 1000 + kind, sys.get32(d, 12), sys.get32(d, 24), "")
+	return 1
+}
+
+struct Bar { at int  icons map[int]int }
+
+fn _serve(ready chan Bar) {
+	s := frame.block_new()
+	h := frame.window_new(s, frame.encoded(_on_message), "Shell_TrayWnd", "", 0, 0x80, frame.Rect{}, 0) catch e {
+		eprintln(e)
+		return
+	}
+	frame.set_cell(s, frame.AT_WINDOW, h)
+	b := Bar{at: s, icons: {}}
+	l := frame.Loop{}
+	append(l.jobs, () => _note(b))
+	send(ready, b)
+	frame.loop_run(l)
+	eprintln("barra ${h} parou")
+}
+
+fn _note(b Bar) {
+	while true {
+		e := frame.take_event(b.at) or return
+		if e.kind == 1002 { delete(b.icons, e.a) }
+		if e.kind == 1000 { b.icons[e.a] = e.b }
+	}
+}
+
+// Um clique de botão esquerdo no ícone deste programa. false: ele não tem nenhum.
+fn click_icon(b Bar, pid int) bool {
+	for h, msg in b.icons {
+		if frame.owner_of(h) == pid { return _post(h, msg, 1, 0x202) != 0 }
+	}
+	return false
+}
+
+// Só onde não há a do Windows: a de verdade é de quem usa o computador.
+fn open_bar() !Bar {
+	if _find(sys.wide("Shell_TrayWnd"), 0) != 0 { fail "aqui já há uma barra de tarefas" }
+	ready := make(chan Bar, 1)
+	spawn(_serve, ready)
+	return recv(ready, 5000) or fail "a barra de mentira não abriu"
+}

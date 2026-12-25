@@ -1,0 +1,19 @@
+// Em que estação e em que área de trabalho do Windows este programa está.
+
+import "github.com/martindevbr/guarana/sys"
+
+extern "user32.dll" "GetThreadDesktop" fn _desktop_of(thread int) int
+extern "user32.dll" "GetProcessWindowStation" fn _station_now() int
+extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
+extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
+
+fn _name_of(h int) str {
+	b := make([]byte, 512, 0)
+	_object_info(h, 2, b, 512, 0)
+	return sys.narrow_at(b, 0)
+}
+
+// Onde este programa está: "WinSta0\\Default" é a tela da pessoa.
+fn station_here() str { return _name_of(_station_now()) }
+
+fn desktop_here() str { return _name_of(_desktop_of(_thread())) }

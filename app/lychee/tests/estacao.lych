@@ -1,9 +1,12 @@
-// Roda um comando numa estação de janelas à parte: outra tela, outra área de transferência, nenhum foco tirado de quem
-// está no computador.   estacao <comando...>
+// Roda um comando longe da tela de quem está no computador, sem tirar o foco dela.
+//   estacao <comando...>         noutra estação do Windows: outra área de transferência, e janela nenhuma chega a aparecer
+//   estacao --tela <comando...>  numa área de trabalho à parte, onde as janelas aparecem sem ninguém ver; a área de
+//                                transferência é a da pessoa, e teste nenhum mexe nela
 
 import "github.com/martindevbr/guarana/sys"
 import "../win"
 import "limpo.lych"
+import "lugar.lych"
 
 extern "user32.dll" "CreateWindowStationW" fn _station_new(name int, flags int, access int, sec int) int
 extern "user32.dll" "SetProcessWindowStation" fn _station_use(h int) i32
@@ -19,13 +22,26 @@ extern "kernel32.dll" "GetStdHandle" fn _std(which int) int
 // Prioridade baixa: quem usa o PC vem antes.
 const _LOW = 0x4000
 
+// Pergunta a este mesmo programa, já do outro lado, se está no lugar pedido: sai com 0 se sim.
+const _WHERE = "--estou-em"
+
 fn main() ! {
-	if len(args()) == 0 { fail "uso: estacao <comando...>" }
+	if len(args()) == 2 && args()[0] == _WHERE {
+		if "${station_here()}\\${desktop_here()}" != args()[1] { exit(1) }
+		exit(0)
+	}
+	screen := len(args()) > 0 && args()[0] == "--tela"
+	cmd := args()
+	if screen { cmd = cmd[1..] }
+	if len(cmd) == 0 { fail "uso: estacao [--tela] <comando...>" }
 	begin_clean()?
-	place := _place()?
+	place := ""
+	if screen { place = _screen()? } else { place = _place()? }
+	// quem responde é um programa aberto do mesmo jeito que o do teste
+	if _run([exe_path(), _WHERE, place], place)? != 0 { fail "um programa aberto daqui não fica em ${place}: nada foi aberto" }
 	_turn()?
 	began := time_ms()
-	code := _run(args(), place)?
+	code := _run(cmd, place)?
 	took := (time_ms() - began) / 1000
 	if took > 240 { eprintln("estacao: ${took} s com o navegador; divida este teste, os outros esperam") }
 	exit(code)
@@ -39,6 +55,12 @@ fn _place() !str {
 	b := make([]byte, 512, 0)
 	if _object_info(station, 2, b, 512, 0) == 0 { fail "sem nome: ${win.why(win.error_code())}" }
 	return sys.narrow_at(b, 0) + "\\teste"
+}
+
+fn _screen() !str {
+	name := "bluescreen-teste-${proc_id()}"
+	if _desktop_new(sys.wide(name), 0, 0, 0, 0x1FF, 0) == 0 { fail "sem área: ${win.why(win.error_code())}" }
+	return "WinSta0\\" + name
 }
 
 // No máximo dois navegadores de teste neste PC, contando todos os que trabalham nele: quem chega depois espera a vez.
