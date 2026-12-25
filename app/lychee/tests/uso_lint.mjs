@@ -20,7 +20,8 @@ await js(`openFile('src/d.ts','editor').then(()=>1)`); await sleep(500);
 const T="it.only('a', () => {\n  debugger;\n});\n// eslint-disable-next-line no-debugger\ndebugger;\n";
 fs.writeFileSync(P+'/src/e.test.ts',T);
 await js(`openFile('src/e.test.ts','editor').then(()=>runLint(S.active,true)).then(()=>1)`); x=(await problems()).replace(/ \d+:TS\d+/g,''); check('um comentário cala só a regra e a linha dele',x==='1:focused-test 2:debugger',x);
-const fix=async(line,title)=>{ await js(`editor.setPosition({lineNumber:${line},column:3}); editor.focus(); editor.trigger('t','editor.action.quickFix')`); for(let i=0;i<150;i++){ if(await js(`[...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e=>e.textContent.includes(${JSON.stringify(title)}))`))break; await sleep(100); } await shot('l3-conserto-'+line); await key('Enter','Enter',13); await sleep(500); };
+// enquanto o servidor de linguagem ainda chega, o Monaco cancela o pedido e diz que não há conserto: pede-se de novo
+const fix=async(line,title)=>{ await js(`editor.setPosition({lineNumber:${line},column:3}); editor.focus()`); for(let i=0;i<150;i++){ if(i%30===0) await js(`editor.trigger('t','editor.action.quickFix')`); if(await js(`[...document.querySelectorAll('.action-widget .action-item, .action-widget .monaco-list-row')].some(e=>e.textContent.includes(${JSON.stringify(title)}))`))break; await sleep(100); } await shot('l3-conserto-'+line); await key('Enter','Enter',13); await sleep(500); };
 await fix(1,'Desfocar o teste'); await fix(2,'Remover'); x=await js('S.active.model.getValue()'); check('a lâmpada conserta',x===T.replace('.only','').replace('  debugger;\n','  \n'),x);
 await js(`S.active.dirty=false; closeTab(S.active)`); fs.rmSync(P+'/src/e.test.ts');
 await js(`lintProject().then(()=>1)`); await sleep(500);
