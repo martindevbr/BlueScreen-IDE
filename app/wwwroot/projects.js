@@ -210,3 +210,10 @@ async function refreshProject() {
   renderTool(); renderDashboard();
   BS.hooks.run('project:refresh', S.project);
 }
+// abre outro projeto/pasta (ex.: a raiz do checkout) e vai ao arquivo e linha; não espera o Git/SVN da pasta nova
+async function openOutside(root, rel, line) {
+  if (!root || !rel) return;
+  selectProject(root);
+  for (let i = 0; i < 100 && (!S.project || S.project.path !== root); i++) await new Promise(r => setTimeout(r, 20));
+  await openFile(rel, 'editor', line);
+}

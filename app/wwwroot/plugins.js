@@ -57,14 +57,6 @@ function openVirtual(key, name, content, lang, line, title, core = true) {
   if (line) revealAt(editor, line);
   return tab;
 }
-// abre outro projeto/pasta (ex.: a raiz do checkout) e vai ao arquivo e linha; não espera o Git/SVN da pasta nova
-async function openOutside(root, rel, line) {
-  if (!root || !rel) return;
-  selectProject(root);
-  for (let i = 0; i < 100 && (!S.project || S.project.path !== root); i++) await new Promise(r => setTimeout(r, 20));
-  await openFile(rel, 'editor', line);
-}
-
 // ----- painéis do núcleo -----
 BS.tools.register({ id: 'project', title: 'Projeto', icon: I.open, key: 'Alt+1', order: 10, render: renderProject });
 // Alterações junta o que não foi commitado, o histórico e o comparar (vcs.js); a tela grande dele é a aba fixa de changes.js
