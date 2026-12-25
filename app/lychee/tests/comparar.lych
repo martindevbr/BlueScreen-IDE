@@ -216,7 +216,7 @@ fn cases() []Case {
 	append(c, on(post("/api/settings", "{quebrado"), "o texto do erro de JSON é da biblioteca de cada um"))
 	append(c, without(get("/api/settings"), []))
 	append(c, on(get("/"), "a página deste ramo pergunta pela confiança na pasta"))
-	append(c, on(get("/app.js"), "a página deste ramo pergunta pela confiança na pasta"))
+	append(c, on(get("/trust.js"), "a página deste ramo pergunta pela confiança na pasta"))
 	append(c, get("/instalar"))
 	append(c, get("/vendor/monaco/vs/loader.js"))
 	append(c, get("/../Cargo.toml"))

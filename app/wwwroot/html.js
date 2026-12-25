@@ -3,7 +3,7 @@
        ("/x" procura a partir da raiz web, a pasta com WEB-INF; "#id" vai ao id="..." do próprio arquivo)
      - completar caminhos de arquivo dentro desses atributos
      - em .jsp/.jspf/.tag: diretivas, scriptlets, ações jsp:* e as tags mais usadas da JSTL (c:, fmt:)
-   Os erros vêm do lint ao vivo do núcleo (app/lychee/lint, regras html/jsp), ligado em app.js. Com o servidor de linguagem
+   Os erros vêm do lint ao vivo do núcleo (app/lychee/lint, regras html/jsp), ligado em lint.js. Com o servidor de linguagem
    de HTML instalado, os dois somam. */
 (function (bs) {
 const { S } = bs;
@@ -66,7 +66,7 @@ async function modelOf(tab, rel) {
 }
 function register() {
   const L = monaco.languages;
-  // JSP tem gramática própria (app.js); tags, atributos e o resto do HTML vêm do mesmo serviço de linguagem do HTML
+  // JSP tem gramática própria (grammars.js); tags, atributos e o resto do HTML vêm do mesmo serviço de linguagem do HTML
   try { L.html.registerHTMLLanguageService('jsp', { format: L.html.htmlDefaults.options.format, suggest: { html5: true } }, { completionItems: true, hovers: true, documentHighlights: true, links: true, documentSymbols: true, foldingRanges: true, selectionRanges: true, linkedEditing: true }); } catch (e) { console.warn('jsp: serviço de HTML', e); }
   L.registerDefinitionProvider(['html', 'jsp'], { provideDefinition: async (model, pos) => {
     const a = attrAt(model, pos); const tab = tabOf(model); if (!a || !tab) return null;

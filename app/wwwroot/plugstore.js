@@ -487,7 +487,7 @@ function mount(el) {
 
 bs.pluginStore = { check, decorate, menu, install, open, installed, get state() { return P.remote; } };
 if (!bs.doc) {
-  // a loja é a aba fixa do painel Plugins: o painel (app.js) ganha a tela
+  // a loja é a aba fixa do painel Plugins: o painel (plugins.js) ganha a tela
   // sem o painel da esquerda: o ícone Plugins abre só a loja, e os instalados (com o interruptor) ficam na aba Instalados
   const tool = bs.tools.get('plugins'); if (tool) { tool.page = 'plugins'; tool.render = null; }
   // largura toda com ela na frente e saída ao escolher outro painel: regra de toda tela inteira (viewer.js, fullPage)

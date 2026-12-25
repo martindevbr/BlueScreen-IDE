@@ -1,7 +1,7 @@
 /* BlueScreen: coloração pelo significado sem servidor de linguagem. A gramática do Monaco só sabe "identificador";
    aqui os identificadores ganham papel olhando os vizinhos: declaração e chamada de função/método, campo, campo
    estático (Classe.campo), constante (MAIUSCULAS), classe e macro. Sai como tokens semânticos com os mesmos nomes do
-   servidor de linguagem ("s-..."; ver semRules em app.js), então as cores são as mesmas com ou sem servidor. Quando o
+   servidor de linguagem ("s-..."; ver semRules em editor.js), então as cores são as mesmas com ou sem servidor. Quando o
    servidor da linguagem está ligado, o provedor dele (registrado depois, ver lsp.js) tem prioridade. */
 (function () {
 'use strict';
