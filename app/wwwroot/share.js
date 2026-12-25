@@ -19,7 +19,7 @@ function netRenderJoin(list, error) {
   const box = $('#netFound');
   if (!list.length) { box.innerHTML = `<p class="net-empty">${esc(error || 'Nenhum espaço de trabalho aberto na rede. No outro PC, ligue "Permitir acesso pela rede".')}</p>`; return; }
   box.innerHTML = list.map(w => `<div class="net-ws"><div><b>${esc(w.host || 'BlueScreen')}${w.project ? ' · ' + esc(w.project) : ''}</b><small>${esc(w.url)}</small></div><button class="chip" data-u="${esc(w.url)}">Conectar</button></div>`).join('');
-  box.querySelectorAll('button').forEach(b => b.onclick = () => netConnect(b.dataset.u));
+  onClick(box, 'button', (b) => netConnect(b.dataset.u));
 }
 async function netPoll() {
   clearTimeout(NET.pollT);
@@ -59,9 +59,9 @@ const netWhen = (ms) => { if (!ms) return ''; const d = new Date(ms); return d.t
 function netRenderDevs(list) {
   const box = $('#netDevs'); box.hidden = !list.length;
   $('#netDevList').innerHTML = list.map(s => `<div class="net-dev"><div><b>${esc(s.ip || 'endereço desconhecido')}</b><small>entrou às ${esc(netWhen(s.since))} · último acesso ${esc(ago(s.last) === 'agora' ? 'agora' : 'há ' + ago(s.last))}</small></div><button class="chip" data-id="${esc(s.id)}" title="Encerra a sessão: o aparelho precisa do PIN de novo">Desconectar</button></div>`).join('');
-  $('#netDevList').querySelectorAll('button').forEach(b => b.onclick = async () => {
+  onClick($('#netDevList'), 'button', async (b) => {
     b.disabled = true;
-    try { const r = await api('network/sessions', {}, { method: 'POST', body: JSON.stringify({ revoke: b.dataset.id }) }); netRenderDevs(r.sessions || []); toast('Aparelho desconectado'); }
+    try { const r = await apiPost('network/sessions', { revoke: b.dataset.id }); netRenderDevs(r.sessions || []); toast('Aparelho desconectado'); }
     catch (e) { b.disabled = false; toast(e.message); }
   });
 }
@@ -70,8 +70,8 @@ async function netStatusPoll() {
   if (netAway || S.remote) return;
   const open = !$('#netPop').hidden;
   try {
-    if (open || (S.net && S.net.enabled)) { S.net = await api('network', {}, { quiet: true }); renderNet(); }
-    if (open && S.net && S.net.enabled) netRenderDevs((await api('network/sessions', {}, { quiet: true })).sessions || []);
+    if (open || (S.net?.enabled)) { S.net = await api('network', {}, { quiet: true }); renderNet(); }
+    if (open && S.net?.enabled) netRenderDevs((await api('network/sessions', {}, { quiet: true })).sessions || []);
     else if (open) netRenderDevs([]);
   } catch {}
   NET.statusT = setTimeout(netStatusPoll, open ? 3000 : 20000);
@@ -99,11 +99,11 @@ async function netHeartbeat() {
 }
 
 // o anúncio na rede mostra o projeto aberto neste PC
-const netAnnounce = () => { if (!netAway) api('network', {}, { method: 'POST', body: JSON.stringify({ project: S.project ? S.project.name : null }) }).catch(() => {}); };
+const netAnnounce = () => { if (!netAway) apiPost('network', { project: S.project ? S.project.name : null }).catch(() => {}); };
 BS.hooks.on('project:select', netAnnounce);
 
 // ----- Espelhar -----
-const mrSend = (m) => { if (MR.on && !MR.quiet && MR.ws && MR.ws.readyState === 1) MR.ws.send(JSON.stringify(m)); };
+const mrSend = (m) => { if (MR.on && !MR.quiet && MR.ws?.readyState === 1) MR.ws.send(JSON.stringify(m)); };
 // aplica o que veio de outra janela sem mandar de volta
 function mrQuiet(fn) { MR.quiet++; try { return fn(); } finally { MR.quiet--; } }
 async function mrQuietAsync(fn) { MR.quiet++; try { return await fn(); } finally { MR.quiet--; } }
@@ -124,16 +124,16 @@ function mrConnect() {
 }
 function mrSet(on) {
   MR.on = on; store.set('mirror', on);
-  if (on) mrConnect(); else { clearTimeout(MR.retryT); const ws = MR.ws; MR.ws = null; ws && ws.close(); MR.peers = 0; }
+  if (on) mrConnect(); else { clearTimeout(MR.retryT); const ws = MR.ws; MR.ws = null; ws?.close(); MR.peers = 0; }
   mrRender();
 }
-const mrStatus = BS.status.add({ id: 'stMirror', title: 'Espelhar ações (Rede local)', onclick: () => BS.settings && BS.settings.open('rede') });
+const mrStatus = BS.status.add({ id: 'stMirror', title: 'Espelhar ações (Rede local)', onclick: () => BS.settings?.open('rede') });
 function mrRender() {
   $('#mirrorToggle').classList.toggle('on', MR.on);
-  const others = Math.max(0, MR.peers - 1), live = MR.ws && MR.ws.readyState === 1;
+  const others = Math.max(0, MR.peers - 1), live = MR.ws?.readyState === 1;
   $('#mirrorInfo').textContent = !MR.on ? 'Projeto, abas, edição, cursor e rolagem se repetem em todas as janelas com o espelho ligado.'
     : !live ? 'Ligando o espelho…'
-    : others ? `Espelhando com ${others} ${others === 1 ? 'outra janela' : 'outras janelas'}.`
+    : others ? `Espelhando com ${plural(others, 'outra janela', 'outras janelas')}.`
     : 'Espelho ligado. Ligue também na outra janela (aqui ou no outro PC).';
   mrStatus.hidden = !MR.on; mrStatus.className = 's' + (live && others ? ' mirror-on' : '');
   mrStatus.textContent = live ? `espelho · ${others}` : 'espelho · …';
@@ -143,7 +143,7 @@ $('#mirrorToggle').onclick = () => mrSet(!MR.on);
 // estado desta janela, para quem acabou de entrar
 function mrState() {
   const a = S.active && (S.active.owner || S.active);
-  return { t: 'state', project: S.project ? S.project.path : null, tool: S.tool, toolHidden: $('#app').classList.contains('no-tool'), tab: mrSeen(a) ? { k: a.key, path: a.path, mode: a.mode, project: a.project, dirty: !!a.dirty } : null };
+  return { t: 'state', project: S.project ? S.project.path : null, tool: S.tool, toolHidden: toolHidden(), tab: mrSeen(a) ? { k: a.key, path: a.path, mode: a.mode, project: a.project, dirty: !!a.dirty } : null };
 }
 async function mrRecv(m) {
   switch (m.t) {
@@ -163,8 +163,8 @@ async function mrRecv(m) {
     case 'open': return mrOpen(m);
     case 'close': { const t = mrTab(m.k); if (t) mrQuiet(() => closeTab(t)); return; }
     case 'edit': return mrEdit(m);
-    case 'need': { const t = mrTab(m.k); if (t && t.model && !t.model.isDisposed()) mrSend({ t: 'full', k: m.k, x: t.model.getValue() }); return; }
-    case 'full': { const t = mrTab(m.k); if (t && t.model && !t.model.isDisposed() && t.editable) mrQuiet(() => { xsApply(t.model, m.x); markDirty(t.model); }); return; }
+    case 'need': { const t = mrTab(m.k); if (t?.model && !t.model.isDisposed()) mrSend({ t: 'full', k: m.k, x: t.model.getValue() }); return; }
+    case 'full': { const t = mrTab(m.k); if (t?.model && !t.model.isDisposed() && t.editable) mrQuiet(() => { xsApply(t.model, m.x); markDirty(t.model); }); return; }
     case 'save': {
       // a outra janela gravou: se o texto daqui é o mesmo, esta aba também fica salva (sem gravar de novo)
       const t = mrTab(m.k); if (!t || !t.model || t.model.isDisposed()) return;
@@ -178,14 +178,14 @@ async function mrRecv(m) {
 }
 function mrTool(id, show) {
   const def = BS.tools.get(id); if (!def || def.toggle) return;
-  const hidden = $('#app').classList.contains('no-tool');
+  const hidden = toolHidden();
   mrQuiet(() => {
-    if (!show) { if (!hidden && S.tool === id) { $('#app').classList.add('no-tool'); btnState(); } }
+    if (!show) { if (!hidden && S.tool === id) hideTool(); }
     else if (hidden || S.tool !== id) openTool(id);
   });
 }
 async function mrOpen(m) {
-  if (S.active && S.active.key === m.k) return;
+  if (S.active?.key === m.k) return;
   const t = mrTab(m.k);
   if (t) return mrQuiet(() => activate(t));
   if (MR.opening.has(m.k)) return MR.opening.get(m.k);
@@ -223,7 +223,7 @@ async function mrEdit(m) {
 }
 
 // ----- cursor e rolagem -----
-const mrEditorOf = (t) => !t ? null : t.mode === 'editor' ? editor : t.mode === 'diff' ? diffEditor && diffEditor.getModifiedEditor() : null;
+const mrEditorOf = (t) => !t ? null : t.mode === 'editor' ? editor : t.mode === 'diff' ? diffEditor?.getModifiedEditor() : null;
 function mrBindEditor(ed) {
   if (!ed || MR.bound.has(ed)) return;
   MR.bound.add(ed);

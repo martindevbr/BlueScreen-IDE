@@ -18,7 +18,7 @@ const VW_KINDS = {
   hex: ['exe', 'dll', 'so', 'dylib', 'bin', 'dat', 'class', 'jar', 'war', 'zip', '7z', 'rar', 'gz', 'tgz', 'xz', 'bz2', 'pdb', 'obj', 'o', 'a', 'lib', 'pyc', 'wasm', 'sqlite', 'db', 'iso', 'msi', 'docx', 'xlsx', 'pptx', 'psd', 'tif', 'tiff', 'heic'],
 };
 const VW_LABEL = { image: 'imagem', pdf: 'PDF', audio: 'áudio', video: 'vídeo', font: 'fonte', hex: 'binário', big: 'texto grande' };
-const vwExt = (p) => (p.split('/').pop().split('.').pop() || '').toLowerCase();
+const vwExt = (p) => (fileName(p).split('.').pop() || '').toLowerCase();
 const vwKind = (path) => { if (VW.forceText.has(path)) return null; const e = vwExt(path); for (const [k, list] of Object.entries(VW_KINDS)) if (list.includes(e)) return k; return null; };
 const vwUrl = (t, extra = '') => door.url(`/api/raw?project=${encodeURIComponent(t.project)}&file=${encodeURIComponent(t.path)}&v=${t.ver || 0}${extra}`);
 const vwSize = (n) => n == null ? '' : n < 1024 ? n + ' B' : n < 1 << 20 ? (n / 1024).toFixed(1) + ' KB' : n < 1 << 30 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
@@ -33,7 +33,7 @@ function vwOpen(path, kind, line) {
   }
   if (line) tab.goLine = line;
   activate(tab); seRemember(path);
-  const c = VW.custom[tab.kind]; if (line && c && c.goto && tab.el) c.goto(tab, line);
+  const c = VW.custom[tab.kind]; if (line && c?.goto && tab.el) c.goto(tab, line);
 }
 // texto grande demais para o editor: leitor por janelas de linhas (bigview.js); binário disfarçado vai para o hex
 async function vwOpenBig(path, size, line) {
@@ -44,7 +44,7 @@ async function vwOpenBig(path, size, line) {
 
 // ----- desenho de cada tipo -----
 function vwBar(t, extra) {
-  return `<div class="vw-bar"><span class="vw-name">${esc(t.path.split('/').pop())}</span><span class="vw-meta" data-meta></span><span class="spacer"></span>${extra || ''}`
+  return `<div class="vw-bar"><span class="vw-name">${esc(fileName(t.path))}</span><span class="vw-meta" data-meta></span><span class="spacer"></span>${extra || ''}`
     + `<button class="icon-btn" data-a="reveal" title="Mostrar no Explorer">${I.explorer}</button></div>`;
 }
 function vwBuild(t) {
@@ -76,10 +76,10 @@ function vwBuild(t) {
     el.innerHTML = vwBar(t) + '<div class="vw-hex" data-hex><pre data-pre></pre><button class="chip" data-a="more" hidden>Carregar mais 64 KB</button></div>';
     t.hexAt = 0; vwHex(t);
   }
-  el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => vwAct(t, b.dataset.a));
+  onClick(el, '[data-a]', (b) => vwAct(t, b.dataset.a));
   return el;
 }
-function vwMeta(t) { const m = t.el && t.el.querySelector('[data-meta]'); if (m) m.textContent = [t.dims, vwSize(t.size)].filter(Boolean).join(' · '); }
+function vwMeta(t) { const m = t.el?.querySelector('[data-meta]'); if (m) m.textContent = [t.dims, vwSize(t.size)].filter(Boolean).join(' · '); }
 function vwAct(t, a) {
   if (a === 'reveal') return reveal(t.project + '\\' + t.path.replace(/\//g, '\\'));
   if (a === 'fit') { t.view.fit = !t.view.fit; t.view.zoom = 1; return vwZoom(t); }
@@ -96,7 +96,7 @@ function vwFitScale(t) {
 }
 function vwSetZoom(t, z) { t.view.fit = false; t.view.zoom = Math.max(0.05, Math.min(32, z)); vwZoom(t); }
 function vwZoom(t) {
-  const img = t.el && t.el.querySelector('[data-img]'); if (!img || !img.naturalWidth) return;
+  const img = t.el?.querySelector('[data-img]'); if (!img || !img.naturalWidth) return;
   const z = t.view.fit ? vwFitScale(t) : t.view.zoom;
   img.style.width = Math.round(img.naturalWidth * z) + 'px'; img.style.height = Math.round(img.naturalHeight * z) + 'px';
   img.classList.toggle('pixel', z > 2); // ampliado: pixels nítidos, como num editor de imagem
@@ -184,7 +184,7 @@ function vwReload(t) {
     if (e.key === '+' || e.key === '=') vwAct(t, 'in'); else if (e.key === '-') vwAct(t, 'out'); else if (e.key === '0') vwAct(t, 'fit'); else return;
     e.preventDefault();
   });
-  window.addEventListener('resize', () => { const t = S.active; if (t && t.mode === 'view' && t.view.fit) vwZoom(t); });
+  window.addEventListener('resize', () => { const t = S.active; if (t?.mode === 'view' && t.view.fit) vwZoom(t); });
 })();
 
 // ===== Telas de plugin em aba (bs.pages) =====
@@ -209,13 +209,13 @@ function vwReload(t) {
   const tabOf = (id) => S.tabs.find(t => t.page === id) || null;
   // painel da esquerda que pertence a uma tela ({ page, render }): acompanha a aba
   const toolOf = (page) => [...BS.tools.defs.values()].find(d => d.render && d.page === page) || null;
-  const pinnedTool = (id = S.tool) => { const d = BS.tools.get(id); return !!(d && d.page && d.render && PG.defs.get(d.page)?.pinned); };
+  const pinnedTool = (id = S.tool) => { const d = BS.tools.get(id); return !!(d?.page && d.render && PG.defs.get(d.page)?.pinned); };
   // page: só devolve o lugar se o painel atual é o dessa tela (fechar a aba fixa de um painel não mexe no painel novo)
   // tela inteira: aba fixa de um ícone sem painel ({ page } sem render, como a loja de plugins). Na frente, ocupa a
   // largura toda (o painel da esquerda recolhe e volta ao sair); escolher um painel com ela na frente tira a aba, para
   // nunca ficar o painel de um lado e a tela do outro com o ícone errado aceso. Vale para qualquer plugin.
   const fullOwner = (page) => [...BS.tools.defs.values()].find(d => !d.render && d.page === page) || null;
-  const fullPage = (t) => !!(t && t.page && t.pinned && PG.defs.get(t.page)?.pinned && fullOwner(t.page));
+  const fullPage = (t) => !!(t?.page && t.pinned && PG.defs.get(t.page)?.pinned && fullOwner(t.page));
   const relayout = () => { btnState(); window.dispatchEvent(new Event('resize')); };
   // entrou na tela inteira (PG.entered): o painel recolhe. Depois disso, painel à mostra = o usuário escolheu um painel
   const enter = (t) => {
@@ -251,11 +251,11 @@ function vwReload(t) {
       PG.defs.set(def.id, def); own('pages', def.id);
       VW.custom['page:' + def.id] = {
         build(t, pane) { pane.className = 'vw-pane vw-page'; pane.appendChild(el); },
-        show() { try { def.show && def.show(); } catch (e) { console.error('page ' + def.id, e); } },
-        close() { toolBack(def.id); if (PG.entered && PG.entered.page === def.id) PG.entered = null; if (PG.hid && !S.tabs.some(fullPage)) { PG.hid = false; $('#app').classList.remove('no-tool'); } el.remove(); try { def.hide && def.hide(); } catch (e) { console.error('page ' + def.id, e); } },
+        show() { try { def.show?.(); } catch (e) { console.error('page ' + def.id, e); } },
+        close() { toolBack(def.id); if (PG.entered?.page === def.id) PG.entered = null; if (PG.hid && !S.tabs.some(fullPage)) { PG.hid = false; $('#app').classList.remove('no-tool'); } el.remove(); try { def.hide?.(); } catch (e) { console.error('page ' + def.id, e); } },
         // o salvamento automático (trocar de aba, fechar) não grava a tela de um plugin: só quando o usuário pede
         save(t, auto) { if (auto === true || !def.save) return; return def.save(); },
-        discard() { return def.discard && def.discard(); },
+        discard() { return def.discard?.(); },
       };
       if (def.render) def.render(el);
       // recarregado pelo BS.plugins.reload com a aba aberta: ela volta para o lugar
@@ -296,7 +296,7 @@ function vwReload(t) {
         const a = S.active;
         if (fullPage(a) && $('#welcome').hidden) {
           if (PG.entered !== a) enter(a);
-          else if (!$('#app').classList.contains('no-tool')) { PG.hid = false; PG.entered = null; a.dirty = false; closeTab(a); }
+          else if (!toolHidden()) { PG.hid = false; PG.entered = null; a.dirty = false; closeTab(a); }
         }
       }
       finally { PG.syncing = false; }

@@ -123,7 +123,7 @@ const GEN1 = new Set(['E', 'T', 'K', 'TKey', 'A', 'T1']), GEN2 = new Set(['V', '
 function subst(ret, owner) {
   if (!ret) return null;
   const t = ty(ret); if (!t) return null;
-  if (owner && owner.args && owner.args.length) {
+  if (owner?.args?.length) {
     if (GEN1.has(t.base)) return ty(owner.args[0]);
     if (GEN2.has(t.base)) return ty(owner.args[1] || owner.args[0]);
     t.args = t.args.map(a => GEN1.has(a) ? owner.args[0] : GEN2.has(a) ? (owner.args[1] || owner.args[0]) : a);
@@ -142,12 +142,11 @@ function elemOf(t, lang) {
 // ---------- leitura do arquivo ----------
 const CTRL = new Set(['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'using', 'lock', 'foreach', 'else', 'do', 'try', 'finally', 'return', 'new', 'sizeof', 'when', 'match', 'loop', 'unsafe', 'select', 'defer', 'go', 'fixed', 'checked', 'static', 'get', 'set', 'init', 'case', 'default', 'async', 'await', 'elif', 'except', 'with', 'repeat', 'until']);
 const NOT_TYPE = new Set(['return', 'new', 'else', 'throw', 'case', 'goto', 'package', 'import', 'using', 'namespace', 'yield', 'await', 'delete', 'typeof', 'sizeof', 'instanceof', 'in', 'is', 'as', 'and', 'or', 'not', 'echo', 'print', 'extends', 'implements', 'throws', 'from', 'class', 'struct', 'enum', 'interface', 'record', 'if', 'while', 'for', 'switch', 'catch', 'do', 'def', 'fn', 'func', 'fun', 'let', 'val', 'var', 'const', 'type', 'public', 'private', 'protected', 'static', 'final', 'abstract', 'override', 'virtual', 'readonly', 'async', 'export', 'default', 'lambda', 'struct', 'union', 'typedef', 'friend', 'operator', 'template', 'go', 'defer', 'select', 'chan', 'pub', 'mut', 'ref', 'out', 'params', 'this', 'super', 'self']);
-const KIND = { var: 1, param: 1, field: 2, fn: 3, class: 4, module: 5, global: 3, kw: 6, type: 4, tpl: 7, word: 9 };
 const CACHE = new WeakMap();
 
 function analyze(model) {
   const ver = model.getVersionId(), lang = model.getLanguageId();
-  const c = CACHE.get(model); if (c && c.ver === ver && c.lang === lang) return c;
+  const c = CACHE.get(model); if (c?.ver === ver && c.lang === lang) return c;
   const text = model.getValue();
   const A = { ver, lang, big: text.length > MAX_TEXT, ranges: [], blocks: [], syms: [], symKeys: new Set(), classes: new Map(), imports: new Map(), words: new Map(), usingStd: false };
   CACHE.set(model, A);
@@ -178,6 +177,7 @@ function fnAt(A, line) { let b = blockAt(A, line); while (b && b.kind !== 'fn') 
 function clsAt(A, line) { let b = blockAt(A, line); while (b && b.kind !== 'class') b = b.parent; return b; }
 
 // parâmetros "Tipo nome", "nome: Tipo", "a, b int" (Go), "Tipo $nome" (PHP), "self, x=1" (Python)
+function addParams(A, b, lang) { for (const p of params(b.params, lang)) addSym(A, { name: p.name, type: p.type, kind: 'param', line: b.headLine, fnBlock: b }); }
 function params(text, lang) {
   const out = [];
   const parts = splitTop(text || '');
@@ -263,11 +263,11 @@ function readBraces(A, clean, lines, lang) {
       if (b.ctor) for (const p of params(b.ctor, lang)) addSym(A, { name: p.name, type: p.type, kind: 'field', line: b.headLine, owner: b.name });
     }
     if (b.kind === 'fn') {
-      const cls = b.recvType || (b.parent && b.parent.kind === 'class' ? b.parent.name : null);
+      const cls = b.recvType || (b.parent?.kind === 'class' ? b.parent.name : null);
       b.owner = cls;
       if (!A.classes.has(cls) && b.recvType) A.classes.set(cls, { name: cls, ext: null, members: [], blocks: [], line: b.headLine });
-      addSym(A, { name: b.name, kind: 'fn', params: b.params, ret: b.ret, line: b.headLine, owner: cls, st: lang === 'rust' ? !b.self : b.st, fnBlock: b.parent && b.parent.kind === 'fn' ? b.parent : null });
-      for (const p of params(b.params, lang)) addSym(A, { name: p.name, type: p.type, kind: 'param', line: b.headLine, fnBlock: b });
+      addSym(A, { name: b.name, kind: 'fn', params: b.params, ret: b.ret, line: b.headLine, owner: cls, st: lang === 'rust' ? !b.self : b.st, fnBlock: b.parent?.kind === 'fn' ? b.parent : null });
+      addParams(A, b, lang);
       if (b.recv) addSym(A, { name: b.recv, type: b.recvType, kind: 'param', line: b.headLine, fnBlock: b });
     }
   }
@@ -293,10 +293,10 @@ function readIndent(A, lines, lang) {
   });
   for (const b of A.blocks) {
     if (b.kind !== 'fn') continue;
-    const cls = b.parent && b.parent.kind === 'class' ? b.parent.name : null; b.owner = cls;
+    const cls = b.parent?.kind === 'class' ? b.parent.name : null; b.owner = cls;
     const isStatic = cls && !/^\s*self\b/.test(b.params || '');
-    addSym(A, { name: b.name, kind: 'fn', params: (b.params || '').replace(/^\s*(self|cls)\s*,?\s*/, ''), ret: b.ret, line: b.headLine, owner: cls, st: isStatic, fnBlock: b.parent && b.parent.kind === 'fn' ? b.parent : null });
-    for (const p of params(b.params, lang)) addSym(A, { name: p.name, type: p.type, kind: 'param', line: b.headLine, fnBlock: b });
+    addSym(A, { name: b.name, kind: 'fn', params: (b.params || '').replace(/^\s*(self|cls)\s*,?\s*/, ''), ret: b.ret, line: b.headLine, owner: cls, st: isStatic, fnBlock: b.parent?.kind === 'fn' ? b.parent : null });
+    addParams(A, b, lang);
   }
 }
 // Ruby e Lua: blocos que fecham com "end"
@@ -319,9 +319,9 @@ function readEnds(A, lines, lang) {
   });
   for (const b of A.blocks) {
     if (b.kind !== 'fn') continue;
-    const cls = b.parent && b.parent.kind === 'class' ? b.parent.name : null; b.owner = cls;
+    const cls = b.parent?.kind === 'class' ? b.parent.name : null; b.owner = cls;
     addSym(A, { name: b.name, kind: 'fn', params: b.params, line: b.headLine, owner: cls });
-    for (const p of params(b.params, lang)) addSym(A, { name: p.name, type: p.type, kind: 'param', line: b.headLine, fnBlock: b });
+    addParams(A, b, lang);
   }
 }
 // valor de uma atribuição até o fim do comando (sem ; nem , de fora)
@@ -402,7 +402,7 @@ function readDecls(A, lines, lang) {
       if ((m = /\.each(?:_with_index)?\s+do\s*\|\s*(\w+)/.exec(ln)) || (m = /\{\s*\|\s*(\w+)/.exec(ln))) put(i, m[1], null);
     }
     if (lang === 'lua' && (m = /\blocal\s+([\w, ]+?)\s*(?:=\s*(.+))?$/.exec(ln)) && !/\blocal\s+function\b/.test(ln)) m[1].split(',').forEach((n, k) => put(i, n.trim(), null, k === 0 && m[2] ? m[2] : null));
-    if (lang === 'shell' && (m = /^\s*(?:export\s+|local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?([A-Za-z_]\w*)=/.exec(ln))) put(i, m[1], null, null, { shellVar: true });
+    if (lang === 'shell' && (m = /^\s*(?:export\s+|local\s+|readonly\s+|declare\s+(?:-\w+\s+)?)?([A-Za-z_]\w*)=/.exec(ln))) put(i, m[1]);
     if (lang === 'shell' && (m = /^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?/.exec(ln))) addSym(A, { name: m[1], kind: 'fn', params: '', line: i });
     if (lang === 'powershell') for (const x of ln.matchAll(/\$(\w+)\s*=(?!=)\s*(.*)$/g)) put(i, '$' + x[1], null, initOf(x[2]));
     if (['sql', 'mysql', 'pgsql'].includes(lang)) readSql(A, ln, i);
@@ -421,15 +421,13 @@ function readSql(A, ln, i) {
 }
 // import: módulos visíveis (Python, Go, Java, C++)
 function readImports(A, clean, lang) {
-  let m;
   if (lang === 'python') {
     for (const x of clean.matchAll(/^\s*import\s+([\w., ]+)$/gm)) for (const part of x[1].split(',')) { const [mod, as] = part.trim().split(/\s+as\s+/); A.imports.set(as || mod.split('.')[0], '@' + (as ? mod : mod.split('.')[0])); if (!as && mod.includes('.')) A.imports.set(mod, '@' + mod); }
     for (const x of clean.matchAll(/^\s*from\s+([\w.]+)\s+import\s+(.+)$/gm)) for (const part of x[2].replace(/[()]/g, '').split(',')) { const [n, as] = part.trim().split(/\s+as\s+/); if (n && n !== '*') A.imports.set(as || n, { from: '@' + x[1], name: n }); }
   } else if (lang === 'go') {
     const blk = /\bimport\s*\(([^)]*)\)/.exec(clean); const list = blk ? [...blk[1].matchAll(/(\w+\s+)?"([^"]+)"/g)] : [...clean.matchAll(/\bimport\s+(\w+\s+)?"([^"]+)"/g)];
     // os caminhos estão em strings, que a limpeza apagou: lê do texto original quando preciso
-    for (const x of list) { const p = x[2].trim(); A.imports.set((x[1] || '').trim() || p.split('/').pop(), '@' + p.split('/').pop()); }
-    A.goImport = blk ? { block: true, at: blk.index } : (m = /\bimport\s+"/.exec(clean)) ? { block: false, at: m.index } : null;
+    for (const x of list) { const p = x[2].trim(); A.imports.set((x[1] || '').trim() || fileName(p), '@' + fileName(p)); }
   } else if (lang === 'java' || lang === 'kotlin' || lang === 'groovy') {
     for (const x of clean.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+?)(?:\.\*)?;?\s*$/gm)) A.imports.set(x[1].split('.').pop(), x[1]);
   } else if (lang === 'cpp') A.usingStd = /\busing\s+namespace\s+std\s*;/.test(clean);
@@ -461,12 +459,12 @@ function typeOfName(A, K, name, line, depth) {
   if (pick) {
     if (pick.kind === 'class') return { base: name, args: [], st: true };
     if (pick.type) return ty(pick.type);
-    if (pick.tupleOf && depth < 4) { const t = exprType(A, K, pick.tupleOf, line, depth + 1); if (t && t.tuple) return ty(t.tuple[pick.tuple]); return null; }
+    if (pick.tupleOf && depth < 4) { const t = exprType(A, K, pick.tupleOf, line, depth + 1); if (t?.tuple) return ty(t.tuple[pick.tuple]); return null; }
     if (pick.init && depth < 4) { const t = exprType(A, K, pick.init, pick.line, depth + 1); return pick.each ? elemOf(t, A.lang) : t && { ...t, st: false }; }
   }
   if (A.classes.has(name)) return { base: name, args: [], st: true };
   const imp = A.imports.get(name);
-  if (imp) { if (typeof imp === 'string' && imp.startsWith('@')) return { base: imp, args: [], st: true }; if (imp && imp.from) { const e = members(A, K, { base: imp.from, args: [], st: true }).find(m => m.name === imp.name); if (e) return e.ret ? { ...ty(e.ret), st: e.kind === 'field' && /^[A-Z]/.test(e.ret) && !e.params } : null; } }
+  if (imp) { if (typeof imp === 'string' && imp.startsWith('@')) return { base: imp, args: [], st: true }; if (imp?.from) { const e = members(A, K, { base: imp.from, args: [], st: true }).find(m => m.name === imp.name); if (e) return e.ret ? { ...ty(e.ret), st: e.kind === 'field' && /^[A-Z]/.test(e.ret) && !e.params } : null; } }
   if (K.T.has(name) && (/^[A-Z]/.test(name) || K.T.has('@' + name) === false)) return { base: name, args: [], st: true };
   if (K.T.has('@' + name)) return { base: '@' + name, args: [], st: true };
   if (A.lang === 'cpp' && A.usingStd) { const e = K.T.get('@std').find(x => x.name === name); if (e) return ty(e.ret); }
@@ -484,17 +482,17 @@ function exprType(A, K, expr, line, depth = 0) {
   let t = null;
   const first = segs[0].trim();
   let m;
-  if (/^(["'`]).*\1$/s.test(first) || /^[rbfu]?["']/.test(first) && A.lang === 'python') t = P.lit && P.lit.s ? ty(P.lit.s) : null;
+  if (/^(["'`]).*\1$/s.test(first) || /^[rbfu]?["']/.test(first) && A.lang === 'python') t = P.lit?.s ? ty(P.lit.s) : null;
   else if (/^\[/.test(first)) {
     // ["a", "b"] -> lista de texto (o tipo vem do 1º elemento)
-    t = P.lit && P.lit.l ? ty(P.lit.l) : null;
+    t = P.lit?.l ? ty(P.lit.l) : null;
     const el = splitTop(first.replace(/^\[|\]$/g, ''))[0];
-    if (t && el && depth < 5) { const a = exprType(A, K, el, line, depth + 1); if (a && a.base) t = { ...t, args: [a] }; }
+    if (t && el && depth < 5) { const a = exprType(A, K, el, line, depth + 1); if (a?.base) t = { ...t, args: [a] }; }
   }
-  else if (/^\{/.test(first)) t = P.lit && P.lit.d ? ty(P.lit.d) : null;
+  else if (/^\{/.test(first)) t = P.lit?.d ? ty(P.lit.d) : null;
   else if (/^\d/.test(first)) t = ty(/\./.test(first) ? (A.lang === 'python' ? 'float' : 'double') : (A.lang === 'python' ? 'int' : 'int'));
   else if ((m = /^new\s+([\w.:]+)\s*(<[^(]*>)?\s*[([{]/.exec(first))) t = { ...ty(m[1] + (m[2] && m[2] !== '<>' ? m[2] : '')), st: false };
-  else if ((m = /^(\w+!)/.exec(first))) { const e = K.g.find(x => x.name === m[1]); t = e && e.ret ? ty(e.ret) : null; }
+  else if ((m = /^(\w+!)/.exec(first))) { const e = K.g.find(x => x.name === m[1]); t = e?.ret ? ty(e.ret) : null; }
   // struct literal: Pessoa{Nome: "x"} (Go), Ponto { x, y } (Rust), &Foo{}
   else if ((m = /^&?([A-Z]\w*)\s*\{/.exec(first)) && (A.lang === 'go' || A.lang === 'rust')) t = { base: m[1], args: [] };
   // indexação: partes[0], mapa["k"]
@@ -502,16 +500,16 @@ function exprType(A, K, expr, line, depth = 0) {
   else if ((m = /^\(?\s*([$\w]+)\s*(<[^()]*>)?\s*(\((.*)\))?$/s.exec(first))) {
     const name = m[1].replace(/^\$/, A.lang === 'php' ? '' : '$'), call = !!m[3];
     if (name === 'this' || name === 'self' || name === 'Self') { const c = clsAt(A, line); t = c ? { base: c.name, args: [], st: name === 'Self' } : null; }
-    else if (name === 'super') { const c = clsAt(A, line); const cl = c && A.classes.get(c.name); t = cl && cl.ext ? { base: cl.ext, args: [] } : null; }
+    else if (name === 'super') { const c = clsAt(A, line); const cl = c && A.classes.get(c.name); t = cl?.ext ? { base: cl.ext, args: [] } : null; }
     else if (call) {
       const fn = A.syms.find(s => s.kind === 'fn' && s.name === name && !s.owner) || K.g.find(e => e.name === name);
       if (fn && (fn.ret || fn.kind === 'fn')) t = fn.ret ? ty(fn.ret) : null;
       if (!t && (A.classes.has(name) || (K.T.has(name) && /^[A-Z]|^(str|list|dict|set|tuple|int|float|bytes|object|datetime|Path|deque|Counter)$/.test(name)))) t = { base: name, args: [], st: false };
-      if (fn && fn.ret && /\(.+,.+\)/.test(fn.ret)) t = { ...(t || {}), tuple: splitTop(fn.ret.replace(/^\(|\)$/g, '')).map(x => x.split(/\s+/).pop()) };
+      if (fn?.ret && /\(.+,.+\)/.test(fn.ret)) t = { ...(t || {}), tuple: splitTop(fn.ret.replace(/^\(|\)$/g, '')).map(x => x.split(/\s+/).pop()) };
       // coleção sem o tipo do elemento (listOf, mutableListOf, setOf, arrayOf...): o genérico explícito ou o 1º argumento
       if (t && !t.args.length && fn && !fn.doc) {
         if (m[2]) t = { ...t, args: splitTop(m[2].slice(1, -1)) };
-        else if (m[4] && m[4].trim()) { const a = exprType(A, K, splitTop(m[4])[0], line, depth + 1); if (a && a.base) t = { ...t, args: [a] }; }
+        else if (m[4] && m[4].trim()) { const a = exprType(A, K, splitTop(m[4])[0], line, depth + 1); if (a?.base) t = { ...t, args: [a] }; }
       }
     } else t = typeOfName(A, K, name, line, depth);
   }
@@ -522,7 +520,7 @@ function exprType(A, K, expr, line, depth = 0) {
     const list = members(A, K, t);
     const e = list.find(x => x.name === mm[1] && (!!mm[2] === (x.kind === 'fn') || x.kind === 'field')) || list.find(x => x.name === mm[1]);
     if (!e) return null;
-    if (e.ret && e.ret.startsWith('@')) { t = { base: e.ret, args: [], st: true }; continue; }
+    if (e.ret?.startsWith('@')) { t = { base: e.ret, args: [], st: true }; continue; }
     // Rust: Self é o tipo dono do método (Ponto::new() -> Ponto)
     if (e.ret && /^(Self|Result<Self.*|Option<Self>)$/.test(e.ret.trim())) { t = e.ret.trim() === 'Self' ? { base: e.from || t.base, args: [] } : { base: /^Result/.test(e.ret) ? 'Result' : 'Option', args: [e.from || t.base] }; continue; }
     const nt = subst(e.ret, t);
@@ -531,7 +529,7 @@ function exprType(A, K, expr, line, depth = 0) {
     // Rust: Some/Ok embrulhados; unwrap/expect/? tiram
     if (t && A.lang === 'rust' && /^(unwrap|expect|unwrap_or\w*)$/.test(mm[1]) === false && (t.base === 'Self')) { const c = clsAt(A, line); t = c ? { base: c.name, args: [] } : t; }
   }
-  if (t && t.base === 'Self') { const c = clsAt(A, line); t = c ? { base: c.name, args: [] } : null; }
+  if (t?.base === 'Self') { const c = clsAt(A, line); t = c ? { base: c.name, args: [] } : null; }
   return t;
 }
 function splitChain(expr, seps) {
@@ -561,7 +559,7 @@ function members(A, K, t) {
   const docChain = A.classes.has(base) ? classChain(A, base) : [];
   docChain.forEach((n, d) => addList(A.syms.filter(s => s.owner === n && (s.kind === 'fn' || s.kind === 'field')).map(s => ({ name: s.name, params: s.kind === 'fn' ? (s.params || '') : null, ret: s.kind === 'fn' ? s.ret : (s.type || null), kind: s.kind, st: !!s.st, doc: true, sym: s })), d, n));
   if (docChain.length) base = A.classes.get(docChain[docChain.length - 1]).ext || null;
-  const lower = (b) => K.T.has(b) ? b : K.T.has(b && b.toLowerCase()) ? b.toLowerCase() : b;
+  const lower = (b) => K.T.has(b) ? b : K.T.has(b?.toLowerCase()) ? b.toLowerCase() : b;
   let b = lower(base);
   const visited = new Set();
   while (b && depth < 10 && !visited.has(b)) {
@@ -737,7 +735,7 @@ function provide(model, pos, lite = false) {
     }
     // postfix: expr.sout -> System.out.println(expr)
     // filtra só pela chave digitada (como o IntelliJ, o postfix fica abaixo dos membros) e apaga "expr." numa edição à parte
-    if (mc.sep === '.' && P.pfx && P.pfx.length) {
+    if (mc.sep === '.' && P.pfx?.length) {
       const lead = raw.slice(mc.start).length - raw.slice(mc.start).trimStart().length;
       const startCol = mc.start + lead + 1;
       const exprRaw = raw.slice(startCol - 1, mc.start + mc.expr.length).trim();
@@ -839,7 +837,7 @@ function signature(model, pos) {
 let CMD = 'bs.cmpl.used';
 let done = false;
 function setup() {
-  if (done || !window.monaco) return; done = true;
+  if (done || !monaco) return; done = true;
   try { monaco.editor.registerCommand(CMD, (_a, lang, label) => used(lang, label)); } catch { CMD = undefined; }
   const run = (model, pos, lite) => { try { const r = provide(model, pos, lite); if (r && !CMD) r.suggestions.forEach(s => delete s.command); return r || { suggestions: [] }; } catch (e) { console.warn('autocompletar', e); return { suggestions: [] }; } };
   // O Monaco pergunta aos provedores em grupos, do mais específico ao menos, e para no primeiro grupo que responde.
@@ -851,6 +849,6 @@ function setup() {
   monaco.languages.registerSignatureHelpProvider({ language: '*' }, { signatureHelpTriggerCharacters: ['(', ','], signatureHelpRetriggerCharacters: [')'], provideSignatureHelp: (model, pos) => { try { return D[model.getLanguageId()] ? signature(model, pos) : null; } catch { return null; } } });
 }
 bs.hooks.on('editor:ready', setup);
-if (window.monaco) setup();
+if (monaco) setup();
 bs.complete = { analyze, exprType: (model, expr, line) => exprType(analyze(model), pack(model.getLanguageId()), expr, line), matchScore, provide };
 })(window.BS);

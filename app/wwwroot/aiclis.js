@@ -12,7 +12,7 @@
     custom: 'Um argumento por linha. {prompt} vira o pedido, {model} o modelo e {effort} o esforço. Sem {prompt}, o pedido vai pela entrada padrão. A IDE não consegue limitar um programa desses a só leitura.',
   };
   const factory = (id) => id === 'codex' || id === 'claude';
-  const post = (b) => api('agents/clis', {}, { method: 'POST', body: JSON.stringify(b) });
+  const post = (b) => apiPost('agents/clis', b);
   const blank = () => ({ id: '', name: '', kind: 'claude', program: '', model: '', effort: '', args: [] });
   let list = [], cur = null;
 
@@ -51,7 +51,7 @@
         $('#aicHelp').textContent = HELP[k];
       };
       $('#aicKind').onchange = sync; sync();
-      box.querySelectorAll('.aic-tabs [data-id]').forEach(b => b.onclick = () => { cur = list.find(x => x.id === b.dataset.id); draw(); });
+      onClick(box, '.aic-tabs [data-id]', (b) => { cur = list.find(x => x.id === b.dataset.id); draw(); });
       box.querySelector('.aic-tabs [data-new]').onclick = () => { cur = blank(); draw(); };
       const read = () => ({ id: c.id, name: $('#aicName').value.trim(), kind: kind(), program: $('#aicProg').value.trim(), model: $('#aicModel').value.trim(), effort: $('#aicEffort').value, args: $('#aicArgs').value.split('\n').map(s => s.trim()).filter(Boolean) });
       const save = async () => {

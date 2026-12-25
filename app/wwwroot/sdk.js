@@ -11,8 +11,8 @@
 'use strict';
 
 const SD = { kinds: null, sel: store.get('sdkKind', 'jdk'), pkgs: {}, pre: false, vendor: store.get('sdkVendor', 'temurin'), busy: {} };
-const DL = '<svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
-const TRASH = '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+const DL = svg('M12 4v11M7 10l5 5 5-5M5 20h14');
+const TRASH = svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13');
 const PROG = { npm: 'node', npx: 'node', node: 'node', yarn: 'node', pnpm: 'node', pip: 'python', python: 'python', py: 'python', go: 'go', dotnet: 'dotnet', cargo: 'rust', rustc: 'rust', rustup: 'rust', mvn: 'maven', gradle: 'gradle', java: 'jdk', javac: 'jdk', zig: 'zig', kotlinc: 'kotlin' };
 const NAMES = { jdk: 'Java (JDK)', maven: 'Maven', gradle: 'Gradle', node: 'Node.js', python: 'Python', go: 'Go', dotnet: '.NET SDK', rust: 'Rust', zig: 'Zig', kotlin: 'Kotlin' };
 const mb = (n) => n ? (n / 1048576).toFixed(0) + ' MB' : '';
@@ -39,10 +39,10 @@ function recommended(kind, pkgs, min) {
 // acompanha um download (o mesmo formato de andamento das instalações de servidores de linguagem)
 async function track(job, onStep) {
   let j = { state: 'running' };
-  while (j && j.state === 'running') {
+  while (j?.state === 'running') {
     await new Promise(r => setTimeout(r, 400));
     try { j = await api('sdk/install', { job }); } catch (e) { j = { state: 'error', error: e.message, log: [] }; }
-    onStep && onStep(j || {});
+    onStep?.(j || {});
   }
   return j || { state: 'error', error: 'o andamento se perdeu' };
 }
@@ -50,8 +50,8 @@ async function install(kind, pkg, onStep) {
   const key = kind + ':' + pkg.id;
   if (SD.busy[key]) return SD.busy[key];
   const run = (async () => {
-    const r = await api('sdk/install', { kind, id: pkg.id }, { method: 'POST' });
-    onStep && onStep(r.status || {});
+    const r = await apiPost('sdk/install', null, { kind, id: pkg.id });
+    onStep?.(r.status || {});
     const j = await track(r.job, onStep);
     if (j.state !== 'done') throw Object.assign(new Error(j.error || 'falhou'), { log: j.log });
     SD.kinds = null;
@@ -65,7 +65,7 @@ async function quick(kind, o = {}) {
   const pkgs = await loadPkgs(kind);
   const p = recommended(kind, pkgs, o.min);
   if (!p) throw new Error('nenhuma versão de ' + (NAMES[kind] || kind) + (o.min ? ' ' + o.min + '+' : '') + ' disponível');
-  o.onStep && o.onStep({ step: `Baixando ${NAMES[kind] || kind} ${p.vendor_name ? p.vendor_name + ' ' : ''}${p.version}…` });
+  o.onStep?.({ step: `Baixando ${NAMES[kind] || kind} ${p.vendor_name ? p.vendor_name + ' ' : ''}${p.version}…` });
   await install(kind, p, o.onStep);
   return p;
 }
@@ -73,7 +73,7 @@ async function quick(kind, o = {}) {
 // ---------- janela ----------
 function open(kind) {
   if (kind) { SD.sel = kind; store.set('sdkKind', kind); }
-  dialog('sdkDlg', `<div class="dlg-hd"><span class="dlg-ic">${I.pkg}</span><div><h3>SDKs e runtimes</h3><p>Baixe qualquer versão direto pela IDE. Sem instalador e sem administrador.</p></div></div>
+  dialog('sdkDlg', `${dlgHead(I.pkg, 'SDKs e runtimes', 'Baixe qualquer versão direto pela IDE. Sem instalador e sem administrador.')}
     <div class="sdk-wrap"><nav class="sdk-nav" id="sdkNav"></nav><section class="sdk-main" id="sdkMain"><div class="empty"><span class="spin"></span> Lendo…</div></section></div>`,
     (el) => el.querySelector('.dlg-box').classList.add('sdk-box'));
   render();
@@ -82,7 +82,7 @@ async function render() {
   const nav = document.getElementById('sdkNav'); if (!nav) return;
   try { if (!SD.kinds) await loadKinds(); } catch (e) { document.getElementById('sdkMain').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
   nav.innerHTML = SD.kinds.map(k => `<button class="sdk-k ${k.id === SD.sel ? 'on' : ''}" data-k="${k.id}"><span>${esc(k.name)}</span>${k.installed.length ? `<em>${k.installed.length}</em>` : ''}</button>`).join('');
-  nav.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { SD.sel = b.dataset.k; store.set('sdkKind', SD.sel); render(); });
+  onClick(nav, '[data-k]', (b) => { SD.sel = b.dataset.k; store.set('sdkKind', SD.sel); render(); });
   renderMain();
 }
 async function renderMain() {
@@ -97,11 +97,11 @@ async function renderMain() {
     ${k.installed.length ? k.installed.map(row).join('') : '<div class="sdk-none">Nenhum ainda.</div>'}
     <div class="sdk-sec">Baixar</div>
     <div class="sdk-dl" id="sdkDl"><div class="empty"><span class="spin"></span> Buscando as versões…</div></div>`;
-  main.querySelectorAll('[data-def]').forEach(b => b.onclick = async () => { try { await api('sdk/default', { kind: k.id, path: b.dataset.def }, { method: 'POST' }); SD.kinds = null; render(); afterChange(k.id); } catch (e) { toast(e.message); } });
-  main.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+  onClick(main, '[data-def]', async (b) => { try { await apiPost('sdk/default', null, { kind: k.id, path: b.dataset.def }); SD.kinds = null; render(); afterChange(k.id); } catch (e) { toast(e.message); } });
+  onClick(main, '[data-rm]', async (b) => {
     if (!b.dataset.sure) { b.dataset.sure = '1'; b.classList.add('danger'); b.title = 'Clique de novo para remover'; toast('Clique de novo na lixeira para remover'); return; }
     b.disabled = true;
-    try { await api('sdk/remove', { kind: k.id, path: b.dataset.rm }, { method: 'POST' }); SD.kinds = null; render(); afterChange(k.id); } catch (e) { toast(e.message); b.disabled = false; }
+    try { await apiPost('sdk/remove', null, { kind: k.id, path: b.dataset.rm }); SD.kinds = null; render(); afterChange(k.id); } catch (e) { toast(e.message); b.disabled = false; }
   });
   let pkgs;
   try { pkgs = await loadPkgs(k.id); } catch (e) { const d = document.getElementById('sdkDl'); if (d) d.innerHTML = `<div class="errbox"><b>Não deu para buscar a lista.</b><div>${esc(e.message)}</div></div><button class="chip" id="sdkRetry">Tentar de novo</button>`; document.getElementById('sdkRetry')?.addEventListener('click', () => { delete SD.pkgs[k.id]; renderMain(); }); return; }
@@ -118,7 +118,7 @@ function renderDl(k, pkgs) {
   const groups = [...new Set(list.map(p => p.major))];
   const label = (p) => `${p.version}${p.lts ? ' · LTS' : ''}${p.pre ? ' · pré-lançamento' : ''}${p.size ? ' · ' + mb(p.size) : ''}`;
   const opts = groups.map(g => { const ps = list.filter(p => p.major === g); return ps.length === 1 && !isJdk ? `<option value="${esc(ps[0].id)}">${esc(label(ps[0]))}</option>` : `<optgroup label="${esc(isJdk ? 'Java ' + g : g)}">${ps.map(p => `<option value="${esc(p.id)}">${esc(label(p))}</option>`).join('')}</optgroup>`; }).join('');
-  const installedDirs = new Set(k.installed.map(x => x.path.split(/[\\/]/).pop().toLowerCase()));
+  const installedDirs = new Set(k.installed.map(x => fileName(x.path).toLowerCase()));
   box.innerHTML = `<div class="sdk-form">
       ${isJdk ? `<label>Fornecedor<select id="sdkVendor">${vendors.map(([v, n]) => `<option value="${esc(v)}" ${v === SD.vendor ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
       <label>Versão<select id="sdkVer">${opts || '<option value="">nenhuma</option>'}</select></label>
@@ -147,7 +147,7 @@ function renderDl(k, pkgs) {
   box.querySelector('#sdkGo').onclick = async () => {
     const p = cur(); if (!p) return;
     const go = box.querySelector('#sdkGo'); go.disabled = true; prog.hidden = false; prog.classList.remove('err'); prog.dataset.st = 'running';
-    const show = (j) => { bar.classList.toggle('indet', j.progress == null); fill.style.width = j.progress == null ? '' : Math.round(j.progress * 100) + '%'; if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
+    const show = (j) => { setBar(bar, j.progress); if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
     try {
       await install(k.id, p, show);
       prog.dataset.st = 'done'; bar.classList.remove('indet'); fill.style.width = '100%'; step.textContent = 'Instalado';
@@ -161,8 +161,8 @@ function renderDl(k, pkgs) {
 }
 // o que muda fora da janela: servidores de linguagem (um runtime novo libera npm/pip/go...) e o build (JDK, Maven)
 function afterChange(kind) {
-  if (bs.lsp && bs.lsp.refresh) bs.lsp.refresh().catch(() => {});
-  if (bs.build && bs.build.reload) bs.build.reload();
+  if (bs.lsp?.refresh) bs.lsp.refresh().catch(() => {});
+  if (bs.build?.reload) bs.build.reload();
 }
 
 bs.sdk = { open, quick, install, forProgram: (p) => PROG[String(p || '').toLowerCase().replace(/\.(exe|cmd|bat)$/, '')] || null, name: (k) => NAMES[k] || k, recommended: (k, pkgs, min) => recommended(k, pkgs, min), versions: loadPkgs };

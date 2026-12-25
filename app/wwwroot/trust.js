@@ -13,7 +13,7 @@
     if (!S.remote) { try { r = await api('trust', { project: path }, { quiet: true }); } catch { /* um núcleo sem esta pergunta */ } }
     S.trust = r ? r.answer : 'sim';
     paint();
-    if (r && r.answer === 'perguntar' && !quiet) ask(path, r);
+    if (r?.answer === 'perguntar' && !quiet) ask(path, r);
   }
   async function ask(path, r) {
     if (!r) { try { r = await api('trust', { project: path }); } catch (e) { return toast(e.message, 'err'); } }
@@ -23,7 +23,7 @@
       <p class="trust-p">Só editando, você abre, busca, muda e salva os arquivos normalmente.</p>
       <div class="actions"><button class="chip" id="trYes">Confiar nesta pasta</button><button class="chip primary" id="trNo">Só editar</button></div>`, (el) => {
       const say = (yes) => async () => {
-        try { const a = await api('trust', { project: path }, { method: 'POST', body: JSON.stringify({ trust: yes }) }); el.hidden = true; await answered(path, a.answer); }
+        try { const a = await apiPost('trust', { trust: yes }, { project: path }); el.hidden = true; await answered(path, a.answer); }
         catch (e) { toast(e.message, 'err'); }
       };
       el.querySelector('#trYes').onclick = say(true); el.querySelector('#trNo').onclick = say(false);

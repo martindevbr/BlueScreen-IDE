@@ -15,8 +15,8 @@ const snoozed = () => store.get('logSnooze', {}) || {};
 const quiet = (f) => { const s = snoozed()[f.path]; return s && f.size < s + MB; };
 const size = (n) => n >= MB ? (n / MB).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.round(n / 1024) + ' KB';
 const KIND = { ide: 'da IDE', plugin: 'de plugin', project: 'do projeto' };
-const WARN = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></svg>';
-const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, ''), nameOf = (p) => p.split(/[\\/]/).pop();
+const WARN = svg('<path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>');
+const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, ''), nameOf = (p) => fileName(p);
 const el = bs.status.add({ id: 'stLogs', onclick: (e) => menu(e) });
 el.classList.add('st-logs');
 
@@ -44,7 +44,7 @@ function paint() {
 function open(f) { bs.openFile(nameOf(f.path), 'editor', null, false, dirOf(f.path)); }
 async function trim(f) {
   try {
-    const r = await api('logs/trim', { project: S.project ? S.project.path : '' }, { method: 'POST', body: JSON.stringify({ path: f.path, keep: KEEP }) });
+    const r = await apiPost('logs/trim', { path: f.path, keep: KEEP }, { project: S.project ? S.project.path : '' });
     toast(`${f.name}: de ${size(f.size)} para ${size(r.size)} (ficou o final)`, 'ok');
   } catch (e) { toast(`${f.name}: ${e.message}`, 'err'); }
   check();

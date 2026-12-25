@@ -9,10 +9,10 @@
 //   bs.bubble.badge(id, 'busy' | 'dot' | null)   bs.bubble.placeholder(texto) -> item "criando…" na lista (remove())
 (() => {
   const { $, esc, store, I } = BS;
-  const TOOL = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>';
-  const MIN = '<svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>';
-  const MAX = '<svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
-  const RESTORE = '<svg class="i" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2"/></svg>';
+  const TOOL = I.panel;
+  const MIN = svg('M6 12h12');
+  const MAX = svg('<rect x="5" y="5" width="14" height="14" rx="2"/>');
+  const RESTORE = svg('<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2"/>');
   const SIZE = 42, EDGE = 12, SNAP = 48, MINW = 300, MINH = 220, TOP = 44, BOTTOM = 30;
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -32,7 +32,7 @@
   let z = 60;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const vw = () => innerWidth, vh = () => innerHeight;
-  const sorted = () => [...D.values()].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+  const sorted = () => [...D.values()].sort(byOrder);
 
   // ----- o balão: posição em frações da janela (sobrevive a mudar de tamanho) -----
   function bubbleXY() {
@@ -199,7 +199,7 @@
   // onde abrir: onde ficou da última vez; na primeira vez, junto do balão (para o lado em que há espaço), em cascata
   function rectFor(id) {
     const d = D.get(id), s = store.get('bbWin:' + id, null);
-    const w = clamp((s && s.w) || d.width || 440, MINW, vw() - 2 * EDGE), h = clamp((s && s.h) || d.height || 560, MINH, vh() - TOP - BOTTOM);
+    const w = clamp((s?.w) || d.width || 440, MINW, vw() - 2 * EDGE), h = clamp((s?.h) || d.height || 560, MINH, vh() - TOP - BOTTOM);
     // janela do rodapé: sempre no meio da tela (o tamanho que você deixou fica)
     if (d.footer) return { x: Math.round((vw() - w) / 2), y: Math.max(TOP, Math.round((vh() - BOTTOM + TOP - h) / 2)), w, h };
     if (s) return { x: clamp(s.x, EDGE - w + 120, vw() - 120), y: clamp(s.y, TOP - 8, vh() - 60), w, h };
@@ -221,8 +221,8 @@
   // as animações saem do balão e voltam para ele
   // de onde a janela nasce e para onde volta: o balão, ou o item dela no rodapé
   function source(w) {
-    const f = D.get(w.id)?.footer && document.querySelector(`#status [data-foot="${CSS.escape(w.id)}"]`), r = f && f.getBoundingClientRect();
-    return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : center();
+    const f = D.get(w.id)?.footer && document.querySelector(`#status [data-foot="${CSS.escape(w.id)}"]`), r = f?.getBoundingClientRect();
+    return r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : center();
   }
   function aim(w) {
     const r = box(w), c = source(w);
@@ -231,9 +231,9 @@
   }
   function anim(w, cls, after) {
     w.el.classList.remove('opening', 'minimizing', 'closing'); void w.el.offsetWidth;
-    if (reduce()) { after && after(); return; }
+    if (reduce()) { after?.(); return; }
     w.el.classList.add(cls);
-    const done = () => { w.el.removeEventListener('animationend', done); w.el.classList.remove(cls); after && after(); };
+    const done = () => { w.el.removeEventListener('animationend', done); w.el.classList.remove(cls); after?.(); };
     w.el.addEventListener('animationend', done);
   }
   function saveStates() { const s = {}; W.forEach((w, id) => { if (w.state === 'open' || w.state === 'min') s[id] = w.state; }); store.set('bbOpen', s); }
@@ -241,7 +241,7 @@
 
   function open(id) {
     const w = W.get(id); if (!w) return;
-    if (isDocked(w)) { const wrap = $('#' + CSS.escape(wrapId(id))); if (wrap) { wrap.hidden = false; BS.dock && BS.dock.activate(wrap.id); } return; }
+    if (isDocked(w)) { const wrap = $('#' + CSS.escape(wrapId(id))); if (wrap) { wrap.hidden = false; BS.dock?.activate(wrap.id); } return; }
     if (w.state === 'open') { focus(id); return; }
     if (!w.max) place(w, rectFor(id));
     w.el.hidden = false; w.state = 'open';
@@ -249,7 +249,7 @@
     call(id, 'show'); saveStates(); renderMenu();
   }
   function minimize(id) {
-    const w = W.get(id); if (w && w.state === 'docked') return close(id);
+    const w = W.get(id); if (w?.state === 'docked') return close(id);
     if (!w || w.state !== 'open') return;
     w.state = 'min'; call(id, 'hide'); aim(w);
     anim(w, 'minimizing', () => { if (w.state === 'min') w.el.hidden = true; });
@@ -287,7 +287,7 @@
     });
   }
   // ----- encaixada numa região do layout (dock.js): a área da janela vai para um painel com aba -----
-  const FLOAT = '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="13" rx="2"/><path d="M8 4h11a2 2 0 0 1 2 2v9"/></svg>';
+  const FLOAT = svg('<rect x="3" y="7" width="14" height="13" rx="2"/><path d="M8 4h11a2 2 0 0 1 2 2v9"/>');
   const wrapId = (id) => 'bbd-' + id;
   const bubbleOf = (pid) => { if (W.has(pid)) return pid; const p = String(pid).startsWith('bbd-') ? pid.slice(4) : null; return p && W.has(p) ? p : null; };
   function dockTo(pid, side) {
@@ -299,7 +299,7 @@
       d.closed = null;
       const p = $('#' + CSS.escape(d.panel));
       BS.layout.move(d.panel, side);
-      if (p) { p.classList.remove('dock-floating'); p.hidden = false; BS.dock && BS.dock.activate(p.id); }
+      if (p) { p.classList.remove('dock-floating'); p.hidden = false; BS.dock?.activate(p.id); }
       BS.bubble.unregister(id);
       return;
     }
@@ -321,8 +321,8 @@
     body.appendChild(wrap);
     w.el.hidden = true; w.state = 'docked'; w.side = side;
     wrap.hidden = false;
-    BS.dock && BS.dock.activate(wrap.id);
-    BS.layout.land && BS.layout.land(body.closest('.dk-region, #dock'));
+    BS.dock?.activate(wrap.id);
+    BS.layout.land?.(body.closest('.dk-region, #dock'));
     BS.layout.remember('bb:' + id, side);
     if (was !== 'open' && was !== 'docked') call(id, 'show');
     saveStates(); renderMenu();
@@ -358,18 +358,18 @@
   const remembered = store.get('bbOpen', {}) || {};
   BS.bubble = {
     // as janelas registradas, na ordem do menu: [{ id, title, icon }]
-    list: () => [...D.values()].sort((a, b) => (a.order ?? 100) - (b.order ?? 100)).map(d => ({ id: d.id, title: d.title, icon: d.icon, footer: !!d.footer })),
+    list: () => [...D.values()].sort(byOrder).map(d => ({ id: d.id, title: d.title, icon: d.icon, footer: !!d.footer })),
     register(def) {
       if (!def || !def.id || !def.title) throw new Error('janela do balão precisa de id e title');
       if (BS.plugins.current && !def.plugin) def.plugin = BS.plugins.current;
       if (D.has(def.id)) BS.bubble.unregister(def.id);
       D.set(def.id, def);
       const w = makeWin(def); W.set(def.id, w);
-      try { def.render && def.render(w.pane); } catch (e) { console.error('balão ' + def.id, e); w.pane.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+      try { def.render?.(w.pane); } catch (e) { console.error('balão ' + def.id, e); w.pane.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
       if (def.plugin && BS.plugins.owned) { const o = BS.plugins.owned[def.plugin] = BS.plugins.owned[def.plugin] || {}; (o.bubbles = o.bubbles || []).push(def.id); }
       renderMenu();
       // estava aberta (ou minimizada) da última vez: volta assim
-      const docked = BS.layout && BS.layout.remembered('bb:' + def.id);
+      const docked = BS.layout?.remembered('bb:' + def.id);
       if (docked && !def.panel) setTimeout(() => dockTo(def.id, docked), 0);
       else if (remembered[def.id] === 'open') setTimeout(() => open(def.id), 0);
       else if (remembered[def.id] === 'min') { w.state = 'min'; renderMenu(); }

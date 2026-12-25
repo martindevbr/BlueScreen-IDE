@@ -13,12 +13,11 @@
 
 // ---------- pacote de cada pasta (pelo modelo do projeto no núcleo: pom, .classpath, convenção Maven) ----------
 const PKG = new Map(); // project|dir -> Promise<{ root, kind, pkg }>
-function pkgOf(dir, project = bs.S.project && bs.S.project.path) {
+function pkgOf(dir, project = bs.S.project?.path) {
   const k = project + '|' + dir;
   if (!PKG.has(k)) PKG.set(k, api('file/pkg', { project, dir }).catch(() => ({ root: null })));
   return PKG.get(k);
 }
-const dirOf = (rel) => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 const joinRel = (...p) => p.filter(Boolean).join('/');
 
 // ---------- tipos ----------
@@ -76,7 +75,7 @@ function plan(t, raw, base) {
     return { path: joinRel(base.dir, ...parts, cls + (t.ext || '.java')), content, line: line || 1, pkg };
   }
   const file = name.toLowerCase().endsWith(t.ext) ? name : name + t.ext;
-  const stem = file.split('/').pop().slice(0, -t.ext.length);
+  const stem = fileName(file).slice(0, -t.ext.length);
   return { path: joinRel(base.dir, file), content: t.body(stem) };
 }
 
@@ -97,7 +96,7 @@ async function open(dir, typeId) {
     <div class="nf-list" id="nfList" role="listbox"></div>
     <p class="where" id="nfWhere"></p>
     <div class="err" id="nfErr"></div>
-    <div class="actions"><button class="chip" data-close>Cancelar</button><button class="chip primary" id="nfOk">Criar</button></div>`, (el) => {
+    ${dlgActions('nfOk', 'Criar')}`, (el) => {
     el.querySelector('.dlg-box').classList.add('nf-box');
     const inp = $('#nfName');
     const paint = () => {
@@ -137,13 +136,13 @@ async function open(dir, typeId) {
 async function created(path, isDir) {
   PKG.clear();
   for (const k of Object.keys(bs.S.tree)) if (!k || path === k || path.startsWith(k + '/')) delete bs.S.tree[k];
-  if (bs.S.treeOpen && dirOf(path)) { let d = dirOf(path); while (d) { bs.S.treeOpen.add(d); d = dirOf(d); } }
-  try { await treeReveal(isDir ? path : dirOf(path)); if (!isDir) treeSelect(path, true); } catch {}
+  if (bs.S.treeOpen && dirName(path)) { let d = dirName(path); while (d) { bs.S.treeOpen.add(d); d = dirName(d); } }
+  try { await treeReveal(isDir ? path : dirName(path)); if (!isDir) treeSelect(path, true); } catch {}
   refreshProject();
 }
 // cria de fato (arquivo ou pasta), mostra na árvore e abre no editor
 async function make(p) {
-  await api('file/new', { project: bs.S.project.path }, { method: 'POST', body: JSON.stringify({ path: p.path, dir: !!p.dir, content: p.content || '' }) });
+  await apiPost('file/new', { path: p.path, dir: !!p.dir, content: p.content || '' }, { project: bs.S.project.path });
   await created(p.path, p.dir);
   if (!p.dir) await openFile(p.path, 'editor', p.line);
 }
@@ -224,18 +223,18 @@ async function quick(dir, typeId) {
 // pasta de destino: a pasta clicada, a pasta do arquivo clicado, a seleção da árvore ou a pasta da aba aberta
 function targetDir() {
   const S = bs.S;
-  if (document.activeElement && document.activeElement.closest('#treeRoot') && S.treeSel != null) {
+  if (document.activeElement?.closest('#treeRoot') && S.treeSel != null) {
     const r = (S.treeRowsCache || []).find(x => x.p === S.treeSel);
-    return r && r.dir ? S.treeSel : dirOf(S.treeSel);
+    return r?.dir ? S.treeSel : dirName(S.treeSel);
   }
-  if (S.active && S.active.project === S.project?.path && S.active.mode === 'editor') return dirOf(S.active.path);
-  if (S.treeSel != null) { const r = (S.treeRowsCache || []).find(x => x.p === S.treeSel); return r && r.dir ? S.treeSel : dirOf(S.treeSel); }
+  if (S.active?.project === S.project?.path && S.active.mode === 'editor') return dirName(S.active.path);
+  if (S.treeSel != null) { const r = (S.treeRowsCache || []).find(x => x.p === S.treeSel); return r?.dir ? S.treeSel : dirName(S.treeSel); }
   return '';
 }
 // que tipo de pasta é (pelo que a árvore já sabe): 'code' (source root ou pacote), 'res', 'web' ou ''
 function context(dir) {
   const rows = bs.S.treeRowsCache || [];
-  for (let d = dir; ; d = dirOf(d)) {
+  for (let d = dir; ; d = dirName(d)) {
     const k = rows.find(x => x.p === d)?.it?.kind;
     if (k === 'src' || k === 'test' || k === 'package') return 'code';
     if (k === 'res' || k === 'testres') return 'res';
@@ -262,7 +261,7 @@ function typeForExt(ext) {
   const id = EXT_TYPE[ext]; if (id) return TYPES.find(t => t.id === id);
   return TYPES.find(t => t.ext === '.' + ext) || { id: 'ext:' + ext, label: EXT_LABEL[ext] || ext.toUpperCase(), ext: '.' + ext, body: EXT_BODY[ext] || (() => '') };
 }
-const typeById = (id) => id && id.startsWith('ext:') ? typeForExt(id.slice(4)) : TYPES.find(t => t.id === id);
+const typeById = (id) => id?.startsWith('ext:') ? typeForExt(id.slice(4)) : TYPES.find(t => t.id === id);
 // contagem de extensões do projeto, refeita só quando o índice muda
 let extCount = { index: null, list: [] };
 function projectExts() {
@@ -304,13 +303,13 @@ function newItems(dir) {
 }
 const newEntry = (dir) => ({ label: 'Novo', icon: I.newp, sub: newItems(dir) });
 
-bs.hooks.filter('menu:file', (items, { rel, isDir }) => [newEntry(isDir ? rel : dirOf(rel)), '-', ...items]);
-bs.hooks.filter('menu:project', (items, p) => bs.S.project && p && p.path === bs.S.project.path ? [newEntry(''), '-', ...items] : items);
+bs.hooks.filter('menu:file', (items, { rel, isDir }) => [newEntry(isDir ? rel : dirName(rel)), '-', ...items]);
+bs.hooks.filter('menu:project', (items, p) => bs.S.project && p?.path === bs.S.project.path ? [newEntry(''), '-', ...items] : items);
 // Alt+Insert: o mesmo menu "Novo", aberto na pasta da seleção (ou do arquivo aberto)
 bs.keys.add('Alt+Insert', () => {
   if (!bs.S.project) return false;
   const dir = targetDir(); const a = anchorFor(dir); lastClick = null;
-  showMenu({ preventDefault() {}, stopPropagation() {}, clientX: a.x, clientY: a.y }, newItems(dir), 'Novo · ' + (dir || bs.S.project.name));
+  showMenu({ clientX: a.x, clientY: a.y }, newItems(dir), 'Novo · ' + (dir || bs.S.project.name));
 });
 bs.actions.add([
   { label: 'Novo arquivo…', icon: I.newp, run: () => quick(targetDir(), 'file') },
@@ -328,7 +327,7 @@ const DECL = /^[ \t]*package\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s
 async function check(tab) {
   const monaco = bs.monaco;
   if (!monaco || !tab.model || tab.model.isDisposed() || tab.mode !== 'editor' || !isJvm(tab.path)) return;
-  const info = await pkgOf(dirOf(tab.path), tab.project);
+  const info = await pkgOf(dirName(tab.path), tab.project);
   if (tab.model.isDisposed()) return;
   tab.pkgInfo = info;
   if (info.pkg == null) { monaco.editor.setModelMarkers(tab.model, OWNER, []); return; }
@@ -384,13 +383,13 @@ function fixes(model) {
 // move o arquivo da aba para root/pacote, mantendo cursor e rolagem; salva antes se tiver alteração
 async function moveToPackage(key, pkg) {
   const S = bs.S; const tab = S.tabs.find(t => t.key === key); if (!tab) return;
-  const info = tab.pkgInfo || await pkgOf(dirOf(tab.path), tab.project);
+  const info = tab.pkgInfo || await pkgOf(dirName(tab.path), tab.project);
   if (!info.root) return toast('Este arquivo não está num source root');
   if (tab.project !== S.project?.path) return toast('O arquivo é de outro projeto');
   if (tab.dirty) { await saveTab(tab); if (tab.dirty) return toast('Salve o arquivo antes de mover'); }
-  const to = joinRel(info.root, ...(pkg ? pkg.split('.') : []), tab.path.split('/').pop());
+  const to = joinRel(info.root, ...(pkg ? pkg.split('.') : []), fileName(tab.path));
   if (to === tab.path) return;
-  try { await api('file/move', { project: tab.project }, { method: 'POST', body: JSON.stringify({ from: tab.path, to }) }); }
+  try { await apiPost('file/move', { from: tab.path, to }, { project: tab.project }); }
   catch (e) { return toast('Não foi possível mover: ' + e.message, 'err'); }
   const view = S.active === tab && bs.editor ? bs.editor.saveViewState() : null;
   const from = tab.path;
@@ -400,7 +399,7 @@ async function moveToPackage(key, pkg) {
   await created(to, false);
   await openFile(to, 'editor');
   if (view && bs.editor) bs.editor.restoreViewState(view);
-  if (bs.S.active && bs.S.active.path === to) runLint(bs.S.active, 'auto'); // o painel Problemas passa a falar do caminho novo
+  if (bs.S.active?.path === to) runLint(bs.S.active, 'auto'); // o painel Problemas passa a falar do caminho novo
   toast(`Movido para ${pkg ? 'o pacote ' + pkg : 'o pacote padrão'}`, 'ok');
 }
 

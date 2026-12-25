@@ -17,11 +17,10 @@ const DAY = 86400000, HOUR = 3600000;
 const WINS = [[1, '24 h'], [3, '3 dias'], [7, '7 dias'], [30, '30 dias']];
 const CX = { el: null, win: store.get('cxWin', 7), q: '', repos: [], commits: [], loading: false, for: null, at: 0, seq: 0, open: new Set(), repo: null, more: 150, where: '', fetching: null };
 const IC = {
-  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  search: I.search,
   chev: (open) => `<svg class="i cx-chev" viewBox="0 0 24 24"><path d="${open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'}"/></svg>`,
-  down: '<svg class="i" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 9.5"/><path d="M12 11v9M8.5 16.5 12 20l3.5-3.5"/></svg>',
+  down: I.fetch,
 };
-const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
 const keyOf = (c) => c.repo.path + '|' + c.id;
 const same = (a, b) => String(a).replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() === String(b).replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
@@ -86,7 +85,7 @@ function commitHtml(c) {
   return `<article class="cx-c${open ? ' open' : ''}" data-k="${esc(k)}">
     <div class="cx-ch">${avatar(c.author)}
       <div class="cx-ct"><div class="subj" title="${esc(c.subject)}">${esc(c.subject)}</div>
-        <div class="m"><code>${esc(c.hash)}</code>${multi() ? `<span class="cx-repo" title="${esc(c.repo.rel || c.repo.name)}">${midName(c.repo.name)}</span>` : ''}${c.place === 'local' ? '<span class="cx-place up" title="Commit só no seu PC: ainda não foi enviado (push)">↑ não enviado</span>' : c.place === 'remote' ? '<span class="cx-place dn" title="Commit que está no origin e ainda não foi baixado (pull)">↓ só no origin</span>' : ''}<span class="who">${esc(c.author)}</span><time title="${esc(absTime(c.ts))}">${esc(c.when)}</time>${tag.map(t => `<span class="cx-tagc" title="Tag">${esc(t)}</span>`).join('')}${c.files.length ? `<span class="nf">${plural(c.files.length, 'arquivo', 'arquivos')}</span>${statHtml(tot)}${statBar(tot)}` : c.merge ? '<span class="nf">merge</span>' : ''}</div>
+        <div class="m"><code>${esc(c.hash)}</code>${multi() ? `<span class="cx-repo" title="${esc(c.repo.rel || c.repo.name)}">${midName(c.repo.name)}</span>` : ''}${c.place === 'local' ? '<span class="cx-place up" title="Commit só no seu PC: ainda não foi enviado (push)">↑ não enviado</span>' : c.place === 'remote' ? '<span class="cx-place dn" title="Commit que está no origin e ainda não foi baixado (pull)">↓ só no origin</span>' : ''}<span class="who">${esc(c.author)}</span><time title="${esc(absTime(c.ts))}">${esc(c.when)}</time>${tag.map(t => `<span class="cx-tagc" title="Tag">${esc(t)}</span>`).join('')}${c.files.length ? `<span class="nf">${plural(c.files.length, 'arquivo')}</span>${statHtml(tot)}${statBar(tot)}` : c.merge ? '<span class="nf">merge</span>' : ''}</div>
 </div>${IC.chev(open)}</div>${files}</article>`;
 }
 function listHtml(list) {
@@ -101,7 +100,7 @@ function sideHtml(list) {
   const hot = new Map();
   for (const c of list) for (const f of c.files) { const k = c.repo.path + '|' + f.path, e = hot.get(k) || { path: f.path, repo: c.repo, n: 0, lines: 0 }; e.n++; e.lines += (f.add || 0) + (f.del || 0); hot.set(k, e); }
   const top = [...hot.values()].sort((a, b) => b.n - a.n || b.lines - a.lines).slice(0, 8), max = top[0] ? top[0].n : 1;
-  if (top.length) html += `<section><h3 class="cx-h">Mais mexidos</h3>${top.map(e => `<div class="cx-hot" data-q="${esc(e.path.split('/').pop())}" title="${esc((multi() ? e.repo.name + '/' : '') + e.path)}\nClique para ver só os commits que mexeram nele"><span class="nm">${esc(e.path.split('/').pop())}</span><span class="bar"><i style="width:${Math.round(e.n * 100 / max)}%"></i></span><span class="n">${e.n}×</span></div>`).join('')}</section>`;
+  if (top.length) html += `<section><h3 class="cx-h">Mais mexidos</h3>${top.map(e => `<div class="cx-hot" data-q="${esc(fileName(e.path))}" title="${esc((multi() ? e.repo.name + '/' : '') + e.path)}\nClique para ver só os commits que mexeram nele"><span class="nm">${esc(fileName(e.path))}</span><span class="bar"><i style="width:${Math.round(e.n * 100 / max)}%"></i></span><span class="n">${e.n}×</span></div>`).join('')}</section>`;
   const who = new Map(); for (const c of list) who.set(c.author, (who.get(c.author) || 0) + 1);
   const people = [...who.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8), pm = people[0] ? people[0][1] : 1;
   if (people.length > 1) html += `<section><h3 class="cx-h">Quem mexeu</h3>${people.map(([name, k]) => `<div class="cx-hot who" data-q="${esc(name)}" title="Clique para ver só os commits de ${esc(name)}">${avatar(name)}<span class="nm">${esc(name)}</span><span class="bar"><i style="width:${Math.round(k * 100 / pm)}%"></i></span><span class="n">${k}</span></div>`).join('')}</section>`;
@@ -125,7 +124,7 @@ function ovHtml() {
   const groups = repoGroups(CX.repos), grouped = groups.length > 1 || groups[0][0];
   const fb = CX.fetching;
   return `<section class="cx-ov">
-    <header class="cx-ovhd"><h3 class="cx-h">${plural(CX.repos.length, 'Repositório', 'Repositórios')}</h3>
+    <header class="cx-ovhd"><h3 class="cx-h">${plural(CX.repos.length, 'Repositório')}</h3>
       <small>${ups.length ? (fetched ? 'origin consultado ' + (ago(fetched * 1000) === 'agora' ? 'agora' : 'há ' + ago(fetched * 1000)) : 'origin ainda não consultado') : ''}</small><span class="sp"></span>
       ${ups.length || CX.where ? `<span class="seg cx-where" title="Onde o commit está">
         <button type="button" data-where=""${!CX.where ? ' class="on"' : ''}>Todos</button>
@@ -167,14 +166,14 @@ function paint() {
   if (!CX.repos.length) { sub.textContent = ''; body.innerHTML = '<div class="cx-none"><b>Sem Git nem SVN por aqui</b><p>Esta pasta não é um repositório e não tem repositórios dentro dela.</p></div>'; return; }
   const list = filtered();
   const tot = list.reduce((a, c) => { const t = totOf(c); return { add: a.add + t.add, del: a.del + t.del }; }, { add: 0, del: 0 });
-  sub.innerHTML = [plural(list.filter(c => !c.extra).length, 'commit', 'commits'), plural(new Set(list.map(c => c.author)).size, 'pessoa', 'pessoas'), tot.add || tot.del ? `<span class="stat"><span class="a">+${num(tot.add)}</span><span class="d">−${num(tot.del)}</span></span>` : ''].filter(Boolean).join('<i>·</i>') + (CX.loading ? '<span class="spin"></span>' : '');
+  sub.innerHTML = [plural(list.filter(c => !c.extra).length, 'commit'), plural(new Set(list.map(c => c.author)).size, 'pessoa'), tot.add || tot.del ? `<span class="stat"><span class="a">+${num(tot.add)}</span><span class="d">−${num(tot.del)}</span></span>` : ''].filter(Boolean).join('<i>·</i>') + (CX.loading ? '<span class="spin"></span>' : '');
   const sc = getComputedStyle(body).overflowY === "visible" ? body.parentElement : body, top = sc.scrollTop;
   body.innerHTML = ovHtml() + lanesHtml(list) + `<div class="cx-cols"><main class="cx-list">${listHtml(list)}</main><aside class="cx-side">${sideHtml(list)}</aside></div>`;
   sc.scrollTop = top;
 }
 const byKey = (k) => CX.commits.find(c => keyOf(c) === k);
 function openFileAt(c, path, line) {
-  if (S.project && S.project.vcs && same(c.repo.path, S.project.path)) return BS.vcs.openAtCommit(c, path, line);
+  if (S.project?.vcs && same(c.repo.path, S.project.path)) return BS.vcs.openAtCommit(c, path, line);
   return BS.vcs.repoDiff(c.repo, path, { mode: 'last', rev: c.id }, line);
 }
 function toggle(k, scroll) {
@@ -225,10 +224,10 @@ function mount(el) {
     const art = e.target.closest('.cx-c'), c = art && byKey(art.dataset.k); if (!c) return;
     const row = e.target.closest('.row.chg');
     if (row) {
-      if (S.project && S.project.vcs && same(c.repo.path, S.project.path)) return fileMenu(e, row.dataset.p, false);
+      if (S.project?.vcs && same(c.repo.path, S.project.path)) return fileMenu(e, row.dataset.p, false);
       return BS.vcs.repoFileMenu(e, c.repo, row.dataset.p, { mode: 'last', rev: c.id });
     }
-    const mine = S.project && S.project.vcs && same(c.repo.path, S.project.path);
+    const mine = S.project?.vcs && same(c.repo.path, S.project.path);
     showMenu(e, [
       ...(mine ? [{ label: 'Abrir no painel', icon: I.commit, action: () => BS.vcs.openAtCommit(c).then(() => openTool('changes')) }, { label: 'Comparar com o local', icon: I.diff, action: () => BS.vcs.compare(c.id, null) }, '-'] : [{ label: 'Abrir o repositório como projeto', icon: I.open, action: () => openProject(c.repo.path) }, '-']),
       { label: 'Copiar hash', icon: I.copy, action: () => copyText(c.id || c.hash) },
