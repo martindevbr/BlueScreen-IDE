@@ -11,20 +11,18 @@ function REC() {
   else { try { S = window.top.__bsRecS; } catch (e) { return; } if (!S) return; }
   window.__bsRec = true;
   const say = (s) => { try { (window.bsRec || window.top.bsRec)(JSON.stringify(s)); } catch (e) { /* o gravador saiu */ } };
+  // comum.js
   let lastTyped = null;
   const q = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const rootOf = (el) => (el.getRootNode && el.getRootNode()) || document;
   const uniq = (sel, root) => { try { return (root || document).querySelectorAll(sel).length === 1; } catch (e) { return false; } };
   // id que o site gera sozinho (muda a cada visita) não serve para achar o elemento de novo
   const stable = (id) => !!id && !/\d{4,}|^[0-9a-f-]{16,}$|^:r|^«|^_r_|^ember|^react|^mui-|^radix-|^headlessui-|[-_:]\d+$/i.test(id);
-  const norm = (t) => String(t || '').trim().replace(/\s+/g, ' ');
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   // um seletor gravado dentro de um quadro não pode casar também com a página de fora (o motor olha ela primeiro)
   const clash = (s) => { if (TOP) return false; try { return !!window.top.document.querySelector(s); } catch (e) { return false; } };
   const one = (s, root) => uniq(s, root) && !clash(s);
   // o mesmo critério do motor para "texto=...": só vale gravar pelo texto se ele for achar este elemento de novo
-  const GROUPS = ['button, a, input[type=submit], input[type=button], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=switch], [role=treeitem]', 'input, textarea, select, label, summary', 'h1, h2, h3, h4, li, td, th, span, p, div'];
-  const labels = (e) => [e.innerText, e.value, e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'), e.getAttribute('name')].filter((x) => typeof x === 'string').map((x) => norm(x).toLowerCase());
   function byText(el, root) {
     const t = norm(el.innerText || (/^(submit|button)$/.test(el.type) ? el.value : '')); if (!t || t.length > 40) return '';
     const want = t.toLowerCase();
@@ -68,21 +66,6 @@ function REC() {
     }
     return parts.join(' > ');
   }
-  // "rotulo=Tempo de resposta": o valor que fica ao lado de um texto fixo da tela. É a mesma busca do motor (o pacote automator).
-  const near = (want, root) => {
-    const n = (t) => String(t || '').trim().replace(/\s+/g, ' ').replace(/:$/, '').toLowerCase(); want = n(want);
-    const leaf = (e) => !Array.prototype.some.call(e.children, (c) => (c.innerText || '').trim());
-    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-    for (const L of root.querySelectorAll('label,dt,th,td,span,div,p,strong,b,h3,h4,h5,h6')) {
-      if ((L.textContent || '').length > 200 || !leaf(L) || n(L.innerText) !== want || !vis(L)) continue;
-      if (L.htmlFor && root.getElementById && root.getElementById(L.htmlFor)) return root.getElementById(L.htmlFor);
-      if (L.id) { const x = root.querySelector('[aria-labelledby~="' + CSS.escape(L.id) + '"]'); if (x) return x; }
-      for (let A = L.parentElement, up = 0; A && up < 4; A = A.parentElement, up++)
-        for (const e of A.querySelectorAll('*'))
-          if ((L.compareDocumentPosition(e) & 4) && !L.contains(e) && vis(e) && (/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || (leaf(e) && n(e.innerText) && n(e.innerText) !== want))) return e;
-    }
-    return null;
-  };
   // o rótulo que leva de volta a este valor, se houver um por perto
   function labelOf(el) {
     const root = rootOf(el), ok = (t) => { const v = near(t, root); return v && (v === el || v.contains(el) || el.contains(v)); };

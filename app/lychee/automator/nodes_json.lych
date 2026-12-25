@@ -1,21 +1,6 @@
 // Os nós que tratam JSON: pegar, escolher, mudar, juntar, ordenar e agrupar.
 import "../base"
 
-fn json_nodes(t map[str]fn(Job) !Val) {
-	t["json.get"] = _json_get
-	t["json.pick"] = _json_pick
-	t["json.omit"] = _json_omit
-	t["json.set"] = _json_set
-	t["json.merge"] = _json_merge
-	t["json.parse"] = _json_parse
-	t["json.text"] = j => out(Txt(pick(word(j.p, "format") == "compact", val_text, val_pretty)(json_in(get(j.p, "value")))))
-	t["json.entries"] = _json_entries
-	t["json.pluck"] = j => out(Arr(map(list_of(get(j.p, "list")), pluck(needed(j.p, "field", "informe o campo do item")?))))
-	t["json.sort"] = _json_sort
-	t["json.group"] = _json_group
-	t["json.count"] = j => out(Int(_size(json_in(get(j.p, "value")))))
-}
-
 // Texto que é JSON (objeto ou lista) vira o valor; o resto fica como está.
 fn json_in(v Val) Val {
 	t := clean(txt(v))
@@ -77,9 +62,9 @@ fn text_lines(v Val) []str { return filter(map(pick(is_arr(v), map(items(v), x =
 
 fn _json_get(j Job) !Val {
 	path := trimmed(j.p, "path")
-	if x := dig(json_in(get(j.p, "value")), path) { return out(x) }
+	if x := dig(json_in(get(j.p, "value")), path) { return x }
 	how := word(j.p, "missing")
-	if how == "null" || how == "default" { return out(pick(how == "null", Nil, _typed(get(j.p, "default")))) }
+	if how == "null" || how == "default" { return pick(how == "null", Nil, _typed(get(j.p, "default"))) }
 	fail wrong("o campo ${path} não existe no dado que chegou")
 }
 
@@ -87,24 +72,24 @@ fn _json_get(j Job) !Val {
 fn _json_pick(j Job) !Val {
 	picks := text_lines(get(j.p, "fields"))
 	if len(picks) == 0 { fail wrong("informe ao menos um campo") }
-	return out(_on_each(_structured(j.p, "Escolher campos")?, fn(v Val) Val {
+	return _on_each(_structured(j.p, "Escolher campos")?, fn(v Val) Val {
 		o := nothing()
 		for l in picks {
 			h := cut_at(l, "=")
 			put(o, pick(h.found, clean(h.left), l[find_last(l, ".") + 1..]), at_path(v, clean(pick(h.found, h.right, l))))
 		}
 		return o
-	}))
+	})
 }
 
 fn _json_omit(j Job) !Val {
-	return out(_on_each(copy(_structured(j.p, "Remover campos")?), fn(v Val) Val {
+	return _on_each(copy(_structured(j.p, "Remover campos")?), fn(v Val) Val {
 		for d in text_lines(get(j.p, "fields")) {
 			ks := _path_keys(d)
 			if len(ks) > 0 && dig(v, d) != none { _change_path(v, ks, none) or continue }
 		}
 		return v
-	}))
+	})
 }
 
 fn _json_set(j Job) !Val {
@@ -113,7 +98,7 @@ fn _json_set(j Job) !Val {
 	x := get(j.p, "new")
 	ks := _path_keys(needed(j.p, "path", "informe o caminho do campo")?)
 	_change_path(v, ks, pick(word(j.p, "as") == "text", Txt(shown(x)), _typed(x)))?
-	return out(v)
+	return v
 }
 
 fn _json_merge(j Job) !Val {
@@ -121,15 +106,15 @@ fn _json_merge(j Job) !Val {
 	b := json_in(get(j.p, "other"))
 	if !is_obj(a) || !is_obj(b) { fail wrong("Juntar objetos: os dois lados precisam ser objetos ({ \"campo\": valor })") }
 	_merge(a, copy(b), word(j.p, "deep") == "yes")
-	return out(a)
+	return a
 }
 
 // Acha o JSON no meio do texto (respostas de IA, saídas de programas), ou exige que o texto inteiro seja JSON.
 fn _json_parse(j Job) !Val {
 	v := get(j.p, "text")
-	if _is_box(v) { return out(v) }
-	if word(j.p, "mode") == "strict" { return out(val_parse(clean(shown(v))) catch e { fail wrong("o texto não é um JSON válido: ${e}") }) }
-	return out(first_json(shown(v)) or fail wrong("não achei um JSON no texto"))
+	if _is_box(v) { return v }
+	if word(j.p, "mode") == "strict" { return val_parse(clean(shown(v))) catch e { fail wrong("o texto não é um JSON válido: ${e}") } }
+	return first_json(shown(v)) or fail wrong("não achei um JSON no texto")
 }
 
 fn first_json(text str) ?Val {
@@ -143,7 +128,7 @@ fn _json_entries(j Job) !Val {
 	v := _structured(j.p, "Listar campos")?
 	list := map(names(v), k => Obj({"key": Txt(k), "value": get(v, k)}))
 	for i, x in items(v) { append(list, Obj({"key": Int(i), "value": x})) }
-	return out(Arr(list))
+	return Arr(list)
 }
 
 fn _json_sort(j Job) !Val {
@@ -152,7 +137,7 @@ fn _json_sort(j Job) !Val {
 	sort(list, (a, b) => goes_before(at_path(a, f), at_path(b, f)))
 	if word(j.p, "order") == "desc" { reverse(list) }
 	most := int_at(j.p, "limit")
-	return out(Arr(list[..pick(most > 0, min(most, len(list)), len(list))]))
+	return Arr(list[..pick(most > 0, min(most, len(list)), len(list))])
 }
 
 fn _json_group(j Job) !Val {
@@ -166,15 +151,13 @@ fn _json_group(j Job) !Val {
 	list := map(keys(groups), k => groups[k])
 	for g in list { put(g, "count", Int(len(list_at(g, "items")))) }
 	sort_by(list, g => -int_at(g, "count"))
-	return out(Arr(list))
+	return Arr(list)
 }
 
 // Itens, campos ou letras; nada conta 0, e outro valor conta 1.
 fn _size(v Val) int { return pick(_is_box(v), len(items(v)) + len(fields(v)), pick(is_txt(v), base.rune_count(txt(v)), int(v != Nil))) }
 
 test "nós de JSON" {
-	t := make(map[str]fn(Job) !Val)
-	json_nodes(t)
 	cases := [
 		["json.get", "{\"value\":\"{\\\"a\\\":[{\\\"b\\\":5}]}\",\"path\":\"a.0.b\"}", "5"],
 		["json.get", "{\"value\":{},\"path\":\"x\",\"missing\":\"default\",\"default\":\"12\"}", "12"],
@@ -191,8 +174,8 @@ test "nós de JSON" {
 		["json.count", "{\"value\":\"ação\"}", "4"]
 	]
 	for c in cases {
-		got := _run_test(t, c[0], c[1])
+		got := _run_test(c[0], c[1])
 		assert got == "{\"out\":${c[2]}}"
 	}
-	assert starts_with(_run_test(t, "json.set", "{\"value\":{\"l\":[]},\"path\":\"l.4\",\"new\":1}"), "ERRO a lista não tem")
+	assert starts_with(_run_test("json.set", "{\"value\":{\"l\":[]},\"path\":\"l.4\",\"new\":1}"), "ERRO a lista não tem")
 }

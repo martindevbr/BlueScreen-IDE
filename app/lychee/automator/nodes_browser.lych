@@ -5,11 +5,6 @@ import "std/ws"
 import "../base"
 import "../win"
 
-fn browser_nodes(t map[str]fn(Job) !Val) {
-	t["browser.run"] = _browse
-	t["browser.test"] = _test_site
-}
-
 fn steps_of(p Val) []Val { return filter(list_at(p, "steps"), s => word(s, "do") != "") }
 
 fn screen_size(t Tab, name str) {
@@ -174,7 +169,7 @@ fn _browse(j Job) !Val {
 	if len(bad) > 0 { fail bad[0] }
 	settle(s.tab)
 	info := try_js(s.tab, "({ url: location.href, title: document.title })")
-	return out(Obj({"url": Txt(word(info, "url")), "title": Txt(word(info, "title")), "values": Obj(x.values), "skipped": Arr(skipped)}))
+	return Obj({"url": Txt(word(info, "url")), "title": Txt(word(info, "title")), "values": Obj(x.values), "skipped": Arr(skipped)})
 }
 
 // O arquivo com a tela na hora da falha, ou com a imagem das diferenças na comparação visual; "" se não deu.

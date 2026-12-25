@@ -4,28 +4,6 @@ import "std/encoding"
 import "std/hash"
 import "../base"
 
-fn logic_nodes(t map[str]fn(Job) !Val) {
-	t["trigger.manual"] = j => out(get(j.p, "sample"))
-	t["trigger.schedule"] = j => out(Obj({"at": Int(now_ms())}))
-	t["trigger.startup"] = j => out(Obj({"at": Int(now_ms())}))
-	t["trigger.file"] = _by_hand
-	// pelo botão Executar entrega o exemplo do catálogo: dá para montar e testar o aviso sem quebrar nada
-	t[FAILURE] = j => out(get(spec(j.w.specs, j.node.kind), "sample"))
-	t["trigger.webhook"] = j => out(_j("{\"method\":\"GET\",\"query\":{},\"headers\":{},\"body\":null,\"raw\":\"\",\"token\":\"\"}"))
-	t["util.output"] = j => out(j.input)
-	t["util.delay"] = _delay
-	t["logic.if"] = j => way(condition(j.p)?, j.input)
-	t["logic.switch"] = _switch
-	t["logic.all"] = _all_rules
-	t["logic.stop"] = _stop
-	t["logic.assert"] = _assert
-	t["http.respond"] = _respond
-	t["sec.token"] = _need_token
-	t["sec.rate"] = _rate
-	t["sec.hmac"] = _signature
-	t["sec.require"] = _need_fields
-}
-
 // Pelo botão Executar: entrega o arquivo vigiado (numa pasta, o mais novo), no mesmo formato do disparo de verdade.
 fn _by_hand(j Job) !Val {
 	path := bare_path(text_of(j.p, "path"))
@@ -36,14 +14,14 @@ fn _by_hand(j Job) !Val {
 			time = s.time
 		}
 	}
-	return out(Obj({"path": Txt(path), "name": Txt(base.file_name(path)), "files": strs([path])}))
+	return Obj({"path": Txt(path), "name": Txt(base.file_name(path)), "files": strs([path])})
 }
 
 fn _delay(j Job) !Val {
 	secs := whole(get(j.p, "seconds")) or -1
 	if secs < 0 || secs > 3600 { fail wrong("espera deve ser de 0 a 3600 segundos") }
 	sleep(secs * 1000)
-	return out(j.input)
+	return j.input
 }
 
 // O primeiro caso que casar decide a saída; nenhum: "outro".
@@ -72,14 +50,14 @@ fn _all_rules(j Job) !Val {
 fn _stop(j Job) !Val { fail oops(422, either(text_of(j.p, "message"), "fluxo parado")) }
 
 fn _assert(j Job) !Val {
-	if condition(j.p)? { return out(j.input) }
+	if condition(j.p)? { return j.input }
 	other := text_of(j.p, "equals")
 	fail oops(422, either(text_of(j.p, "message"), "a verificação falhou: veio \"${_cut(text_of(j.p, "value"), 200)}\"${pick(other == "", "", ", comparado com \"${other}\"")}"))
 }
 
 fn _respond(j Job) !Val {
 	code := whole(get(j.p, "status")) or 200
-	return out(Obj({"status": Int(pick(code < 100 || code > 599, 200, code)), "type": Txt(either(word(j.p, "type"), "json")), "body": get(j.p, "body")}))
+	return Obj({"status": Int(pick(code < 100 || code > 599, 200, code)), "type": Txt(either(word(j.p, "type"), "json")), "body": get(j.p, "body")})
 }
 
 // ---------- segurança ----------
@@ -88,7 +66,7 @@ fn _need_token(j Job) !Val {
 	want := clean(secret_value(j.w, text_of(j.p, "expected"))?)
 	if want == "" { fail oops(500, "Exigir token: informe o token esperado") }
 	if !same_text(sha256_hex(trimmed(j.p, "got")), sha256_hex(want)) { fail oops(401, "token ausente ou inválido") }
-	return out(j.input)
+	return j.input
 }
 
 fn _rate(j Job) !Val {
@@ -96,7 +74,7 @@ fn _rate(j Job) !Val {
 	per := int_in(j.p, "per_s", 60, 1, 86400)
 	left := ask_core(j.w, "count", {"key": Txt("${j.node.id}|${text_of(j.p, "key")}"), "window": Int(per * 1000), "limit": Int(most)})?
 	if left != Int(0) { fail oops(429, "chamadas demais: o limite é ${most} a cada ${per} s") }
-	return out(j.input)
+	return j.input
 }
 
 fn _signature(j Job) !Val {
@@ -105,7 +83,7 @@ fn _signature(j Job) !Val {
 	got := cut_at("=" + lower(trimmed(j.p, "signature")), "=sha256=")
 	want := hex_encode(hmac_sha256(bytes(secret), bytes(text_of(j.p, "raw"))))
 	if !same_text(sha256_hex(pick(got.found, got.right, got.left[min(1, len(got.left))..])), sha256_hex(want)) { fail oops(401, "assinatura ausente ou inválida") }
-	return out(j.input)
+	return j.input
 }
 
 fn _need_fields(j Job) !Val {
@@ -113,5 +91,5 @@ fn _need_fields(j Job) !Val {
 		name := clean(txt(f))
 		if name != "" && blank(dig(get(j.p, "value"), name) or Nil) { fail wrong("campo obrigatório ausente: ${name}") }
 	}
-	return out(j.input)
+	return j.input
 }
