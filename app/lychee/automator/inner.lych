@@ -60,24 +60,38 @@ fn _log(d Desk, l Live, body str) !str {
 fn _help(d Desk, l Live, v Val) !Val {
 	what := word(v, "what")
 	browser := "navegador:${l.run}"
-	if what == "flow" {
-		for f in load(d)?.flows {
-			if f.id == word(v, "want") || f.name == word(v, "want") { return f.v }
+	match what {
+		"flow" {
+			for f in load(d)?.flows {
+				if f.id == word(v, "want") || f.name == word(v, "want") { return f.v }
+			}
 		}
-	} else if what == "vault" { return vault_help(d, l, v)? } else if what == "vault_fetch" { return core_fetch(d, get(v, "request"))? } else if what == "count" { return Int(count_call(d, "${l.flow}/${word(v, "key")}", int_at(v, "window"), int_at(v, "limit"))?) } else if what == "notice" { show_notice(d, word(v, "title"), word(v, "text")) } else if what == "open" {
-		if !shell.open(word(v, "target")) { fail oops(422, "o Windows não abriu ${word(v, "target")}: confira o endereço ou o caminho") }
-	} else if what == "alarm" { launch_alarm(d, get(v, "setup")) catch e { fail oops(500, "o alarme não abriu: ${e}") } } else if what == "browser" {
-		// já se sabe de quem ele é antes de a aba existir: se pararem o fluxo agora, ele também fecha
-		profile := word(v, "profile")
-		keep_for(d, browser, Obj({"port": Int(0), "profile": Txt(profile), "clean": Txt(once_only(profile))}))
-		open_browser(d.file, v)?
-	} else if what == "browser_page" {
-		// de quem é a janela aberta, para fechá-la se o fluxo for parado
-		if int_at(v, "port") > 0 { keep_for(d, browser, v) } else {
-			take_kept(d, browser) or Nil
-			spawn(sweep_profile, word(v, "clean"))
+		"vault" { return vault_help(d, l, v)? }
+		"vault_fetch" { return core_fetch(d, get(v, "request"))? }
+		"count" { return Int(count_call(d, "${l.flow}/${word(v, "key")}", int_at(v, "window"), int_at(v, "limit"))?) }
+		"notice" { show_notice(d, word(v, "title"), word(v, "text")) }
+		"open" {
+			if !shell.open(word(v, "target")) { fail oops(422, "o Windows não abriu ${word(v, "target")}: confira o endereço ou o caminho") }
 		}
-	} else if what == "folder" { need_trust(d, word(v, "dir"))? } else if what == "remember" { remember(d, get(v, "seen"))? } else if what == "used" { cred_used(d, v) } else { fail wrong("pedido desconhecido") }
+		"alarm" { launch_alarm(d, get(v, "setup")) catch e { fail oops(500, "o alarme não abriu: ${e}") } }
+		"browser" {
+			// já se sabe de quem ele é antes de a aba existir: se pararem o fluxo agora, ele também fecha
+			profile := word(v, "profile")
+			keep_for(d, browser, Obj({"port": Int(0), "profile": Txt(profile), "clean": Txt(once_only(profile))}))
+			open_browser(d.file, v)?
+		}
+		"browser_page" {
+			// de quem é a janela aberta, para fechá-la se o fluxo for parado
+			if int_at(v, "port") > 0 { keep_for(d, browser, v) } else {
+				take_kept(d, browser) or Nil
+				spawn(sweep_profile, word(v, "clean"))
+			}
+		}
+		"folder" { need_trust(d, word(v, "dir"))? }
+		"remember" { remember(d, get(v, "seen"))? }
+		"used" { cred_used(d, v) }
+		else { fail wrong("pedido desconhecido") }
+	}
 	return Nil
 }
 

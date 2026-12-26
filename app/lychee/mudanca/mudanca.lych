@@ -137,12 +137,27 @@ fn bring(m Move, key str) !Brought {
 	b := Brought{key: key}
 	f := m.old.from
 	auto := f + "\\automation.json"
-	if key == "settings" { b.list = _settings(m)? } else if key == "page" {
-		b.page = page_memory(m.old.profile, m.old.origin) catch e { fail base.oops(409, "a memória da janela antiga não deu para ler (${e}); feche o BlueScreen antigo e tente de novo") }
-	} else if key == "choices" { b.list = plugins.take_choices(m.site, f)? } else if key == "data" { b.list = plugins.take_data(m.site, f, _pace(m, map(filter(win.list(f + "\\plugin-data"), e => (e.dir && !e.link && len(win.list("${m.site.home}\\plugin-data\\${e.name}")) == 0)), e => "${f}\\plugin-data\\${e.name}"))?)? } else if key == "plugins" { b.list = plugins.take_plugins(m.site, f)? } else if key == "vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? } else if key == "creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? } else if key == "flows" { b.list = _flows(m, auto)? } else if key == "agenda" { b.list = automator.take_agenda(m.desk, auto)? } else if key == "history" { b.list = automator.take_history(m.desk, auto)? } else if key == "browser" {
-		at := f + "\\automator-navegador"
-		b.list = [_folder(at, automator.browser_dir(m.desk.file), "perfil do navegador", _pace(m, filter([at], _d => len(win.list(automator.browser_dir(m.desk.file))) == 0))?)]
-	} else if key == "sdks" { b.list = _kits(m)? } else if key == "deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) } else { fail base.oops(400, "não sei trazer \"${key}\"") }
+	match key {
+		"settings" { b.list = _settings(m)? }
+		"page" {
+			b.page = page_memory(m.old.profile, m.old.origin) catch e { fail base.oops(409, "a memória da janela antiga não deu para ler (${e}); feche o BlueScreen antigo e tente de novo") }
+		}
+		"choices" { b.list = plugins.take_choices(m.site, f)? }
+		"data" { b.list = plugins.take_data(m.site, f, _pace(m, map(filter(win.list(f + "\\plugin-data"), e => (e.dir && !e.link && len(win.list("${m.site.home}\\plugin-data\\${e.name}")) == 0)), e => "${f}\\plugin-data\\${e.name}"))?)? }
+		"plugins" { b.list = plugins.take_plugins(m.site, f)? }
+		"vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? }
+		"creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? }
+		"flows" { b.list = _flows(m, auto)? }
+		"agenda" { b.list = automator.take_agenda(m.desk, auto)? }
+		"history" { b.list = automator.take_history(m.desk, auto)? }
+		"browser" {
+			at := f + "\\automator-navegador"
+			b.list = [_folder(at, automator.browser_dir(m.desk.file), "perfil do navegador", _pace(m, filter([at], _d => len(win.list(automator.browser_dir(m.desk.file))) == 0))?)]
+		}
+		"sdks" { b.list = _kits(m)? }
+		"deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) }
+		else { fail base.oops(400, "não sei trazer \"${key}\"") }
+	}
 	_done_pacing(m)
 	_write_down(m, b)
 	return b

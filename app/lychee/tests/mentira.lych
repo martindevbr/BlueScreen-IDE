@@ -143,44 +143,58 @@ fn _ftp(c NetConn, dir str) ! {
 		word := upper(split(l, " ")[0])
 		name := l[min(len(l), len(word) + 1)..]
 		file := "${root}${at}\\${replace(name, "/", "\\")}"
-		if word == "USER" { _say(c, "331 senha")? } else if word == "PASS" { _say(c, "230 ok")? } else if word == "PWD" { _say(c, "257 \"/\"")? } else if word == "EPSV" { _say(c, "229 ok (|||${net_port(data)}|)")? } else if word == "TYPE" { _say(c, "200 ok")? } else if word == "CWD" {
-			if name != "/" && !win.folder(file) { _say(c, "550 não há")? } else {
-				if name == "/" { at = "" } else { at = "${at}\\${replace(name, "/", "\\")}" }
-				_say(c, "250 ok")?
+		match word {
+			"USER" { _say(c, "331 senha")? }
+			"PASS" { _say(c, "230 ok")? }
+			"PWD" { _say(c, "257 \"/\"")? }
+			"EPSV" { _say(c, "229 ok (|||${net_port(data)}|)")? }
+			"TYPE" { _say(c, "200 ok")? }
+			"CWD" {
+				if name != "/" && !win.folder(file) { _say(c, "550 não há")? } else {
+					if name == "/" { at = "" } else { at = "${at}\\${replace(name, "/", "\\")}" }
+					_say(c, "250 ok")?
+				}
 			}
-		} else if word == "MKD" {
-			win.make_dirs(file)?
-			_say(c, "257 ok")?
-		} else if word == "SIZE" { _say(c, "550 não digo")? } else if word == "NLST" || word == "RETR" {
-			if word == "RETR" && !win.regular(file) { _say(c, "550 não há")? } else {
+			"MKD" {
+				win.make_dirs(file)?
+				_say(c, "257 ok")?
+			}
+			"SIZE" { _say(c, "550 não digo")? }
+			"NLST" | "RETR" {
+				if word == "RETR" && !win.regular(file) { _say(c, "550 não há")? } else {
+					d := net_accept(data)?
+					_say(c, "150 vai")?
+					if word == "RETR" { net_write(d, win.read_all_of(file)?)? } else {
+						names := map(win.list("${root}${at}"), e => e.name)
+						sort_strs(names)
+						net_write(d, join(names, "\r\n") + "\r\n")?
+					}
+					net_close(d)
+					_say(c, "226 ok")?
+				}
+			}
+			"STOR" {
 				d := net_accept(data)?
-				_say(c, "150 vai")?
-				if word == "RETR" { net_write(d, win.read_all_of(file)?)? } else {
-					names := map(win.list("${root}${at}"), e => e.name)
-					sort_strs(names)
-					net_write(d, join(names, "\r\n") + "\r\n")?
+				_say(c, "150 vem")?
+				b := []
+				while true {
+					s := net_read_some(d)?
+					if s == "" { break }
+					push(b, s)
 				}
 				net_close(d)
+				win.save(file, str(b))?
 				_say(c, "226 ok")?
 			}
-		} else if word == "STOR" {
-			d := net_accept(data)?
-			_say(c, "150 vem")?
-			b := []
-			while true {
-				s := net_read_some(d)?
-				if s == "" { break }
-				push(b, s)
+			"DELE" {
+				if win.erase(file) { _say(c, "250 ok")? } else { _say(c, "550 não há")? }
 			}
-			net_close(d)
-			win.save(file, str(b))?
-			_say(c, "226 ok")?
-		} else if word == "DELE" {
-			if win.erase(file) { _say(c, "250 ok")? } else { _say(c, "550 não há")? }
-		} else if word == "QUIT" {
-			_say(c, "221 tchau")?
-			return
-		} else { _say(c, "502 não sei")? }
+			"QUIT" {
+				_say(c, "221 tchau")?
+				return
+			}
+			else { _say(c, "502 não sei")? }
+		}
 	}
 }
 

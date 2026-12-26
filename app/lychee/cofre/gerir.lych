@@ -21,11 +21,18 @@ fn manage(v Vault, b Json) ! {
 		base.note(v.home, "cofre: \"${name}\" apagado")
 		return
 	}
-	if action == "paste" {
-		_boxed(v, fn() ! { _paste(v, b, name)? })?
-	} else if action == "enter" {
-		_boxed(v, fn() ! { _enter(v, b, name)? })?
-	} else if action == "edit" { _edit(v, b, name)? } else if action == "grant" { _grant(v, name, [b], false)? } else if action == "grantMany" { _grant(v, name, base.items_at(b, "grants"), true)? } else { fail base.oops(400, "ação desconhecida: ${plain_line(action, 40)}") }
+	match action {
+		"paste" {
+			_boxed(v, fn() ! { _paste(v, b, name)? })?
+		}
+		"enter" {
+			_boxed(v, fn() ! { _enter(v, b, name)? })?
+		}
+		"edit" { _edit(v, b, name)? }
+		"grant" { _grant(v, name, [b], false)? }
+		"grantMany" { _grant(v, name, base.items_at(b, "grants"), true)? }
+		else { fail base.oops(400, "ação desconhecida: ${plain_line(action, 40)}") }
+	}
 }
 
 fn _known(v Vault, name str) !Entry { return entry_of(_read(v)?, name) or fail base.oops(404, "\"${name}\" não está no cofre") }
