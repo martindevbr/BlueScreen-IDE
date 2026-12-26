@@ -21,12 +21,8 @@ fn view(h hub.Hub, home str, path str) !View {
 
 // Faz `work` com o arquivo aberto e o fecha, dê certo ou não.
 fn _with[T](f int, work fn() !T) !T {
-	r := work() catch e {
-		win.close_handle(f)
-		fail e
-	}
-	win.close_handle(f)
-	return r
+	defer win.close_handle(f)
+	return work()?
 }
 
 fn _valid(v View) []Patch {

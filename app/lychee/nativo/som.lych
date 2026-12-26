@@ -57,11 +57,9 @@ fn sound_close(s Sound) {
 fn sound_read(s Sound) !str {
 	out := []
 	at := sys.reserve(24)
+	defer sys.release(at)
 	while true {
-		if sys.com_call(s.capture, 5, [at]) != 0 {
-			sys.release(at)
-			fail "a saída de som mudou"
-		}
+		if sys.com_call(s.capture, 5, [at]) != 0 { fail "a saída de som mudou" }
 		if _int_at(at) == 0 { break }
 		if sys.com_call(s.capture, 3, [at, at + 8, at + 16, 0, 0]) != 0 { break }
 		data := sys.read64(at)
@@ -70,7 +68,6 @@ fn sound_read(s Sound) !str {
 		if quiet || data == 0 { append_zeros(out, 8 * frames) } else { push(out, str(_stereo(s, sys.peek(data, frames * s.channels * s.bits / 8), frames))) }
 		sys.com_call(s.capture, 4, [frames])
 	}
-	sys.release(at)
 	return str(out)
 }
 

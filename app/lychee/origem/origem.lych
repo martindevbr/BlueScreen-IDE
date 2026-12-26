@@ -95,15 +95,9 @@ fn bring(repo str) !str {
 fn build(dir str, n News, line fn(str)) ! {
 	out := "${atualizar.work_dir(dir)}\\obra"
 	win.delete_all(out)
-	_compile(n.repo, out, line) catch e {
-		win.delete_all(out)
-		fail e
-	}
-	atualizar.prepare_folder(dir, "${out}\\BlueScreen", label(n)) catch e {
-		win.delete_all(out)
-		fail e
-	}
-	win.delete_all(out)
+	defer win.delete_all(out)
+	_compile(n.repo, out, line)?
+	atualizar.prepare_folder(dir, "${out}\\BlueScreen", label(n))?
 }
 
 fn _compile(repo str, out str, line fn(str)) ! {

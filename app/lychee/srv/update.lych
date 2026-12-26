@@ -140,20 +140,14 @@ fn _steps(app App, j _Job) ! {
 	o := atualizar.check_source(s, app.version)?
 	if !o.newer { fail "Nada para atualizar." }
 	l := atualizar.lock(dir)?
-	_locked_steps(app, j, dir, s, o) catch e {
-		atualizar.unlock(l)
-		fail e
-	}
-	atualizar.unlock(l)
+	defer atualizar.unlock(l)
+	_locked_steps(app, j, dir, s, o)?
 }
 
 fn _from_code(app App, j _Job, dir str) ! {
 	l := atualizar.lock(dir)?
-	_compile_steps(app, j, dir) catch e {
-		atualizar.unlock(l)
-		fail e
-	}
-	atualizar.unlock(l)
+	defer atualizar.unlock(l)
+	_compile_steps(app, j, dir)?
 }
 
 fn _compile_steps(app App, j _Job, dir str) ! {

@@ -109,15 +109,12 @@ fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
 	size := [0]
 	_attr_init(0, 1, 0, size)
 	list := sys.reserve(size[0])
+	defer sys.release(list)
 	// só estes canos passam para o programa: os de outro que comece no mesmo instante ficariam presos abertos nele
 	handles := sys.reserve(8 * len(far))
+	defer sys.release(handles)
 	for i, h in far { sys.poke64(handles + 8 * i, h) }
-	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, _HANDLES_ATTRIBUTE, handles, 8 * len(far), 0, 0) == 0 {
-		code := error_code()
-		sys.release(list)
-		sys.release(handles)
-		fail why(code)
-	}
+	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, _HANDLES_ATTRIBUTE, handles, 8 * len(far), 0, 0) == 0 { fail why(error_code()) }
 	start := _Start{size: size_of[_Start](), flags: 0x100, input: far[0], output: far[1], errors: far[len(far) - 1], attributes: list}
 	dir := o.dir
 	if dir == "" { dir = current_dir() }
@@ -125,8 +122,6 @@ fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
 	r := _create_process(sys.wide(path), sys.wide(line), 0, 0, 1, 0x08080404, env_block(_vars(o.vars)), sys.wide(replace(dir, "/", "\\")), start)
 	code := error_code()
 	_attr_end(list)
-	sys.release(list)
-	sys.release(handles)
 	if r.result == 0 { fail why(code) }
 	c.process = r.made.process
 	c.pid = r.made.pid

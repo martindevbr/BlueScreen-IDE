@@ -39,6 +39,12 @@ fn _refresh(s Site) !str {
 	return ""
 }
 
+fn _save_zip(r HttpStream, to str) ! {
+	f := win.create_new(to)?
+	defer win.close_handle(f)
+	_pour(r, f)?
+}
+
 fn _download_repo(s Site, file str, had bool) ! {
 	h := {"User-Agent": "BlueScreen-IDE/${s.version}"}
 	if had && etag_of(s) != "" { h["If-None-Match"] = etag_of(s) }
@@ -48,26 +54,14 @@ fn _download_repo(s Site, file str, had bool) ! {
 		http_stop(r)
 		return
 	}
-	if r.status != 200 {
-		http_stop(r)
-		fail "o GitHub respondeu ${r.status}"
-	}
+	errdefer http_stop(r)
+	if r.status != 200 { fail "o GitHub respondeu ${r.status}" }
 	win.make_dirs(_cache(s))?
 	tmp := "${file}.${win.unique()}"
-	f := win.create_new(tmp)?
-	_pour(r, f) catch e {
-		http_stop(r)
-		win.close_handle(f)
-		win.erase(tmp)
-		fail e
-	}
-	win.close_handle(f)
+	errdefer win.erase(tmp)
+	_save_zip(r, tmp)?
 	// só um zip que abre toma o lugar do guardado
-	z := zip_open(tmp) catch e {
-		win.erase(tmp)
-		fail "o pacote da loja não abriu: ${e}"
-	}
-	zip_close(z)
+	zip_close(zip_open(tmp) catch e { fail "o pacote da loja não abriu: ${e}" })
 	win.put_in_place(tmp, file)?
 	if t := r.headers["etag"] { win.save(_cache(s) + "\\etag", t)? } else { win.erase(_cache(s) + "\\etag") }
 }

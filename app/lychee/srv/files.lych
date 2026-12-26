@@ -109,11 +109,8 @@ fn _new(r Req, b _New) !str {
 	}
 	win.make_dirs(base.parent(p.path)) catch e { fail "Não deu para criar a pasta: ${e}" }
 	h := win.create_new(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
-	win.write_all(h, b.content or "") catch e {
-		win.close_handle(h)
-		fail "Não deu para gravar ${rel}: ${e}"
-	}
-	win.close_handle(h)
+	defer win.close_handle(h)
+	win.write_all(h, b.content or "") catch e { fail "Não deu para gravar ${rel}: ${e}" }
 	return base.json(_Path{path: rel})
 }
 

@@ -257,19 +257,23 @@ fn install(s Site, server str, id str, version str) !str {
 	return base.json(_Installed{id: id, version: v, disk: disk_size("${s.home}\\plugins\\${id}")})
 }
 
+// A loja guardada; uma nova quando o plugin não está nela.
+fn _shelf_with(s Site, id str) !Shelf {
+	x := shelf(s, false)?
+	if pack_of(x, id) != none || local_repo() != "" { return x }
+	shelf_close(x)
+	return shelf(s, true)?
+}
+
 fn _from_store(s Site, id str) ![]Item {
-	x := shelf(s, false) catch e { fail base.oops(502, e) }
-	if pack_of(x, id) == none && local_repo() == "" {
-		shelf_close(x)
-		x = shelf(s, true) catch e { fail base.oops(502, e) }
-	}
+	x := _shelf_with(s, id) catch e { fail base.oops(502, e) }
+	defer shelf_close(x)
 	k := pack_of(x, id) or fail base.oops(502, "a loja não tem o plugin ${id}")
 	out := []
 	least := _too_new(s, k.json)
 	if least == "" {
 		for f in k.files { append(out, Item{path: f.path, data: shelf_read(x, k, f.path)?}) }
 	}
-	shelf_close(x)
 	if least != "" { fail base.oops(502, "este plugin precisa do BlueScreen ${least} ou mais novo (você tem a ${s.version}); atualize o BlueScreen primeiro") }
 	return out
 }
@@ -298,15 +302,10 @@ fn _place(s Site, id str, items []Item, origin map[str]Json) ! {
 	fresh := "${stage}\\${id}-${mark}"
 	old := "${stage}\\${id}-old-${mark}"
 	dest := "${s.home}\\plugins\\${id}"
-	_write_items(fresh, items, origin) catch e {
-		win.delete_all(fresh)
-		fail "não deu para gravar o plugin: ${e}"
-	}
+	errdefer win.delete_all(fresh)
+	_write_items(fresh, items, origin) catch e { fail "não deu para gravar o plugin: ${e}" }
 	_without(s, id, () => {
-		_exchange(dest, fresh, old) catch e {
-			win.delete_all(fresh)
-			fail e
-		}
+		_exchange(dest, fresh, old)?
 		win.delete_all(old)
 		origin["disk"] = JNum(float(disk_size(dest)))
 		win.save(dest + "\\.origin.json", json_text(JObj(origin))) catch e { base.note(s.home, "${dest}: ${e}") }

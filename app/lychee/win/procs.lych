@@ -21,13 +21,13 @@ fn processes() []Process {
 	out := []
 	h := _snapshot(2, 0)
 	if h == -1 || h == 0 { return out }
+	defer close_handle(h)
 	e := _Entry{size: size_of[_Entry]()}
 	more := _first_process(h, e)
 	while more != 0 {
 		append(out, Process{id: e.id, parent: e.parent, name: e.name})
 		more = _next_process(h, e)
 	}
-	close_handle(h)
 	return out
 }
 

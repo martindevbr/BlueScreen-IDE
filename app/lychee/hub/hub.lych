@@ -86,17 +86,15 @@ fn free(h Hub, key str, ticket int) { send(h.ask, Free(key, ticket)) }
 // Faz `work` na sua vez em `key` e devolve a vez, dê certo ou não.
 fn alone[T](h Hub, key str, hold int, work fn() !T) !T {
 	ticket := claim(h, key, hold)
+	defer free(h, key, ticket)
 	// também um erro de programa devolve a vez: os outros não esperam o prazo dela
-	v := attempt(work) catch e {
-		free(h, key, ticket)
+	return attempt(work) catch e {
 		if starts_with(e, "trap: ") {
 			guard.slip("a vez de ${split(key, ":")[0]}", e)
 			fail "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
 		}
 		fail e
 	}
-	free(h, key, ticket)
-	return v
 }
 
 // Soma um ao contador e devolve o valor novo.

@@ -49,11 +49,8 @@ fn _install(s Setup, c instalar.Choices) ! {
 	if atualizar.running(c.dir) { fail "O BlueScreen está aberto. Saia dele pelo ícone ao lado do relógio e tente de novo." }
 	instalar.make_dir(c.dir)?
 	l := atualizar.lock(c.dir)?
-	_place(s, c) catch e {
-		atualizar.unlock(l)
-		fail e
-	}
-	atualizar.unlock(l)
+	defer atualizar.unlock(l)
+	_place(s, c)?
 	instalar.announce(c)?
 }
 

@@ -169,23 +169,17 @@ fn _get_more(url str, most int, g _Got, step fn(int, int)) ! {
 	h := {"user-agent": "BlueScreen-IDE", "accept-encoding": "identity"}
 	if from > 0 { h["range"] = "bytes=${from}-" }
 	s := http_stream("GET", url, h, "")?
+	errdefer http_stop(s)
 	if s.status == 200 && from > 0 {
 		// quem publica não sabe continuar: do começo
 		g.data = make([]byte, 0)
 	} else if s.status == 206 && from > 0 && !starts_with(s.headers["content-range"] or "", "bytes ${from}-") {
-		http_stop(s)
 		g.data = make([]byte, 0)
 		fail "a continuação veio de outro ponto"
-	} else if s.status != 200 && s.status != 206 {
-		http_stop(s)
-		fail "resposta ${s.status}"
-	}
+	} else if s.status != 200 && s.status != 206 { fail "resposta ${s.status}" }
 	while p := http_piece(s)? {
 		push(g.data, p)
-		if len(g.data) > most {
-			http_stop(s)
-			fail "maior do que o anunciado"
-		}
+		if len(g.data) > most { fail "maior do que o anunciado" }
 		// andou: as próximas quedas contam de novo
 		g.tries = 0
 		step(len(g.data), 0)

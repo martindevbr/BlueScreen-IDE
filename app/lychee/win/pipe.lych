@@ -47,6 +47,7 @@ fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
 	// quem atende só pode saber quem somos, não agir em nosso nome
 	h := _pipe_open(n, 0x80000080, 0, 0, 3, 0x110000, 0)
 	if h == -1 { return none }
+	defer close_handle(h)
 	pid := make([]byte, 8, 0)
 	t := Told{}
 	if _pipe_server(h, pid) != 0 { t.pid = sys.get32(pid, 0) }
@@ -58,7 +59,6 @@ fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
 			if len(t.text) > 65536 { break }
 		}
 	}
-	close_handle(h)
 	return t
 }
 

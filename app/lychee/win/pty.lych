@@ -70,11 +70,8 @@ fn _spawn(p Pty, program str, args []str, dir str, vars map[str]str) ! {
 	size := [0]
 	_attr_init(0, 1, 0, size)
 	list := sys.reserve(size[0])
-	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, PTY_ATTRIBUTE, p.console, 8, 0, 0) == 0 {
-		code := error_code()
-		sys.release(list)
-		fail why(code)
-	}
+	defer sys.release(list)
+	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, PTY_ATTRIBUTE, p.console, 8, 0, 0) == 0 { fail why(error_code()) }
 	// sem os canos o filho herdaria a saída da própria IDE quando ela foi aberta com a saída desviada
 	start := _Start{size: size_of[_Start](), flags: 0x100, input: -1, output: -1, errors: -1, attributes: list}
 	// "ignorar Ctrl+C" passa de pai para filho: aberta por um programa assim, a IDE teria terminais surdos ao Ctrl+C
@@ -82,7 +79,6 @@ fn _spawn(p Pty, program str, args []str, dir str, vars map[str]str) ! {
 	r := _create_process(sys.wide(program), sys.wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), sys.wide(replace(dir, "/", "\\")), start)
 	code := error_code()
 	_attr_end(list)
-	sys.release(list)
 	if r.result == 0 { fail why(code) }
 	p.process = r.made.process
 	close_handle(r.made.thread)

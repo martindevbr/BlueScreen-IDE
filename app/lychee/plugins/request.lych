@@ -71,13 +71,11 @@ fn exchange(m Message) !Answer {
 	push(b, m.body)
 	_left(m.until)?
 	c := net_connect(host, port)?
-	r := _talk(c, m, host, secure, b) catch e {
-		net_close(c)
+	defer net_close(c)
+	return _talk(c, m, host, secure, b) catch e {
 		if starts_with(e, "timed out") { fail "tempo esgotado" }
 		fail e
 	}
-	net_close(c)
-	return r
 }
 
 fn _talk(c NetConn, m Message, host str, secure bool, b []byte) !Answer {

@@ -35,10 +35,8 @@ fn _download(w Work, url str, name str, size int, sum ?Sum, to str) ! {
 	if !starts_with(url, "https://") { fail "endereço sem https: ${url}" }
 	http_timeout(60000)
 	s := http_stream("GET", mirrored(url), {"User-Agent": "BlueScreen-IDE"}, "") catch e { fail "download: ${e}" }
-	if s.status != 200 {
-		http_stop(s)
-		fail "download: ${host_of(url)} respondeu ${s.status}"
-	}
+	errdefer http_stop(s)
+	if s.status != 200 { fail "download: ${host_of(url)} respondeu ${s.status}" }
 	told := parse_int(s.headers["content-length"] or "") or 0
 	kind := "SHA256"
 	if x := sum { kind = x.kind }
@@ -46,7 +44,6 @@ fn _download(w Work, url str, name str, size int, sum ?Sum, to str) ! {
 	win.erase(to)
 	f := win.create_new(to)?
 	_receive(w, s, f, d, name, told, max(told, size)) catch e {
-		http_stop(s)
 		win.close_handle(f)
 		win.digest_end(d)
 		win.erase(to)
@@ -82,22 +79,16 @@ fn fetch_package(w Work, url str, name str, size int, sum ?Sum, dest str, flatte
 	say_step(w, "Extraindo…")
 	tmp := dest + ".new"
 	win.delete_all(tmp)
+	defer win.delete_all(tmp)
 	win.make_dirs(tmp)?
 	// o tar do Windows lê zip e tar.gz
 	r := run(["${env("SystemRoot") or "C:\\Windows"}\\System32\\tar.exe", "-xf", pack, "-C", tmp], RunOptions{timeout: 900000}) catch e { RunResult{code: -1, err: e} }
 	win.erase(pack)
-	if r.code != 0 {
-		win.delete_all(tmp)
-		fail "não deu para extrair: ${trim(win.console_text(r.err))}"
-	}
+	if r.code != 0 { fail "não deu para extrair: ${trim(win.console_text(r.err))}" }
 	src := tmp
 	inside := win.list(tmp)
 	if flatten && len(inside) == 1 && inside[0].dir { src = "${tmp}\\${inside[0].name}" }
-	_swap(src, dest) catch e {
-		win.delete_all(tmp)
-		fail "não deu para trocar a pasta (algum programa dela está aberto?): ${e}"
-	}
-	win.delete_all(tmp)
+	_swap(src, dest) catch e { fail "não deu para trocar a pasta (algum programa dela está aberto?): ${e}" }
 	say_line(w, "Instalado em ${dest}")
 }
 

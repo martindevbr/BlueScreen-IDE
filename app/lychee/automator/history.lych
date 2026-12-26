@@ -34,12 +34,12 @@ fn history(d Desk) ![]RunRow {
 fn stored_runs(d Desk, flow str, limit int, going []str) []RunRow {
 	out := []
 	h := win.open_read(history_file(d)) or return out
+	defer win.close_handle(h)
 	for size in [65536, 1 << 40] {
 		text := win.read_at(h, 0, min(size, (win.stat(history_file(d)) or win.Entry{}).size))
 		out = filter(_rows_in(text[..find_last(text, "\n") + 1]), r => (!contains(going, r.id) && (flow == "" || r.flow == flow)))
 		if len(out) >= limit { break }
 	}
-	win.close_handle(h)
 	return out[..min(limit, len(out))]
 }
 
