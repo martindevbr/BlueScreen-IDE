@@ -52,7 +52,7 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 | 6 | **Nunca rodaram com o programa de verdade:** os depuradores. SVN (com acentos), Maven, Gradle e os servidores de linguagem de TypeScript, Python (basedpyright e pylsp) e Go já passam na esteira, tarefa `programas`; os outros servidores, não | quem usa esses | P |
 | 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
 | 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |
-| 9 | Dos 24 plugins da loja, só 8 foram instalados aqui | quem usa os outros | P |
+| 9 | **Os 24 plugins da loja.** Todos instalam, abrem as telas, abrem as configurações e saem sem um erro na página (esteira, tarefa `loja`). O uso de verdade dos que pedem conta ou aparelho (Teams, Spotify, gravação) não foi visto | quem usa esses | P |
 | 10 | Nome "BlueScreen Lychee" e versão `3.0.0-lychee.1`, até a troca | todos | P |
 
 Diferente de propósito: os dados ficam em `~/.bluescreen-lychee` e vêm do antigo por cópia, escolhida na primeira abertura; os fluxos ligados vêm desligados; a pergunta de confiança volta em cada pasta; o lint embutido lê o texto, sem árvore sintática, e na dúvida não acusa.
