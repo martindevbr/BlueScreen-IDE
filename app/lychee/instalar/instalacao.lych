@@ -112,7 +112,11 @@ fn announce(c Choices) ! {
 // Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
 fn note_version(dir str, version str) {
 	w := places()
-	if base.same_file(sys.reg_text(sys.USER, w.uninstall, "InstallLocation"), dir) && sys.reg_text(sys.USER, w.uninstall, "DisplayVersion") != version { sys.reg_put(w.uninstall, "DisplayVersion", version) }
+	// numa pasta que veio do antigo, a entrada é a do instalador dele
+	for k in [w.uninstall, "${w.apps}\\${_OLD_KEY}"] {
+		at := sys.reg_text(sys.USER, k, "InstallLocation")
+		if at != "" && base.same_file(at, dir) && sys.reg_text(sys.USER, k, "DisplayVersion") != version { sys.reg_put(k, "DisplayVersion", version) }
+	}
 }
 
 // O BlueScreen aparece em "Abrir com" para planilhas. Não vira o programa padrão: isso quem escolhe é a pessoa.

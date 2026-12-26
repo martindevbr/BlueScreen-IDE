@@ -192,6 +192,9 @@ fn _get_more(url str, most int, g _Got, step fn(int, int)) ! {
 	}
 }
 
+// Baixa um arquivo de tamanho sabido; quem chama confere.
+fn fetch(url str, size int) !str { return _get_all(url, size, (n, t) => {})? }
+
 // Baixa e confere. O pacote fica na memória até ser extraído: num arquivo temporário, outro programa poderia trocá-lo
 // entre a conferência e o uso.
 fn download(s Source, o Offer, step fn(int, int)) !str {

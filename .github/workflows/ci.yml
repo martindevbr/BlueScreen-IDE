@@ -18,7 +18,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# um ramo telas/... roda só as telas
+# um ramo telas/... roda só as telas e a chegada
 jobs:
   windows:
     name: Windows (testes ${{ matrix.parte }}/3)
@@ -79,6 +79,26 @@ jobs:
             target/lab/prints
             target/lab/**/*.log
             target/janela.txt
+          retention-days: 5
+
+  # o instalador publicado da versão em Rust, o atualizador dela e a volta: só aqui, nunca no PC de alguém
+  chegada:
+    name: Windows (chegar pela atualização da versão em Rust)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: ./app/lychee/tests/chegada.ps1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chegada
+          path: ${{ runner.temp }}/chegada/*.png
           retention-days: 5
 
   pacote:

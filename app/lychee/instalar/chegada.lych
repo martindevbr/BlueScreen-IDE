@@ -1,0 +1,184 @@
+// Chegar pela atualização do BlueScreen antigo: ele baixa o pacote, troca os arquivos da pasta dele pelos nossos e abre
+// este programa. Aqui o antigo sai, este fica com a pasta, o nome, os atalhos e a porta que eram dele e abre em prova.
+// Se não abrir, a última versão antiga é baixada, conferida e posta de volta. Os dados do antigo nunca são mexidos.
+//
+// O antigo apaga os arquivos dele antes de nos abrir: por isso a volta precisa da rede.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "github.com/martindevbr/guarana/shell"
+import "github.com/martindevbr/guarana/sys"
+import "../atualizar"
+import "../base"
+import "../nativo"
+import "../win"
+
+const ARRIVE = "--chegada"
+const ON_TRIAL = "BLUESCREEN_CHEGADA"
+
+// A lista que o antigo faz do que instalou. Enquanto ela está ao lado da nossa, a chegada não acabou.
+const _OLD_LIST = ".bluescreen-files"
+
+// A versão que volta: a última em Rust.
+const _LAST = "2.6.3"
+const _LAST_URL = "https://github.com/martindevbr/BlueScreen-IDE/releases/download/v2.6.3/BlueScreen-2.6.3-windows-x64.zip"
+const _LAST_SUM = "f2ccd431689476cfa9c1faeb046184c664da7c6cd60560cd6da9b276196c6053"
+const _LAST_SIZE = 16373092
+
+fn arriving(dir str) bool { return win.exists("${dir}\\${_OLD_LIST}") && len(atualizar.installed(dir)) > 0 }
+
+struct _OldOne { pid int  root str }
+
+// O antigo que atende nesta porta. Ele responde sem segredo; este programa, não.
+fn _old_at(port int) ?_OldOne {
+	http_timeout(3000)
+	r := http_fetch("GET", "http://127.0.0.1:${port}/api/config", {"connection": "close"}, "") or return none
+	if r.status != 200 { return none }
+	x := json_decode[_OldOne](r.body) or return none
+	if x.pid <= 0 || x.root == "" { return none }
+	return x
+}
+
+fn _tell_old(port int, what str) bool {
+	r := http_fetch("POST", "http://127.0.0.1:${port}/api/${what}", {"x-bluescreen": "takeover", "connection": "close"}, "") or return false
+	return r.status == 200
+}
+
+// Começa a chegada numa cópia à parte, que olha o programa abrir; quem chamou sai. `asked`: foi o antigo que nos abriu, a
+// pedido da pessoa e com tudo salvo. Sem isso, um antigo ainda aberto só vem para a frente.
+fn arrive(dir str, home str, port int, asked bool, more []str) ! {
+	if !asked {
+		if o := _old_at(port) {
+			nativo.AllowSetForegroundWindow(o.pid)
+			if _tell_old(port, "activate") { return }
+		}
+	}
+	place := "${atualizar.work_dir(dir)}\\guarda"
+	win.make_dirs(place)?
+	copy_file("${dir}\\${atualizar.EXE}", "${place}\\${atualizar.EXE}")?
+	cmd := ["${place}\\${atualizar.EXE}", ARRIVE, dir, home, str(port)]
+	for m in more { append(cmd, m) }
+	proc_start(cmd, RunOptions{detached: true, dir: place})?
+}
+
+// O trabalho da cópia. `args` é o que veio depois de --chegada.
+fn run_arrival(args []str) {
+	if len(args) < 3 { return }
+	dir := args[0]
+	home := args[1]
+	port := parse_int(args[2]) or 4747
+	if !arriving(dir) || !base.same_file(base.parent(base.absolute(exe_path(), dir)), "${atualizar.work_dir(dir)}\\guarda") { return }
+	win.make_dirs(home) catch e { }
+	if !_old_left(dir, port) {
+		_tell(home, "O BlueScreen antigo ainda está aberto. Saia dele pelo ícone ao lado do relógio e abra o BlueScreen de novo.")
+		return
+	}
+	l := atualizar.lock(dir) catch e {
+		_tell(home, e)
+		return
+	}
+	said := _settle_in(dir, home, port, args[3..]) catch e { "A chegada da versão nova parou: ${e}" }
+	atualizar.unlock(l)
+	if said != "" { _tell(home, said) }
+}
+
+// Num teste ninguém fecha a caixa.
+fn _tell(home str, text str) {
+	base.note(home, "chegada: ${text}")
+	if len(base.test_args()) == 0 { nativo.error_box(text) }
+}
+
+fn _old_left(dir str, port int) bool {
+	o := _old_at(port) or return true
+	// só quem saiu desta pasta: o programa dele roda de .bs-update\prev-N, para onde a troca o levou
+	if !base.within(dir, nativo.program_of(o.pid)) { return false }
+	_tell_old(port, "shutdown")
+	for i in 0..150 {
+		if nativo.program_of(o.pid) == "" { return true }
+		sleep(100)
+	}
+	return false
+}
+
+// "" quando este programa ficou; senão, o que contar à pessoa.
+fn _settle_in(dir str, home str, port int, more []str) !str {
+	_inherit(home, "${dir}\\${atualizar.EXE}", port)?
+	cmd := ["${dir}\\${atualizar.EXE}"]
+	for m in more { append(cmd, m) }
+	why := atualizar.watch_first(dir, RunOptions{detached: true, dir: dir, env: {ON_TRIAL: "1"}}, cmd)
+	if why == "" {
+		for e in win.list(atualizar.work_dir(dir)) {
+			if e.dir && !e.link && starts_with(e.name, "prev-") { win.delete_all("${atualizar.work_dir(dir)}\\${e.name}") }
+		}
+		if !win.erase("${dir}\\${_OLD_LIST}") { fail "${_OLD_LIST} está preso por outro programa" }
+		base.note(home, "chegada: esta versão ficou no lugar da antiga")
+		return ""
+	}
+	base.note(home, "chegada: a versão nova ${why}; voltando à ${_LAST}")
+	_go_back(dir, home) catch e { return "A versão nova ${why}, e a ${_LAST} não voltou: ${e}.\n\nInstale o BlueScreen-Setup-${_LAST}.exe de github.com/martindevbr/BlueScreen-IDE/releases/tag/v${_LAST}. Seus dados estão como estavam." }
+	proc_start(cmd, RunOptions{detached: true, dir: dir})?
+	return "A versão nova ${why}. O BlueScreen ${_LAST} voltou, com tudo como estava."
+}
+
+fn _go_back(dir str, home str) ! {
+	data := atualizar.fetch(_LAST_URL, _LAST_SIZE)?
+	if hex_encode(sha256(bytes(data))) != _LAST_SUM { fail "o pacote baixado não confere" }
+	atualizar.prepare(dir, data, _LAST)?
+	atualizar.swap(dir, "nova", _LAST)?
+	names := atualizar.installed(dir)
+	win.save("${dir}\\${_OLD_LIST}", join(names, "\n") + "\n")?
+	atualizar.forget(dir)
+	_disinherit(home)
+	note_version(dir, _LAST)
+}
+
+// O lugar já é nosso: os atalhos, o "Abrir com" e a entrada em Aplicativos apontam para este arquivo. Falta a porta. Quem já
+// usava esta versão ao lado da antiga continua com a memória da página.
+fn _inherit(home str, exe str, port int) ! {
+	if win.exists(_file(home)) { return }
+	_write(home, _Place{state: _HERE, port: port, exe: exe, inherited: true})?
+	if win.exists(home + "\\pagina.json") { win.save(home + "\\lembrar.txt", "1")? }
+}
+
+fn _disinherit(home str) {
+	if inherited(home) { base.drop_kept(_file(home)) }
+}
+
+// Este programa ficou na pasta do antigo, que não existe mais.
+fn inherited(home str) bool {
+	p := _place_of(home) or return false
+	return p.inherited
+}
+
+// O desinstalador do antigo, que continua sendo o desta pasta, chama com --unregister antes de apagar o que conhece.
+fn unregister(dir str, home str) {
+	exe := "${dir}\\${atualizar.EXE}"
+	kind := _sheets(exe)
+	shell.withdraw(kind)
+	kind.id = _OLD_PROGID
+	shell.withdraw(kind)
+	app := "${places().classes}\\Applications\\${atualizar.EXE}"
+	if contains(sys.reg_text(sys.USER, app + "\\shell\\open\\command", ""), exe) { sys.reg_drop(app) }
+	_disinherit(home)
+	// o programa é este mesmo, rodando: ele apaga
+	if len(atualizar.installed(dir)) > 0 { atualizar.remove_installed(dir, filter(atualizar.installed(dir), r => r != atualizar.EXE)) }
+}
+
+test "quem ainda não chegou" {
+	d := win.temp_dir("chegada")
+	home := d + "\\casa"
+	win.make_dirs(home)?
+	win.save("${d}\\${_OLD_LIST}", "BlueScreen.exe\n")?
+	assert !arriving(d)
+	win.save("${d}\\${atualizar.LIST}", "BlueScreen.exe\n")?
+	assert arriving(d)
+	_inherit(home, d + "\\BlueScreen.exe", 4831)?
+	assert inherited(home) && !place_taken(home) && (place_port(home) or 0) == 4831
+	_disinherit(home)
+	assert !inherited(home) && place_port(home) == none
+	win.delete_all(d)
+}

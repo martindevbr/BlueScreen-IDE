@@ -17,7 +17,7 @@ const rowHtml = (x, done) => `<label class="mv-row" data-key="${esc(x.key)}"><in
 async function open(first) {
   let st; try { st = await api('mudanca', {}, { quiet: true }); } catch (e) { return toast(e.message, 'err'); }
   const done = st.done || {};
-  dialog('mvDlg', dlgHead(ARROW, 'Trazer do BlueScreen antigo', `Copia de <code>${esc(st.from)}</code>. O antigo continua como está.`)
+  dialog('mvDlg', dlgHead(ARROW, st.gone ? 'Trazer os seus dados' : 'Trazer do BlueScreen antigo', st.gone ? `Esta é a versão nova do BlueScreen. Ela copia de <code>${esc(st.from)}</code>, sem mudar nada lá.` : `Copia de <code>${esc(st.from)}</code>. O antigo continua como está.`)
     + `<div class="mv-open" ${st.open ? '' : 'hidden'}><div><b>O BlueScreen antigo está aberto.</b> O que ele grava agora pode vir pela metade. Saia dele pelo ícone ao lado do relógio.</div><button type="button" class="chip" data-again>Já saí</button></div>`
     + (st.items.length ? `<div class="mv-list">${st.items.map(x => rowHtml(x, done[x.key])).join('')}</div>` : '<p>Não há nada para trazer.</p>')
     + `<p class="mv-wake" ${st.asleep ? '' : 'hidden'}><span></span><button type="button" class="chip" data-wake>Ligar agora</button></p>

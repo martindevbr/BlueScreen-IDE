@@ -81,12 +81,21 @@ fn _install(dir str, home str, cmd []str) str {
 	to := ready(dir)
 	if to == "" { return "não há versão pronta para instalar" }
 	from := trim(win.read_all_of("${work_dir(dir)}\\de.txt") or "")
-	win.erase("${work_dir(dir)}\\viva.txt")
 	win.erase("${work_dir(dir)}\\pronta.txt")
 	swap(dir, from, to) catch e { return "a versão ${to} não foi instalada: ${e}" }
 	_say(home, "versão ${to} no lugar; abrindo")
+	why := watch_first(dir, RunOptions{detached: true, dir: dir}, cmd)
+	if why == "" { return "" }
+	refuse_version(dir, to)
+	undo(dir) catch e { return "a versão ${to} ${why}, e a anterior ainda não voltou: ${e}" }
+	return "A versão ${to} ${why}. A versão ${from} voltou, com tudo como estava."
+}
+
+// Abre uma versão nova e espera a página dela dar sinal. "" quando ficou; senão, o que houve, e ela já não roda.
+fn watch_first(dir str, how RunOptions, cmd []str) str {
+	win.erase("${work_dir(dir)}\\viva.txt")
 	why := ""
-	p := proc_start(cmd, RunOptions{detached: true, dir: dir}) catch e {
+	p := proc_start(cmd, how) catch e {
 		why = "não abriu: ${e}"
 		Proc{}
 	}
@@ -102,9 +111,7 @@ fn _install(dir str, home str, cmd []str) str {
 			sleep(500)
 		}
 	}
-	refuse_version(dir, to)
-	undo(dir) catch e { return "a versão ${to} ${why}, e a anterior ainda não voltou: ${e}" }
-	return "A versão ${to} ${why}. A versão ${from} voltou, com tudo como estava."
+	return why
 }
 
 // Sobras de uma troca: a cópia que a fez e programas renomeados porque estavam rodando.
