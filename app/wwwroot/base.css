@@ -63,7 +63,7 @@ a { color: var(--accent-2); }
 /* o traço embaixo dela */
 #dockInk::after, .dk-region .dk-ink::after { content: ""; position: absolute; left: 28%; right: 28%; bottom: -4px; height: 2px; border-radius: 2px; background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
 /* texto de duas linhas, cortado com reticências */
-.plug .ds, .sd-tx span, .ps-tile > p, .ps-node p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.sd-tx span, .ps-tile > p, .ps-node p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* campo de texto sem moldura, dentro de um campo de busca ou de uma barra */
 .wel-search input, .ps-search input, .cx-search input, .cfg-search input, .bcmd input, .db-wadd input, #dbEval { flex: 1; min-width: 0; border: 0; background: none; }
 /* quadros da rede: endereço, espaço remoto, aparelho */
@@ -97,7 +97,6 @@ a { color: var(--accent-2); }
 /* painéis de baixo */
 #termCon, #dbgCon { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-top: var(--edge); background: var(--bg); }
 /* quadro com ícone, texto e botões */
-.plug, .vt-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; padding: 12px; border-radius: 10px; }
 /* telas que ocupam o editor e se ajeitam pela própria largura */
 .ps, .cx { container-type: inline-size; overflow: hidden; background: var(--bg); color: var(--fg); font-size: 12.5px; }
 /* complemento ao lado de um título pequeno */
@@ -109,7 +108,7 @@ a { color: var(--accent-2); }
 /* título pequeno de grupo */
 .sdk-sec, .ps-navh, .ps-pgside h3, .ps-nodes h3, .mr-grp, .cx-h, .cx-ovg, .cfg-grp h4, .br-list h5, .db-col h4, .bb-mhd { font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 /* legenda em letra de código */
-.ovs span, .vt-meta, .vt-file, .plug .pl-ver, .vw-sample .sz, .bv-count, .nt-nm small, .nf-it em, .nf-pop .nf-t span, .nf-pop .nf-msg,
+.ovs span, .vt-meta, .vt-file, .vw-sample .sz, .bv-count, .nt-nm small, .nf-it em, .nf-pop .nf-t span, .nf-pop .nf-msg,
 .sdk-row .nm small, .dp-sample, .ps-iver, .c-nm .br, .vt-nm code, .bhead code { color: var(--muted); font: 11px var(--mono); }
 /* caminhos e comandos */
 .dash .hd .path, .dlg .where, .nf-pop .nf-in em, .up-line, .tm-busy span, .db-where { color: var(--muted); font: 11.5px var(--mono); }
@@ -120,10 +119,10 @@ a { color: var(--accent-2); }
 .cmpbar label span, .cmpsub, .commit.hc .hact button, .hfiles .row .dir, .up-log-h, .up-log li .m, .ps-navh, .ps-more i, .ps-iorig, .ps-pgside h3,
 .ps-nodes h3, .row.chg .dir, .section.repo .rp2, .cx-h, .cx-ovh, .cx-lc time, .cx-hot .n, .cfg-kb i, .br-list h5, .br-row small, .bhead .m,
 .brun .meta, .db-col h4, .fr .loc, .bb-mhd, .bb-it small { color: var(--muted); font-size: 11px; }
-.section, .prail .hint, .hintbox, .plug .pl-req, .pl-delopt small, .vt-mut, .dlg .pl-help, .se-sec, .se-row .loc, .wel-row .pa, .sd-proj .pa,
+.section, .prail .hint, .hintbox, .pl-delopt small, .vt-mut, .dlg .pl-help, .se-sec, .se-row .loc, .wel-row .pa, .sd-proj .pa,
 .aic-help, .bv-hits-head, .dp-link, .ps-tile-sub, .ps-itx .ps-ireq, .ps-facts dt, .ps-facts dd small, .cx-ct .m, .cx-ovhd small, .cx-ovr .none,
 .cx-ovr .c-n, .cfg-grp h4, .vt-ul, .db-row.lib, .db-row.bp .ln { color: var(--muted); font-size: 11.5px; }
-#tool .head .sub, .seg button, .empty, #crumbs, .dk-tab, .plug .ds, .vt-bs, .vg-hd p, .vt-why, .vt-row, .vt-none, .vt-log, .apr-cur, .cgrp h4,
+#tool .head .sub, .seg button, .empty, #crumbs, .dk-tab, .vg-hd p, .vt-why, .vt-row, .vt-none, .vt-log, .apr-cur, .cgrp h4,
 .fgrid label, .fnote, .dlg-hd p, .wel-top #welVer, .wel-row .wm, .wel-foot, .vw-bar, .sdk-hd span, .up-link, .ps-listhd small, .ps-count, .cx-sub,
 .cfg-sub, .cfg-tx small, .cb-amend, .cb-note, .vt-nt span, .bc-empty, .db-empty { color: var(--muted); font-size: 12px; }
 .tab, .vg-st, .se-note, .sd-tx span, .up-bye span, .cfg-dim, .cfg-none, .vt-zero { color: var(--muted); font-size: 12.5px; }
@@ -133,8 +132,8 @@ a { color: var(--accent-2); }
 .dp-reason, .dp-row.ok, .dp-done span, .up-kind, .ps-link, .ps-tile > p, .ps-itx p, .cx-lc, .vt-pl { color: var(--fg-2); font-size: 12px; }
 .del-msg, .md pre code, .vt-req, .vt-ent, .vt-new, .se-tabs button, .crow, .wel-seg button, .ws-tx span, .trust-p { color: var(--fg-2); font-size: 12.5px; }
 /* nomes e títulos */
-.logo, .proj-chip b, .dash .hd h1, .dcard .t, .kpi .v, .md h1, .md h2, .md h3, .md h4, .md th, .ov h2, .ov h3, .ovs b, .ly-chip, .plug .nm, .vt-bt,
-.vt-req b, .vt-ent b, .pl-banner, .se-tabs button.on, .apr-h, .apr-tabs button.on, .dlg-hd h3, .wel-top b, .wel-row .tx b, #extBar .xt b, .sd-hello,
+.logo, .proj-chip b, .dash .hd h1, .dcard .t, .kpi .v, .md h1, .md h2, .md h3, .md h4, .md th, .ov h2, .ov h3, .ovs b, .ly-chip,
+.vt-req b, .vt-ent b, .se-tabs button.on, .apr-h, .apr-tabs button.on, .dlg-hd h3, .wel-top b, .wel-row .tx b, #extBar .xt b, .sd-hello,
 .bv-edhead b, .nf-pop .nf-t b, .up-steps li.run, .ps-navlist button.on, .ps-av, .section.repo .dn, .section.repo .rp1 .midn, .c-nm .midn, .btask .lb,
 .bsys, .bb-ttl { color: var(--fg); font-weight: 600; }
 /* botão claro com o mouse em cima */
@@ -144,7 +143,7 @@ a { color: var(--accent-2); }
 /* item escolhido */
 .chip.on, .icon-btn.on, .se-opts button.on, .sdk-k.on, .cfg-items button.on { background: var(--sel); color: var(--fg); }
 /* cheio na cor de destaque */
-.ly-preview::after, .plug.has-upd .pl-upd, .pl-banner .chip, .dp-go, .ps-logo, .ps-navlist i.hot, .ps-new { background: var(--accent); color: var(--on-accent); }
+.ly-preview::after, .dp-go, .ps-logo, .ps-navlist i.hot, .ps-new { background: var(--accent); color: var(--on-accent); }
 /* etiqueta cinza */
 .pill, .cnt, .tag, .se-kind.k-mod, .ps-tag, .cx-repo, .bchip, .bgrp > summary:hover, .bgrp > summary .gp, .db-n { background: var(--hover); color: var(--fg-2); }
 /* caixa rasa com borda */
@@ -164,10 +163,10 @@ a { color: var(--accent-2); }
 .db-badge i { width: 8px; height: 8px; }
 .dk-tab .x .i, .winctl svg, .db-sec > h4 .ar, .va .ar, .db-spin, .bb-badge { width: 10px; height: 10px; }
 .trow .arrow svg, .ps-tag .i, .ps .ps-act .spin, .cx-sub .spin, .cx-ovhd .chip .spin, .cbox .spin, .vt-pl button .i, .tm-tab .x .i { width: 11px; height: 11px; }
-.plug .pl-upd .i, .spin, .wel-row .pinned, .section.dir .i, .row.chg .ck .i, .commit.hc .subj .i, .dp-go .i, .up-steps .st .i, .commit.hc .ch > .i,
+.spin, .wel-row .pinned, .section.dir .i, .row.chg .ck .i, .commit.hc .subj .i, .dp-go .i, .up-steps .st .i, .commit.hc .ch > .i,
 #toolActions .icon-btn .spin, .cx-dot.z2, .cb-branch svg:last-child, .cb-go .caret svg, #status .st-logs .i, .bquick .chip svg, .bsys .arr,
 #termCon .head .tm-pick .i, .db-x .i, .va .wi .i, .bp-dot::before, .bp-ghost::before, .bb-ix .i { width: 12px; height: 12px; }
-.toggle .sw::after, .pl-banner .i, #plugPill .i, .rs-br .i, #updPill .i, #status .s.foot svg, .ps .ps-act .i, .ps-nodes h3 .i, .cx-chev,
+.toggle .sw::after, #plugPill .i, .rs-br .i, #updPill .i, #status .s.foot svg, .ps .ps-act .i, .ps-nodes h3 .i, .cx-chev,
 .vt-sub .vt-plus .i, .btask .play .i, .brun .ext .i, .db-mini .i, .db-wadd .i, .bb-hb .i { width: 13px; height: 13px; }
 #strip .hide-t .i, .dk-tab > .i, .ly-chip .i, .vt-btns .chip .i, .ws-go .i, .dp-okic .i, #depsCard footer .chip.primary .i,
 #upd footer .chip.primary .i, .ps-link .i, .ps-done .i, .cx-search .i, .cx-ovhd .chip .i, .row.chg .pick, .section .pick, .vt-req .chip .i, .tm-tab .i,
@@ -175,7 +174,7 @@ a { color: var(--accent-2); }
 .tab .ti, .pl-delopt input, .vg-go .i, .vt-key .i, .wel-search .i, .ctx .it.chk input, .sd-home .back, .tab .pg-ic svg, .up-log li .i, .ps-search .i,
 .ps-arr .i, .cx-dot.z3, .bb-hic .i { width: 15px; height: 15px; }
 .dk-tab .x, .sw2 .kn, .trow .arrow, .sd-proj.ghost svg, .se-kind, .row.chg .ck, .dp-spin { width: 16px; height: 16px; }
-.tab .x, .vt-banner .vt-key .i, .vg-ic .i, .dlg-ic .i, #depsCard .dp-ic .i, .up-kind .i, .cx-hot .av, .vt-pl button, .tm-tab .x, .db-x { width: 18px; height: 18px; }
+.tab .x, .vg-ic .i, .dlg-ic .i, #depsCard .dp-ic .i, .up-kind .i, .cx-hot .av, .vt-pl button, .tm-tab .x, .db-x { width: 18px; height: 18px; }
 .dash .hd .ti, #extBar .xi, .ws-ic .i, .dp-burst .i, .up-steps .st, .ps-emptyic .i { width: 20px; height: 20px; }
 #strip .hide-t, #diffInfo .icon-btn, .vg-n, .apr-p .del, .wel-top .wel-logo, .sd-ic svg, .up-badge .i, .ps-av, .av, .vt-zero .i, .btask .play, .bb-ix { width: 22px; height: 22px; }
 .vw-bar .icon-btn, .ctools .icon-btn, .cmpbar .icon-btn, .ps-by.big .ps-av, #buildCon .bhead #bReload { width: 24px; height: 24px; }

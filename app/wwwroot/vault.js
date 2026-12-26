@@ -3,7 +3,7 @@
    plugin pediu (token, usuário e senha...; "fields" no plugin.json), e fica cifrado (DPAPI).
    Gravar, liberar um plugin e acrescentar sites ou programas pedem um "Sim" numa caixa nativa do Windows, que o
    JavaScript da página não clica; tirar acesso e apagar não pedem. Abre pelo ícone da chave na barra da esquerda
-   (Alt+8), pela faixa no topo da aba Plugins, pelo Buscar em tudo ("Cofre") e por plugin.vault.request(nome). */
+   (Alt+8), pelo Buscar em tudo ("Cofre") e por plugin.vault.request(nome). */
 (function (bs) {
 if (bs.doc) return;
 const { $, esc, toast, api } = bs;
@@ -18,30 +18,19 @@ const post = async (body, wait) => {
 };
 const load = async () => { V.data = await api('vault'); mark(); return V.data; };
 const pending = () => (V.data ? V.data.requests : []).filter(r => !r.granted || (r.reveal && !r.revealGranted));
-// número no ícone da barra lateral e faixa da aba Plugins: pedidos de plugins ainda não liberados; e a tela de
+// número no ícone da barra lateral: pedidos de plugins ainda não liberados; e a tela de
 // configuração de um plugin (gate) aberta é redesenhada se o que ela mostra mudou
 function mark() {
   const n = pending().filter(r => !r.granted).length;
   const b = $('#badge-vault'); if (b) { b.hidden = !n; b.textContent = n; }
-  const ban = $('.vt-wrap'); if (ban) ban.outerHTML = banner();
-  bindBanner(document);
   const t = G.tool && bs.tools.get(G.tool);
   if (t && bs.S.tool === G.tool && gateSig(t.plugin) !== G.sig) bs.renderTool();
 }
-// faixa no topo da aba Plugins: o que tem no cofre e o que os plugins pedem
-function banner() {
-  const d = V.data; const n = d ? d.entries.length : 0; const p = pending().filter(r => !r.granted).length;
-  const sub = !d ? 'Tokens e senhas que os plugins usam sem ver o valor.' : `${n ? `${n} credencia${n > 1 ? 'is' : 'l'} guardada${n > 1 ? 's' : ''}` : 'Nada guardado ainda'}${p ? ` · <b>${p} pedido${p > 1 ? 's' : ''} de plugin</b>` : ''}`;
-  return `<div class="vt-wrap"><div class="vt-banner ${p ? 'ask' : ''}"><span class="vt-key">${KEY}</span><div class="vt-tx"><div class="vt-bt">Cofre de credenciais</div><div class="vt-bs">${sub}</div></div><button class="chip ${p ? 'primary' : ''}" data-vault-open>Abrir cofre</button></div></div>`;
-}
-function bindBanner(root) { root.querySelectorAll('[data-vault-open]').forEach(b => b.onclick = () => open()); }
-
 const chips = (list, empty) => list && list.length ? list.map(h => `<span class="vt-chip">${esc(h)}</span>`).join('') : `<span class="vt-none">${esc(empty)}</span>`;
 // campos que o plugin pede (token, usuário e senha...): os rótulos para mostrar e a união de vários pedidos
 const TOKEN = [{ key: 'value', label: 'Token', secret: true }];
 // tipos prontos (token, usuário e senha, AWS, chave PEM...): vêm do núcleo (app/lychee/cofre, KINDS)
 const kinds = () => (V.data && V.data.kinds) || [{ id: 'token', label: 'Um token (ou chave de API)', fields: TOKEN }];
-const kindChips = (id) => ((kinds().find(k => k.id === id) || kinds()[0]).fields || []).map(x => `<span class="vt-chip">${esc(x.label || x.key)}${x.optional ? ' (opcional)' : ''}</span>`).join('');
 const fieldsTxt = (f) => (f && f.length ? f : TOKEN).map(x => typeof x === 'string' ? x : x.label || x.key).join(' + ');
 const mergeFields = (list) => { const out = []; for (const r of list) for (const f of r.fields || []) if (!out.some(x => x.key === f.key)) out.push(f); return out; };
 const pname = (id) => (bs.plugins.list.find(p => p.id === id) || { name: id }).name;
@@ -255,7 +244,7 @@ function gate(id, body, tool) {
   return true;
 }
 
-bs.vault = { open, refresh: load, banner, bindBanner, gate };
+bs.vault = { open, refresh: load, gate };
 bs.actions.add({ label: 'Cofre de credenciais (tokens dos plugins)', icon: KEY, run: () => open() });
 // ícone próprio na barra da esquerda, junto de Plugins: abre o cofre (não é um painel)
 bs.tools.register({ id: 'vault', title: 'Cofre de credenciais', icon: KEY, key: 'Alt+8', order: 990, bottom: true, render() {}, toggle() { open(); } });

@@ -1,5 +1,4 @@
 /* ===== Loja de plugins (plugstore.js): aba fixa do painel Plugins ===== */
-.pl-link { cursor: pointer; } .pl-link:hover { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
 /* no jeito da Microsoft Store: menu à esquerda sobre o fundo e a área de conteúdo como uma folha clara de canto
    arredondado; cartões lisos (sem sombra pesada nem animação por cartão), só um esmaecer curto ao trocar de tela */
 .ps { --ps-sheet: var(--panel); --ps-card: color-mix(in srgb, var(--fg) 3.5%, var(--panel)); --ps-card-h: color-mix(in srgb, var(--fg) 6.5%, var(--panel)); }

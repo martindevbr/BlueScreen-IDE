@@ -114,29 +114,6 @@ async function install(list, agreed) {
   await check(true);
 }
 
-// ----- painel Plugins (esquerda): versão, origem e "Atualizar" nos instalados -----
-function decorate(body) {
-  const rp = new Map(catalog().map(p => [p.id, p]));
-  body.querySelectorAll('.plug[data-id]').forEach(el => {
-    const p = bs.plugins.list.find(x => x.id === el.dataset.id), o = rp.get(el.dataset.id); if (!p) return;
-    el.querySelector('.nm').insertAdjacentHTML('beforeend', `<span class="pl-ver">v${esc(p.version)}</span>`);
-    if (o) { const nm = el.querySelector('.pl-name'); nm.classList.add('pl-link'); nm.title = 'Ver na loja'; nm.onclick = () => open(o.id); }
-    if (o?.update) {
-      const b = document.createElement('button'); b.className = 'chip pl-upd'; b.disabled = P.busy.has(p.id);
-      b.innerHTML = `${IC.up}${P.busy.has(p.id) ? 'Atualizando…' : 'Atualizar para v' + esc(o.version)}`;
-      b.title = `v${p.version} → v${o.version}`;
-      b.onclick = (e) => { e.stopPropagation(); install([o]); };
-      el.querySelector('.tx').appendChild(b); el.classList.add('has-upd');
-    }
-  });
-  const ups = updates();
-  if (ups.length > 1) {
-    body.insertAdjacentHTML('afterbegin', `<div class="pl-banner">${IC.up}<span>${ups.length} plugins têm versão nova</span><button class="chip" data-all>Atualizar todos</button></div>`);
-    body.querySelector('[data-all]').onclick = () => install(ups);
-  }
-  // o painel abriu e a última consulta é velha: pergunta de novo
-  if (!P.loading && (!P.remote || Date.now() - P.at > 120000)) { P.at = Date.now(); check(false); }
-}
 // itens extras no botão direito de um plugin instalado
 function menu(p) {
   const o = catalog().find(x => x.id === p.id), items = [];
@@ -482,11 +459,8 @@ function mount(el) {
   paint();
 }
 
-bs.pluginStore = { check, decorate, menu, install, open, installed, get state() { return P.remote; } };
+bs.pluginStore = { check, menu, install, open, installed, get state() { return P.remote; } };
 if (!bs.doc) {
-  // a loja é a aba fixa do painel Plugins: o painel (plugins.js) ganha a tela
-  // sem o painel da esquerda: o ícone Plugins abre só a loja, e os instalados (com o interruptor) ficam na aba Instalados
-  const tool = bs.tools.get('plugins'); if (tool) { tool.page = 'plugins'; tool.render = null; }
   // largura toda com ela na frente e saída ao escolher outro painel: regra de toda tela inteira (viewer.js, fullPage)
   // voltou de um recarregar pedido daqui (ligar, desligar, recarregar): abre de novo nos Instalados
   if (bs.store.get('psTab', null)) { P.tab = bs.store.get('psTab', 'all'); bs.store.set('psTab', null); }
