@@ -52,14 +52,9 @@ fn _copy_into(from str, to str, rel str, c Copied, go fn(int) bool) ! {
 // Copia ao lado e só então põe o nome certo: uma queda no meio não deixa uma pasta pela metade parecendo inteira.
 fn copy_folder(from str, to str, go fn(int) bool) !Copied {
 	next := "${to}.vindo-${unique()}"
-	c := copy_tree(from, next, go) catch e {
-		delete_all(next)
-		fail e
-	}
-	move(next, to) catch e {
-		delete_all(next)
-		fail e
-	}
+	errdefer delete_all(next)
+	c := copy_tree(from, next, go)?
+	move(next, to)?
 	return c
 }
 

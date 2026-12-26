@@ -55,6 +55,7 @@ fn list_like(dir str, pattern str) []Entry {
 	data := make([]byte, 592, 0)
 	h := _find_first(wide_path("${dir}\\${pattern}"), 1, data, 0, 0, 2)
 	if h == -1 { return out }
+	defer _find_close(h)
 	while true {
 		if !(data[44] == '.' && data[45] == 0 && (data[46] == 0 || (data[46] == '.' && data[48] == 0))) {
 			attrs := sys.get32(data, 0)
@@ -63,7 +64,6 @@ fn list_like(dir str, pattern str) []Entry {
 		}
 		if _find_next(h, data) == 0 { break }
 	}
-	_find_close(h)
 	return out
 }
 
@@ -75,9 +75,8 @@ fn stat(path str) ?Entry {
 	if attrs & _REPARSE == 0 { return Entry{dir: attrs & _DIR != 0, size: _size_of(data, 28, 32), mtime: _ms(data, 20)} }
 	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
 	if h == -1 { return none }
-	ok := _file_info(h, data)
-	close_handle(h)
-	if ok == 0 { return none }
+	defer close_handle(h)
+	if _file_info(h, data) == 0 { return none }
 	return Entry{dir: sys.get32(data, 0) & _DIR != 0, link: true, size: _size_of(data, 32, 36), mtime: _ms(data, 20)}
 }
 
@@ -97,6 +96,7 @@ fn regular(path str) bool {
 fn real_path(path str) ?str {
 	h := _create_file(wide_path(path), 0x80, 7, 0, 3, 0x02000000, 0)
 	if h == -1 { return none }
+	defer close_handle(h)
 	// quase todo caminho cabe em 500 letras; o que não cabe diz quanto precisa
 	b := make([]byte, 1000, 0)
 	n := _final_path(h, b, 500, 0)
@@ -104,7 +104,6 @@ fn real_path(path str) ?str {
 		b = make([]byte, 65536, 0)
 		n = _final_path(h, b, 32767, 0)
 	}
-	close_handle(h)
 	if n <= 0 || n > 32767 { return none }
 	p := sys.narrow(b, n)
 	if starts_with(p, "\\\\?\\UNC\\") { return "\\" + p[7..] }
@@ -146,6 +145,7 @@ fn read_into(h int, at int, b []byte) int {
 
 fn read_all_of(path str) !str {
 	h := open_read(path)?
+	defer close_handle(h)
 	size := 0
 	if e := stat(path) { size = e.size }
 	// um arquivo que cresce enquanto é lido vem até onde estava
@@ -155,7 +155,6 @@ fn read_all_of(path str) !str {
 		if part == "" { break }
 		if data == "" { data = part } else { data = data + part }
 	}
-	close_handle(h)
 	return data
 }
 
@@ -342,25 +341,19 @@ fn save_whole(path str, data str) ! {
 	cut := max(find_last(path, "\\"), find_last(path, "/"))
 	tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${unique()}.tmp"
 	h := create_new(tmp)?
-	// se o programa morrer aqui, o próprio Windows apaga o que ficou pela metade
-	_doomed(h, true)
-	_fill_new(h, data) catch e {
-		close_handle(h)
-		erase(tmp)
-		fail e
-	}
-	_dress_as(h, path)
-	_doomed(h, false)
-	close_handle(h)
-	move_over(tmp, path) catch e {
-		erase(tmp)
-		fail e
-	}
+	errdefer erase(tmp)
+	_fill_new(h, path, data)?
+	move_over(tmp, path)?
 }
 
-fn _fill_new(h int, data str) ! {
+fn _fill_new(h int, path str, data str) ! {
+	defer close_handle(h)
+	// se o programa morrer aqui, o próprio Windows apaga o que ficou pela metade
+	_doomed(h, true)
 	write_all(h, data)?
 	sync(h)?
+	_dress_as(h, path)
+	_doomed(h, false)
 }
 
 fn _doomed(h int, yes bool) {
@@ -373,15 +366,9 @@ fn _save_direct(path str, data str) ! {
 	// abrir sem cortar: se a gravação não puder começar, o conteúdo antigo continua lá
 	h := _create_file(wide_path(path), 0x40000000, 1, 0, 4, 0x80, 0)
 	if h == -1 { fail why(error_code()) }
-	write_all(h, data) catch e {
-		close_handle(h)
-		fail e
-	}
-	cut_here(h) catch e {
-		close_handle(h)
-		fail e
-	}
-	close_handle(h)
+	defer close_handle(h)
+	write_all(h, data)?
+	cut_here(h)?
 }
 
 test "arquivos" {

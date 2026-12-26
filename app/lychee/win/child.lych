@@ -57,12 +57,9 @@ fn child_start(program str, args []str, o ChildOptions) !Child {
 		line = _batch_line(path, args)?
 		path = "${env("SystemRoot") or "C:\\Windows"}\\System32\\cmd.exe"
 	}
-	open := []
-	c := _start(path, line, o, open) catch e {
-		for h in open { close_handle(h) }
-		fail e
-	}
-	return c
+	open := make([]int, 0)
+	errdefer { for h in open { close_handle(h) } }
+	return _start(path, line, o, open)
 }
 
 // `open` recebe tudo que foi aberto: numa falha quem chamou fecha.

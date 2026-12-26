@@ -35,31 +35,20 @@ fn pty_open(program str, args []str, dir str, vars map[str]str, cols int, rows i
 	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
 	in_r := sys.get64(r, 0)
 	in_w := sys.get64(w, 0)
-	if _create_pipe(r, w, 0, 0) == 0 {
-		code := error_code()
-		close_handle(in_r)
-		close_handle(in_w)
-		fail "não deu para criar o cano: ${why(code)}"
-	}
+	// o pseudoconsole tem cópias próprias destas pontas
+	defer close_handle(in_r)
+	errdefer close_handle(in_w)
+	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
 	out_r := sys.get64(r, 0)
 	out_w := sys.get64(w, 0)
+	defer close_handle(out_w)
+	errdefer close_handle(out_r)
 	h := make([]byte, 8, 0)
 	res := _create_pty(_size(cols, rows), in_r, out_w, PTY_FLAGS, h)
-	// o pseudoconsole tem cópias próprias destas pontas
-	close_handle(in_r)
-	close_handle(out_w)
-	if res != 0 {
-		close_handle(in_w)
-		close_handle(out_r)
-		fail "não deu para abrir o pseudoconsole (0x${_hex(res)})"
-	}
+	if res != 0 { fail "não deu para abrir o pseudoconsole (0x${_hex(res)})" }
 	p := Pty{console: sys.get64(h, 0), input: in_w, output: out_r}
-	_spawn(p, program, args, dir, vars) catch e {
-		_close_pty(p.console)
-		close_handle(in_w)
-		close_handle(out_r)
-		fail e
-	}
+	errdefer _close_pty(p.console)
+	_spawn(p, program, args, dir, vars)?
 	return p
 }
 
