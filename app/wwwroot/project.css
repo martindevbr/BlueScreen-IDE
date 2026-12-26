@@ -21,19 +21,6 @@
   .m { display: flex; gap: 8px; align-items: center; } .m code, .meta code { font-family: var(--mono); color: var(--accent-2); }
 }
 /* cards de plugins na coluna estreita */
-.prail .dcard .cols { grid-template-columns: 1fr !important; }
-.prail .kpis { gap: 6px; } .prail .kpi { padding: 5px 9px; min-width: 0; flex: 1 1 70px; }
-.prail .hint { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 4px 2px; }
-.prail .hint span { display: inline-flex; gap: 4px; align-items: center; }
-.kpis { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 6px; }
-.kpi {
-  border-radius: 8px; padding: 6px 12px; min-width: 70px; cursor: default;
-  .v { font-size: 18px; line-height: 1.2; font-variant-numeric: tabular-nums; }
-  &.CRITICAL .v, &.HIGH .v { color: var(--del); } &.MEDIUM .v { color: var(--warn); } &.LOW .v { color: var(--accent-2); } &.new .v { color: var(--add); } &.chg .v { color: var(--accent-2); }
-  &.click { cursor: pointer; } &.click:hover { border-color: var(--accent); }
-  .mini { display: flex; gap: 6px; font-size: 10px; color: var(--muted); margin-top: 2px; } .mini span { display: inline-flex; align-items: center; gap: 3px; }
-}
-.dash .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
 .ovload { padding: 40px; color: var(--muted); text-align: center; }
 /* README */
 .mdbar { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: var(--edge); font: 12px var(--mono); color: var(--fg-2); }
@@ -87,8 +74,6 @@
 .trow.root .name { flex: none; max-width: 75%; }
 .trow .name.mod { font-weight: 600; }
 .trow .name.dim { color: var(--muted); }
-.trow .name.ul-err { text-decoration: underline wavy var(--del); text-decoration-thickness: 1px; text-underline-offset: 2px; text-decoration-skip-ink: none; }
-.trow .name.ul-warn { text-decoration: underline wavy var(--warn); text-decoration-thickness: 1px; text-underline-offset: 2px; text-decoration-skip-ink: none; }
 .trow .path { min-width: 0; margin-left: 4px; }
 .trow .pill { margin-left: auto; }
 .trow.ghost .name { color: var(--muted); font-style: italic; }

@@ -114,25 +114,25 @@ a { color: var(--accent-2); }
 .dash .hd .path, .dlg .where, .nf-pop .nf-in em, .up-line, .tm-busy span, .db-where { color: var(--muted); font: 11.5px var(--mono); }
 /* legendas, da menor à maior */
 .ps-navlist i, .ps-who small, .ps-node span, .mr-grp, .cx-tick, .cx-ovg, .bsec, .va .ty { color: var(--muted); font-size: 10.5px; }
-.chip .k, .row .meta, .commit .m, .dcard .t .meta, .dcard .m, .kpi .k, .prob .rule, .netp .net-ws small, .netp .net-dev small, .ctx .it .k, .ctx .hd,
+.chip .k, .row .meta, .commit .m, .dcard .t .meta, .dcard .m, .prob .rule, .netp .net-ws small, .netp .net-dev small, .ctx .it .k, .ctx .hd,
 .vt-sub, .se-opts .cnt2, .se-row .kb, .trow .path, .wel-seg button span, #extBar .xs, .ctx .it.chk small, .sd-h, .sdk-sec, .ctools .pn,
 .cmpbar label span, .cmpsub, .commit.hc .hact button, .hfiles .row .dir, .up-log-h, .up-log li .m, .ps-navh, .ps-more i, .ps-iorig, .ps-pgside h3,
 .ps-nodes h3, .row.chg .dir, .section.repo .rp2, .cx-h, .cx-ovh, .cx-lc time, .cx-hot .n, .cfg-kb i, .br-list h5, .br-row small, .bhead .m,
 .brun .meta, .db-col h4, .fr .loc, .bb-mhd, .bb-it small { color: var(--muted); font-size: 11px; }
-.section, .prail .hint, .hintbox, .pl-delopt small, .vt-mut, .dlg .pl-help, .se-sec, .se-row .loc, .wel-row .pa, .sd-proj .pa,
+.section, .pl-delopt small, .vt-mut, .dlg .pl-help, .se-sec, .se-row .loc, .wel-row .pa, .sd-proj .pa,
 .aic-help, .bv-hits-head, .dp-link, .ps-tile-sub, .ps-itx .ps-ireq, .ps-facts dt, .ps-facts dd small, .cx-ct .m, .cx-ovhd small, .cx-ovr .none,
 .cx-ovr .c-n, .cfg-grp h4, .vt-ul, .db-row.lib, .db-row.bp .ln { color: var(--muted); font-size: 11.5px; }
 #tool .head .sub, .seg button, .empty, #crumbs, .dk-tab, .vg-hd p, .vt-why, .vt-row, .vt-none, .vt-log, .apr-cur, .cgrp h4,
 .fgrid label, .fnote, .dlg-hd p, .wel-top #welVer, .wel-row .wm, .wel-foot, .vw-bar, .sdk-hd span, .up-link, .ps-listhd small, .ps-count, .cx-sub,
 .cfg-sub, .cfg-tx small, .cb-amend, .cb-note, .vt-nt span, .bc-empty, .db-empty { color: var(--muted); font-size: 12px; }
 .tab, .vg-st, .se-note, .sd-tx span, .up-bye span, .cfg-dim, .cfg-none, .vt-zero { color: var(--muted); font-size: 12.5px; }
-.warnbox, .bv-follow, .bv-edhead, .nt-prog, .ps-node p, .cx-ln, .berrs a, .db-badge, .bb-mbtn { color: var(--fg-2); font-size: 11.5px; }
+.bv-follow, .bv-edhead, .nt-prog, .ps-node p, .cx-ln, .berrs a, .db-badge, .bb-mbtn { color: var(--fg-2); font-size: 11.5px; }
 /* texto secundário */
 .dash .hd .br, .dcard .subj, .llist, .netp p, .netp h4, .errbox, .se-row.hit .code, .dlg .fld, #mon > #extBar, .sdk-form label, #depsCard .dp-ttl span,
 .dp-reason, .dp-row.ok, .dp-done span, .up-kind, .ps-link, .ps-tile > p, .ps-itx p, .cx-lc, .vt-pl { color: var(--fg-2); font-size: 12px; }
 .del-msg, .md pre code, .vt-req, .vt-ent, .vt-new, .se-tabs button, .crow, .wel-seg button, .ws-tx span, .trust-p { color: var(--fg-2); font-size: 12.5px; }
 /* nomes e títulos */
-.logo, .proj-chip b, .dash .hd h1, .dcard .t, .kpi .v, .md h1, .md h2, .md h3, .md h4, .md th, .ov h2, .ov h3, .ovs b, .ly-chip,
+.logo, .proj-chip b, .dash .hd h1, .dcard .t, .md h1, .md h2, .md h3, .md h4, .md th, .ov h2, .ov h3, .ovs b, .ly-chip,
 .vt-req b, .vt-ent b, .se-tabs button.on, .apr-h, .apr-tabs button.on, .dlg-hd h3, .wel-top b, .wel-row .tx b, #extBar .xt b, .sd-hello,
 .bv-edhead b, .nf-pop .nf-t b, .up-steps li.run, .ps-navlist button.on, .ps-av, .section.repo .dn, .section.repo .rp1 .midn, .c-nm .midn, .btask .lb,
 .bsys, .bb-ttl { color: var(--fg); font-weight: 600; }
@@ -147,7 +147,7 @@ a { color: var(--accent-2); }
 /* etiqueta cinza */
 .pill, .cnt, .tag, .se-kind.k-mod, .ps-tag, .cx-repo, .bchip, .bgrp > summary:hover, .bgrp > summary .gp, .db-n { background: var(--hover); color: var(--fg-2); }
 /* caixa rasa com borda */
-.seg, .kpi, .md pre, .ovs, .netp .url, .netp .net-remote, .netp .net-ws, .netp #netPrint, .netp .net-dev, .apr-prev, .fprev, .wel-seg, .aic-out,
+.seg, .md pre, .ovs, .netp .url, .netp .net-remote, .netp .net-ws, .netp #netPrint, .netp .net-dev, .apr-prev, .fprev, .wel-seg, .aic-out,
 .up-tail, .cfg-card, .cfg-pane .netp > .toggle, .cfg-pane .netp > #netInfo, .cfg-pane .netp > .pop-sec, .cfg-pane .netp > .net-remote, .br-list,
 .vt-pl, .net-app, .tm-busy li, .bcmd { border: var(--edge); background: var(--bg); }
 /* cobre o pai inteiro */

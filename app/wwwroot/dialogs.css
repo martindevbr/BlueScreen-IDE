@@ -73,11 +73,6 @@
 /* ===== Caixas de aviso (núcleo e plugins) ===== */
 .errbox { margin: 12px; padding: 10px 12px; white-space: normal; overflow-wrap: anywhere; min-width: 0; border: 1px solid rgba(240,96,110,.4); background: rgba(240,96,110,.06); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; line-height: 1.45; }
 .errbox b { color: var(--fg); }
-.hintbox { padding: 8px 12px 2px; white-space: normal; line-height: 1.45; }
-.hintbox code { font-family: var(--mono); color: var(--fg-2); }
-.warnbox { white-space: normal; overflow-wrap: anywhere; background: rgba(227,166,58,.10); border: 1px solid rgba(227,166,58,.32); border-radius: var(--r-sm); padding: 5px 8px; line-height: 1.4; }
-.warnbox.bad { background: rgba(240,96,110,.08); border-color: rgba(240,96,110,.38); }
-.warnbox a { cursor: pointer; }
 
 /* modais (Novo projeto, Abrir projeto...): fundo escurecido e desfocado com um brilho da cor de destaque */
 :root { --scrim: rgba(6, 9, 16, .58); }
