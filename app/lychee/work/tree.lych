@@ -36,13 +36,18 @@ fn tree(h hub.Hub, project str, rel str, compact bool, fresh bool) !str {
 	if !win.folder(dir) { fail base.oops(404, "Pasta não existe: ${rel}") }
 	here := root_of(m, rel) or Root{}
 	in_code := here.kind == "src" || here.kind == "test"
+	list := filter(win.list(dir), e => !ignored(e.name))
+	// o que há dentro de cada pasta diz se ela é um checkout e se é só passagem
+	inside := base.together(dir, list, cpus(), fn(dir str, e win.Entry) []win.Entry {
+		if e.dir && !e.link { return win.list("${dir}\\${e.name}") }
+		return []
+	})
 	nodes := []
-	for e in win.list(dir) {
-		if ignored(e.name) { continue }
+	for i, e in list {
 		path := "${dir}\\${e.name}"
 		n := _Node{name: e.name}
 		// a junção aparece como pasta quando o destino é uma
-		if e.dir || (e.link && win.folder(path)) { n = _folder(m, e, under(rel, e.name), path, in_code, compact) } else if in_code && ends_with(e.name, ".java") && len(e.name) > 5 {
+		if e.dir || (e.link && win.folder(path)) { n = _folder(m, e, under(rel, e.name), path, in_code, compact, inside[i]) } else if in_code && ends_with(e.name, ".java") && len(e.name) > 5 {
 			name := e.name[..len(e.name) - 5]
 			n.label = name
 			n.java = java_kind(path, name)
@@ -54,23 +59,26 @@ fn tree(h hub.Hub, project str, rel str, compact bool, fresh bool) !str {
 	return base.json(nodes)
 }
 
-fn _folder(m Model, e win.Entry, r str, path str, in_code bool, compact bool) _Node {
+fn _folder(m Model, e win.Entry, r str, path str, in_code bool, compact bool, inside []win.Entry) _Node {
 	module := m.modules[r] or ""
 	kind := "dir"
 	if own := m.roots[r] { kind = own } else if module != "" { kind = "module" } else if in_code && java_name(e.name) { kind = "package" }
-	n := _Node{name: e.name, dir: true, vcs: base.opt(vcs_here(path)), kind: kind, module: base.opt(module)}
+	vcs := ""
+	if e.link { vcs = vcs_here(path) } else if any(inside, x => x.name == ".git") { vcs = "git" } else if any(inside, x => x.name == ".svn" && x.dir) { vcs = "svn" }
+	n := _Node{name: e.name, dir: true, vcs: base.opt(vcs), kind: kind, module: base.opt(module)}
 	pkg := kind == "package"
 	if !compact || !(pkg || kind == "dir") || e.link { return n }
 	chain := [e.name]
 	at := path
 	rel := r
 	for i in 0..30 {
-		seen := filter(win.list(at), x => !ignored(x.name))
+		seen := filter(inside, x => !ignored(x.name))
 		if len(seen) != 1 || !seen[0].dir || seen[0].link || (pkg && !java_name(seen[0].name)) { break }
 		rel = under(rel, seen[0].name)
 		if has(m.roots, rel) || has(m.modules, rel) { break }
 		append(chain, seen[0].name)
 		at = "${at}\\${seen[0].name}"
+		inside = win.list(at)
 	}
 	if len(chain) > 1 {
 		n.sub = join(chain, "/")

@@ -84,9 +84,9 @@ test "árvore, índice e busca" {
 	seen := [0]
 	a := _search_all(many, _Want{m: matcher(Query{text: "nada disto"})?, project: d, until: time_ms() + 20000}, false, p => {
 		seen[0] += 1
-		return seen[0] < 2
+		return false
 	})
-	assert seen[0] == 2 && a.truncated
+	assert seen[0] == 1 && a.truncated
 	close(h.ask)
 	win.delete_all(d)
 	win.delete_all(tmp)

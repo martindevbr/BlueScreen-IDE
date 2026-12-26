@@ -18,12 +18,14 @@ As 116 rotas e os 4 WebSockets do núcleo em Rust, com a mesma tela: editor, bus
 | Do início até o núcleo atender | 31 a 47 ms | 28 a 46 ms |
 | Memória do núcleo, parado | **3,2 MB** | 8,1 MB |
 | Memória do núcleo, projeto de 10.000 arquivos em uso | **14 MB** | 17 MB |
-| Busca de um texto comum | 19 ms | **4 ms** |
-| Abrir um projeto de 10.000 arquivos | **73 ms** | 116 ms |
-| Abrir e conferir 30 arquivos | **457 ms** | 626 ms |
-| Seis buscas juntas | **66 ms** | 114 ms |
+| Abrir um projeto de 10.000 arquivos | 71 a 106 ms | 72 a 76 ms |
+| Resumo e texto de 30 arquivos | 445 a 514 ms | 451 a 483 ms |
+| Busca que acha logo o bastante | 16 ms | **4 ms** |
+| Busca num texto raro, o projeto inteiro | 188 a 203 ms | **159 a 169 ms** |
+| Busca que para em 300 arquivos, com texto / com expressão | **12 / 12 ms** | 17 / 25 ms |
+| Seis buscas juntas | 64 ms | **54 a 59 ms** |
 
-Memória, buscas e projeto: uma medida de hoje, com outros programas rodando. A janela (WebView2) gasta bem mais que o núcleo e é a mesma nos dois.
+Tempos: medianas de duas séries de 6 rodadas em 26/12, os dois núcleos alternados, cada um recém-aberto. A janela (WebView2) gasta bem mais memória que o núcleo e é a mesma nos dois.
 
 ## O que faz melhor
 
@@ -44,7 +46,7 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 | 2 | **Atualizar pelo repositório.** Quem compila do código tinha `git pull`, compilação e reinício dentro da IDE; agora é à mão | quem instalou do código | M |
 | 3 | **App do Android.** Só fala HTTP e procura na porta 4748. Hoje é preciso ligar "Sem criptografia" e digitar o endereço | quem usa pelo celular | M |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
-| 5 | **Mais lento** ao abrir projeto e arquivos e em buscas juntas; 5 MB a mais de memória parado | pouco, em projetos grandes | M |
+| 5 | 5 MB a mais de memória parado, e 5 a 13 ms a mais em algumas buscas | ninguém nota | M |
 | 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
 | 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
 | 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |

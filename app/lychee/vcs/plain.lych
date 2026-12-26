@@ -1,0 +1,102 @@
+// Quase todo repositório só tem na configuração dele coisas sem perigo: o remoto, os branches, o jeito do disco. Lendo o
+// arquivo aqui, a consulta não precisa de um `git config` antes, que dobrava o tempo dela. Só vale o que se reconhece
+// linha por linha; qualquer outra coisa (uma chave que não está na lista, um include, aspas, comentários, um .git que o Git
+// poderia ignorar e seguir subindo) é "não sei", e aí quem lê é o Git, como em tame.lych.
+
+import "std/fs"
+import "std/regex"
+import "../base"
+import "../win"
+
+const _PLAIN_KEYS = "core.repositoryformatversion core.filemode core.bare core.logallrefupdates core.symlinks core.ignorecase core.precomposeunicode core.autocrlf core.safecrlf core.eol core.longpaths remote.url remote.pushurl remote.fetch remote.tagopt remote.prune branch.remote branch.merge branch.rebase branch.vscode-merge-base user.name user.email pull.rebase pull.ff push.default push.autosetupremote init.defaultbranch lfs.repositoryformatversion commit.gpgsign"
+
+// Só o que muda o que o Git lê ou roda: com uma destas no ambiente, quem responde é ele.
+fn _env_says() bool { return any(keys(win.env_all()), k => starts_with(upper(k), "GIT_DIR") || starts_with(upper(k), "GIT_CONFIG") || starts_with(upper(k), "GIT_COMMON") || starts_with(upper(k), "GIT_WORK") || starts_with(upper(k), "GIT_CEILING") || starts_with(upper(k), "GIT_DISCOVERY")) }
+
+fn _small(path str) ?str {
+	e := win.stat(path) or return none
+	if e.dir || e.size > 65536 { return none }
+	return win.read_all_of(path) or return none
+}
+
+// O repositório de `dir` só tem configuração sem perigo. `false` também quer dizer "não sei".
+fn _is_plain(dir str) bool {
+	if _env_says() { return false }
+	at := dir
+	for i in 0..64 {
+		git := at + "\\.git"
+		if win.exists(git) { return _plain_at(git) }
+		// uma pasta que é ela mesma um repositório, sem .git
+		if win.exists(at + "\\HEAD") { return false }
+		up := base.parent(at)
+		if up == "" || up == at { return false }
+		at = up
+	}
+	return false
+}
+
+fn _plain_at(git str) bool {
+	own := git
+	common := git
+	if !win.folder(git) {
+		// um worktree: "gitdir: <pasta>", e nela o caminho da comum
+		link := trim(_small(git) or return false)
+		if !starts_with(link, "gitdir: ") { return false }
+		own = replace(link[8..], "/", "\\")
+		if !base.is_absolute(own) || base.is_unc(own) { return false }
+		if trim(_small(own + "\\commondir") or return false) != "../.." { return false }
+		common = base.parent(base.parent(own))
+	}
+	// o que faz o Git reconhecer a pasta; sem isso ele sobe e usa a configuração de outra
+	head := _small(own + "\\HEAD") or return false
+	if !regex_match(base.re("^(ref: refs/heads/[A-Za-z0-9._/-]+|[0-9a-f]{40})\n\$"), head) { return false }
+	if !win.folder(common + "\\objects") || !win.folder(common + "\\refs") { return false }
+	return _plain_text(_small(common + "\\config") or return false)
+}
+
+fn _plain_text(text str) bool {
+	allowed := split(_PLAIN_KEYS, " ")
+	section := ""
+	version := false
+	for raw in lines(text) {
+		l := raw
+		if ends_with(l, "\r") { l = l[..len(l) - 1] }
+		if l == "" { continue }
+		if m := regex_find(base.re("^\\[([a-z]+)(?: \"[A-Za-z0-9._/+@-]+\")?\\]\$"), l) {
+			section = m.groups[0]
+			continue
+		}
+		m := regex_find(base.re("^[ \t]+([A-Za-z-]+) = ([^\\\\\"#;\r\x00]*)\$"), l) or return false
+		key := "${section}.${lower(m.groups[0])}"
+		if !contains(allowed, key) { return false }
+		if key == "core.bare" && m.groups[1] != "false" { return false }
+		if key == "core.repositoryformatversion" {
+			if m.groups[1] != "0" { return false }
+			version = true
+		}
+	}
+	return version
+}
+
+test "só a configuração que se conhece inteira" {
+	good := "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n[remote \"origin\"]\n\turl = https://exemplo.invalid/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+	assert _plain_text(good) && _plain_text(replace(good, "\n", "\r\n"))
+	assert !_plain_text("") && !_plain_text(replace(good, "bare = false", "bare = true")) && !_plain_text(replace(good, "= 0", "= 1"))
+	for bad in ["[core]\n\tsshCommand = x", "[core]\n\tfsmonitor = x", "[core]\n\thooksPath = x", "[include]\n\tpath = x", "[includeIf \"gitdir:x\"]\n\tpath = x", "[filter \"a\"]\n\tclean = x", "[remote \"origin\"]\n\tuploadpack = x", "[credential]\n\thelper = x", "[core] sshCommand = x", "[core]sshCommand = x", "[core]\nsshCommand = x", "[Core]\n\tbare = false", "[remote.origin]\n\turl = x", "[remote \"a\"]\n\turl = x\\", "[remote \"a\"]\n\turl = \"x", "[remote \"a\"]\n\turl = x # y", "; x", "\tsshCommand = x", "[diff]\n\texternal = x", "[extensions]\n\tworktreeConfig = true", "[remote \"a\"]\n\turl = x\r y", "\tbare"] { assert !_plain_text(good + bad + "\n") }
+}
+
+test "um .git que o Git não reconheceria não vale" {
+	d := win.temp_dir("plain")
+	win.make_dirs(d + "\\sub\\.git\\objects")?
+	win.make_dirs(d + "\\sub\\.git\\refs")?
+	win.make_dirs(d + "\\sub\\src")?
+	win.save(d + "\\sub\\.git\\config", "[core]\n\trepositoryformatversion = 0\n")?
+	for h in ["ref: refs/heads/main\n", "x\n", "", "ref: refs/heads/main\nx\n"] {
+		win.save(d + "\\sub\\.git\\HEAD", h)?
+		assert _is_plain(d + "\\sub\\src") == (h == "ref: refs/heads/main\n")
+	}
+	win.save(d + "\\sub\\.git\\HEAD", "ref: refs/heads/main\n")?
+	delete_tree(d + "\\sub\\.git\\refs")?
+	assert !_is_plain(d + "\\sub\\src")
+	win.delete_all(d)
+}

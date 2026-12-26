@@ -29,8 +29,7 @@ fn search(at Place, q Query) !str {
 	if q.text == "" { return base.json(_Answer{}) }
 	// a expressão errada é avisada aqui, antes de abrir qualquer arquivo
 	m := matcher(q)?
-	// uma busca por vez: ela já ocupa todos os processadores, e várias juntas só gastariam mais memória
-	return hub.alone(at.h, "busca", DEADLINE + 2000, () => {
+	return hub.alone(at.h, _turn(at.h), DEADLINE + 2000, () => {
 		// à parte, como a varredura: a lista de caminhos sai da memória com a thread
 		out := make(chan _Told, 1)
 		spawn(_search_apart, at, _Want{m: m, project: at.project, until: time_ms() + DEADLINE}, out)
@@ -38,6 +37,12 @@ fn search(at Place, q Query) !str {
 		if a.failed != "" { fail a.failed }
 		return a.text
 	})?
+}
+
+// Três buscas por vez: cada uma já ocupa quase todos os processadores, e mais juntas só gastariam memória.
+fn _turn(h hub.Hub) str {
+	hub.bump(h, "buscas")
+	return "busca-${hub.count(h, "buscas") % 3}"
 }
 
 struct _Told { text str  failed str }
@@ -63,7 +68,7 @@ fn search_live(ws Ws, x Live) ! {
 	}
 	msgs := ws_messages(ws)
 	gone := fn() bool { return select(msgs, 0) == 0 }
-	hub.alone(x.at.h, "busca", LONGEST + 2000, () => {
+	hub.alone(x.at.h, _turn(x.at.h), LONGEST + 2000, () => {
 		if gone() { return true }
 		p := _paths(x.at.h, x.at.eye, x.at.project, x.at.tmp)?
 		w := _Want{m: m, project: x.at.project, until: time_ms() + LONGEST}
@@ -74,31 +79,88 @@ fn search_live(ws Ws, x Live) ! {
 
 struct _Want { m Matcher  project str  until int }
 
-// `tell` recebe cada leva e responde se é para continuar.
+struct _Lot { at int  list []str }
+
+struct _Found { at int  hits [][]Hit  broken bool }
+
+// Lotes pequenos no começo, para parar logo quando os primeiros arquivos bastam; depois maiores, que custam menos a passar.
+fn _lot_size(at int) int {
+	if at < 400 { return 8 }
+	return 40
+}
+
+fn _searcher(w _Want, jobs chan _Lot, done chan _Found) {
+	for j in jobs {
+		got := attempt(() => map(j.list, x => _search_file(w, x))) catch e {
+			guard.slip("a busca", e)
+			send(done, _Found{at: j.at, broken: true})
+			continue
+		}
+		send(done, _Found{at: j.at, hits: got})
+	}
+}
+
+// `tell` recebe cada leva e responde se é para continuar. Os arquivos vão em lotes, na ordem do índice, e param de ir
+// quando os achados bastam: os lotes que já foram terminam, e por isso os primeiros achados são sempre os mesmos.
 fn _search_all(paths []str, w _Want, cut bool, tell fn(_Piece) bool) _Answer {
 	out := _Answer{truncated: cut}
+	jobs := make(chan _Lot, cpus())
+	done := make(chan _Found, 2 * cpus())
+	workers := 0
+	next := 0
+	away := 0
+	lots := 0
+	total := 0
+	ready := make(map[int]_Found)
 	at := 0
-	many := 4 * cpus()
-	while at < len(paths) && len(out.hits) < MAX_HITS && time_ms() < w.until {
-		began := time_ms()
-		end := min(len(paths), at + many)
-		p := _Piece{of: len(paths), seen: end}
-		for hits in base.together(w, paths[at..end], cpus(), _search_file) {
-			if len(hits) > 0 { out.files += 1 }
-			base.add(p.hits, hits)
+	p := _Piece{of: len(paths)}
+	said := 0
+	go := true
+	while true {
+		go = go && total < MAX_HITS && time_ms() < w.until
+		while go && next < len(paths) && (away < workers || workers < min(cpus(), 4 + lots)) {
+			// começa com quatro threads: abrir todas custa mais do que a busca que acha logo o bastante
+			if away == workers {
+				spawn(_searcher, w, jobs, done)
+				workers += 1
+			}
+			end := min(len(paths), next + _lot_size(next))
+			send(jobs, _Lot{at: next, list: paths[next..end]})
+			next = end
+			away += 1
 		}
-		if len(out.hits) + len(p.hits) > MAX_HITS {
-			out.truncated = true
-			p.hits = p.hits[..MAX_HITS - len(out.hits)]
+		if away == 0 { break }
+		x := recv(done) or break
+		// o erro segue em quem pediu
+		assert !x.broken
+		away -= 1
+		lots += 1
+		total += sum(map(x.hits, h => len(h)))
+		ready[x.at] = x
+		while f := ready[at] {
+			delete(ready, at)
+			at += len(f.hits)
+			for hits in f.hits {
+				room := MAX_HITS - len(out.hits)
+				if len(hits) == 0 { continue }
+				if len(hits) > room { out.truncated = true }
+				if room == 0 { continue }
+				out.files += 1
+				hits = hits[..min(room, len(hits))]
+				base.add(out.hits, hits)
+				base.add(p.hits, hits)
+			}
 		}
-		base.add(out.hits, p.hits)
-		p.files = out.files
-		at = end
-		if !tell(p) { break }
-		// cada vez mais arquivos juntos, sem passar muito tempo calada: quando os primeiros já bastam, o resto nem é lido
-		took := time_ms() - began
-		if took < 60 { many *= 4 } else if took > 250 { many = max(4 * cpus(), many / 2) }
+		if go && time_ms() - said > 60 {
+			p.files = out.files
+			p.seen = at
+			go = tell(p)
+			p.hits = []
+			said = time_ms()
+		}
 	}
+	close(jobs)
+	if len(p.hits) > 0 { tell(_Piece{of: len(paths), seen: at, files: out.files, hits: p.hits}) }
 	out.truncated = out.truncated || at < len(paths) || time_ms() > w.until
 	return out
 }
