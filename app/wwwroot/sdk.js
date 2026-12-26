@@ -165,7 +165,7 @@ function afterChange(kind) {
   if (bs.build?.reload) bs.build.reload();
 }
 
-bs.sdk = { open, quick, install, forProgram: (p) => PROG[String(p || '').toLowerCase().replace(/\.(exe|cmd|bat)$/, '')] || null, name: (k) => NAMES[k] || k, recommended: (k, pkgs, min) => recommended(k, pkgs, min), versions: loadPkgs };
+bs.sdk = { open, quick, install, forProgram: (p) => PROG[String(p || '').toLowerCase().replace(/\.(exe|cmd|bat)$/, '')] || null, name: (k) => NAMES[k] || k };
 bs.actions.add([
   { label: 'SDKs e runtimes…', k: '', run: () => open(), icon: I.pkg },
   ...Object.entries(NAMES).map(([id, n]) => ({ label: `Baixar ${n}…`, k: '', run: () => open(id), icon: I.pkg })),

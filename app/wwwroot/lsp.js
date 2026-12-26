@@ -44,7 +44,7 @@ const knownFor = (lang) => (LS.tools || []).filter(t => t.kind === 'lsp' && t.la
 
 // ----- cliente JSON-RPC (o mesmo transporte serve ao depurador) -----
 class RpcClient {
-  constructor(tool, root) { this.tool = tool; this.root = root; this.id = 0; this.pending = new Map(); this.handlers = {}; this.alive = false; }
+  constructor(tool, root) { this.tool = tool; this.root = root; this.id = 0; this.pending = new Map(); this.alive = false; }
   connect() {
     return new Promise((ok, fail) => {
       const u = new URL('/api/rpc/ws', location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -823,5 +823,5 @@ bs.actions.add([
 window.addEventListener('beforeunload', () => LS.clients.forEach(c => c.close()));
 // procura de novo e liga a análise nas abas abertas (depois de instalar um servidor ou um SDK)
 async function lsRefresh() { await lsTools(true); S.tabs.filter(t => t.mode === 'editor').forEach(openDoc); lsStatus(); }
-bs.lsp = { tools: lsTools, refresh: lsRefresh, clientFor: (tab) => { const t = serverFor(tab.lang); return t ? clientFor(t, tab.project) : null; }, restart, pathToUri, uriToPath, RpcClient, workspaceSymbols, openSymbol, install, checkProject: lsCheckProject };
+bs.lsp = { tools: lsTools, refresh: lsRefresh, clientFor: (tab) => { const t = serverFor(tab.lang); return t ? clientFor(t, tab.project) : null; }, restart, pathToUri, uriToPath, RpcClient, workspaceSymbols, openSymbol, install };
 })(window.BS);

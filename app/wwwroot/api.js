@@ -33,7 +33,7 @@ const KEYMAP = { to: {}, back: {} };
 function keymapLoad(m) { KEYMAP.to = m || {}; KEYMAP.back = Object.fromEntries(Object.entries(KEYMAP.to).map(([a, b]) => [b, a])); }
 keymapLoad(store.get('keymap', null));
 const BS = window.BS = {
-  version: null, S, state: S, api, $, esc, toast, store, I, TI, treeIcon, fmtDate, ago, daysAgo, statHtml, copyText, reveal, absPath, showMenu, closeMenu,
+  version: null, S, state: S, api, $, esc, toast, store, I, TI, treeIcon, ago, statHtml, copyText, reveal, absPath, showMenu, closeMenu,
   openFile, openTool, setTool, renderTool, renderStrip, renderTree, renderDashboard, refreshProject, refreshAll, selectProject, revealAt, openOutside, openVirtual: (k, n, c, l, ln, t) => openVirtual(k, n, c, l, ln, t, false), openSearch, present, save, saveAll, runLint, lintAll, quickProject,
   lite: { get on() { return isLite(); }, set: (v) => setLite(v) },
   editorPrefs: { get: () => editorPrefs(), set: (k, v) => setEditorPref(k, v), reset() { store.set('editorPrefs', {}); applyEditorPrefs(); }, defaults: EDITOR_PREFS },
@@ -132,7 +132,6 @@ const BS = window.BS = {
       BS.plugins.list = BS.plugins.list.filter(x => (r.plugins || []).some(n => n.id === x.id));
       BS.plugins.dirs = r.dirs || BS.plugins.dirs;
       const p = BS.plugins.list.find(x => x.id === id);
-      if (p) p.loaded = false;
       const old = BS.plugins.dispose(id);
       let dash = !!(old.cards?.length);
       if (p?.enabled && !p.error && p.ui) {
@@ -141,7 +140,7 @@ const BS = window.BS = {
         if (fn && !p.error) {
           Object.assign(p, pluginApi(id));
           BS.plugins.current = id;
-          try { fn(BS, p); p.loaded = true; } catch (e) { p.error = 'interface: ' + e.message; console.error('plugin ' + id, e); BS.plugins.current = null; BS.plugins.dispose(id); }
+          try { fn(BS, p); } catch (e) { p.error = 'interface: ' + e.message; console.error('plugin ' + id, e); BS.plugins.current = null; BS.plugins.dispose(id); }
           BS.plugins.current = null;
         }
       }
@@ -166,7 +165,7 @@ const BS = window.BS = {
         const fn = BS.plugins.defs.get(p.id); if (!fn || !p.enabled || p.error) continue;
         Object.assign(p, pluginApi(p.id));
         BS.plugins.current = p.id;
-        try { fn(BS, p); p.loaded = true; } catch (e) { p.error = 'interface: ' + e.message; console.error('plugin ' + p.id, e); }
+        try { fn(BS, p); } catch (e) { p.error = 'interface: ' + e.message; console.error('plugin ' + p.id, e); }
         BS.plugins.current = null;
       }
     },

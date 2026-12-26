@@ -710,4 +710,4 @@ BS.actions.add([
   { label: (VC.blame.on ? 'Desligar' : 'Ligar') + ' o autor da linha no fim da linha (Git)', k: '', run: () => { VC.blame.on = !VC.blame.on; store.set('blameInline', VC.blame.on); blameInline(); toast(VC.blame.on ? 'Autor da linha ligado' : 'Autor da linha desligado'); } },
   { label: 'Comparar com o local a partir de um commit…', k: '', run: () => showHistory(), icon: I.diff },
 ]);
-BS.vcs = { files: vcFiles, diff: vcDiff, goCommit, openAtCommit, compare, fileHistory, showHistory, blame: blameMenu, compareFiles, compareClipboard, repos: reposLoad, repoDiff, repoMenu, remoteCheck, remoteAll, midName, repoGroups, syncHtml, repoFileMenu, repoRel, dayLabel, avatar, statBar, chgRow };
+BS.vcs = { files: vcFiles, diff: vcDiff, goCommit, openAtCommit, compare, fileHistory, showHistory, blame: blameMenu, repos: reposLoad, repoDiff, repoMenu, remoteCheck, remoteAll, midName, repoGroups, syncHtml, repoFileMenu, dayLabel, avatar, statBar, chgRow };

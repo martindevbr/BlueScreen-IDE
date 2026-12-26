@@ -19,10 +19,10 @@ async function loadProjects(waitSummaries = true, opening = null) {
 // isso só acontece quando o usuário pede (Alterações, Histórico ou menu de contexto).
 async function selectProject(p, waitVcs = true) {
   if (S.project?.path === p) { if (S.showProjects) { S.showProjects = false; renderTool(); } return; }
-  welcomeMode(false); store.set('bare', false);
+  welcomeMode(false);
   S.project = S.projects.find(x => x.path === p) || S.outside.get(p) || { path: p, name: fileName(p), vcs: (await api('summary', { project: p }).catch(() => ({}))).vcs || null };
   store.set('project', p);
-  S.rev = null; S.logN = 0; S.chgFilter = ''; S.tree = {}; S.walk = {}; S.treeSel = null; S.showProjects = false;
+  S.rev = null; S.logN = 0; S.chgFilter = ''; S.tree = {}; S.treeSel = null; S.showProjects = false;
   S.changeMode = 'working'; store.set('changeMode', 'working'); S.changes = []; S.workFiles = []; S.lastFiles = []; S.log = []; S.summary = null;
   const rec = store.get('recents', []).filter(x => x !== p); rec.unshift(p); store.set('recents', rec.slice(0, 12));
   rememberProject(S.project);
@@ -120,13 +120,12 @@ function closeProject() {
   if (!S.project) return;
   S.tabs.filter(t => !t.dirty).forEach(closeTab); // não salvas ficam abertas, para não perder trabalho
   S.project = null; store.set('project', null);
-  S.summary = null; S.changes = []; S.workFiles = []; S.lastFiles = []; S.log = []; S.logN = 0; S.tree = {}; S.walk = {}; S.showProjects = false;
+  S.summary = null; S.changes = []; S.workFiles = []; S.lastFiles = []; S.log = []; S.logN = 0; S.tree = {}; S.showProjects = false;
   if (S.tool === 'changes' || S.tool === 'history') S.tool = 'project';
   $('#projName').textContent = 'Nenhum projeto'; $('#projBranch').innerHTML = ''; $('#stVcs').textContent = '';
   const b = $('#badge-changes'); if (b) b.hidden = true;
   SE.index = null; SE.indexFor = null;
   BS.hooks.run('project:select', null);
-  store.set('bare', false);
   btnState(); renderTool(); renderDashboard(); welcomeMode(true);
 }
 

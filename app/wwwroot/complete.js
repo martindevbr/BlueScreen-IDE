@@ -850,5 +850,4 @@ function setup() {
 }
 bs.hooks.on('editor:ready', setup);
 if (monaco) setup();
-bs.complete = { analyze, exprType: (model, expr, line) => exprType(analyze(model), pack(model.getLanguageId()), expr, line), matchScore, provide };
 })(window.BS);

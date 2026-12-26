@@ -94,7 +94,6 @@ function tmMake(sh, cwd, title) {
   t.term.attachCustomKeyEventHandler((e) => tmKey(t, e));
   t.term.onData((d) => { if (!t.mute) tmSend(t, { i: d }); else if (!TM_REPLY.test(d)) t.held = (t.held || '') + d; });
   t.term.onResize(({ cols, rows }) => tmSend(t, { r: [cols, rows] }));
-  t.term.onTitleChange((s) => { if (s?.trim()) { t.osTitle = s.trim(); tmTabs(); } });
   t.el.addEventListener('contextmenu', (e) => tmMenu(e, t));
   // teclas do terminal não disparam os atalhos da IDE, só os de janela (Alt+número, Alt+F12, F11)
   t.el.addEventListener('keydown', (e) => { const k = keyCombo(e); if (!/^Alt\+(\d|F12|P)$|^F11$|^Ctrl\+Shift\+T$/.test(k)) e.stopPropagation(); });

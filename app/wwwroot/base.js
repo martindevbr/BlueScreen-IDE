@@ -62,8 +62,6 @@ const S = {
   net: null, tree: {}, lintTool: '', sortRecent: store.get('sortRecent', true),
   compact: store.get('compact', true), singleClick: store.get('singleClick', false), showProjects: false, treeOpen: null, treeSel: null, walk: {}, workFiles: [], lastFiles: [],
 };
-const fmtDate = (ms) => ms ? new Date(ms).toLocaleDateString('pt-BR') : '';
-const daysAgo = (ms) => Math.round((Date.now() - ms) / 86400000);
 function ago(ms) { if (!ms) return ''; const s = (Date.now() - ms) / 1000; if (s < 60) return 'agora'; if (s < 3600) return Math.round(s / 60) + ' min'; if (s < 86400) return Math.round(s / 3600) + ' h'; if (s < 86400 * 30) return Math.round(s / 86400) + ' d'; return new Date(ms).toLocaleDateString('pt-BR'); }
 function sorted(items, dirsFirst) { const a = items.slice(); return a.sort((x, y) => (dirsFirst ? ((y.dir ? 1 : 0) - (x.dir ? 1 : 0)) : 0) || (S.sortRecent ? (y.mtime || 0) - (x.mtime || 0) : x.name.localeCompare(y.name, 'pt-BR'))); }
 let monaco, editor, diffEditor, viewer = null; // viewer: 'editor' | 'diff'

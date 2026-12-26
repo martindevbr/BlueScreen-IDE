@@ -124,7 +124,7 @@ function bcSelected() {
   const mvn = p.mvn && i.mavens.some(m => m.home === p.mvn) ? p.mvn : i.mvnDefault;
   const jdk = p.jdk && i.jdks.some(j => j.home === p.jdk) ? p.jdk : i.jdkDefault;
   const repo = (i.repos || []).some(r => r.id === p.repo) || p.repo === 'user' ? p.repo : i.repoDefault;
-  return { mvn, jdk, repo, offline: !!p.offline, mavenVersion: (i.mavens.find(m => m.home === mvn) || {}).version || null };
+  return { mvn, jdk, repo, offline: !!p.offline };
 }
 async function bcRun(task, custom) {
   if (!S.project) return;

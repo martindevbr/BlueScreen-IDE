@@ -300,7 +300,7 @@ async function xsLoop() {
 (function xsInit() {
   const bar = document.createElement('div'); bar.id = 'extBar'; bar.hidden = true; bar.setAttribute('role', 'alert');
   $('#mon').appendChild(bar);
-  BS.ext = { beforeSave: xsBeforeSave, check: xsCheck, checkAll: xsCheckAll, merge3: xsMerge3, openDiff: xsOpenExt, get rule() { return XS.rule; } };
+  BS.ext = { beforeSave: xsBeforeSave, check: xsCheck, get rule() { return XS.rule; } };
   BS.hooks.on('tab:activate', () => xsBar());
   BS.hooks.on('tab:close', () => setTimeout(xsBar));
   BS.hooks.on('tab:open', (t) => { if (t.model) t.model.onDidChangeContent(() => { if (t.conflict && t.model.getValue() === t.saved) xsClearConflict(t); }); });
