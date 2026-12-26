@@ -12,6 +12,7 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 | `janela/` | o que a janela da IDE, a do Estúdio e a de um documento fazem; sem WebView2, o navegador com o ícone na bandeja |
 | `cofre/` | formato, valor, caixas e ações do cofre |
 | `captura/` | telas, janelas e som por WebSocket |
+| `origem/` | atualizar pelo repositório de que a instalação foi compilada |
 | `atualizar/` | procurar, conferir, trocar e desfazer |
 | `instalar/` | atalhos, "Abrir com", Configurações > Aplicativos, desinstalar |
 | `ferramentas/` | programas de quem monta e publica: instalador, ícone e versão, assinatura |
@@ -37,7 +38,7 @@ app\lychee\montar.ps1 -Pacote -Versao 3.0.1 -Fonte f.json        pasta, zip e in
 | `janela.lych`: tela | maximizar, tela cheia, minimizar, tela que sumiu, escolher pasta, 1.500 mensagens de lixo |
 | `janela.lych`: lugar | tomar o lugar do antigo e devolver, com atalhos e registro de mentira; uma queda no meio |
 | `janela.lych`: cofre, credencial | as caixas de verdade, a área de transferência e a memória do programa depois |
-| `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa, desinstalar |
+| `tests/ciclo_uso.mjs` | instalar, 8 pacotes que não podem entrar, 2 versões que não abrem, a boa com a janela em foco, desinstalar; roda na esteira, tarefa `ciclo` |
 | `tests/caixas.py` | todas as caixas, em 4 escalas, 3 alturas de tela, clara e escura: botões inteiros e pintados, molduras iguais, Tab sempre à vista |
 | `tests/meia_extracao.lych` | 60 quedas em instantes ao acaso enquanto se extrai |
 | `tests/rascunhos_uso.mjs` | o texto volta depois de o programa ser morto digitando, com o arquivo mudado ou apagado por fora |
@@ -59,7 +60,7 @@ O pedido e a resposta são os do GitHub Releases. Onde procurar e a chave públi
 
 1. A IDE baixa o pacote e confere a assinatura (ECDSA P-256 da versão com a soma SHA-256). Depois extrai em `.bs-update\novo`. Nada em uso muda.
 2. Ao reiniciar (ou no próximo início), uma cópia da versão **antiga** espera a IDE sair, troca os arquivos e abre a nova.
-3. A nova fica quando a página dela fala com o núcleo. Se ela cair ao abrir, ou se em 90 segundos a tela não responder, a cópia desfaz tudo e abre a antiga com o motivo num aviso. Essa versão não é mais oferecida sozinha.
+3. A nova fica quando a página dela fala com o núcleo. Se ela cair ao abrir, ou se em 90 segundos a tela não responder, a cópia desfaz tudo e abre a antiga com o motivo num aviso. Não conta o tempo em que a página ainda pede arquivos nem aquele em que o PC está ocupado; aos 5 minutos acaba de qualquer jeito. Essa versão não é mais oferecida sozinha.
 4. Uma queda ao baixar ou extrair não deixa nada dito "pronto": a versão nova nasce em `.bs-update\chegando` e só muda para `novo` inteira e conferida. A rede que cai é tentada de novo, de onde parou.
 5. Uma queda no meio da troca se desfaz no próximo início, pelo plano gravado antes do primeiro arquivo sair do lugar. O `BlueScreen.exe` é trocado num passo só: sempre há um que abre.
 6. A versão anterior fica em `.bs-update\antes` até a próxima.
@@ -100,6 +101,23 @@ Antes de mudar, o que havia vai para `lugar.json` e `lugar\`. **A volta** está 
 O navegador guarda a memória da página por endereço; a primeira janela no endereço novo (`?lembrar=1`) usa a cópia de `pagina.json`.
 
 Se o antigo for aberto, ele retoma o "Abrir com" para si; este o toma de novo no início seguinte. Com este aberto na 4747, o antigo diz que a porta está ocupada.
+
+## Chegar pela atualização do antigo (`instalar/chegada.lych`)
+
+O atualizador da versão em Rust troca os arquivos da pasta dele pelos nossos e abre o nosso programa. A lista dele (`.bluescreen-files`) ao lado da nossa diz que a chegada não acabou:
+
+1. Uma cópia à parte (`.bs-update\guarda`) pede ao antigo que saia e espera por ele.
+2. Este programa herda a pasta, a porta, os atalhos e a entrada em Aplicativos, e abre em prova.
+3. A página dá sinal de vida no primeiro pedido da sessão ou de `update/check`, o que chegar antes: a janela que ganha o foco ao abrir pergunta pela atualização antes de a página começar. Até 25/12 esse caso apagava a marca sem dar o sinal, e uma versão boa era desfeita.
+4. Com o sinal, a versão fica. Sem ele em 90 s (contados como acima), a 2.6.3 é baixada, conferida pela soma que está no programa e posta de volta.
+
+Os dados do antigo só são lidos. `tests/chegada.ps1` faz tudo isso no GitHub com o instalador publicado da 2.6.3; nunca rode numa máquina com dados de alguém.
+
+**Limites.** A volta precisa da rede, porque o antigo apaga os arquivos dele antes de nos abrir. Se o nosso programa nem começa, ninguém desfaz: é o Setup da 2.6.3.
+
+## Atualizar pelo repositório (`origem/`)
+
+Quem instalou compilando do código tem `source.txt` e `local-build.txt` na pasta. A IDE compara `compilado.txt` com o ramo que o repositório segue, faz `git pull --ff-only --autostash`, compila com `montar.ps1 -Pacote -SoPasta` e passa a pasta à troca de sempre, com prova e volta. Se não compila, diz o motivo e nada muda. Este caminho não tem assinatura: roda o que está no repositório que a própria pessoa escolheu.
 
 ## Os arquivos da própria IDE
 

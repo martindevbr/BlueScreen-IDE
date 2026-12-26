@@ -36,6 +36,7 @@ fn _answer(req Request, app App) !Response {
 	if req.path == "/api/mirror/ws" && starts_with(req.query, "senha=") { return mirror_far(req, app) }
 	no := gate(app, req)
 	if no.status != 0 { return refuse(no.status, no.why) }
+	if !starts_with(req.path, "/api/") { opening(app) }
 	if req.path == "/" || req.path == "/index.html" { return _front_door(app, req, false)? }
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
 	if starts_with(req.path, "/plugins/") { return _bundle(app, req.path, _marked(app, req)) }

@@ -36,7 +36,7 @@ fn _task(a App, dir str, label str) str {
 	mine := filter(tasks, t => automator.text_of(t, "label") == label)
 	if len(mine) == 0 { return "ERRO: sem a tarefa ${label}: ${join(map(tasks, t => automator.text_of(t, "label")), ", ")}" }
 	id := field(api(a, "build/run", json_encode({"project": dir, "task": automator.text_of(mine[0], "id")})), "id")
-	until := time_ms() + 400000
+	until := time_ms() + 150000
 	while time_ms() < until {
 		r := api(a, "build/read?id=${id}&from=0", "")
 		s := field(r, "status")
@@ -53,18 +53,18 @@ const _HELLO = "package demo;\n\npublic class App {\n    public static String oi
 
 fn maven(a App, t Tally) ! {
 	d := _project(a, "maven", [["pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>app</artifactId><version>1.0</version><properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties></project>"], ["src\\main\\java\\demo\\App.java", _HELLO]])?
-	said := _task(a, d, "package")
+	said := _task(a, d, "Empacotar")
 	check(t, "Maven: o package monta o jar", !starts_with(said, "ERRO") && win.regular(d + "\\target\\app-1.0.jar"), said)
 	win.save(d + "\\src\\main\\java\\demo\\App.java", replace(_HELLO, "return ", "retorna "))?
-	said = _task(a, d, "package")
+	said = _task(a, d, "Empacotar")
 	check(t, "Maven: um erro de Java falha e diz o arquivo", starts_with(said, "ERRO") && contains(said, "App.java"), said)
 }
 
 fn gradle(a App, t Tally) ! {
 	d := _project(a, "gradle", [["settings.gradle", "rootProject.name = 'app'\n"], ["build.gradle", "plugins { id 'application' }\napplication { mainClass = 'demo.App' }\n"], ["src\\main\\java\\demo\\App.java", _HELLO]])?
-	said := _task(a, d, "build")
+	said := _task(a, d, "Build")
 	check(t, "Gradle: o build monta o jar", !starts_with(said, "ERRO") && win.regular(d + "\\build\\libs\\app.jar"), said)
-	said = _task(a, d, "run")
+	said = _task(a, d, "Executar")
 	check(t, "Gradle: a tarefa run roda o programa", contains(said, "olá, ") && !starts_with(said, "ERRO"), said)
 }
 
@@ -87,7 +87,7 @@ fn svn(a App, t Tally) ! {
 	r := api(a, "changes?${q}", "")
 	check(t, "SVN: vê os arquivos novos, também com acento", contains(r.body, "um.txt") && contains(r.body, "ação nova.txt"), r.body)
 	picks := map(["um.txt", "ação nova.txt"], f => json_encode({"path": f, "code": "?"}))
-	r = api(a, "vcs/commit", "{\"project\":${base.quote(d)},\"message\":\"primeiro, com ação\",\"files\":[${join(picks, ",")}]}")
+	r = api(a, "vcs/commit?${q}", "{\"project\":${base.quote(d)},\"message\":\"primeiro, com ação ✓\",\"files\":[${join(picks, ",")}]}")
 	check(t, "SVN: faz o commit", r.status == 200, r.body)
 	win.save(d + "\\um.txt", "um\nmais\n")?
 	r = api(a, "changes?${q}", "")
@@ -99,17 +99,21 @@ fn svn(a App, t Tally) ! {
 	_svn(["svn", "checkout", "-q", url, other])?
 	_put(other, [["ação nova.txt", "dois\ntrês\n"]])?
 	_svn(["svn", "commit", "-q", "-m", "de fora", other])?
-	r = api(a, "vcs/sync", json_encode({"project": d, "action": "pull"}))
-	check(t, "SVN: atualiza do servidor", r.status == 200 && contains(win.read_all_of(d + "\\ação nova.txt")?, "três"), r.body)
+	r = api(a, "vcs/remote?${q}", json_encode({"project": d}))
+	check(t, "SVN: avisa o que outra pessoa enviou", r.status == 200 && contains(r.body, "de fora"), r.body)
 	r = api(a, "log?${q}&n=10", "")
-	check(t, "SVN: o histórico com as mensagens", contains(r.body, "primeiro, com ação") && contains(r.body, "de fora"), r.body)
+	check(t, "SVN: o histórico com as mensagens", contains(r.body, "primeiro, com ação ✓") && contains(r.body, "de fora"), r.body)
 }
 
 fn _install(a App, t Tally, tool str) bool {
 	r := api(a, "rpc/install?tool=${tool}", "{}")
-	until := time_ms() + 400000
+	until := time_ms() + 100000
+	n := 0
 	while field(r, "state") == "running" && time_ms() < until {
 		sleep(1000)
+		n += 1
+		// no fluxo de erros, que sai na hora: o prazo de fora mata este programa sem despedida
+		if n % 15 == 0 { eprintln("${tool}, ${n} s: ${r.body[max(0, len(r.body) - 500)..]}") }
 		r = api(a, "rpc/install?tool=${tool}", "")
 	}
 	check(t, "a IDE instala o ${tool}", field(r, "state") == "done", r.body[max(0, len(r.body) - 400)..])
@@ -125,7 +129,8 @@ fn _rpc(id int, method str, params str) str {
 
 // A próxima mensagem que tem `mark`; ao servidor que pergunta (configuração, registro) responde-se nada.
 fn _wait(l _Lsp, mark str) !str {
-	until := time_ms() + 120000
+	until := time_ms() + 40000
+	eprintln("  espera ${mark}")
 	while time_ms() < until {
 		m := client_read(l.ws)?
 		append(l.said, m[..min(200, len(m))])
@@ -143,8 +148,9 @@ fn _wait(l _Lsp, mark str) !str {
 // Abre o arquivo, espera o erro que ele tem e pergunta o que há no ponto dado.
 fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str, line int, col int, about str) ! {
 	uri := "file:///${replace(_query(dir), ":", "%3A")}/${file}"
+	eprintln("${tool}: abre o servidor")
 	ws := client_open(a.url, "/api/rpc/ws?tool=${tool}&root=${_query(dir)}")?
-	net_timeout(ws.c, 120000)?
+	net_timeout(ws.c, 20000)?
 	l := _Lsp{ws: ws}
 	_talk(l, t, tool, dir, file, uri, tongue, wrong, line, col, about) catch e { check(t, "${tool}: a conversa", false, "${e}; veio: ${join(l.said[max(0, len(l.said) - 4)..], " | ")}") }
 	client_close(ws)

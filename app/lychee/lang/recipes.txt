@@ -7,7 +7,7 @@ rust-analyzer | github | rust-lang/rust-analyzer | rust-analyzer-x86_64-pc-windo
 tsserver | cmd | npm install -g typescript typescript-language-server | Node.js (npm)
 basedpyright | cmd | pip install --upgrade basedpyright | Python (pip)
 pyright | cmd | npm install -g pyright | Node.js (npm)
-pylsp | cmd | pip install --upgrade python-lsp-server | Python (pip)
+pylsp | cmd | pip install --upgrade python-lsp-server[pyflakes] | Python (pip)
 gopls | cmd | go install golang.org/x/tools/gopls@latest | Go
 clangd | github | clangd/clangd | clangd-windows- | .zip
 csharp-ls | cmd | dotnet tool install --global csharp-ls | .NET SDK

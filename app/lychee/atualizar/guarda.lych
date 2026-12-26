@@ -9,8 +9,10 @@ import "../win"
 
 const GUARD = "--guarda"
 
-// Tempo para a página da versão nova dar sinal de vida.
+// Tempo para a página da versão nova dar sinal de vida. Só conta o tempo em que nada acontece: enquanto ela pede arquivos,
+// ou o PC está ocupado demais, espera-se mais, até o fim de qualquer jeito.
 const _PATIENCE = 90000
+const _END = 300000
 
 fn _say(home str, text str) { base.note(home, "atualização: ${text}") }
 
@@ -25,6 +27,18 @@ fn mark_alive(dir str, home str) {
 		return
 	}
 	_say(home, "a página abriu")
+}
+
+// A página da versão em prova ainda está pedindo arquivos.
+fn mark_opening(dir str) { win.save("${work_dir(dir)}\\abrindo.txt", "${time_ms()}") catch e { } }
+
+struct _Wait { quiet int  all int }
+
+// Mais `ms` se passaram; verdade quando não se espera mais.
+fn _too_long(w _Wait, ms int, asked bool, busy bool, patience int) bool {
+	w.all += ms
+	if asked { w.quiet = 0 } else if !busy { w.quiet += ms }
+	return w.quiet > patience || w.all > _END
 }
 
 fn on_trial(dir str) bool {
@@ -107,16 +121,28 @@ fn watch_first(dir str, how RunOptions, cmd []str) str {
 		why = "não abriu: ${e}"
 		Proc{}
 	}
-	started := time_ms()
+	w := _Wait{}
+	patience := parse_int(env("BLUESCREEN_PROVA_MS") or "") or _PATIENCE
+	sign := win.read_all_of("${work_dir(dir)}\\abrindo.txt") or ""
+	at := time_ms()
+	load := nativo.cpu_times()
 	while why == "" {
 		if code := proc_wait(p, 500) {
 			// saiu sozinha e em paz: a pessoa fechou. O próximo início continua a prova
 			if code == 0 { return "" }
 			why = "parou ao abrir (código ${code})"
-		} else if _alive(dir) { return "" } else if time_ms() - started > (parse_int(env("BLUESCREEN_PROVA_MS") or "") or _PATIENCE) {
-			why = "abriu, mas a tela dela não respondeu"
-			proc_stop(p, 0)
-			sleep(500)
+		} else if _alive(dir) { return "" } else {
+			now := time_ms()
+			after := nativo.cpu_times()
+			said := win.read_all_of("${work_dir(dir)}\\abrindo.txt") or sign
+			if _too_long(w, now - at, said != sign, nativo.busy_between(load, after), patience) {
+				why = "abriu, mas a tela dela não respondeu"
+				proc_stop(p, 0)
+				sleep(500)
+			}
+			at = now
+			load = after
+			sign = said
 		}
 	}
 	return why
@@ -128,4 +154,19 @@ fn tidy(dir str) {
 		if starts_with(e.name, "saiu-") && ends_with(e.name, ".exe") { win.erase("${work_dir(dir)}\\${e.name}") }
 	}
 	if win.exists("${work_dir(dir)}\\guarda") { delete_tree("${work_dir(dir)}\\guarda") catch e { } }
+}
+
+fn _turns(w _Wait, n int, asked bool, busy bool) bool {
+	over := false
+	for i in 0..n { over = _too_long(w, 1000, asked, busy, _PATIENCE) || over }
+	return over
+}
+
+test "até quando se espera a página" {
+	w := _Wait{}
+	assert !_turns(w, 80, false, false) && !_turns(w, 100, true, false) && !_turns(w, 60, false, true) && !_turns(w, 50, false, false)
+	// 290 s ao todo; o fim vale mesmo com a página pedindo
+	assert !_turns(w, 10, true, false) && _turns(w, 1, true, false)
+	w = _Wait{}
+	assert !_turns(w, 90, false, false) && _turns(w, 1, false, false)
 }

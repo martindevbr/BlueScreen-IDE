@@ -56,14 +56,18 @@ fn _commit_files_svn(dir str, files []Pick, text str, everything bool) !str {
 	_step_svn(dir, ["delete", "--force", "--"], map(filter(files, f => f.code == "!"), f => f.path))?
 	// a pasta nova acima de um arquivo escolhido tem de ir no mesmo commit
 	targets := map(files, f => base.slashes(f.path))
-	for f in _status_files(dir, svn(dir, ["status", "--depth", "infinity"]).out) {
+	for f in _status_files(dir, svn(dir, ["status", "--xml", "--depth", "infinity"]).out) {
 		if f.code == "A" && any(files, x => starts_with(base.slashes(x.path), f.path + "/")) && !contains(targets, f.path) && win.folder(base.absolute(f.path, dir)) { append(targets, f.path) }
 	}
 	lots := _batches(map(targets, _peg))
 	if len(lots) > 1 && !everything { fail TOO_MANY }
-	args := ["commit", "-m", text]
+	// pela linha de comando o SVN perderia as letras que não cabem na página de código do Windows
+	note := "${env("TEMP") or dir}\\bluescreen-svn-${win.unique()}.txt"
+	win.save(note, text)?
+	args := ["commit", "--encoding", "UTF-8", "-F", note]
 	if everything { append(args, ".") } else { base.add(args, base.joined(["--depth", "empty", "--"], lots[0])) }
 	r := svn_long(dir, args, 300000)
+	win.erase(note)
 	_must(r, "SVN", [])?
 	return base.json(_Committed{vcs: "svn", hash: _revision_said(r.out), subject: split(text, "\n")[0], files: len(files)})
 }

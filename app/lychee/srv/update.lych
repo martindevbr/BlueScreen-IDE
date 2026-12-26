@@ -25,6 +25,13 @@ fn _installed_dir() str {
 	return dir
 }
 
+// A página pediu um arquivo: numa versão em prova, quem a olha espera mais.
+fn opening(app App) {
+	if hub.get(app.hub, "em-prova") == none || hub.get(app.hub, "abrindo") != none { return }
+	hub.put(app.hub, "abrindo", "1", 1000)
+	atualizar.mark_opening(_installed_dir())
+}
+
 fn _job(app App) _Job {
 	j := json_decode[_Job](hub.get(app.hub, "atualizacao") or "") or return _Job{}
 	return j

@@ -2,7 +2,7 @@
 
 Situação em 25/12/2026. Os detalhes estão em [LYCHEE.md](LYCHEE.md) e [LYCHEE-JANELA.md](LYCHEE-JANELA.md).
 
-**Ainda não junte este ramo ao `main`.** Um push lá publica uma versão, e o BlueScreen em Rust de cada usuário a instala sozinho, por cima de si mesmo. Falta o item 1 da lista abaixo.
+**Ainda não junte este ramo ao `main`.** Um push lá publica uma versão, e o BlueScreen em Rust de cada usuário a oferece: um clique a instala por cima dele. O dia é o Martin quem marca.
 
 ## O que faz igual
 
@@ -44,12 +44,12 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 
 | # | O quê | Quem sente | Tamanho |
 |---|---|---|---|
-| 1 | **Chegar pela atualização do antigo.** Hoje a versão nova abre ao lado da antiga, que segue aberta; acha que roda do código-fonte; muda o endereço para a porta 4790; e "Desinstalar" abre a IDE | todos os que já usam | M |
-| 2 | **Atualizar pelo repositório.** Quem compila do código tinha `git pull`, compilação e reinício dentro da IDE; agora é à mão | quem instalou do código | M |
-| 3 | **App do Android.** Só fala HTTP e procura na porta 4748. Hoje é preciso ligar "Sem criptografia" e digitar o endereço | quem usa pelo celular | M |
+| 1 | **Chegar pela atualização do antigo.** Feito, e passa no GitHub com o instalador da 2.6.3: fica no lugar dele, ou volta à 2.6.3. Os dois caminhos do antigo foram vistos: pelo repositório e pelos Releases, este com um api.github.com de mentira na máquina do teste | todos os que já usam | P |
+| 2 | **Atualizar pelo repositório.** Feito, e passa no mesmo teste | quem instalou do código | feito |
+| 3 | **App do Android.** Feito: HTTPS, com a impressão do certificado conferida pela pessoa; passa no emulador. Falta um celular de verdade e um segundo olhar no tratamento do certificado ([o que falta para sair do Java](CELULAR.md)) | quem usa pelo celular | P |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
 | 5 | 5 MB a mais de memória parado, 2 a 5 ms a mais em algumas buscas, 60 ms no resumo de 30 arquivos de uma vez e 55 ms ao abrir um worktree | ninguém nota | M |
-| 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
+| 6 | **Nunca rodaram com o programa de verdade:** os depuradores. SVN (com acentos), Maven, Gradle e os servidores de linguagem de TypeScript, Python (basedpyright e pylsp) e Go já passam na esteira, tarefa `programas`; os outros servidores, não | quem usa esses | P |
 | 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
 | 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |
 | 9 | Dos 24 plugins da loja, só 8 foram instalados aqui | quem usa os outros | P |

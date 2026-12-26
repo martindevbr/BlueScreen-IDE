@@ -184,3 +184,33 @@ As dez que mais mudam o dia de quem usa, com o motivo e como se percebe.
 8. **Atualização que volta atrás.** A versão anterior fica guardada, e se a nova não abrir ela volta sozinha. Já feito. Vê-se: nunca se fica sem IDE.
 9. **Menos memória parada.** Vê-se no Gerenciador de Tarefas com a IDE minimizada.
 10. **Erro que diz o que fazer.** Toda falha chega como mensagem em português com o próximo passo; hoje algumas saem como o texto cru do sistema. Vê-se no aviso da tela.
+
+## Tamanho do código
+
+26/12/2026, contra o Rust da 2.6.3. Sem testes, comentários e linhas vazias; tokens de o200k. As bibliotecas ficam de fora nos dois (no Rust, os crates; aqui, guarana, que tem as janelas do Windows).
+
+| Parte | Rust, linhas | Lychee, linhas | Rust, tokens | Lychee, tokens | |
+|---|---|---|---|---|---|
+| Automator | 6360 | 6340 | 143206 | 96356 | 67% |
+| Lint | 2791 | 4123 | 59045 | 58504 | 99% |
+| Plugins e loja | 1551 | 2022 | 26046 | 23778 | 91% |
+| Cofre | 961 | 1014 | 16533 | 12384 | 75% |
+| SDKs e dependências | 703 | 797 | 12742 | 11094 | 87% |
+| Git e SVN | 797 | 771 | 14368 | 11268 | 78% |
+| Build | 912 | 782 | 18403 | 9933 | 54% |
+| Projeto, arquivos, busca, vigia | 799 | 1406 | 14406 | 16448 | 114% |
+| Arquivos grandes | 434 | 564 | 6984 | 6069 | 87% |
+| Terminal | 232 | 386 | 4520 | 4184 | 93% |
+| Linguagens e depuradores | 346 | 547 | 7519 | 6131 | 82% |
+| Rede local | 154 | 622 | 2524 | 7331 | 290% |
+| Janela, bandeja, captura | 935 | 903 | 14145 | 12227 | 86% |
+| Instalar e atualizar | 788 | 1131 | 14020 | 13963 | 100% |
+| Servidor e rotas | 731 | 2554 | 13339 | 32690 | 245% |
+| Base e chamadas ao Windows | 242 | 1781 | 3894 | 21161 | 543% |
+| Servidor de plugins da equipe | 184 | 196 | 3535 | 2643 | 75% |
+| **Soma** | 18920 | 25939 | 375229 | 346164 | **92%** |
+| Só aqui: mudança, rascunhos, confiança, ferramentas de publicar | | 939 | | 11674 | |
+
+São 37% mais linhas e 8% menos tokens: as linhas do Rust são mais compridas. As partes não se separam igual nos dois; no Rust, muitas rotas moram junto do assunto delas, e aqui em `srv/`. A rede local tem o que o Rust não tem: HTTPS, impressão do certificado e o porteiro num processo à parte.
+
+Onde sobra texto por falta de algo na linguagem: as chamadas ao Windows (`win/`), tirar e conferir os campos dos pedidos (`srv/`) e a segunda máquina de expressões regulares (`rx/`). Os exemplos estão na lista de faltas da Lychee.
