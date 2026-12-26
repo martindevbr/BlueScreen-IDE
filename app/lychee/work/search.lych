@@ -83,10 +83,12 @@ struct _Lot { at int  list []str }
 
 struct _Found { at int  hits [][]Hit  broken bool }
 
-// Lotes pequenos no começo, para parar logo quando os primeiros arquivos bastam; depois maiores, que custam menos a passar.
-fn _lot_size(at int) int {
-	if at < 400 { return 8 }
-	return 40
+// Quantos arquivos vão de cada vez: poucos no começo e perto do fim dos achados que cabem, para não ler à toa; muitos
+// quando os achados são raros, que assim custa menos passá-los.
+fn _lot_size(seen int, found int, threads int) int {
+	if seen < 100 { return 8 }
+	if found == 0 { return 40 }
+	return max(4, min(40, (MAX_HITS - found) * seen / found / (2 * threads)))
 }
 
 fn _searcher(w _Want, jobs chan _Lot, done chan _Found) {
@@ -101,7 +103,8 @@ fn _searcher(w _Want, jobs chan _Lot, done chan _Found) {
 }
 
 // `tell` recebe cada leva e responde se é para continuar. Os arquivos vão em lotes, na ordem do índice, e param de ir
-// quando os achados bastam: os lotes que já foram terminam, e por isso os primeiros achados são sempre os mesmos.
+// quando os achados bastam: eles são lidos na ordem, e por isso os primeiros achados são sempre os
+// mesmos. O que ainda está nas threads nessa hora termina sozinho: a resposta não espera, e o canal tem lugar para todos.
 fn _search_all(paths []str, w _Want, cut bool, tell fn(_Piece) bool) _Answer {
 	out := _Answer{truncated: cut}
 	jobs := make(chan _Lot, cpus())
@@ -111,6 +114,7 @@ fn _search_all(paths []str, w _Want, cut bool, tell fn(_Piece) bool) _Answer {
 	away := 0
 	lots := 0
 	total := 0
+	seen := 0
 	ready := make(map[int]_Found)
 	at := 0
 	p := _Piece{of: len(paths)}
@@ -124,17 +128,21 @@ fn _search_all(paths []str, w _Want, cut bool, tell fn(_Piece) bool) _Answer {
 				spawn(_searcher, w, jobs, done)
 				workers += 1
 			}
-			end := min(len(paths), next + _lot_size(next))
+			end := min(len(paths), next + _lot_size(seen, total, cpus()))
 			send(jobs, _Lot{at: next, list: paths[next..end]})
 			next = end
 			away += 1
 		}
-		if away == 0 { break }
+		if away == 0 || !go && (len(out.hits) == MAX_HITS || total < MAX_HITS) { break }
 		x := recv(done) or break
-		// o erro segue em quem pediu
-		assert !x.broken
+		if x.broken {
+			close(jobs)
+			// o erro segue em quem pediu
+			assert false
+		}
 		away -= 1
 		lots += 1
+		seen += len(x.hits)
 		total += sum(map(x.hits, h => len(h)))
 		ready[x.at] = x
 		while f := ready[at] {
