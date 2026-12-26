@@ -139,7 +139,7 @@ jobs:
   programas:
     name: Windows (Maven, Gradle, SVN, Python e Go de verdade)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Compilar e rodar
@@ -151,8 +151,20 @@ jobs:
           $l = & ./app/lychee/compilador.ps1
           ./app/lychee/montar.ps1 -Lychee $l
           Push-Location app/lychee/tests; & $l get; Pop-Location
-          & $l run app/lychee/tests/programas.lych app/target/lychee/bluescreen.exe "$env:RUNNER_TEMP\programas"
-          exit $LASTEXITCODE
+          & $l build app/lychee/tests/programas.lych -o app/target/lychee/programas.exe; if ($LASTEXITCODE) { throw 'não compilou' }
+          # cada um no seu processo, na sua pasta e com o seu prazo: um que trava não leva os outros
+          $bad = 0
+          foreach ($x in @('maven', 150), @('gradle', 150), @('svn', 60), @('python', 180), @('go', 150)) {
+            $out = "$env:RUNNER_TEMP\saida-$($x[0]).txt"
+            $p = Start-Process app/target/lychee/programas.exe 'app/target/lychee/bluescreen.exe', "$env:RUNNER_TEMP\programas-$($x[0])", $x[0] -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.erro"
+            $null = $p.Handle
+            $late = -not $p.WaitForExit($x[1] * 1000)
+            & taskkill /F /T /PID $p.Id 2>&1 | Out-Null
+            Get-Process bluescreen, java -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Content -Encoding utf8 $out, "$out.erro"
+            if ($late) { "FALHOU $($x[0]): passou de $($x[1]) s"; $bad++ } elseif ($p.ExitCode) { $bad++ }
+          }
+          exit $bad
 
   android-tela:
     name: Android (o app no emulador)

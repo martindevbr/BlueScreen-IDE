@@ -36,7 +36,7 @@ fn _task(a App, dir str, label str) str {
 	mine := filter(tasks, t => automator.text_of(t, "label") == label)
 	if len(mine) == 0 { return "ERRO: sem a tarefa ${label}: ${join(map(tasks, t => automator.text_of(t, "label")), ", ")}" }
 	id := field(api(a, "build/run", json_encode({"project": dir, "task": automator.text_of(mine[0], "id")})), "id")
-	until := time_ms() + 400000
+	until := time_ms() + 150000
 	while time_ms() < until {
 		r := api(a, "build/read?id=${id}&from=0", "")
 		s := field(r, "status")
@@ -107,7 +107,7 @@ fn svn(a App, t Tally) ! {
 
 fn _install(a App, t Tally, tool str) bool {
 	r := api(a, "rpc/install?tool=${tool}", "{}")
-	until := time_ms() + 400000
+	until := time_ms() + 150000
 	while field(r, "state") == "running" && time_ms() < until {
 		sleep(1000)
 		r = api(a, "rpc/install?tool=${tool}", "")
@@ -125,7 +125,7 @@ fn _rpc(id int, method str, params str) str {
 
 // A próxima mensagem que tem `mark`; ao servidor que pergunta (configuração, registro) responde-se nada.
 fn _wait(l _Lsp, mark str) !str {
-	until := time_ms() + 120000
+	until := time_ms() + 60000
 	while time_ms() < until {
 		m := client_read(l.ws)?
 		append(l.said, m[..min(200, len(m))])
@@ -144,7 +144,7 @@ fn _wait(l _Lsp, mark str) !str {
 fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str, line int, col int, about str) ! {
 	uri := "file:///${replace(_query(dir), ":", "%3A")}/${file}"
 	ws := client_open(a.url, "/api/rpc/ws?tool=${tool}&root=${_query(dir)}")?
-	net_timeout(ws.c, 120000)?
+	net_timeout(ws.c, 60000)?
 	l := _Lsp{ws: ws}
 	_talk(l, t, tool, dir, file, uri, tongue, wrong, line, col, about) catch e { check(t, "${tool}: a conversa", false, "${e}; veio: ${join(l.said[max(0, len(l.said) - 4)..], " | ")}") }
 	client_close(ws)
