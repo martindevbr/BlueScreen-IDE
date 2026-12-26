@@ -1,0 +1,63 @@
+# Trocar o BlueScreen em Rust pelo em Lychee
+
+Situação em 25/12/2026. Os detalhes estão em [LYCHEE.md](LYCHEE.md) e [LYCHEE-JANELA.md](LYCHEE-JANELA.md).
+
+**Ainda não junte este ramo ao `main`.** Um push lá publica uma versão, e o BlueScreen em Rust de cada usuário a instala sozinho, por cima de si mesmo. Falta o item 1 da lista abaixo.
+
+## O que faz igual
+
+As 116 rotas e os 4 WebSockets do núcleo em Rust, com a mesma tela: editor, busca, terminal, Git e SVN, linguagens, build e depurador, arquivos grandes, planilhas, plugins e loja, cofre, Automator e Agenda, janela, bandeja, "Abrir com", rede local, instalador. De 620 pedidos feitos aos dois, 573 têm a mesma resposta e 47 diferem de propósito.
+
+## Em números
+
+| | Rust | Lychee |
+|---|---|---|
+| Programa | 23,2 MB | **4,7 MB** |
+| Instalado, com a página | 25 MB (README) | **21 MB** |
+| Compilar do zero | 3 min 50 s | **menos de 1 s** |
+| Do início até o núcleo atender | 31 a 47 ms | 28 a 46 ms |
+| Memória do núcleo, parado | **3,2 MB** | 8,1 MB |
+| Memória do núcleo, projeto de 10.000 arquivos em uso | **14 MB** | 17 MB |
+| Busca de um texto comum | 19 ms | **4 ms** |
+| Abrir um projeto de 10.000 arquivos | **73 ms** | 116 ms |
+| Abrir e conferir 30 arquivos | **457 ms** | 626 ms |
+| Seis buscas juntas | **66 ms** | 114 ms |
+
+Memória, buscas e projeto: uma medida de hoje, com outros programas rodando. A janela (WebView2) gasta bem mais que o núcleo e é a mesma nos dois.
+
+## O que faz melhor
+
+- O texto que não foi salvo volta depois de uma queda.
+- Pergunta antes de confiar numa pasta. Projeto não confiado não roda nada sozinho.
+- Uma atualização que não abre se desfaz sozinha; o pacote tem de estar assinado. O Rust confere só a soma, que vem do mesmo lugar.
+- Rede local com HTTPS. Outro programa ou site neste PC não usa a IDE sem o segredo dela.
+- Dois salvamentos ao mesmo tempo: o segundo recebe um aviso em vez de apagar o primeiro.
+- Automator: "Mudou desde a última vez?" e "Quando um fluxo falhar"; um laço de 100.000 voltas leva 1,5 s, contra 9,2 s.
+
+## O que falta ou é diferente
+
+P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
+
+| # | O quê | Quem sente | Tamanho |
+|---|---|---|---|
+| 1 | **Chegar pela atualização do antigo.** Hoje a versão nova abre ao lado da antiga, que segue aberta; acha que roda do código-fonte; muda o endereço para a porta 4790; e "Desinstalar" abre a IDE | todos os que já usam | M |
+| 2 | **Atualizar pelo repositório.** Quem compila do código tinha `git pull`, compilação e reinício dentro da IDE; agora é à mão | quem instalou do código | M |
+| 3 | **App do Android.** Só fala HTTP e procura na porta 4748. Hoje é preciso ligar "Sem criptografia" e digitar o endereço | quem usa pelo celular | M |
+| 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
+| 5 | **Mais lento** ao abrir projeto e arquivos e em buscas juntas; 5 MB a mais de memória parado | pouco, em projetos grandes | M |
+| 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
+| 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
+| 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |
+| 9 | Dos 24 plugins da loja, só 8 foram instalados aqui | quem usa os outros | P |
+| 10 | Nome "BlueScreen Lychee" e versão `3.0.0-lychee.1`, até a troca | todos | P |
+
+Diferente de propósito: os dados ficam em `~/.bluescreen-lychee` e vêm do antigo por cópia, escolhida na primeira abertura; os fluxos ligados vêm desligados; a pergunta de confiança volta em cada pasta; o lint embutido lê o texto, sem árvore sintática, e na dúvida não acusa.
+
+## O que só o Martin pode dar
+
+1. **A chave das atualizações**, criada uma vez com `lychee run app/lychee/ferramentas/assinar.lych chave <arquivo>`, e uma cópia fora do PC. Quem a perde não atualiza mais ninguém.
+2. **O endereço das atualizações.** O pronto para usar é o do GitHub Releases, como hoje.
+3. **A segunda revisão do cofre**, antes de guardar segredos de verdade.
+4. **O celular, o segundo PC e as contas** dos itens 7 e 8.
+5. **O dia da troca:** juntar ao `main`. Até lá as duas versões convivem, e dá para experimentar esta ao lado e voltar.
+6. Se quiser, um certificado de assinatura de código: sem ele o Windows mostra "fornecedor desconhecido" no instalador, como hoje.

@@ -42,11 +42,7 @@ O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não mud
 
 O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets, a página, os scripts dos plugins e o preview. Não há uma lista de "métodos RPC": o `rpc.rs` é uma ponte que passa mensagens de LSP e DAP sem abrir o conteúdo.
 
-| | Rotas | WebSockets |
-|---|---|---|
-| Prontas | 111 | 3 |
-| Prontas em parte (o que falta está na tabela) | 1 | 0 |
-| Faltam (respondem 501 com aviso) | 4 | 1 |
+Todas respondem no núcleo novo. O que ainda falta para trocar uma versão pela outra está em [LYCHEE-TROCA.md](LYCHEE-TROCA.md).
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
@@ -144,7 +140,7 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 | | Rust | Lychee |
 |---|---|---|
-| Programa | 23,2 MB | 3,6 MB, com o Automator |
+| Programa | 23,2 MB | 4,7 MB, com o Automator |
 | Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
 | Do início até atender | 31 a 47 ms | 28 a 46 ms |
 | Memória parado (privada) | 3 MB | 8 MB (eram 30) |
