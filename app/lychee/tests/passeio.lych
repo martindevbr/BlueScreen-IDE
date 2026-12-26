@@ -55,7 +55,7 @@ fn stroll(t Trial) ! {
 	check(t, "a pergunta de confiança não volta", !longan.visible(p, "#trustDlg")?, "")
 	to_window(p, "{\"type\":\"welcome\",\"on\":false}")?
 	sleep(500)
-	move_to(h, 60, 60, 1100, 720)
+	move_to(h, 60, 60, 1000, 720)
 	sleep(900)
 	_both(t, p, "2-projeto")?
 	longan.eval(p, "openFile('src/app.js', 'editor')")?
@@ -68,7 +68,7 @@ fn stroll(t Trial) ! {
 	check(t, "tela cheia pela página", soon(5000, () => _shape(h)[..2] == [0, 0]), "${_shape(h)}")
 	longan.shot(p, "4-cheia")?
 	longan.eval(p, "desktop({ type: 'fullscreen', on: false }); void 0")?
-	check(t, "sair da tela cheia volta ao lugar", soon(5000, () => _shape(h) == [60, 60, 1100, 720]), "${_shape(h)}")
+	check(t, "sair da tela cheia volta ao lugar", soon(5000, () => _shape(h) == [60, 60, 1000, 720]), "${_shape(h)}")
 	tell(t, "studio", "{\"app\":\"\"}")
 	studio := page_of(t, o, "studio=")?
 	sleep(1500)

@@ -10,6 +10,7 @@ import "../win"
 import "barra.lych"
 import "chave.lych"
 import "fora.lych"
+import "nucleos.lych"
 
 // Um teste: a porta e a pasta de dados são só dele. `lab`: onde ficam os projetos de mentira, sem espaço no nome.
 struct Trial { name str  exe str  port int  lab str  home str  bar Bar  opened []Program  homes []str  bad int }
@@ -86,7 +87,8 @@ fn open_ide(t Trial, more []str) !Program { return open_with(t, more, make(map[s
 
 // Solto deste programa no que toca ao Lychee, para se ver o que ele deixa ao sair; o conjunto de begin_clean o encerra.
 fn open_with(t Trial, more []str, vars map[str]str) !Program {
-	dbg := _free_port()?
+	dbg := parse_int(option("--depurar", "0"))?
+	if dbg == 0 { dbg = _free_port()? }
 	if text := vars["DBG"] { dbg = parse_int(text)? }
 	cmd := [t.exe]
 	for m in more { append(cmd, m) }

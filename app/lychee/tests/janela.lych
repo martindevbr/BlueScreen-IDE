@@ -1,6 +1,7 @@
 // Os testes da janela de verdade, um de cada vez, fora da tela e numa estação à parte.
 //   lychee build app/lychee/tests/janela.lych -o target/janela.exe
-//   target\estacao.exe --tela target\janela.exe [--exe programa] [--porta 4830] [partes de nomes]     na raiz do repositório
+//   target\estacao.exe --tela target\janela.exe [--exe programa] [--porta 4830] [--depurar porta] [partes de nomes]     na raiz do repositório
+// --depurar: a porta de depuração já posta na máquina, onde o WebView2 não ouve a do teste (como administrador).
 // Os prints ficam em target/lab/prints. Portas: 4800 a 4898.
 
 import "std/fs"

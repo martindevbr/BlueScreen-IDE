@@ -49,10 +49,10 @@ fn _basics(t Trial, o Program, p longan.Page, dir str) ! {
 	longan.eval(p, "openProject(${json_quote(dir)})")?
 	longan.until(p, "o projeto aberto", "!!S.project")?
 	sleep(1000)
-	move_to(main_of(o)?.h, -19000, -19000, 1100, 700)
+	move_to(main_of(o)?.h, -19000, -19000, 1000, 700)
 	at := () => json_file(t.home + "\\window.json")
-	check(t, "lugar guardado", soon(4000, () => dig_int(at(), "w") == 1100 && dig_int(at(), "h") == 700 && dig_int(at(), "x") == -19000), json_text(at()))
-	check(t, "a página acompanha o tamanho", soon(3000, () => holds(p, "innerWidth === 1100 && innerHeight === 700")), "")
+	check(t, "lugar guardado", soon(4000, () => dig_int(at(), "w") == 1000 && dig_int(at(), "h") == 700 && dig_int(at(), "x") == -19000), json_text(at()))
+	check(t, "a página acompanha o tamanho", soon(3000, () => holds(p, "innerWidth === 1000 && innerHeight === 700")), "")
 	longan.shot(p, "projeto")?
 	longan.eval(p, "document.title = 'Título de teste'")?
 	check(t, "título", soon(2000, () => (first_of(pid, MAIN) or Window{}).title == "Título de teste"), "")
@@ -137,7 +137,7 @@ fn _tray(t Trial) ! {
 	o := open_with(t, [], {"BLUESCREEN_BANDEJA": "1"})?
 	p := started(t, o)?
 	sleep(400)
-	check(t, "o tamanho volta no próximo início", holds(p, "innerWidth === 1100 || BS_WELCOME === true"), text_of(p, "innerWidth + 'x' + innerHeight + ' ' + BS_WELCOME"))
+	check(t, "o tamanho volta no próximo início", holds(p, "innerWidth === 1000 || BS_WELCOME === true"), text_of(p, "innerWidth + 'x' + innerHeight + ' ' + BS_WELCOME"))
 	soon(5000, () => shown(o))
 	post_to(main_of(o)?.h, WM_CLOSE, 0, 0)
 	check(t, "fechar esconde na bandeja", soon(3000, () => !shown(o)) && alive(o), "")
