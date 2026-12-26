@@ -40,9 +40,15 @@ fn _answer(req Request, app App) !Response {
 	if starts_with(req.path, "/api/preview/") { return preview(app, req) }
 	if starts_with(req.path, "/plugins/") { return _bundle(app, req.path, _marked(app, req)) }
 	if !starts_with(req.path, "/api/") { return page(app, req) }
+	if starts_with(req.path, plugins.STREAM) { return plugins.stream(site(app), req.path, "", rede.known, http_gone(req)) catch e { _stream_no(e) } }
 	r := Req{app: app, http: req, name: req.path[5..], q: parse_query(req.query)}
 	if !paths_ok(r.q) { return refuse(403, "caminho de rede (\\\\servidor) não é aceito") }
 	return _route(r) catch e { _refusal(r, e) }
+}
+
+fn _stream_no(e str) Response {
+	o := base.oops_of(e)
+	return refuse(o.status, o.text)
 }
 
 fn _refusal(r Req, e str) Response {

@@ -1,78 +1,169 @@
-// Respostas que vão chegando aos poucos (os eventos de um plugin). O servidor HTTP da linguagem só manda respostas
-// prontas; para estas há uma porta à parte, só nesta máquina: a página recebe o endereço dela, com
-// uma chave que serve só para esta conversa, também quando o navegador se liga de novo (wwwroot/door.js).
+// Respostas que vão chegando aos poucos (os eventos de um plugin). Um EventSource não leva cabeçalho nenhum: a página pede
+// uma vez com o segredo dela e recebe um endereço com uma chave, que serve só para esta conversa, também quando o
+// navegador se liga de novo (wwwroot/door.js). Pela rede a chave só vale para a sessão e o aparelho que a pediram.
 
 import "std/crypto"
 import "std/encoding"
 import "std/http"
 import "std/net"
+import "../base"
 import "../guard"
 import "../hub"
 
-const _DOOR = "plugins-corrente"
+const STREAM = "/api/plugin/stream/"
+// Sem novidade do plugin, uma linha que o navegador ignora: é como cada lado descobre que o outro se foi.
+const _PULSE = 15000
 
-fn stream_door(s Site, route str, query str, origin str) !Response {
-	port := hub.alone(s.hub, _DOOR, 10000, () => {
-		if p := hub.get(s.hub, _DOOR) { return p }
-		l := net_listen(0)?
-		spawn(_wait_visits, s, l)
-		hub.put(s.hub, _DOOR, "${net_port(l)}", hub.ALWAYS)
-		return "${net_port(l)}"
-	})?
+// Quem escuta. `sid`, `ip`: a sessão e o endereço de um aparelho da rede; vazios, a página deste PC.
+struct Guest { sid str  ip str  known fn(hub.Hub, str, str) bool }
+
+struct _Talk { site Site  guest Guest  owner Owner  route str  query str }
+
+fn stream_key(s Site, route str, query str, g Guest) Response {
 	key := hex_encode(random_bytes(20))
-	hub.put(s.hub, "corrente:${key}", "${origin}\n${route}\n${query}", 43200000)
-	return Response{status: 204, headers: {"X-BlueScreen-Stream": "http://127.0.0.1:${port}/${key}", "Cache-Control": "no-store"}}
+	hub.put(s.hub, "corrente:${key}", "${g.sid} ${g.ip}\n${route}\n${query}", 43200000)
+	return Response{status: 204, headers: {"X-BlueScreen-Stream": STREAM + key, "Cache-Control": "no-store"}}
 }
 
-fn _wait_visits(s Site, l NetListener) {
-	while true {
-		c := net_accept(l) catch e {
-			sleep(200)
+// `path`: o endereço com a chave. `gone` fecha quando o navegador vai embora.
+fn stream(s Site, path str, ip str, known fn(hub.Hub, str, str) bool, gone chan int) !Response {
+	what := split(hub.touch(s.hub, "corrente:${path[len(STREAM)..]}") or "", "\n")
+	if len(what) != 3 { fail base.oops(403, "corrente vencida") }
+	who := split(what[0], " ")
+	if who[1] != ip { fail base.oops(403, "corrente vencida") }
+	t := _Talk{site: s, guest: Guest{sid: who[0], ip: ip, known: known}, owner: route_owner(s, what[1]) or fail base.oops(404, "nenhum plugin atende ${what[1]}"), route: what[1], query: what[2]}
+	if !_may_hear(t) { fail base.oops(403, "login necessário") }
+	c := net_connect("127.0.0.1", t.owner.port) catch e { fail base.oops(502, "O plugin ${t.owner.plugin} não respondeu (${e}).") }
+	chunked := _asked(c, t) catch e {
+		net_close(c)
+		fail base.oops(502, "O plugin ${t.owner.plugin} não respondeu (${e}).")
+	}
+	out := make(chan str, 64)
+	spawn(_flow, c, t, chunked, out, gone)
+	r := http_pieces("text/event-stream", out)
+	r.headers["Cache-Control"] = "no-store"
+	r.headers["X-Content-Type-Options"] = "nosniff"
+	return r
+}
+
+// A sessão pode acabar e o plugin ser desligado no meio da conversa.
+fn _may_hear(t _Talk) bool {
+	known := t.guest.known
+	return t.guest.ip == "" || (known(t.site.hub, t.guest.sid, t.guest.ip) && serves_lan(t.site, t.owner.plugin))
+}
+
+fn _url_bytes(s str) str {
+	out := []
+	for b in bytes(s) {
+		if b > ' ' && b < 127 { append(out, b) } else { push(out, "%" + upper(hex_encode([b]))) }
+	}
+	return str(out)
+}
+
+// O pedido ao plugin, escrito aqui: a leitura da biblioteca não deixa parar no meio de um silêncio. Diz se a resposta vem
+// em pedaços contados.
+fn _asked(c NetConn, t _Talk) !bool {
+	far := t.guest.ip != ""
+	head := "GET ${_url_bytes("/api/${t.route}")}"
+	if t.query != "" { head += "?" + _url_bytes(t.query) }
+	head += " HTTP/1.1\r\nHost: 127.0.0.1:${t.owner.port}\r\nAccept: text/event-stream\r\nConnection: close\r\n"
+	for k, v in _headers(t.site, false, far, "") { head += "${k}: ${v}\r\n" }
+	net_write(c, head + "\r\n")?
+	first := split(net_read_line(c)?, " ")
+	chunked := false
+	for i in 0..200 {
+		l := lower(net_read_line(c)?)
+		if l == "" {
+			if len(first) < 2 || first[1] != "200" { fail "respondeu ${join(first, " ")}" }
+			return chunked
+		}
+		if starts_with(l, "transfer-encoding:") { chunked = contains(l, "chunked") }
+	}
+	fail "cabeçalhos demais"
+}
+
+fn _flow(c NetConn, t _Talk, chunked bool, out chan str, gone chan int) {
+	guard.safe("a corrente de um plugin", () => { _relay(c, t, chunked, out, gone) catch _e { } })
+	net_close(c)
+	close(out)
+}
+
+fn _relay(c NetConn, t _Talk, chunked bool, out chan str, gone chan int) ! {
+	d := Chunks{}
+	last := "\n"
+	spoke := time_ms()
+	checked := spoke
+	while select(gone, 0) < 0 {
+		now := time_ms()
+		if now - checked > 2000 {
+			checked = now
+			if !_may_hear(t) { return }
+		}
+		if !net_wait(c, 500)? {
+			// só entre duas linhas: no meio de uma, estragaria o evento
+			if now - spoke > _PULSE && ends_with(last, "\n") {
+				send(out, ":\n")
+				spoke = now
+			}
 			continue
 		}
-		spawn(_visit, s, c)
-	}
-}
-
-fn _visit(s Site, c NetConn) {
-	if !guard.safe("a corrente de um plugin", () => _visit_now(s, c)) {
-		net_close(c)
-	}
-}
-
-fn _visit_now(s Site, c NetConn) {
-	_serve(s, c) catch e { }
-	net_close(c)
-}
-
-fn _serve(s Site, c NetConn) ! {
-	net_timeout(c, 10000)?
-	first := split(net_read_line(c)?, " ")
-	n := 0
-	while net_read_line(c)? != "" {
-		n += 1
-		if n > 100 { return }
-	}
-	key := "?"
-	if len(first) == 3 && first[0] == "GET" && len(first[1]) > 1 { key = first[1][1..] }
-	what := split(hub.touch(s.hub, "corrente:${key}") or "", "\n")
-	if len(what) != 3 {
-		net_write(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?
-		return
-	}
-	o := route_owner(s, what[1]) or return
-	http_timeout(0)
-	r := http_stream("GET", _url(o, what[1], what[2]), _headers(s, false, false, ""), "")?
-	net_write(c, "HTTP/1.1 ${r.status} OK\r\nContent-Type: ${replace(r.type, "\n", "")}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: ${what[0]}\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n") catch e {
-		http_stop(r)
-		return
-	}
-	net_timeout(c, 30000) catch e { }
-	while p := http_piece(r)? {
-		net_write(c, p) catch e {
-			// a página fechou: o plugin também fica sabendo
-			http_stop(r)
-			return
+		part := net_read_some(c)?
+		if part == "" { return }
+		if chunked { part = unchunk(d, part)? }
+		if part != "" {
+			send(out, part)
+			last = part
+			spoke = now
 		}
+		if d.over { return }
 	}
+}
+
+// O corpo em pedaços contados de HTTP/1.1, lido como vier. `left`: quanto falta do pedaço, com a quebra de linha do fim.
+struct Chunks { rest str  left int  over bool }
+
+fn unchunk(d Chunks, more str) !str {
+	d.rest += more
+	out := []
+	while !d.over && d.rest != "" {
+		if d.left > 0 {
+			n := min(d.left, len(d.rest))
+			// os dois últimos bytes são a quebra de linha
+			push(out, d.rest[..min(n, max(0, d.left - 2))])
+			d.rest = d.rest[n..]
+			d.left -= n
+			continue
+		}
+		at := find(d.rest, "\n")
+		if at < 0 {
+			if len(d.rest) > 1000 { fail "pedaço sem tamanho" }
+			break
+		}
+		size := trim(split(d.rest[..at], ";")[0])
+		if size == "" || len(size) > 7 { fail "pedaço sem tamanho" }
+		n := 0
+		for b in bytes(lower(size)) {
+			v := find("0123456789abcdef", chr(int(b)))
+			if v < 0 { fail "pedaço sem tamanho" }
+			n = n * 16 + v
+		}
+		d.rest = d.rest[at + 1..]
+		if n == 0 { d.over = true } else { d.left = n + 2 }
+	}
+	return str(out)
+}
+
+test "pedaços contados, cortados em qualquer lugar" {
+	whole := "5\r\ndata:\r\n3;x=1\r\n a\n\r\n1\r\n\n\r\n0\r\n\r\n"
+	for step in 1..len(whole) + 1 {
+		d := Chunks{}
+		got := ""
+		at := 0
+		while at < len(whole) {
+			got += unchunk(d, whole[at..min(len(whole), at + step)])?
+			at += step
+		}
+		assert got == "data: a\n\n" && d.over
+	}
+	for bad in ["zz\r\n", "\r\n", "fffffffff\r\n", repeat("1", 2000)] { assert error_of(unchunk(Chunks{}, bad)) != none }
 }

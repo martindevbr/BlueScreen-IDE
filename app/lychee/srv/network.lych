@@ -211,10 +211,12 @@ fn from_lan(req Request, app App) !Response {
 	if !starts_with(path, "/api/") && !starts_with(path, "/plugins/") { return page(app, req) }
 	if !same_site(req.headers, _way(n) + "://", host) { return refuse(403, "origem não permitida") }
 	if path == "/api/login" { return _login(req, app, ip) }
+	if starts_with(path, plugins.STREAM) { return plugins.stream(site(app), path, ip, rede.known, http_gone(req)) catch e { _stream_no(e) } }
 	r := Req{app: app, http: req, name: path[min(len(path), 5)..], q: parse_query(req.query), far: true, ip: ip}
 	// um endpoint do Automator é chamado por programas, que não digitam PIN: é o fluxo que diz se aceita a rede
 	if path == "/api/automator/hook" { return _route(r) catch e { _refusal(r, e) } }
 	sid := rede.holder(app.hub, ip, s => _key_ok(Lock{key: s}, req))
+	r.sid = sid
 	if path == "/api/session" { return ok("{\"remote\":true,\"authed\":${sid != ""}}") }
 	if sid == "" { return refuse(401, "login necessário") }
 	if starts_with(path, "/plugins/") {

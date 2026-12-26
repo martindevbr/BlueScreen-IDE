@@ -86,7 +86,7 @@ function finish() {
 
 if (!S.remote && !DOC && !STUDIO) {
   bs.actions.add({ label: 'Trazer do BlueScreen antigo', icon: ARROW, run: () => open(false) });
-  bs.hooks.on('app:started', async () => { try { if (!netAway && (await api('mudanca', { offer: 1 }, { quiet: true })).offer) open(true); } catch {} });
+  bs.hooks.on('app:started', async () => { try { if (!netAway && !S.remote && (await api('mudanca', { offer: 1 }, { quiet: true })).offer) open(true); } catch {} });
 }
 bs.mudanca = { open: () => open(false) };
 })(window.BS);

@@ -6,7 +6,7 @@ import "../base"
 
 const H_TOKEN = "x-bluescreen-token"
 
-struct Ask { method str  route str  query str  body str  type str  internal bool  far bool }
+struct Ask { method str  route str  query str  body str  type str  internal bool  far bool  guest Guest }
 
 fn _headers(s Site, internal bool, far bool, type str) map[str]str {
 	h := {H_TOKEN: s.token, "x-bluescreen-remote": "0", "x-bluescreen-internal": "0"}
@@ -21,16 +21,14 @@ fn _url(o Owner, route str, query str) str {
 	return "http://127.0.0.1:${o.port}/api/${route}?${query}"
 }
 
-// A resposta como o plugin a deu. Uma que vai chegando aos poucos (text/event-stream) sai por `stream_door`.
-fn pass(s Site, o Owner, a Ask, origin str) !Response {
+// A resposta como o plugin a deu. Uma que vai chegando aos poucos (text/event-stream) sai por `stream`.
+fn pass(s Site, o Owner, a Ask) !Response {
 	// um plugin pode demorar o quanto quiser: quem desiste é a página
 	http_timeout(0)
 	r := http_stream(a.method, _url(o, a.route, a.query), _headers(s, a.internal, a.far, a.type), a.body) catch e { fail base.oops(502, "O plugin ${o.plugin} não respondeu (${e}). Recarregue os plugins na aba Plugins.") }
 	if starts_with(r.type, "text/event-stream") && a.method == "GET" {
 		http_stop(r)
-		// a porta das correntes só existe nesta máquina
-		if a.far { fail base.oops(501, "o plugin ${o.plugin} manda esta resposta aos poucos, e isso ainda não passa pela rede") }
-		return stream_door(s, a.route, a.query, origin)?
+		return stream_key(s, a.route, a.query, a.guest)
 	}
 	body := []
 	while p := http_piece(r) catch e { fail base.oops(502, "O plugin ${o.plugin} parou no meio da resposta (${e}).") } { push(body, p) }

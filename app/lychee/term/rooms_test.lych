@@ -1,3 +1,4 @@
+import "std/fs"
 import "../win"
 import "../hub"
 
@@ -9,6 +10,41 @@ test "o fim da saída, sem cortar um comando" {
 	got := kept_text(t)
 	assert starts_with(got, "\x1b[?1049h\x1b[31m0123") && !contains(got, "2004") && ends_with(got, line)
 	assert t.size <= KEPT + KEPT / 2 && t.size > KEPT / 2
+}
+
+test "sem linhas nem comandos, o fim fica" {
+	t := Tail{}
+	for _i in 0..2000 { keep_part(t, repeat("ã", 500) + "b") }
+	got := kept_text(t)
+	assert len(got) >= KEPT && ends_with(got, "ãb") && (starts_with(got, "ã") || starts_with(got, "b"))
+}
+
+// Quem traz os recados é quem leva a saída: se ele esperasse aqui, ninguém mais andaria.
+test "muitas mudanças de tamanho no meio de uma saída grande" {
+	d := win.temp_dir("term-rajada")
+	write_file(d + "\\g.txt", repeat("uma linha comprida de texto para encher a saída\r\n", 60000))?
+	r := rooms_start()
+	cmd := filter(shells(hub.hub_start(), false), s => s.id == "cmd")[0]
+	p := win.pty_open(cmd.program, [], d, _environment(cmd), 80, 25)?
+	room := _find_room(r, _start(r, Open{shell: cmd, dir: d, cols: 80, rows: 25}, p)) or return
+	view := make(chan Said, 64)
+	_tell(room.acts, Join(1, view))
+	_until(view, "\x1b[6n")
+	send(room.keys, "\x1b[1;1Rtype g.txt\r")
+	sleep(1500)
+	through := make(chan int, 1)
+	spawn(_resize_much, room.acts, through)
+	assert (recv(through, 5000) or 0) == 4000
+	send(room.keys, "echo fi^m\r")
+	assert !contains(_until(view, "\nfim"), "<nada mais>")
+	_tell(room.acts, End)
+	for _s in view { }
+	win.delete_all(d)
+}
+
+fn _resize_much(acts chan Act, through chan int) {
+	for _i in 0..4000 { _tell(acts, Size(80, 25)) }
+	send(through, 4000)
 }
 
 fn _until(view chan Said, part str) str {

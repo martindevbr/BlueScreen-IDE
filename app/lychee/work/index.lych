@@ -67,11 +67,11 @@ fn _kept(h hub.Hub, eye watch.Watcher, project str, key str) ?Summary {
 	return x
 }
 
-// `list`: os caminhos que a lista já tem, um por linha. Uma pasta que chega cheia avisa só dela mesma.
+// Só não é novidade o texto que a lista já tem e continua ali. Na dúvida é: `list` não traz os binários nem os grandes, e
+// uma pasta avisa só dela mesma, também quando outra de mesmo nome toma o lugar.
 fn _news(list str, project str, path str) bool {
-	at := on_disk(project, path)
-	if win.folder(at) { return !contains(list, "\n${path}/") && len(win.list(at)) > 0 }
-	return contains(list, "\n${path}\n") != win.regular(at) || contains(list, "\n${path}/")
+	if any(split(path, "/"), ignored) { return false }
+	return !contains(list, "\n${path}\n") || !win.regular(on_disk(project, path))
 }
 
 fn _sweep(h hub.Hub, project str, fresh bool, tmp str, out chan Summary) {

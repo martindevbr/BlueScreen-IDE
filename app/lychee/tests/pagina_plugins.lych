@@ -24,6 +24,11 @@ fn _plugins(x Ide) ! {
 	longan.until(p, "uma corrente aberta", "api('corrente/abertas').then(r => r.abertas === 1)")?
 	longan.eval(p, "E.close()")?
 	longan.until(p, "a corrente fechada", "api('corrente/abertas').then(r => r.abertas === 0)")?
+	// fechar também vale para uma que está em silêncio
+	longan.eval(p, "got = []; E = new EventSource('/api/corrente/eventos?mudo=1'); E.onmessage = m => got.push(m.data); 1")?
+	longan.until(p, "o único evento", "got.length === 1")?
+	longan.eval(p, "E.close()")?
+	longan.until(p, "a corrente calada fechada", "api('corrente/abertas').then(r => r.abertas === 0)")?
 
 	seen := api_with(x, "lint", "{file: 'x.eco'}", "")?
 	assert base.text_at(seen, "tool") == "eco" && len(base.items_at(seen, "problems")) == 2

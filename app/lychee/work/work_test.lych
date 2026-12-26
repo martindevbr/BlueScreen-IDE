@@ -60,6 +60,23 @@ test "árvore, índice e busca" {
 	win.move(d + "\\cheia", d + "-fora\\cheia")?
 	sleep(200)
 	assert index_of(h, eye, d, false, tmp)?.files == 6
+	// outra pasta de mesmo nome no lugar da primeira
+	_put(d, "troca/velho.txt", "1")?
+	_put(d + "-fora", "troca/novo.txt", "1")?
+	assert contains(index_list(index_of(h, eye, d, true, tmp)?)?, "troca/velho.txt")
+	win.move(d + "\\troca", d + "-fora\\antiga")?
+	win.move(d + "-fora\\troca", d + "\\troca")?
+	sleep(200)
+	names := index_list(index_of(h, eye, d, false, tmp)?)?
+	assert contains(names, "troca/novo.txt") && !contains(names, "troca/velho.txt")
+	// um binário, que a busca não lê mas a lista mostra
+	_put(d, "logo.png", "x")?
+	sleep(200)
+	assert contains(index_list(index_of(h, eye, d, false, tmp)?)?, "logo.png")
+	win.erase(d + "\\logo.png")
+	sleep(200)
+	assert !contains(index_list(index_of(h, eye, d, false, tmp)?)?, "logo.png")
+	win.delete_all(d + "\\troca")
 	win.delete_all(d + "-fora")
 	// quem desiste no meio para a busca
 	many := []
