@@ -1,6 +1,7 @@
 // As execuções: cada uma tem a sua thread, que roda os passos e conta tudo a uma thread só (`_keep`), dona da lista. A
 // página lê a saída aos poucos, para uma execução ou manda o que se digita no console para o programa.
 
+import "std/proc"
 import "std/regex"
 import "../base"
 import "../guard"
@@ -13,13 +14,13 @@ const PIECE = 5000
 
 struct Order { dir str  title str  root str  head str  steps []Step  interactive bool }
 
-struct _Run { id int  dir str  title str  steps []str  lines []str  first int  tail str  status str  started float  ended float  exit int  step int  child ?win.Child  stopped bool  interactive bool  input ?chan str }
+struct _Run { id int  dir str  title str  steps []str  lines []str  first int  tail str  status str  started float  ended float  exit int  step int  proc ?Proc  stopped bool  interactive bool  input ?chan str }
 
 // O que se diz sobre uma execução. As respostas são o que quem pergunta precisa esperar.
 enum _What {
 	Said(str)
 	AtStep(int, chan bool)
-	Running(win.Child, chan str)
+	Running(Proc, ?chan str)
 	Ended(chan bool)
 	Over(int)
 	Read(int, chan ?str)
@@ -129,14 +130,14 @@ fn _about(r _Run, what _What) {
 			if !r.stopped { r.step = n }
 			send(reply, !r.stopped)
 		}
-		Running(c, input) {
-			r.child = c
-			if c.input != 0 { r.input = input }
+		Running(p, input) {
+			r.proc = p
+			r.input = input
 			// parada pedida entre um passo e outro
-			if r.stopped { win.child_stop(c) }
+			if r.stopped { proc_stop(p, 0) }
 		}
 		Ended(reply) {
-			r.child = none
+			r.proc = none
 			if i := r.input { close(i) }
 			r.input = none
 			_flush(r)
@@ -148,7 +149,7 @@ fn _about(r _Run, what _What) {
 		}
 		Halt(reply) {
 			r.stopped = true
-			if c := r.child { win.child_stop(c) }
+			if p := r.proc { proc_stop(p, 0) }
 			send(reply, r.id != 0)
 		}
 		Type(text, reply) {
@@ -261,81 +262,37 @@ fn _step(inbox chan Msg, id int, o Order, s Step) int {
 		_tell(inbox, id, "[BlueScreen] ${s.program} não encontrado. Instale ou adicione ao PATH.\n")
 		return -1
 	}
-	c := win.child_start(s.program, s.args, win.ChildOptions{dir: base.opt(s.cwd) or o.root, vars: s.env, no_input: !o.interactive}) catch e {
+	c := win.child_start(s.program, s.args, RunOptions{dir: base.opt(s.cwd) or o.root, env: s.env, leaves: true}) catch e {
 		_tell(inbox, id, "[BlueScreen] Falha ao iniciar: ${e}\n")
 		return -1
 	}
-	input := make(chan str)
-	typed := make(chan int, 1)
-	spawn(_feed, c, input, typed)
-	send(inbox, About(id, Running(c, input)))
+	if o.interactive { send(inbox, About(id, Running(c.proc, c.input))) } else {
+		close(c.input)
+		send(inbox, About(id, Running(c.proc, none)))
+	}
 	_listen(inbox, id, c, o.interactive)
-	code := win.child_wait(c, -1) or -1
+	code := proc_wait(c.proc, -1) or -1
 	// ninguém mais escreve nem manda parar depois desta resposta
 	_asked(inbox, id, reply => Ended(reply))
-	if c.input == 0 { close(input) }
-	recv(typed) or 0
-	win.child_free(c, true)
 	return code
 }
 
-fn _feed(c win.Child, input chan str, done chan int) {
-	if !guard.safe("a entrada de uma execução", () => _feed_now(c, input, done)) {
-		close(done)
-	}
-}
-
-fn _feed_now(c win.Child, input chan str, done chan int) {
-	for t in input { win.child_write(c, t) }
-	send(done, 1)
-}
-
-fn _wait_end(c win.Child, done chan int) {
-	if !guard.safe("a espera de uma execução", () => _wait_end_now(c, done)) {
-		close(done)
-	}
-}
-
-fn _wait_end_now(c win.Child, done chan int) { send(done, win.child_wait(c, -1) or -1) }
-
-// Passa a saída adiante até ela acabar. Um neto que ficou vivo segura os canos do programa que já saiu: passado um
-// segundo sem novidade, a leitura é solta.
-fn _listen(inbox chan Msg, id int, c win.Child, live bool) {
-	done := make(chan int, 1)
-	from := [make(chan str, 64), make(chan str, 64)]
-	spawn(win.child_pump, c.output, from[0])
-	spawn(win.child_pump, c.errors, from[1])
-	spawn(_wait_end, c, done)
+// Passa a saída adiante até ela acabar.
+fn _listen(inbox chan Msg, id int, c ProcOpen, live bool) {
+	from := [c.out, c.err]
 	rest := [win.Lines{}, win.Lines{}]
 	open := 2
-	gone := false
-	// um canal que acabou dá lugar a um em que nunca chega nada
-	ended := done
-	ms := 60000
 	while open > 0 {
-		i := select(from[0], from[1], ended, ms)
-		if i == 2 {
-			recv(ended) or 0
-			gone = true
-			ms = 1000
-			ended = make(chan int)
-		} else if i < 0 {
-			if gone {
-				win.child_cut(c.output)
-				win.child_cut(c.errors)
-			}
-		} else {
-			part := recv(from[i]) catch e {
-				for l in win.lines_end(rest[i]) { _tell(inbox, id, l) }
-				from[i] = make(chan str)
-				open -= 1
-				continue
-			}
-			_pass(inbox, id, rest[i], part, live)
+		i := select(from[0], from[1])
+		part := recv(from[i]) catch _e {
+			for l in win.lines_end(rest[i]) { _tell(inbox, id, l) }
+			// um canal que acabou dá lugar a um em que nunca chega nada
+			from[i] = make(chan str)
+			open -= 1
+			continue
 		}
+		_pass(inbox, id, rest[i], part, live)
 	}
-	// a espera pelo fim ainda usa o processo
-	if !gone { recv(done) or 0 }
 }
 
 fn _pass(inbox chan Msg, id int, s win.Lines, part str, live bool) {

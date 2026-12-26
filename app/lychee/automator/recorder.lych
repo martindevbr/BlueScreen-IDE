@@ -1,6 +1,7 @@
 // Gravar passos: a pessoa usa o site, e cada clique vira um passo do nó. A gravação vive no núcleo, numa thread só dela,
 // uma por vez; a página pergunta de tempos em tempos o que chegou. O gravador é o nosso (nó Navegador, scripts/gravador.js
 // dentro da página) ou o programa que um plugin traz (`record` no automator.json dele).
+import "std/proc"
 import "../guard"
 import "../hub"
 import "../win"
@@ -59,7 +60,7 @@ fn _record_start(d Desk, v Val, x Specs) !str {
 	r := Recording{h: d.hub, id: new_id()}
 	hub.put(d.hub, _RECORDING, r.id, HOUR)
 	if flag(how, "core") { spawn(_record_site, d.file, r, trimmed(get(v, "params"), "url")) } else {
-		c := win.child_start(_plugin_program(s), args, win.ChildOptions{dir: word(s, "dir")}) catch e { fail oops(500, "não deu para abrir o gravador (${_plugin_program(s)}): ${e}") }
+		c := win.child_start(_plugin_program(s), args, RunOptions{dir: word(s, "dir")}) catch e { fail oops(500, "não deu para abrir o gravador (${_plugin_program(s)}): ${e}") }
 		spawn(_record_program, c, r, val_text(Obj({"params": get(v, "params"), "data": get(s, "data")})) + "\n")
 	}
 	return "{\"id\":${quoted(r.id)}}"
@@ -67,28 +68,24 @@ fn _record_start(d Desk, v Val, x Specs) !str {
 
 // O programa de um plugin manda um JSON por linha. Fechar a entrada dele é o aviso para sair; se não sair em 4 segundos,
 // é encerrado.
-fn _record_program(c win.Child, r Recording, first str) {
+fn _record_program(c ProcOpen, r Recording, first str) {
 	if !guard.safe("a gravação", () => _record_program_now(c, r, first)) {
-		win.child_stop(c)
-		win.child_free(c, false)
+		proc_stop(c.proc, 0)
 		_record_over(r, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
 }
 
-fn _record_program_now(c win.Child, r Recording, first str) {
-	err := make(chan str)
-	spawn(_drain, c.errors, err)
-	win.child_write(c, first)
+fn _record_program_now(c ProcOpen, r Recording, first str) {
+	send(c.input, first)
 	leave := [0]
 	read_lines(c, fn() {
 		if leave[0] == 0 && _record_halted(r) {
-			win.child_close_input(c)
+			close(c.input)
 			leave[0] = time_ms() + 4000
 		}
-		if leave[0] != 0 && time_ms() > leave[0] { win.child_stop(c) }
+		if leave[0] != 0 && time_ms() > leave[0] { proc_stop(c.proc, 0) }
 	}, l => _record_line(r, val_parse(l) or return))
-	why := clean(win.console_text(recv(err, 2000) or ""))
-	win.child_free(c, false)
+	why := clean(win.console_text(win.all_of(c.err)))
 	_record_over(r, why)
 }
 

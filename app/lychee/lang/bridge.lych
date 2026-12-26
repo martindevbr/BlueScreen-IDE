@@ -4,6 +4,7 @@
 
 import "std/json"
 import "std/net"
+import "std/proc"
 import "std/ws"
 import "../base"
 import "../guard"
@@ -13,7 +14,7 @@ import "../win"
 struct Link { tool Tool  root str  home str  port int }
 
 // Para onde vai o que a página manda: a entrada do programa ou a conexão com ele.
-struct _Way { child win.Child  socket int }
+struct _Way { proc ?Proc  input chan str  out chan str  socket int }
 
 fn _tell_error(ws Ws, text str) ! { ws_send(ws, "{\"bs\":\"error\",\"message\":${base.quote(text)}}")? }
 
@@ -63,8 +64,7 @@ fn session(ws Ws, x Link) ! {
 			return
 		}
 		ws_send(ws, "{\"bs\":\"ready\",\"name\":${base.quote(x.tool.name)},\"port\":${x.port}}")?
-		none_ := make(chan str)
-		_run(ws, x, _Way{child: win.Child{}, socket: s}, none_)
+		_run(ws, x, _Way{input: make(chan str), out: make(chan str, 64), socket: s}, make(chan str))
 		return
 	}
 	port := 0
@@ -81,34 +81,31 @@ fn session(ws Ws, x Link) ! {
 			return
 		}
 	}
-	c := win.child_start(program, args, win.ChildOptions{dir: x.root}) catch e {
+	c := win.child_start(program, args, RunOptions{dir: x.root}) catch e {
 		_tell_error(ws, "não deu para iniciar ${x.tool.name}: ${e}")?
 		return
 	}
-	notes := make(chan str, 64)
-	spawn(win.child_pump, c.errors, notes)
-	way := _Way{child: c}
+	way := _Way{proc: c.proc, input: c.input, out: c.out}
 	if x.tool.tcp {
-		way.socket = _wait_port(x, c, port, notes)
+		way.socket = _wait_port(x, c, port)
 		if way.socket == 0 {
 			_tell_error(ws, "${x.tool.name} não abriu a porta ${port}") catch e { }
-			_end_child(c, 0)
-			_drain(notes)
+			proc_stop(c.proc, 0)
 			return
 		}
 	}
-	ws_send(ws, "{\"bs\":\"ready\",\"pid\":${c.pid},\"name\":${base.quote(x.tool.name)},\"port\":${port}}") catch e { }
-	_run(ws, x, way, notes)
+	ws_send(ws, "{\"bs\":\"ready\",\"pid\":${c.proc.id},\"name\":${base.quote(x.tool.name)},\"port\":${port}}") catch e { }
+	_run(ws, x, way, c.err)
 }
 
 // Um depurador por TCP leva um instante para abrir a porta; se ele sair antes, não adianta esperar.
-fn _wait_port(x Link, c win.Child, port int, notes chan str) int {
+fn _wait_port(x Link, c ProcOpen, port int) int {
 	said := win.Lines{}
 	for i in 0..100 {
 		s := win.local_connect(port)
 		if s != 0 { return s }
-		if win.child_wait(c, 0) != none { return 0 }
-		part := recv(notes, 100) or ""
+		if proc_wait(c.proc, 0) != none { return 0 }
+		part := recv(c.err, 100) or ""
 		for l in win.lines_of(said, part) { base.note(x.home, "[${x.tool.id}] ${l}") }
 	}
 	return 0
@@ -118,60 +115,54 @@ fn _drain(c chan str) {
 	while true { recv(c, 5000) or break }
 }
 
-// O que vai para a ferramenta passa por aqui, numa thread própria: um programa que não lê não prende a sessão.
-fn _writer(way _Way, texts chan str) {
-	guard.safe("a conversa com uma ferramenta", () => _writer_now(way, texts))
-}
-
-fn _writer_now(way _Way, texts chan str) {
-	for t in texts {
-		if way.socket != 0 { win.socket_write(way.socket, t) } else { win.child_write(way.child, t) }
-	}
-	// ver o fim da entrada é o que faz a maioria sair
-	if way.child.process != 0 { win.child_close_input(way.child) }
+// O que vai para uma conexão passa por aqui, numa thread própria: um programa que não lê não prende a sessão.
+fn _writer(socket int, texts chan str) {
+	guard.safe("a conversa com uma ferramenta", () => {
+		for t in texts { win.socket_write(socket, t) }
+	})
 }
 
 fn _run(ws Ws, x Link, way _Way, notes chan str) {
-	out := make(chan str, 64)
-	texts := make(chan str, 1024)
-	if way.socket != 0 { spawn(win.socket_pump, way.socket, out) } else { spawn(win.child_pump, way.child.output, out) }
-	writer := spawn(_writer, way, texts)
-	_talk(ws, x, way, out, texts, notes) catch e { }
-	close(texts)
-	// o fim da conversa: um instante para a ferramenta sair sozinha, depois sai com tudo que abriu
-	if way.child.process != 0 { _end_child(way.child, 1500) }
-	if way.socket != 0 { win.socket_end(way.socket) }
-	_drain(out)
-	if way.child.process != 0 {
-		_drain(notes)
-		if way.socket != 0 { win.child_cut(way.child.output) }
+	if way.socket == 0 {
+		_talk(ws, x, way, notes) catch _e { }
+		_end(way)
+		return
 	}
+	texts := make(chan str, 1024)
+	out := make(chan str, 64)
+	spawn(win.socket_pump, way.socket, out)
+	writer := spawn(_writer, way.socket, texts)
+	_talk(ws, x, _Way{proc: way.proc, input: texts, out: out}, notes) catch _e { }
+	close(texts)
+	_end(way)
+	win.socket_end(way.socket)
+	_drain(out)
 	wait(writer)
-	// a entrada quem fechou foi ela
-	way.child.input = 0
-	if way.socket != 0 { win.socket_free(way.socket) }
-	if way.child.process != 0 { win.child_free(way.child, false) }
+	win.socket_free(way.socket)
 }
 
-fn _end_child(c win.Child, patience int) {
-	if win.child_wait(c, patience) == none { win.child_stop(c) }
-	win.child_stop(c)
+// Ver o fim da entrada é o que faz a maioria sair: um instante para isso, depois sai com tudo que abriu.
+fn _end(way _Way) {
+	close(way.input)
+	if p := way.proc {
+		proc_wait(p, 1500)
+		proc_stop(p, 0)
+	}
 }
 
-fn _talk(ws Ws, x Link, way _Way, out chan str, texts chan str, notes chan str) ! {
+fn _talk(ws Ws, x Link, way _Way, notes chan str) ! {
 	msgs := ws_messages(ws)
 	f := frames_new()
 	said := win.Lines{}
 	errors := notes
-	if way.child.process == 0 { errors = make(chan str) }
 	while true {
-		i := select(msgs, out, errors)
-		if i == 0 { send(texts, frame(recv(msgs)?)) }
+		i := select(msgs, way.out, errors)
+		if i == 0 { send(way.input, frame(recv(msgs)?)) }
 		if i == 1 {
-			part := recv(out) catch e {
+			part := recv(way.out) catch e {
 				code := "null"
-				if way.child.process != 0 {
-					if n := win.child_wait(way.child, 3000) { code = "${n}" }
+				if p := way.proc {
+					if n := proc_wait(p, 3000) { code = "${n}" }
 				}
 				ws_send(ws, "{\"bs\":\"exit\",\"code\":${code}}")?
 				return

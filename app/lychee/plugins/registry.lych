@@ -2,6 +2,7 @@
 // Ligar, desligar ou recarregar passa por aqui, um de cada vez; só quem mudou é reiniciado.
 
 import "std/json"
+import "std/proc"
 import "../base"
 import "../hub"
 import "../win"
@@ -81,7 +82,7 @@ fn _load(s Site, old _State, again bool, without str) !_State {
 	// quem pode ficar como está
 	for l in old.live {
 		p := filter(all_, x => x.id == l.run.id)
-		if !again && len(p) == 1 && p[0].id != without && p[0].broken == "" && !contains(off, p[0].id) && _stamp(p[0]) == l.stamp && win.child_wait(l.run.child, 0) == none {
+		if !again && len(p) == 1 && p[0].id != without && p[0].broken == "" && !contains(off, p[0].id) && _stamp(p[0]) == l.stamp && proc_wait(l.run.proc, 0) == none {
 			runs[l.run.id] = l
 			append(kept, l.run.id)
 		} else { stop_server(s, l.run) }
@@ -104,7 +105,7 @@ fn _load(s Site, old _State, again bool, without str) !_State {
 			if u := ups[p.id] {
 				r := started(s, u, until) catch e {
 					why[p.id] = e
-					Running{child: win.Child{}}
+					Running{}
 				}
 				if r.port != 0 { runs[p.id] = _Live{run: r, stamp: _stamp(p), said: r.routes} }
 			}

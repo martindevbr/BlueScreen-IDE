@@ -2,6 +2,7 @@
 // escreve na entrada e encerra. Uma thread guarda todos; terminado, dá para ler o fim por cinco minutos.
 
 import "std/json"
+import "std/proc"
 import "../base"
 import "../guard"
 import "../hub"
@@ -10,16 +11,16 @@ import "../win"
 
 struct _Chunk { n int  s str  t str }
 
-struct _Proc { id int  plugin str  label str  chunks []_Chunk  size int  next int  done bool  code int  ended int  child win.Child  input bool }
+struct _Proc { id int  plugin str  label str  chunks []_Chunk  size int  next int  done bool  code int  ended int  proc Proc  input ?chan str }
 
 struct _Reader { id int  since int  until int  reply chan str }
 
-struct Look { found bool  child win.Child  input bool }
+struct Look { found bool  proc Proc  input ?chan str }
 
 enum _Msg {
-	Begin(str, str, win.Child, chan int)
+	Begin(str, str, ProcOpen, chan int)
 	Said(int, str, str)
-	Over(int, int, chan bool)
+	Over(int, int)
 	Read(int, str, int, int, chan str)
 	List(str, chan str)
 	Find(int, str, chan Look)
@@ -89,9 +90,9 @@ fn _keep(inbox chan _Msg) {
 
 fn _handle(a _All, m _Msg) {
 	match m {
-		Begin(plugin, label, child, reply) {
+		Begin(plugin, label, c, reply) {
 			a.last += 1
-			append(a.list, _Proc{id: a.last, plugin: plugin, label: label, child: child, input: true})
+			append(a.list, _Proc{id: a.last, plugin: plugin, label: label, proc: c.proc, input: c.input})
 			send(reply, a.last)
 		}
 		Said(id, stream, text) {
@@ -106,16 +107,13 @@ fn _handle(a _All, m _Msg) {
 			}
 			_answer(a, id)
 		}
-		Over(id, code, reply) {
-			open := false
+		Over(id, code) {
 			if p := _find_proc(a, id) {
-				open = p.input
-				p.input = false
+				_shut(p)
 				p.done = true
 				p.code = code
 				p.ended = time_ms()
 			}
-			send(reply, open)
 			_answer(a, id)
 		}
 		Read(id, plugin, since, until, reply) {
@@ -131,28 +129,33 @@ fn _handle(a _All, m _Msg) {
 		}
 		List(plugin, reply) { send(reply, "{\"procs\":${base.json(map(filter(a.list, p => p.plugin == plugin), _told))}}") }
 		Find(id, plugin, reply) {
-			l := Look{child: win.Child{}}
+			l := Look{}
 			if p := _find_proc(a, id) {
-				if p.plugin == plugin { l = Look{found: true, child: p.child, input: p.input && !p.done} }
+				if p.plugin == plugin { l = Look{found: true, proc: p.proc, input: p.input} }
 			}
 			send(reply, l)
 		}
 		Shut(id) {
-			if p := _find_proc(a, id) { p.input = false }
+			if p := _find_proc(a, id) { _shut(p) }
 		}
 		Reap(active) {
 			for p in a.list {
-				if !p.done && !contains(active, p.plugin) { win.child_stop(p.child) }
+				if !p.done && !contains(active, p.plugin) { proc_stop(p.proc, 0) }
 			}
 		}
 	}
+}
+
+// Quem fecha a entrada é só esta thread, uma vez.
+fn _shut(p _Proc) {
+	if i := p.input { close(i) }
+	p.input = none
 }
 
 // Quem perguntou ouve que não há resposta.
 fn _unanswered(m _Msg) {
 	match m {
 		Begin(_plugin, _label, _child, reply) { close(reply) }
-		Over(_id, _code, reply) { close(reply) }
 		Read(_id, _plugin, _since, _until, reply) { close(reply) }
 		List(_plugin, reply) { close(reply) }
 		Find(_id, _plugin, reply) { close(reply) }
@@ -167,20 +170,16 @@ fn _tidy(a _All) {
 }
 
 // Leva uma saída para a guarda, sem cortar letra no meio e, havendo segredos, sem deixar passar metade de um.
-fn _carry(inbox chan _Msg, id int, stream str, pipe int, hide []str, done chan int) {
-	if !guard.safe("a saída de um programa", () => _carry_now(inbox, id, stream, pipe, hide, done)) {
-		win.close_handle(pipe)
-		close(done)
-	}
+fn _carry(inbox chan _Msg, id int, stream str, from chan str, hide []str, done chan int) {
+	guard.safe("a saída de um programa", () => _carry_now(inbox, id, stream, from, hide))
+	close(done)
 }
 
-fn _carry_now(inbox chan _Msg, id int, stream str, pipe int, hide []str, done chan int) {
+fn _carry_now(inbox chan _Msg, id int, stream str, from chan str, hide []str) {
 	tail := 0
 	if len(hide) > 0 { tail = cofre.scrub_tail(hide) }
 	rest := ""
-	while true {
-		part := win.child_read(pipe)
-		if part == "" { break }
+	for part in from {
 		rest += part
 		if tail > 0 { rest = cofre.scrub(rest, hide) }
 		cut := max(0, len(rest) - tail)
@@ -191,35 +190,15 @@ fn _carry_now(inbox chan _Msg, id int, stream str, pipe int, hide []str, done ch
 		send(inbox, Said(id, stream, win.console_text(ready)))
 	}
 	if rest != "" { send(inbox, Said(id, stream, win.console_text(rest))) }
-	win.close_handle(pipe)
-	close(done)
 }
 
-// Espera a saída acabar. Um neto que ficou vivo a segura: depois de dois segundos, solta.
-fn _settle(pipe int, done chan int) {
-	recv(done, 2000) catch e {
-		if e != "timeout" { return }
-		win.child_cut(pipe)
-		recv(done) or 0
-	}
-}
-
-fn _await(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
-	if !guard.safe("a espera de um programa", () => _await_now(inbox, id, c, out, err)) {
-		reply := make(chan bool)
-		send(inbox, Over(id, -1, reply))
-		recv(reply) or false
-	}
-}
-
-fn _await_now(inbox chan _Msg, id int, c win.Child, out chan int, err chan int) {
-	code := win.child_wait(c, -1) or -1
-	_settle(c.output, out)
-	_settle(c.errors, err)
-	reply := make(chan bool)
-	send(inbox, Over(id, code, reply))
-	if !(recv(reply) or false) { c.input = 0 }
-	win.child_free(c, true)
+fn _await(inbox chan _Msg, id int, p Proc, out chan int, err chan int) {
+	code := proc_wait(p, -1) or -1
+	// encerrado por fora, diz o que o Windows diz
+	if code == -9 { code = 1 }
+	// um neto que ficou vivo e não para de falar não segura o aviso
+	for c in [out, err] { recv(c, 2000) or 0 }
+	send(inbox, Over(id, code))
 }
 
 fn proc_launch(ps Procs, who Caller, b Json) !str {
@@ -235,9 +214,9 @@ fn proc_launch(ps Procs, who Caller, b Json) !str {
 	id := recv(reply)?
 	out := make(chan int)
 	err := make(chan int)
-	spawn(_carry, ps.inbox, id, "out", c.output, f.values, out)
-	spawn(_carry, ps.inbox, id, "err", c.errors, f.values, err)
-	spawn(_await, ps.inbox, id, c, out, err)
+	spawn(_carry, ps.inbox, id, "out", c.out, f.values, out)
+	spawn(_carry, ps.inbox, id, "err", c.err, f.values, err)
+	spawn(_await, ps.inbox, id, c.proc, out, err)
 	return "{\"id\":${id}}"
 }
 
@@ -253,14 +232,12 @@ fn _look(ps Procs, plugin str, id int) !Look {
 fn proc_input(ps Procs, plugin str, id int, text str, shut bool) ! {
 	if _has_marker(text) { fail base.oops(400, "segredos só no início do processo (env)") }
 	l := _look(ps, plugin, id)?
-	if !l.input || !win.child_write(l.child, text) { fail base.oops(409, "o processo não recebe entrada") }
-	if shut {
-		send(ps.inbox, Shut(id))
-		win.child_close_input(l.child)
-	}
+	i := l.input or fail base.oops(409, "o processo não recebe entrada")
+	attempt(() => send(i, text)) catch _e { fail base.oops(409, "o processo não recebe entrada") }
+	if shut { send(ps.inbox, Shut(id)) }
 }
 
-fn proc_kill(ps Procs, plugin str, id int) ! { win.child_stop(_look(ps, plugin, id)?.child) }
+fn proc_kill(ps Procs, plugin str, id int) ! { proc_stop(_look(ps, plugin, id)?.proc, 0) }
 
 // O que saiu desde `since`, esperando até `wait_ms` por novidade.
 fn proc_read(ps Procs, plugin str, id int, since int, wait_ms int) !str {

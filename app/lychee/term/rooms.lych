@@ -6,6 +6,7 @@
 
 import "std/crypto"
 import "std/encoding"
+import "std/proc"
 import "std/regex"
 import "../base"
 import "../guard"
@@ -140,28 +141,21 @@ fn kept_text(t Tail) str {
 
 // ---------- a thread de um terminal ----------
 
-struct _Live { info Info  p win.Pty  acts chan Act  view ?chan Said  viewer int  joined bool  tail Tail  cols int  rows int  sized bool  since int }
+struct _Live { info Info  c ProcOpen  acts chan Act  view ?chan Said  viewer int  joined bool  tail Tail  cols int  rows int  sized bool  since int }
 
-// Abre o shell e a thread dele. As teclas têm a sua: um programa que não lê a entrada não segura a saída.
-fn _start(r Rooms, o Open, p win.Pty) str {
-	info := Info{id: hex_encode(random_bytes(12)), shell: o.shell.id, cwd: o.dir, pid: p.pid}
+// Começa a thread de um shell aberto.
+fn _start(r Rooms, o Open, c ProcOpen) str {
+	info := Info{id: hex_encode(random_bytes(12)), shell: o.shell.id, cwd: o.dir, pid: c.proc.id}
 	// sem limite: quem traz os recados da página também leva a saída a ela, e parado aqui pararia os dois
 	acts := make(chan Act)
-	typed := make(chan str)
-	_note(r, Add(info, acts, typed))
-	spawn(_live, r, info, p, acts, typed, o.cols, o.rows)
+	_note(r, Add(info, acts, c.input))
+	spawn(_live, r, info, c, acts, o.cols, o.rows)
 	return info.id
 }
 
-fn _live(r Rooms, info Info, p win.Pty, acts chan Act, typed chan str, cols int, rows int) {
-	// a saída espera quem lê: um comando que despeja texto sem parar não enche a memória
-	out := make(chan str, 64)
-	done := make(chan int, 1)
-	spawn(_read, p.output, out)
-	spawn(_wait, p.process, done)
-	writer := spawn(_type, p, typed)
-	l := _Live{info: info, p: p, acts: acts, cols: cols, rows: rows, since: time_ms()}
-	if !guard.safe("um terminal", () => _host(r, l, out, done)) { _say(l, base.object(["error", base.quote("um erro da própria IDE parou este terminal; abra outro. O detalhe está em bluescreen.log")])) }
+fn _live(r Rooms, info Info, c ProcOpen, acts chan Act, cols int, rows int) {
+	l := _Live{info: info, c: c, acts: acts, cols: cols, rows: rows, since: time_ms()}
+	if !guard.safe("um terminal", () => _host(r, l)) { _say(l, base.object(["error", base.quote("um erro da própria IDE parou este terminal; abra outro. O detalhe está em bluescreen.log")])) }
 	_note(r, Gone(info.id))
 	if v := l.view { close(v) }
 	close(acts)
@@ -171,61 +165,33 @@ fn _live(r Rooms, info Info, p win.Pty, acts chan Act, typed chan str, cols int,
 			else { }
 		}
 	}
-	close(typed)
-	// antes do Windows 11 24H2, fechar o pseudoconsole espera alguém ler o que ele ainda tem a dizer
-	emptied := spawn(_empty, out)
-	win.pty_end(p)
-	wait(emptied)
-	// só fecha o que ninguém mais usa
-	while true { recv(done, 5000) or break }
-	wait(writer)
-	win.close_handle(p.input)
-	win.close_handle(p.process)
-}
-
-fn _empty(out chan str) {
-	for _s in out { }
-}
-
-fn _type(p win.Pty, typed chan str) {
-	guard.safe("as teclas do terminal", () => {
-		for t in typed { win.pty_write(p, t) }
-	})
+	// fecha a janela dele: o Windows avisa os programas que estão nela
+	close(c.input)
 }
 
 fn _say(l _Live, text str) {
 	if v := l.view { send(v, Said{text: text}) }
 }
 
-fn _host(r Rooms, l _Live, out chan str, done chan int) {
-	screen := out
+fn _host(r Rooms, l _Live) {
 	while true {
 		// de uma rajada de tamanhos (a borda arrastada) só o último chega ao shell
 		if l.sized && select(l.acts, 0) < 0 {
-			win.pty_resize(l.p, l.cols, l.rows)
+			pty_size(l.c.proc, l.cols, l.rows) catch _e { }
 			l.sized = false
 		}
 		// os recados primeiro: quem chega ou sai passa na frente de uma saída que não para
-		i := select(l.acts, screen, done, 60000)
+		i := select(l.acts, l.c.out, 60000)
 		if i == 0 {
 			a := recv(l.acts) or return
 			if !_act(r, l, a) { return }
 		}
 		if i == 1 {
-			part := recv(screen) catch _e {
-				// o pseudoconsole fechou a saída antes de o código do processo chegar
-				screen = make(chan str)
-				continue
+			part := recv(l.c.out) catch _e {
+				_say(l, "{\"exit\":${(proc_wait(l.c.proc, 5000) or 1) & 0xffffffff}}")
+				return
 			}
 			_show(l, part)
-		}
-		if i == 2 {
-			code := recv(done) or 1
-			// o que o shell escreveu por último ainda está chegando
-			until := time_ms() + 300
-			while time_ms() < until { _show(l, recv(out, 80) or break) }
-			_say(l, "{\"exit\":${code}}")
-			return
 		}
 		if i < 0 && l.view == none && time_ms() - l.since > ALONE && len(win.running_below(win.processes(), l.info.pid)) == 0 { return }
 	}

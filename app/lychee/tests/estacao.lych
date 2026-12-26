@@ -82,10 +82,43 @@ fn _run(cmd []str, place str) !int {
 	sys.put32(start, 60, 0x100)
 	for i in 0..3 { sys.put64(start, 80 + 8 * i, _std(-10 - i)) }
 	info := make([]byte, 24, 0)
-	if _create(sys.wide(program), sys.wide(win.command_line(program, cmd[1..])), 0, 0, 1, _LOW, 0, 0, start, info) == 0 { fail "${program}: ${win.why(win.error_code())}" }
+	if _create(sys.wide(program), sys.wide(command_line(program, cmd[1..])), 0, 0, 1, _LOW, 0, 0, start, info) == 0 { fail "${program}: ${win.why(win.error_code())}" }
 	process := sys.get64(info, 0)
 	_wait(process, 0xffffffff)
 	code := make([]byte, 4, 0)
 	_exit_code(process, code)
 	return sys.get32(code, 0)
+}
+
+// Os argumentos numa linha só, pelas regras de aspas dos programas em C.
+fn command_line(program str, args []str) str {
+	out := []
+	_quote(out, program)
+	for a in args {
+		append(out, ' ')
+		_quote(out, a)
+	}
+	return str(out)
+}
+
+fn _quote(out []byte, s str) {
+	plain := s != ""
+	for c in s {
+		if c <= 32 || c == '"' { plain = false }
+	}
+	if plain {
+		push(out, s)
+		return
+	}
+	append(out, '"')
+	back := 0
+	for c in s {
+		if c == '"' {
+			for i in 0..back + 1 { append(out, '\\') }
+		}
+		if c == '\\' { back += 1 } else { back = 0 }
+		append(out, c)
+	}
+	for i in 0..back { append(out, '\\') }
+	append(out, '"')
 }

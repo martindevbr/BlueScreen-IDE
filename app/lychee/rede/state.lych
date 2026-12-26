@@ -7,6 +7,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/json"
+import "std/proc"
 import "../base"
 import "../entry"
 import "../hub"
@@ -16,7 +17,7 @@ struct Try { ip str  n int  since int }
 
 // `gate`: o programa que atende a rede. `secret`: o que prova ao núcleo que um pedido veio dele. `plain`: sem TLS, porque
 // a pessoa escolheu assim. `print`: a impressão do certificado.
-struct Net { on bool  pin str  port int  project str  rounds int  total int  closed int  tries []Try  gate win.Child  secret str  sessions []str  plain bool  print str }
+struct Net { on bool  pin str  port int  project str  rounds int  total int  closed int  tries []Try  gate Proc  secret str  sessions []str  plain bool  print str }
 
 struct Session { id str  ip str  since int  last int }
 
@@ -26,8 +27,8 @@ const PER_IP = 5
 const ROUND = 10
 
 fn net_of(h hub.Hub) Net {
-	t := hub.get(h, _KEY) or return Net{gate: win.Child{}}
-	return json_decode[Net](t) or Net{gate: win.Child{}}
+	t := hub.get(h, _KEY) or return Net{gate: Proc{}}
+	return json_decode[Net](t) or Net{gate: Proc{}}
 }
 
 // Lê, muda e guarda, um de cada vez: mil tentativas ao mesmo tempo não passam antes de a primeira ser contada.
@@ -151,7 +152,7 @@ fn revoke(h hub.Hub, id str) []str {
 }
 
 test "PIN e tentativas" {
-	n := Net{on: true, pin: "123456", gate: win.Child{}}
+	n := Net{on: true, pin: "123456", gate: Proc{}}
 	for i in 0..5 { assert may_try(n, "a", 1000 + i) == 0 }
 	assert may_try(n, "a", 2000) == 60 && may_try(n, "a", 60999) == 1
 	first := n.pin

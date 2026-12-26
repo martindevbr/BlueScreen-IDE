@@ -1,5 +1,6 @@
 // Os nós do Windows: programas, scripts, avisos e o estado do PC. O que abre uma janela que tem de continuar depois do
 // fluxo (Abrir, Alarme sem espera) é pedido ao núcleo: o que o processo do fluxo abre sai junto com ele.
+import "std/proc"
 import "../base"
 import "../guard"
 import "../trust"
@@ -94,20 +95,9 @@ fn _alarm(j Job) !Val {
 fn launch_alarm(d Desk, setup Val) ! {
 	file := "${d.home}\\tmp\\bluescreen-alarme.ps1"
 	save_file(file, "\xEF\xBB\xBF" + embed("scripts/alarme.ps1"))?
-	c := win.child_start("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], win.ChildOptions{vars: {"BS_ALARM": val_text(setup)}, joined: true, no_input: true})?
-	spawn(_mind, c)
-}
-
-fn _mind(c win.Child) {
-	if !guard.safe("um alarme", () => _mind_now(c)) {
-		win.child_free(c, false)
-	}
-}
-
-fn _mind_now(c win.Child) {
-	_drain(c.output, make(chan str, 1))
-	win.child_wait(c, -1) or 0
-	win.child_free(c, false)
+	// segue sozinho, até ser fechado ou a IDE fechar
+	c := win.child_start("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], RunOptions{env: {"BS_ALARM": val_text(setup)}, joined: true})?
+	close(c.input)
 }
 
 fn _screenshot(j Job) !Val {

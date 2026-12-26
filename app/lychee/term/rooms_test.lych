@@ -25,12 +25,11 @@ test "muitas mudanças de tamanho no meio de uma saída grande" {
 	write_file(d + "\\g.txt", repeat("uma linha comprida de texto para encher a saída\r\n", 60000))?
 	r := rooms_start()
 	cmd := filter(shells(hub.hub_start(), false), s => s.id == "cmd")[0]
-	p := win.pty_open(cmd.program, [], d, _environment(cmd), 80, 25)?
+	p := _open(Open{shell: cmd, dir: d, cols: 80, rows: 25})?
 	room := _find_room(r, _start(r, Open{shell: cmd, dir: d, cols: 80, rows: 25}, p)) or return
 	view := make(chan Said, 64)
 	_tell(room.acts, Join(1, view))
-	_until(view, "\x1b[6n")
-	send(room.keys, "\x1b[1;1Rtype g.txt\r")
+	send(room.keys, "type g.txt\r")
 	sleep(1500)
 	through := make(chan int, 1)
 	spawn(_resize_much, room.acts, through)
@@ -57,14 +56,12 @@ test "o shell continua sem página" {
 	r := rooms_start()
 	cmd := filter(shells(hub.hub_start(), false), s => s.id == "cmd")[0]
 	o := Open{shell: cmd, dir: "C:\\Windows", cols: 80, rows: 25}
-	p := win.pty_open(cmd.program, [], o.dir, _environment(cmd), 80, 25)?
+	p := _open(o)?
 	id := _start(r, o, p)
 	room := _find_room(r, id) or return
 	one := make(chan Said, 64)
 	assert _tell(room.acts, Join(1, one))
-	// o Windows pergunta onde está o cursor, e só escreve depois da resposta
-	assert contains(_until(one, "\x1b[6n"), "\"back\":false")
-	send(room.keys, "\x1b[1;1R")
+	assert contains(_until(one, "\"ready\""), "\"back\":false")
 	send(room.keys, "echo primeira\r")
 	_until(one, "\nprimeira")
 	// uma segunda página não toma o lugar da primeira

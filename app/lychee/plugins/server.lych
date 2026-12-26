@@ -4,6 +4,7 @@
 import "std/crypto"
 import "std/encoding"
 import "std/json"
+import "std/proc"
 import "../base"
 import "../guard"
 import "../hub"
@@ -12,7 +13,7 @@ import "../win"
 struct Launch { program str  args []str  failed str }
 
 // Um servidor de pé. Tudo é número ou texto: guarda-se no hub, e qualquer pedido o encerra.
-struct Running { id str  port int  routes []str  token str  child win.Child }
+struct Running { id str  port int  routes []str  token str  proc Proc }
 
 // extensão | programas, do preferido ao último | argumentos antes do arquivo | nome para a pessoa
 const RUNTIMES = ["js|node||Node.js", "mjs|node||Node.js", "cjs|node||Node.js", "py|python,python3,py|-u|Python", "ps1|pwsh,powershell|-NoProfile -NonInteractive -ExecutionPolicy Bypass -File|PowerShell"]
@@ -76,19 +77,16 @@ fn _token_key(token str) str { return "plugin-dono:${token}" }
 fn token_owner(h hub.Hub, token str) ?str { return hub.get(h, _token_key(token)) }
 
 // Lê uma saída do servidor até o fim, linha por linha, para o registro; a do aviso vai para quem espera por ele.
-fn _listen(home str, id str, pipe int, ready chan str) {
-	if !guard.safe("a saída de um plugin", () => _listen_now(home, id, pipe, ready)) {
-		win.close_handle(pipe)
+fn _listen(home str, id str, from chan str, ready chan str) {
+	if !guard.safe("a saída de um plugin", () => _listen_now(home, id, from, ready)) {
 		close(ready)
 	}
 }
 
-fn _listen_now(home str, id str, pipe int, ready chan str) {
+fn _listen_now(home str, id str, from chan str, ready chan str) {
 	s := win.Lines{}
 	told := false
-	while true {
-		part := win.child_read(pipe)
-		if part == "" { break }
+	for part in from {
 		for l in win.lines_of(s, part) {
 			if !told && starts_with(l, "BLUESCREEN-READY ") {
 				told = true
@@ -97,7 +95,6 @@ fn _listen_now(home str, id str, pipe int, ready chan str) {
 		}
 	}
 	for l in win.lines_end(s) { base.note(home, "[${id}] ${l}") }
-	win.close_handle(pipe)
 	close(ready)
 }
 
@@ -105,7 +102,7 @@ struct Starting { run Running  ready chan str  failed str }
 
 // Começa sem esperar: vários sobem ao mesmo tempo, e `started` espera cada um.
 fn start_server(s Site, p Plugin, l Launch) Starting {
-	at := Starting{run: Running{id: p.id, child: win.Child{}}, ready: make(chan str, 1), failed: l.failed}
+	at := Starting{run: Running{id: p.id}, ready: make(chan str, 1), failed: l.failed}
 	if l.failed != "" { return at }
 	at.run.token = hex_encode(random_bytes(24))
 	data := data_dir(s, p.id)
@@ -113,14 +110,15 @@ fn start_server(s Site, p Plugin, l Launch) Starting {
 	vars := {"BLUESCREEN_URL": "http://127.0.0.1:${s.port}", "BLUESCREEN_TOKEN": s.token, "BLUESCREEN_PLUGIN": p.id, "BLUESCREEN_PLUGIN_DIR": p.dir, "BLUESCREEN_PLUGIN_DATA": data, "BLUESCREEN_SDK": sdk_dir(s), "BLUESCREEN_PLUGIN_TOKEN": at.run.token, "PYTHONIOENCODING": "utf-8"}
 	// o token vale desde já: o programa pode pedir configurações e segredos antes de avisar a porta
 	hub.put(s.hub, _token_key(at.run.token), p.id, hub.ALWAYS)
-	at.run.child = win.child_start(l.program, l.args, win.ChildOptions{dir: p.dir, vars: vars, no_input: true}) catch e {
+	c := win.child_start(l.program, l.args, RunOptions{dir: p.dir, env: vars}) catch e {
 		at.failed = "não foi possível iniciar ${l.program}: ${e}"
 		hub.drop(s.hub, _token_key(at.run.token))
 		return at
 	}
-	spawn(_listen, s.home, p.id, at.run.child.output, at.ready)
-	quiet := make(chan str, 1)
-	spawn(_listen, s.home, p.id, at.run.child.errors, quiet)
+	at.run.proc = c.proc
+	close(c.input)
+	spawn(_listen, s.home, p.id, c.out, at.ready)
+	spawn(_listen, s.home, p.id, c.err, make(chan str, 1))
 	return at
 }
 
@@ -130,7 +128,7 @@ fn started(s Site, at Starting, until int) !Running {
 	said := recv(at.ready, max(1, until - time_ms())) catch e {
 		why := "o servidor do plugin não respondeu"
 		// saiu, ou fechou a saída sem avisar
-		if code := win.child_wait(at.run.child, 300) { why = "o servidor do plugin não respondeu (saiu com código ${code})" }
+		if code := proc_wait(at.run.proc, 300) { why = "o servidor do plugin não respondeu (saiu com código ${code})" }
 		stop_server(s, at.run)
 		fail why
 	}
@@ -147,8 +145,5 @@ fn started(s Site, at Starting, until int) !Running {
 // Encerra o programa e o que ele abriu.
 fn stop_server(s Site, r Running) {
 	hub.drop(s.hub, _token_key(r.token))
-	if r.child.process == 0 { return }
-	win.child_stop(r.child)
-	win.child_wait(r.child, 3000)
-	win.child_free(r.child, false)
+	if r.proc.id != 0 { proc_stop(r.proc, 0) }
 }

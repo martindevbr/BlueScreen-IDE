@@ -5,6 +5,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/http"
 import "std/json"
+import "std/proc"
 import "../base"
 import "../entry"
 import "../hub"
@@ -64,7 +65,7 @@ fn _enable(app App, plain bool) ! {
 		said := ""
 		n.gate = rede.gate_start(exe_path(), rede.Setup{port: port, core: app.port, secret: n.secret, beacon: _beacon(), host: _lan_host(), cert: c.cert, key: c.key}) catch e {
 			said = e
-			win.Child{}
+			Proc{}
 		}
 		n.on = said == ""
 		if !again {
@@ -84,7 +85,7 @@ fn _disable(app App) {
 	rede.revoke(app.hub, "*")
 	rede.change(app.hub, n => {
 		rede.gate_stop(n.gate)
-		n.gate = win.Child{}
+		n.gate = Proc{}
 		n.on = false
 		n.pin = ""
 		n.secret = ""

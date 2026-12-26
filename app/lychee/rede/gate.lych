@@ -5,6 +5,7 @@
 
 import "std/http"
 import "std/json"
+import "std/proc"
 import "std/ws"
 import "../base"
 import "../guard"
@@ -198,25 +199,19 @@ fn run_gate() {
 }
 
 // Abre o porteiro, do lado do núcleo. Falha com o motivo quando a porta não abre.
-fn gate_start(program str, s Setup) !win.Child {
-	c := win.child_start(program, [FLAG], win.ChildOptions{vars: {_SETUP: json_encode(s)}, no_input: true, joined: true, memory: 805306368})?
-	out := make(chan str, 4)
-	spawn(win.child_pump, c.output, out)
-	said := trim(recv(out, 15000) or "não respondeu")
+fn gate_start(program str, s Setup) !Proc {
+	c := win.child_start(program, [FLAG], RunOptions{env: {_SETUP: json_encode(s)}, joined: true, memory: 805306368})?
+	close(c.input)
+	said := trim(recv(c.out, 15000) or "não respondeu")
 	if said != "pronto" {
-		win.child_stop(c)
-		win.child_wait(c, 3000)
-		win.child_free(c, false)
+		proc_stop(c.proc, 0)
 		fail said
 	}
-	return c
+	return c.proc
 }
 
-fn gate_alive(c win.Child) bool { return c.process != 0 && win.child_wait(c, 0) == none }
+fn gate_alive(p Proc) bool { return p.id != 0 && proc_wait(p, 0) == none }
 
-fn gate_stop(c win.Child) {
-	if c.process == 0 { return }
-	win.child_stop(c)
-	win.child_wait(c, 3000)
-	win.child_free(c, false)
+fn gate_stop(p Proc) {
+	if p.id != 0 { proc_stop(p, 0) }
 }

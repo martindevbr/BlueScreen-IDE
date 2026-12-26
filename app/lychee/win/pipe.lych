@@ -12,6 +12,8 @@ extern "kernel32.dll" {
 	"GetNamedPipeServerProcessId" fn _pipe_server(h int, pid ptr) i32
 	"WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
 	"CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
+	"ReadFile" fn _read(h int, buf ptr, n int, out got u32, ov int) i32
+	"WriteFile" fn _write(h int, buf ptr, n int, out got u32, ov int) i32
 	"FlushFileBuffers" fn _pipe_read_all(h int) i32
 }
 
@@ -32,9 +34,28 @@ fn pipe_visitor(h int) int {
 	return sys.get32(pid, 0)
 }
 
+// A próxima leva; "" no fim.
+fn _pipe_read(output int) str {
+	b := make([]byte, 32768, 0)
+	r := _read(output, b, len(b), 0)
+	if r.result == 0 { return "" }
+	return str(b[..r.got])
+}
+
+fn _pipe_write(pipe int, text str) bool {
+	at := 0
+	while at < len(text) {
+		part := bytes(text[at..min(len(text), at + 16384)])
+		r := _write(pipe, part, len(part), 0)
+		if r.result == 0 { return false }
+		at += r.got
+	}
+	return true
+}
+
 // `text` "" só despede o visitante.
 fn pipe_answer(h int, text str) {
-	if text != "" && write_pipe(h, text) { _pipe_read_all(h) }
+	if text != "" && _pipe_write(h, text) { _pipe_read_all(h) }
 	_pipe_drop(h)
 }
 
@@ -53,7 +74,7 @@ fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
 	if _pipe_server(h, pid) != 0 { t.pid = sys.get32(pid, 0) }
 	if t.pid != 0 && check(t.pid) {
 		while true {
-			s := pty_read(h)
+			s := _pipe_read(h)
 			if s == "" { break }
 			t.text += s
 			if len(t.text) > 65536 { break }

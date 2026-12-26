@@ -4,6 +4,7 @@
 
 import "std/encoding"
 import "std/json"
+import "std/proc"
 import "std/url"
 import "../base"
 import "../cofre"
@@ -61,19 +62,19 @@ fn _plain(x Json) str {
 	}
 }
 
-struct Command { program str  args []str  options win.ChildOptions }
+struct Command { program str  args []str  options RunOptions }
 
 // Segredos valem nas variáveis de ambiente e na entrada, nunca nos argumentos, que qualquer programa da máquina enxerga.
 fn _command(b Json, f Fill) !Command {
 	name := trim(base.text_at(b, "program"))
 	if name == "" { fail base.oops(400, "program obrigatório") }
-	c := Command{program: win.which(name), args: map(base.items_at(b, "args"), _plain), options: win.ChildOptions{dir: base.text_at(b, "cwd")}}
+	c := Command{program: win.which(name), args: map(base.items_at(b, "args"), _plain), options: RunOptions{leaves: true, dir: base.text_at(b, "cwd")}}
 	if c.program == "" { fail base.oops(404, "${name} não encontrado. Instale ou adicione ao PATH.") }
 	if c.options.dir == "" { c.options.dir = env("USERPROFILE") or "C:\\" }
 	if base.is_unc(c.options.dir) || !win.folder(c.options.dir) { fail base.oops(400, "pasta não existe: ${c.options.dir}") }
 	if any(c.args, a => _has_marker(a)) { fail base.oops(400, "segredos vão em env (variáveis de ambiente) ou stdin, não nos argumentos") }
 	for k, v in base.fields_at(b, "env") {
-		if v == JNull { c.options.vars[k] = "" } else { c.options.vars[k] = _fill(f, _plain(v))? }
+		if v == JNull { c.options.env[k] = "" } else { c.options.env[k] = _fill(f, _plain(v))? }
 	}
 	return c
 }
@@ -84,18 +85,6 @@ fn _allowed(f Fill, b Json) ! {
 
 fn _decode(text str, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
 
-fn _feed(c win.Child, text str, done chan int) {
-	if !guard.safe("a entrada de um programa", () => _feed_now(c, text, done)) {
-		close(done)
-	}
-}
-
-fn _feed_now(c win.Child, text str, done chan int) {
-	win.child_write(c, text)
-	win.child_close_input(c)
-	close(done)
-}
-
 struct _Executed { ok bool  code int  out str  err str  timedOut bool }
 
 // Tudo que sai do programa, até ele acabar. `hold`: vive enquanto precisar, sem prazo.
@@ -105,63 +94,25 @@ fn exec_json(who Caller, b Json) !str {
 	f := Fill{who: who}
 	x := _command(b, f)?
 	input := ""
-	given := true
-	if base.text_at(b, "stdinBase64") != "" { input = _decode(base.text_at(b, "stdinBase64"), "stdinBase64")? } else if json_get(b, "stdin") != none { input = _fill(f, base.text_at(b, "stdin"))? } else { given = false }
+	if base.text_at(b, "stdinBase64") != "" { input = _decode(base.text_at(b, "stdinBase64"), "stdinBase64")? } else if json_get(b, "stdin") != none { input = _fill(f, base.text_at(b, "stdin"))? }
 	_allowed(f, b)?
-	x.options.no_input = !given
 	ms := min(3600000, max(100, int(base.number_at(b, "timeout") or 60000.0)))
 	if base.flag_at(b, "hold") { ms = 31536000000 }
 	c := win.child_start(x.program, x.args, x.options) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
-	fed := make(chan int)
-	if given { spawn(_feed, c, input, fed) } else { close(fed) }
-	out := make(chan str, 16)
-	err := make(chan str, 16)
-	spawn(win.child_pump, c.output, out)
-	spawn(win.child_pump, c.errors, err)
+	send(c.input, input)
+	close(c.input)
 	until := time_ms() + ms
 	said := []
-	complained := []
-	late := false
-	open := 2
-	gone := 0
-	while open > 0 {
-		i := select(out, err, 200)
-		if i == 0 {
-			part := recv(out) or ""
-			if part == "" {
-				open -= 1
-				out = make(chan str)
-			}
-			push(said, part)
-		}
-		if i == 1 {
-			part := recv(err) or ""
-			if part == "" {
-				open -= 1
-				err = make(chan str)
-			}
-			push(complained, part)
-		}
-		if !late && time_ms() > until {
-			late = true
-			win.child_stop(c)
-		}
-		// saiu, mas um filho dele ainda segura a saída: não se espera por ele
-		if i < 0 && win.child_wait(c, 0) != none {
-			gone += 1
-			if gone == 5 {
-				win.child_cut(c.output)
-				win.child_cut(c.errors)
-			}
-		}
+	while time_ms() < until {
+		push(said, recv(c.out, until - time_ms()) or break)
 	}
-	code := win.child_wait(c, -1) or -1
-	while true { recv(fed) or break }
-	if given { c.input = 0 }
+	code := proc_wait(c.proc, max(0, until - time_ms()))
+	late := code == none
 	// o que ele abriu e deixou rodando (um adb, um editor) continua até a IDE fechar
-	win.child_free(c, !late)
+	if late { proc_stop(c.proc, 0) }
+	complained := win.all_of(c.err)
 	if late { return base.json(_Executed{code: -1, err: "tempo esgotado", timedOut: true}) }
-	return base.json(_Executed{ok: code == 0, code: code, out: _hide(f, win.console_text(str(said))), err: _hide(f, win.console_text(str(complained)))})
+	return base.json(_Executed{ok: code == 0, code: code or -1, out: _hide(f, win.console_text(str(said))), err: _hide(f, win.console_text(complained))})
 }
 
 struct _Fetched { status int  ok bool  url str  headers map[str]str  body ?str  bodyBase64 ?str }

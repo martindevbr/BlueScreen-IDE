@@ -3,48 +3,26 @@
 // repetir o que já tinha saído), {"exit"}, {"gone"}, {"busy"} ou {"error"}. A página que some não leva o shell junto.
 
 import "std/json"
+import "std/proc"
 import "std/ws"
 import "../base"
-import "../guard"
 import "../hub"
-import "../win"
 
 struct Open { shell Shell  dir str  cols int  rows int }
 
 // `id`: um terminal que já existe; vazio, abre outro. `h`: de onde sai o número de cada visita.
 struct Visit { rooms Rooms  h hub.Hub  id str  open Open }
 
-fn _read(output int, out chan str) {
-	if !guard.safe("a saída do terminal", () => _read_now(output, out)) { win.close_handle(output) }
-	close(out)
-}
-
-fn _read_now(output int, out chan str) {
-	while true {
-		s := win.pty_read(output)
-		if s == "" { break }
-		send(out, s)
-	}
-	win.close_handle(output)
-}
-
-fn _wait(process int, done chan int) {
-	guard.safe("a espera do terminal", () => send(done, win.process_wait(process)))
-	close(done)
-}
-
 // O terminal não abre aqui: a página mostra o motivo no lugar do shell.
 fn refused(ws Ws, why str) ! { ws_send(ws, base.object(["error", base.quote(why)]))? }
 
-fn _environment(s Shell) map[str]str {
-	vars := win.env_all()
-	// o que é só da IDE não passa para os programas do terminal
-	for k in ["LYCHEE_HOST", "BLUESCREEN_TOKEN"] { win.env_drop(vars, k) }
-	win.env_put(vars, "TERM", "xterm-256color")
-	win.env_put(vars, "COLORTERM", "truecolor")
-	win.env_put(vars, "TERM_PROGRAM", "BlueScreen")
-	for k, v in s.vars { win.env_put(vars, k, v) }
-	return vars
+// O que é só da IDE não passa para os programas do terminal. Os que têm janela continuam quando ele fecha.
+fn _open(o Open) !ProcOpen {
+	vars := {"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "BlueScreen"}
+	for k, v in o.shell.vars { vars[k] = v }
+	cmd := [o.shell.program]
+	for a in o.shell.args { append(cmd, replace(a, "{cwd}", o.dir)) }
+	return pty_open(cmd, o.cols, o.rows, RunOptions{dir: o.dir, env: vars, without: ["LYCHEE_HOST", "BLUESCREEN_TOKEN"], detached: true})?
 }
 
 fn session(ws Ws, v Visit) ! {
@@ -52,8 +30,7 @@ fn session(ws Ws, v Visit) ! {
 	id := v.id
 	if id == "" {
 		o := v.open
-		args := map(o.shell.args, a => replace(a, "{cwd}", o.dir))
-		p := win.pty_open(o.shell.program, args, o.dir, _environment(o.shell), o.cols, o.rows) catch e {
+		p := _open(o) catch e {
 			refused(ws, "não deu para iniciar ${o.shell.name}: ${e}")?
 			return
 		}

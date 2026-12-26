@@ -5,6 +5,7 @@
 // roda pelo Git das consultas (vcs/tame.lych), que não abre programa nenhum que o repositório nomeie.
 
 import "std/fs"
+import "std/proc"
 import "../atualizar"
 import "../base"
 import "../vcs"
@@ -104,18 +105,17 @@ fn _compile(repo str, out str, line fn(str)) ! {
 	shell := "${env("SystemRoot") or "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 	args := ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${repo}\\${_BUILD}", "-Pacote", "-SoPasta", "-Saida", out]
 	// os módulos do PowerShell 7, herdados de quem abriu a IDE por ele, não servem no do Windows
-	c := win.child_start(shell, args, win.ChildOptions{dir: repo, joined: true, no_input: true, vars: {"PSModulePath": ""}}) catch e { fail "o PowerShell não abriu: ${e}" }
-	parts := make(chan str)
-	spawn(win.child_pump, c.output, parts)
+	c := win.child_start(shell, args, RunOptions{dir: repo, joined: true, without: ["PSModulePath"]}) catch e { fail "o PowerShell não abriu: ${e}" }
+	close(c.input)
 	until := time_ms() + _LONGEST
 	rest := ""
 	late := false
 	while true {
-		piece := recv(parts, 1000) catch e {
+		piece := recv(c.out, 1000) catch e {
 			if e != "timeout" { break }
 			if time_ms() > until && !late {
 				late = true
-				win.child_stop(c)
+				proc_stop(c.proc, 0)
 			}
 			continue
 		}
@@ -125,8 +125,7 @@ fn _compile(repo str, out str, line fn(str)) ! {
 		rest = said[len(said) - 1]
 	}
 	_tell(line, rest)
-	code := win.child_wait(c, 10000) or -1
-	win.child_free(c, false)
+	code := proc_wait(c.proc, 10000) or -1
 	if late { fail "A compilação passou de ${_LONGEST / 60000} minutos e foi encerrada." }
 	if code != 0 { fail "A compilação falhou; o programa instalado ficou como estava." }
 }
