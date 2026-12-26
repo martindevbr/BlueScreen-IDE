@@ -4,7 +4,10 @@
 import "github.com/martindevbr/longan"
 import "std/http"
 import "std/json"
+import "std/proc"
 import "std/regex"
+import "../win"
+import "chave.lych"
 import "pagina_apoio.lych"
 
 const _READY = "typeof S === 'object' && S.started === true"
@@ -66,6 +69,22 @@ fn _entering(x Ide) ! {
 	longan.reload(p)?
 	longan.wait_for(p, "#oldTab")?
 	http_shutdown(server)
+	longan.open(p, "about:blank")?
+	_no_key_from_outside(x)?
+}
+
+// Num início comum, a chave que alguém deixou no ambiente da conta não abre nada.
+fn _no_key_from_outside(x Ide) ! {
+	if c := x.core { proc_stop(c, 0) }
+	win.set_env("BLUESCREEN_CHAVE", test_key())
+	x.core = proc_start([app_exe(), x.lab, "--no-open", "--web"], RunOptions{env: core_vars(x), output: x.lab + "\\comum.log"})?
+	for i in 0..100 {
+		r := keyed_get(x.url + "/api/session") or Response{}
+		if r.status == 401 { return }
+		if r.status != 0 { fail "o início comum respondeu ${r.status} a quem deixou a chave no ambiente" }
+		sleep(50)
+	}
+	fail "o início comum não abriu"
 }
 
 fn _drawn(p longan.Page, what str, img str) ! { longan.until(p, what, "(i => !!i && i.complete && i.naturalWidth === 1)(document.querySelector('${img}'))")? }

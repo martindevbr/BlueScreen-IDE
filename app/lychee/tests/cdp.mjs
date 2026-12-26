@@ -3,7 +3,7 @@
 // A pasta LAB precisa ter um repositório em amostra/; os prints vão para LAB/prints.
 import './limpo.mjs'; import { spawn, execFileSync } from 'node:child_process'; import fs from 'node:fs';
 export const LAB=(process.env.LAB||'').replaceAll('\\','/'); if(!LAB){console.error('defina LAB');process.exit(2);}
-export const KEY=process.env.BLUESCREEN_CHAVE||'chave-de-teste-chave-de-teste-chave-de-teste';
+export const KEY='chave-de-teste-chave-de-teste-chave-de-teste';
 // a página entra por um endereço de uso único; sem a rota, abre direto
 export const enter=async(port,query='')=>{ const r=await fetch(`http://127.0.0.1:${port}/api/entrada`,{method:'POST',headers:{'x-bluescreen-token':KEY}}).then(r=>r.ok?r.json():{}).catch(()=>({})); return `http://127.0.0.1:${port}/${query}${r.entrar?(query?'&':'?')+'entrar='+r.entrar:''}`; };
 export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project=${encodeURIComponent(dir)}`,{method:'POST',headers:{'x-bluescreen-token':KEY},body:'{"trust":true}'}).then(r=>r.status).catch(()=>0);

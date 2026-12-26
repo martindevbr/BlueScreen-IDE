@@ -1,7 +1,7 @@
 // Cada janela e a primeira tela mostram o mesmo nos dois núcleos? Compara tamanho e claridade por quarto da imagem, nunca
 // a imagem: é a tela de quem está no computador.   node captura_igual.mjs <porta do Rust> <porta do Lychee>   (precisa do PIL)
 import { spawnSync } from 'node:child_process';
-const K = process.env.BLUESCREEN_CHAVE || 'chave-de-teste-chave-de-teste-chave-de-teste', [, , rust, lychee] = process.argv;
+const K = 'chave-de-teste-chave-de-teste-chave-de-teste', [, , rust, lychee] = process.argv;
 const picture = (port, id) => new Promise(done => {
   const w = new WebSocket(`ws://127.0.0.1:${port}/api/capture/ws?src=${id}&fps=10`, { headers: { origin: `http://127.0.0.1:${port}`, 'x-bluescreen-token': K } }); w.binaryType = 'arraybuffer';
   let n = 0; w.onmessage = m => { if (typeof m.data !== 'string' && ++n === 4) { w.close(); done(Buffer.from(m.data)); } }; setTimeout(() => { w.close(); done(null); }, 4000);

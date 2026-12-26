@@ -25,12 +25,22 @@ struct Twin { pid int  token str  home str }
 
 fn new_secret() str { return hex_encode(random_bytes(32)) }
 
-// O segredo que os programas usam no cabeçalho. Quem testa escolhe o dele em BLUESCREEN_CHAVE.
+// O segredo que os programas usam no cabeçalho. Quem testa passa o dele como argumento; variável de ambiente nenhuma o
+// escolhe: qualquer programa da conta deixa uma à espera do próximo início.
 fn program_secret() str {
-	given := env("BLUESCREEN_CHAVE") or ""
-	win.unset_env("BLUESCREEN_CHAVE")
-	if len(given) >= 32 { return given }
+	for a in base.test_args() {
+		if len(a) >= len(base.TEST_KEY) + 32 { return a[len(base.TEST_KEY)..] }
+	}
 	return new_secret()
+}
+
+// Endereços de mentira que só um teste pode dar: num início comum levariam credenciais para outro lugar.
+fn only_for_tests() {
+	if len(base.test_args()) > 0 { return }
+	for k in keys(win.env_all()) {
+		n := upper(k)
+		if starts_with(n, "BLUESCREEN_PROVA_") || contains(["BLUESCREEN_TELEGRAM_API", "BLUESCREEN_OPENROUTER_API"], n) { win.unset_env(k) }
+	}
 }
 
 // Um segredo que atravessa os inícios. Sem poder guardar, vale só para este.

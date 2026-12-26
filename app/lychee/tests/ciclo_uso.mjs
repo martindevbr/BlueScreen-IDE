@@ -7,7 +7,7 @@ const T = LABDIR + '\\ciclo'; fs.rmSync(T, { recursive: true, force: true }); fs
 const dir = T + '\\Blue Screen ção'; const home = T + '\\casa'; const exe = dir + '\\BlueScreen.exe'; const dbg = 9390;
 fs.mkdirSync(T + '\\temp');
 // a cópia que desinstala fica em TEMP: nos testes, numa pasta que o próprio teste apaga
-const env = { ...core(), TEMP: T + '\\temp', TMP: T + '\\temp', BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: 'chave-de-teste-chave-de-teste-chave-de-teste', BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
+const env = { ...core(), TEMP: T + '\\temp', TMP: T + '\\temp', BLUESCREEN_INSTALAR_TESTE: T + '\\win', BLUESCREEN_HOME: home, BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_PROVA_MS: '30000', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows` };
 const ly = (f, ...a) => execFileSync(LY, ['run', tools + f, ...a], { encoding: 'utf8' });
 const reg = (...a) => spawnSync('reg', a, { encoding: 'latin1' }); const log = () => { try { return fs.readFileSync(home + '/bluescreen.log', 'utf8'); } catch { return ''; } };
 const snap = () => { const out = {}; const go = (d, r) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.bs-update') continue; if (e.isDirectory()) go(d + '\\' + e.name, r + e.name + '/'); else out[r + e.name] = fs.statSync(d + '\\' + e.name).size; } }; go(dir, ''); return JSON.stringify(out); };
@@ -41,7 +41,7 @@ const api = async (name, body, more) => {
   return { status: x.status, text: async () => x.text, json: async () => JSON.parse(x.text || '{}') };
 };
 const running = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object Path -like '${T}*').Id -join ' '`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
-const { spawn } = await import('node:child_process'); process.on('exit', () => { for (const id of running()) try { execFileSync('taskkill', ['/PID', id, '/T', '/F'], { stdio: 'ignore' }); } catch { } }); const start = (...a) => spawn(exe, a, { env, stdio: 'ignore', detached: true }).unref();
+const { spawn } = await import('node:child_process'); process.on('exit', () => { for (const id of running()) try { execFileSync('taskkill', ['/PID', id, '/T', '/F'], { stdio: 'ignore' }); } catch { } }); const start = (...a) => spawn(exe, [...a, '--chave-de-teste=chave-de-teste-chave-de-teste-chave-de-teste'], { env, stdio: 'ignore', detached: true }).unref();
 try {
   check('sem aceitar a licença não instala', setup('--pasta', dir).status === 2 && !fs.existsSync(dir));
   fs.mkdirSync(T + '\\cheia'); fs.writeFileSync(T + '\\cheia\\meu.txt', 'x'); check('não instala por cima de outra coisa', setup('--aceito-a-licenca', '--pasta', T + '\\cheia').status === 1 && fs.readdirSync(T + '\\cheia').length === 1);

@@ -43,9 +43,9 @@ fn open_core(exe str, port int, home str, lab str, more map[str]str, fill fn(str
 	delete_tree(home)?
 	make_dir(home)?
 	fill(home)?
-	vars := {"BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_PORT": str(port), "BLUESCREEN_LAN_PORT": str(port + 1), "BLUESCREEN_HOME": home, "BLUESCREEN_SEM_LIXEIRA": lab, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json"}
+	vars := {"BLUESCREEN_PORT": str(port), "BLUESCREEN_LAN_PORT": str(port + 1), "BLUESCREEN_HOME": home, "BLUESCREEN_SEM_LIXEIRA": lab, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json"}
 	for k, v in more { vars[k] = v }
-	p := proc_start([exe, lab, "--no-open", "--web"], RunOptions{env: vars, output: home + ".log"})?
+	p := proc_start([exe, lab, "--no-open", "--web", with_key()], RunOptions{env: vars, output: home + ".log"})?
 	c := Core{proc: p, port: port, url: "http://127.0.0.1:${port}", home: home}
 	limit := time_ms() + 15000
 	while time_ms() < limit {

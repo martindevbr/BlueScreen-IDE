@@ -131,3 +131,8 @@ test "nomes novos" {
 	for ok in ["a.txt", "src/Main.java", "com espaço/ação.md", ".env", "console.log"] { assert error_of(check_new(ok)) == none }
 	for bad in ["", "a//b", "../x", "a.", "a ", "a:b", "x/aux.txt", "NUL", "com1", "a\nb", "a?"] { assert error_of(check_new(bad)) != none }
 }
+
+// O argumento com que um teste diz a chave de acesso do BlueScreen que ele mesmo abre.
+const TEST_KEY = "--chave-de-teste="
+
+fn test_args() []str { return filter(args(), a => starts_with(a, TEST_KEY)) }

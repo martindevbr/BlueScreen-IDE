@@ -234,7 +234,9 @@ const CHANGE = "--lugar"
 fn start_change(take bool) ! {
 	what := "devolver"
 	if take { what = "tomar" }
-	proc_start([exe_path(), CHANGE, what, "${proc_id()}"], RunOptions{detached: true, dir: base.parent(base.absolute(exe_path(), "C:\\"))})?
+	cmd := [exe_path(), CHANGE, what, "${proc_id()}"]
+	for a in base.test_args() { append(cmd, a) }
+	proc_start(cmd, RunOptions{detached: true, dir: base.parent(base.absolute(exe_path(), "C:\\"))})?
 }
 
 fn run_change(home str, args []str) {
@@ -255,5 +257,7 @@ fn run_change(home str, args []str) {
 		give_back(home) catch e { said = "Não deu para devolver tudo: ${e}" }
 	}
 	base.note(home, "lugar: ${said}")
-	proc_start([exe], RunOptions{detached: true, dir: base.parent(exe), env: {"BLUESCREEN_AVISO": said}}) catch e { nativo.error_box("O BlueScreen não abriu: ${e}") }
+	cmd := [exe]
+	for a in base.test_args() { append(cmd, a) }
+	proc_start(cmd, RunOptions{detached: true, dir: base.parent(exe), env: {"BLUESCREEN_AVISO": said}}) catch e { nativo.error_box("O BlueScreen não abriu: ${e}") }
 }

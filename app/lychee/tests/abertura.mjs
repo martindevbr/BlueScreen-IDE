@@ -16,7 +16,7 @@ if (!fs.existsSync(PROJ)) { fs.mkdirSync(PROJ + '\\src', { recursive: true }); f
 const HEAD = { 'x-bluescreen-token': KEY };
 async function core({ exe: EXE, home: HOME }) {
   const t0 = performance.now(), py = /\.py$/.test(EXE);
-  const p = spawn(py ? 'python' : EXE, [...(py ? [EXE, PORT, HOME] : []), ROOT, '--no-open', '--web'], { stdio: 'ignore', env: { ...bare(), BLUESCREEN_CHAVE: KEY, BLUESCREEN_HOME: HOME, BLUESCREEN_PORT: PORT, BLUESCREEN_LAN_PORT: '' + (+PORT + 1), BLUESCREEN_LAN_HOST: '127.0.0.1', BLUESCREEN_BEACON_PORT: '4829', BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB, BLUESCREEN_PLUGIN_REPO: LAB + '\\loja' } });
+  const p = spawn(py ? 'python' : EXE, [...(py ? [EXE, PORT, HOME] : []), ROOT, '--no-open', '--web', '--chave-de-teste=' + KEY], { stdio: 'ignore', env: { ...bare(), BLUESCREEN_HOME: HOME, BLUESCREEN_PORT: PORT, BLUESCREEN_LAN_PORT: '' + (+PORT + 1), BLUESCREEN_LAN_HOST: '127.0.0.1', BLUESCREEN_BEACON_PORT: '4829', BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB, BLUESCREEN_PLUGIN_REPO: LAB + '\\loja' } });
   kids.add(p);
   for (;;) { try { const r = await fetch(BASE + '/api/session', { headers: HEAD }); await r.text(); break; } catch { if (performance.now() - t0 > 20000) throw new Error('o núcleo não abriu'); await sleep(5); } }
   p.took = performance.now() - t0;

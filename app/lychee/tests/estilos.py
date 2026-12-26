@@ -74,17 +74,17 @@ git(shop, "add", ".")
 git(shop, "commit", "-qm", "loja")
 shutil.copytree(os.path.join(here, "falsos", "plugins"), os.path.join(home, "plugins"))
 
-env.update(BLUESCREEN_CHAVE=KEY, BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_SEM_LIXEIRA=lab, BLUESCREEN_PLUGIN_REPO=shop, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"))
+env.update(BLUESCREEN_PORT=str(o.porta), BLUESCREEN_LAN_PORT=str(o.porta + 1), BLUESCREEN_HOME=home, BLUESCREEN_SEM_LIXEIRA=lab, BLUESCREEN_PLUGIN_REPO=shop, BLUESCREEN_AUTOMATION_FILE=os.path.join(home, "automation.json"))
 code = 1
 log = open(os.path.join(lab, "nucleo.log"), "wb")
-core = subprocess.Popen([os.path.join(app, "target", "lychee", "bluescreen.exe"), lab, "--no-open", "--web"], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+core = subprocess.Popen([os.path.join(app, "target", "lychee", "bluescreen.exe"), lab, "--no-open", "--web", "--chave-de-teste=" + KEY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 try:
     for _ in range(100):
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", o.porta)) == 0:
                 break
         time.sleep(0.1)
-    code = subprocess.run(["node", os.path.join(here, "estilos.mjs"), str(o.porta), "1280", "e", o.so], env=juntos.limpo(LAB=lab, BLUESCREEN_CHAVE=KEY)).returncode
+    code = subprocess.run(["node", os.path.join(here, "estilos.mjs"), str(o.porta), "1280", "e", o.so], env=juntos.limpo(LAB=lab)).returncode
 finally:
     core.kill()
     core.wait()

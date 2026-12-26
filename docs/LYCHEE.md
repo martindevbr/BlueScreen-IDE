@@ -134,7 +134,7 @@ O que isso não segura: um programa que já roda como a mesma pessoa pode ler a 
 - **Memória e tempos com 10.000 arquivos:** `lychee run app/lychee/tests/medir.lych --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 
-Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`tests/limpo.lych`), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
+Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`tests/limpo.lych`), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar passa a chave como argumento (`tests/chave.lych`).
 
 **Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só por `tests/nucleos.lych` (o `comparar` e o `medir`) ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
