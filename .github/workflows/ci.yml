@@ -18,9 +18,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# um ramo telas/... roda só as telas
 jobs:
   windows:
     name: Windows (testes ${{ matrix.parte }}/3)
+    if: ${{ !startsWith(github.ref_name, 'telas/') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -46,13 +48,28 @@ jobs:
           New-Item -ItemType Directory -Force target | Out-Null
           Push-Location app/lychee/tests; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas dos testes' }
           foreach ($n in 'estacao', 'pagina', 'janela') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
+      # o servidor do TypeScript de verdade, que os testes 'plugins' e 'confiança' usam
+      - run: npm install -g typescript-language-server@6.0.2 typescript@7.0.2
+        shell: cmd
       - name: Páginas
         run: target\estacao.exe target\pagina.exe
         shell: cmd
-      - name: Janela e troca de versão
+      # aqui tudo roda como administrador, e assim o WebView2 não abre numa área de trabalho à parte ("Invalid window
+      # handle"): os testes da janela rodam sem esses direitos, como a IDE no PC de quem a usa
+      - name: Janela, troca de versão e cofre
         if: always()
-        run: target\estacao.exe --tela target\janela.exe
-        shell: cmd
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $t = "$PWD\target"
+          Set-Content -Encoding oem "$t\janela.cmd" "@cd /d `"$PWD`"", "@set bad=0", "@target\estacao.exe --tela target\janela.exe --depurar 9385 > target\janela.txt 2>&1 || set bad=1", "@target\estacao.exe target\janela.exe --depurar 9385 >> target\janela.txt 2>&1 || set bad=1", "@echo %bad% > target\janela.fim"
+          # nem escuta a porta de depuração que o teste pede: aqui ela é posta para a máquina inteira
+          New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' | New-ItemProperty -Name 'bluescreen.exe' -Value '--remote-debugging-port=9385 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows' | Out-Null
+          runas /trustlevel:0x20000 "cmd /c $t\janela.cmd"
+          while (-not (Test-Path "$t\janela.fim")) { Start-Sleep 2 }
+          Start-Sleep 1
+          Get-Content -Encoding utf8 "$t\janela.txt"
+          exit [int](Get-Content "$t\janela.fim")
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -60,10 +77,13 @@ jobs:
           path: |
             target/shots
             target/lab/prints
+            target/lab/**/*.log
+            target/janela.txt
           retention-days: 5
 
   pacote:
     name: Windows (compilação e pacote)
+    if: ${{ !startsWith(github.ref_name, 'telas/') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +94,7 @@ jobs:
 
   android:
     name: Android (testes, lint e APK)
+    if: ${{ !startsWith(github.ref_name, 'telas/') }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -97,6 +118,7 @@ jobs:
 
   ios:
     name: iOS (app instalável)
+    if: ${{ !startsWith(github.ref_name, 'telas/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

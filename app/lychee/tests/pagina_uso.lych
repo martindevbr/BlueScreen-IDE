@@ -99,6 +99,8 @@ fn _terminals(x Ide) ! {
 	longan.shot(p, "cmd")?
 	_outlives(x)?
 
+	// numa máquina recém-ligada o primeiro comando dele leva muito mais
+	p.wait_ms = 90000
 	_shell(x, "powershell")?
 	longan.type(p, "Get-ChildItem | Select-Object -First 5\n")?
 	_shows(x, "a lista do PowerShell", "a.txt")?
