@@ -230,6 +230,11 @@ jobs:
           Push-Location app/lychee/tests; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas dos testes' }
           New-Item -ItemType Directory -Force target | Out-Null
           foreach ($n in 'estacao', 'depurar') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
+      - uses: actions/setup-python@v5
+        id: py310
+        with:
+          python-version: '3.10'
+          update-environment: false
       - name: Os depuradores que a IDE manda instalar
         shell: pwsh
         env:
@@ -244,11 +249,9 @@ jobs:
           Expand-Archive target/ncd/netcoredbg-win64.zip target/ncd
           "$pwd\target\ncd\netcoredbg" >> $env:GITHUB_PATH
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
-          # o LLDB do instalador do LLVM pede a DLL de uma versão certa do Python
-          $dll = [regex]::Match([Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$env:ProgramFiles\LLVM\bin\liblldb.dll")), 'python3\d+\.dll').Value
-          $py = Get-ChildItem C:\hostedtoolcache\windows\Python -Recurse -Filter $dll -ErrorAction SilentlyContinue | Where-Object FullName -like '*x64*' | Select-Object -First 1
-          "o LLDB pede $dll, em $($py.DirectoryName)"
-          $py.DirectoryName >> $env:GITHUB_PATH; $env:PATH += ";$($py.DirectoryName)"
+          # o LLDB do instalador do LLVM pede a python310.dll
+          $py = Split-Path '${{ steps.py310.outputs.python-path }}'
+          $py >> $env:GITHUB_PATH; $env:PATH += ";$py"
           & "$env:ProgramFiles\LLVM\bin\lldb-dap.exe" --help | Select-Object -First 2; "lldb-dap: $LASTEXITCODE"
           $vars = @{ JAVA_HOME = $env:JAVA_HOME_25_X64 ?? $env:JAVA_HOME_21_X64 }
           foreach ($n in 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'ComSpec', 'CommonProgramFiles') { $vars[$n] = [Environment]::GetEnvironmentVariable($n) }

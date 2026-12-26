@@ -86,7 +86,7 @@ fn _one(x Ide) ! {
 		if r.code != 0 { fail "${join(c.before, " ")}: ${r.out}${r.err}" }
 	}
 	for t in c.tools { _install(x, t)? }
-	longan.eval(p, "bs.lsp.tools(true).then(() => 1)")?
+	longan.eval(p, "BS.lsp.tools(true).then(() => 1)")?
 	open_project(x)?
 	name := replace(c.file, "\\", "/")
 	open_file(x, name)?
