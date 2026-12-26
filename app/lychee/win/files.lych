@@ -3,31 +3,37 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op int, filter int, flags int) int
-extern "kernel32.dll" "FindNextFileW" fn _find_next(h int, data ptr) i32
-extern "kernel32.dll" "FindClose" fn _find_close(h int) int
-extern "kernel32.dll" "GetFileAttributesExW" fn _attributes(path ptr, level int, data ptr) i32
-extern "kernel32.dll" "CreateFileW" fn _create_file(path ptr, access int, share int, sec int, how int, flags int, model int) int
-extern "kernel32.dll" "GetFileInformationByHandle" fn _file_info(h int, data ptr) i32
-extern "kernel32.dll" "GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n int, flags int) i32
-extern "kernel32.dll" "ReadFile" fn _read_at(h int, buf ptr, n int, got ptr, ov ptr) i32
-extern "kernel32.dll" "ReadFile" fn _read_text(h int, buf ptr, n int, got ptr, ov ptr) i32
-extern "kernel32.dll" "WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
-extern "kernel32.dll" "FlushFileBuffers" fn _flush(h int) i32
-extern "kernel32.dll" "MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
-extern "kernel32.dll" "SetFileInformationByHandle" fn _set_info(h int, class int, info ptr, n int) i32
-extern "kernel32.dll" "CreateHardLinkW" fn _hard_link(new ptr, old ptr, sec int) i32
-extern "advapi32.dll" "GetFileSecurityW" fn _get_rights(path ptr, what int, sd ptr, n int, need ptr) i32
-extern "advapi32.dll" "SetKernelObjectSecurity" fn _set_rights(h int, what int, sd ptr) i32
-extern "kernel32.dll" "DeleteFileW" fn _delete(path ptr) i32
-extern "kernel32.dll" "RemoveDirectoryW" fn _remove_dir(path ptr) i32
-extern "kernel32.dll" "SetFileAttributesW" fn _set_attributes(path ptr, a int) i32
-extern "kernel32.dll" "CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
-extern "kernel32.dll" "SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
-extern "kernel32.dll" "QueryPerformanceCounter" fn _ticks(out ptr) i32
-extern "kernel32.dll" "GetCurrentProcessId" fn _process() i32
-extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
-extern "kernel32.dll" "SetEndOfFile" fn _cut(h int) i32
+extern "kernel32.dll" {
+	"FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op int, filter int, flags int) int
+	"FindNextFileW" fn _find_next(h int, data ptr) i32
+	"FindClose" fn _find_close(h int) int
+	"GetFileAttributesExW" fn _attributes(path ptr, level int, data ptr) i32
+	"CreateFileW" fn _create_file(path ptr, access int, share int, sec int, how int, flags int, model int) int
+	"GetFileInformationByHandle" fn _file_info(h int, data ptr) i32
+	"GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n int, flags int) i32
+	"ReadFile" fn _read_at(h int, buf ptr, n int, got ptr, ov ptr) i32
+	"ReadFile" fn _read_text(h int, buf ptr, n int, got ptr, ov ptr) i32
+	"WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
+	"FlushFileBuffers" fn _flush(h int) i32
+	"MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
+	"SetFileInformationByHandle" fn _set_info(h int, class int, info ptr, n int) i32
+	"CreateHardLinkW" fn _hard_link(new ptr, old ptr, sec int) i32
+}
+extern "advapi32.dll" {
+	"GetFileSecurityW" fn _get_rights(path ptr, what int, sd ptr, n int, need ptr) i32
+	"SetKernelObjectSecurity" fn _set_rights(h int, what int, sd ptr) i32
+}
+extern "kernel32.dll" {
+	"DeleteFileW" fn _delete(path ptr) i32
+	"RemoveDirectoryW" fn _remove_dir(path ptr) i32
+	"SetFileAttributesW" fn _set_attributes(path ptr, a int) i32
+	"CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
+	"SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
+	"QueryPerformanceCounter" fn _ticks(out ptr) i32
+	"GetCurrentProcessId" fn _process() i32
+	"GetCurrentThreadId" fn _thread() i32
+	"SetEndOfFile" fn _cut(h int) i32
+}
 
 const _DIR = 16
 const _REPARSE = 0x400

@@ -2,8 +2,10 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "ReadDirectoryChangesW" fn _read_changes(h int, buf ptr, n int, below int, filter int, got ptr, ov int, done int) i32
-extern "kernel32.dll" "CancelIoEx" fn _cancel(h int, ov int) i32
+extern "kernel32.dll" {
+	"ReadDirectoryChangesW" fn _read_changes(h int, buf ptr, n int, below int, filter int, got ptr, ov int, done int) i32
+	"CancelIoEx" fn _cancel(h int, ov int) i32
+}
 
 struct Change { path str  action int }
 

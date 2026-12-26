@@ -1,14 +1,17 @@
 // Recados curtos para a rede (UDP), para um BlueScreen achar os outros. As funções de std/net não mandam para todos.
 
+import "std/proc"
 import "github.com/martindevbr/guarana/sys"
 
-extern "ws2_32.dll" "WSAStartup" fn _udp_start(version int, data ptr) i32
-extern "ws2_32.dll" "socket" fn _udp_new(family int, kind int, protocol int) int
-extern "ws2_32.dll" "bind" fn _udp_bind(s int, addr ptr, n int) i32
-extern "ws2_32.dll" "setsockopt" fn _udp_set(s int, level int, what int, value ptr, n int) i32
-extern "ws2_32.dll" "sendto" fn _udp_send(s int, data ptr, n int, flags int, addr ptr, size int) i32
-extern "ws2_32.dll" "recvfrom" fn _udp_recv(s int, data ptr, n int, flags int, addr ptr, size ptr) i32
-extern "ws2_32.dll" "closesocket" fn _udp_close(s int) i32
+extern "ws2_32.dll" {
+	"WSAStartup" fn _udp_start(version int, data ptr) i32
+	"socket" fn _udp_new(family int, kind int, protocol int) int
+	"bind" fn _udp_bind(s int, addr ptr, n int) i32
+	"setsockopt" fn _udp_set(s int, level int, what int, value ptr, n int) i32
+	"sendto" fn _udp_send(s int, data ptr, n int, flags int, addr ptr, size int) i32
+	"recvfrom" fn _udp_recv(s int, data ptr, n int, flags int, addr ptr, size ptr) i32
+	"closesocket" fn _udp_close(s int) i32
+}
 
 // "192.168.0.10" em quatro números; none se não é um endereço.
 fn ip_parts(ip str) ?[]int {

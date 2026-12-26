@@ -3,8 +3,10 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "crypt32.dll" "CryptProtectData" fn _protect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
-extern "crypt32.dll" "CryptUnprotectData" fn _unprotect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
+extern "crypt32.dll" {
+	"CryptProtectData" fn _protect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
+	"CryptUnprotectData" fn _unprotect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
+}
 extern "kernel32.dll" "LocalFree" fn _local_free(p int) int
 
 fn _blob(n int, p int) []byte {

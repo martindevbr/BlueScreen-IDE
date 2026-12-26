@@ -4,14 +4,16 @@
 import "std/proc"
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "CreateNamedPipeW" fn _pipe_new(name ptr, open int, mode int, most int, out int, in_ int, ms int, sec int) int
-extern "kernel32.dll" "ConnectNamedPipe" fn _pipe_wait(h int, ov int) i32
-extern "kernel32.dll" "DisconnectNamedPipe" fn _pipe_drop(h int) i32
-extern "kernel32.dll" "GetNamedPipeClientProcessId" fn _pipe_client(h int, pid ptr) i32
-extern "kernel32.dll" "GetNamedPipeServerProcessId" fn _pipe_server(h int, pid ptr) i32
-extern "kernel32.dll" "WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
-extern "kernel32.dll" "CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
-extern "kernel32.dll" "FlushFileBuffers" fn _pipe_read_all(h int) i32
+extern "kernel32.dll" {
+	"CreateNamedPipeW" fn _pipe_new(name ptr, open int, mode int, most int, out int, in_ int, ms int, sec int) int
+	"ConnectNamedPipe" fn _pipe_wait(h int, ov int) i32
+	"DisconnectNamedPipe" fn _pipe_drop(h int) i32
+	"GetNamedPipeClientProcessId" fn _pipe_client(h int, pid ptr) i32
+	"GetNamedPipeServerProcessId" fn _pipe_server(h int, pid ptr) i32
+	"WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
+	"CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
+	"FlushFileBuffers" fn _pipe_read_all(h int) i32
+}
 
 fn _pipe_name(name str) []byte { return sys.wide("\\\\.\\pipe\\${name}") }
 

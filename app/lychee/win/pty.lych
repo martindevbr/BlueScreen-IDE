@@ -2,20 +2,33 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "CreatePipe" fn _create_pipe(r ptr, w ptr, sec int, size int) int
-extern "kernel32.dll" "CreatePseudoConsole" fn _create_pty(size int, input int, output int, flags int, out ptr) i32
-extern "kernel32.dll" "ResizePseudoConsole" fn _resize_pty(h int, size int) i32
-extern "kernel32.dll" "ClosePseudoConsole" fn _close_pty(h int)
-extern "kernel32.dll" "InitializeProcThreadAttributeList" fn _attr_init(list int, n int, flags int, size ptr) int
-extern "kernel32.dll" "UpdateProcThreadAttribute" fn _attr_set(list int, flags int, attr int, value int, size int, prev int, ret int) int
-extern "kernel32.dll" "DeleteProcThreadAttributeList" fn _attr_end(list int)
-extern "kernel32.dll" "CreateProcessW" fn _create_process(app ptr, line ptr, ps int, ts int, inherit int, flags int, vars ptr, dir ptr, start ptr, info ptr) int
-extern "kernel32.dll" "ReadFile" fn _read(h int, buf ptr, n int, got ptr, ov int) int
-extern "kernel32.dll" "WriteFile" fn _write(h int, buf ptr, n int, got ptr, ov int) int
-extern "kernel32.dll" "WaitForSingleObject" fn _wait(h int, ms int) i32
-extern "kernel32.dll" "GetExitCodeProcess" fn _exit_code(h int, code ptr) int
-extern "kernel32.dll" "TerminateProcess" fn _terminate(h int, code int) int
-extern "kernel32.dll" "SetConsoleCtrlHandler" fn _ctrl(f int, ignore int) int
+extern "kernel32.dll" {
+	"CreatePipe" fn _create_pipe(out read int, out write int, sec int, size int) i32
+	"CreatePseudoConsole" fn _create_pty(size int, input int, output int, flags int, out pty int) i32
+	"ResizePseudoConsole" fn _resize_pty(h int, size int) i32
+	"ClosePseudoConsole" fn _close_pty(h int)
+	"InitializeProcThreadAttributeList" fn _attr_init(list int, n int, flags int, size ptr) int
+	"UpdateProcThreadAttribute" fn _attr_set(list int, flags int, attr int, value int, size int, prev int, ret int) int
+	"DeleteProcThreadAttributeList" fn _attr_end(list int)
+	"CreateProcessW" fn _create_process(app ptr, line ptr, ps int, ts int, inherit int, flags int, vars ptr, dir ptr, start _Start, out made _Made) i32
+	"ReadFile" fn _read(h int, buf ptr, n int, out got u32, ov int) i32
+	"WriteFile" fn _write(h int, buf ptr, n int, out got u32, ov int) i32
+	"WaitForSingleObject" fn _wait(h int, ms int) i32
+	"GetExitCodeProcess" fn _exit_code(h int, out code i32) i32
+	"TerminateProcess" fn _terminate(h int, code int) int
+	"SetConsoleCtrlHandler" fn _ctrl(f int, ignore int) int
+}
+
+// STARTUPINFOEXW e PROCESS_INFORMATION
+extern struct _Start {
+	size u32
+	reserved, desktop, title int
+	x, y, width, height, columns, rows, fill, flags u32
+	show, more u16
+	extra, input, output, errors, attributes int
+}
+
+extern struct _Made { process, thread int  pid, thread_id u32 }
 
 const PTY_ATTRIBUTE = 0x20016
 // cursor herdado, sem redesenhar tudo ao mudar o tamanho, teclas em formato completo quando o programa pede
@@ -30,23 +43,18 @@ fn _size(cols int, rows int) int { return (rows << 16) | cols }
 
 // Abre `program` com `args` em `dir`. `vars` é o ambiente inteiro do processo.
 fn pty_open(program str, args []str, dir str, vars map[str]str, cols int, rows int) !Pty {
-	r := make([]byte, 8, 0)
-	w := make([]byte, 8, 0)
-	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
-	in_r := sys.get64(r, 0)
-	in_w := sys.get64(w, 0)
+	near := _create_pipe(0, 0)
+	if near.result == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
 	// o pseudoconsole tem cópias próprias destas pontas
-	defer close_handle(in_r)
-	errdefer close_handle(in_w)
-	if _create_pipe(r, w, 0, 0) == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
-	out_r := sys.get64(r, 0)
-	out_w := sys.get64(w, 0)
-	defer close_handle(out_w)
-	errdefer close_handle(out_r)
-	h := make([]byte, 8, 0)
-	res := _create_pty(_size(cols, rows), in_r, out_w, PTY_FLAGS, h)
-	if res != 0 { fail "não deu para abrir o pseudoconsole (0x${_hex(res)})" }
-	p := Pty{console: sys.get64(h, 0), input: in_w, output: out_r}
+	defer close_handle(near.read)
+	errdefer close_handle(near.write)
+	far := _create_pipe(0, 0)
+	if far.result == 0 { fail "não deu para criar o cano: ${why(error_code())}" }
+	defer close_handle(far.write)
+	errdefer close_handle(far.read)
+	made := _create_pty(_size(cols, rows), near.read, far.write, PTY_FLAGS)
+	if made.result != 0 { fail "não deu para abrir o pseudoconsole (0x${_hex(made.result)})" }
+	p := Pty{console: made.pty, input: near.write, output: far.read}
 	errdefer _close_pty(p.console)
 	_spawn(p, program, args, dir, vars)?
 	return p
@@ -59,50 +67,45 @@ fn _hex(v int) str {
 }
 
 fn _spawn(p Pty, program str, args []str, dir str, vars map[str]str) ! {
-	size := make([]byte, 8, 0)
+	size := [0]
 	_attr_init(0, 1, 0, size)
-	list := sys.reserve(sys.get64(size, 0))
+	list := sys.reserve(size[0])
 	if _attr_init(list, 1, 0, size) == 0 || _attr_set(list, 0, PTY_ATTRIBUTE, p.console, 8, 0, 0) == 0 {
 		code := error_code()
 		sys.release(list)
 		fail why(code)
 	}
-	start := make([]byte, 112, 0)
-	sys.put32(start, 0, 112)
-	// sem isto o filho herdaria a saída da própria IDE quando ela foi aberta com a saída desviada
-	sys.put32(start, 60, 0x100)
-	for at in [80, 88, 96] { sys.put64(start, at, -1) }
-	sys.put64(start, 104, list)
-	info := make([]byte, 24, 0)
+	// sem os canos o filho herdaria a saída da própria IDE quando ela foi aberta com a saída desviada
+	start := _Start{size: size_of[_Start](), flags: 0x100, input: -1, output: -1, errors: -1, attributes: list}
 	// "ignorar Ctrl+C" passa de pai para filho: aberta por um programa assim, a IDE teria terminais surdos ao Ctrl+C
 	_ctrl(0, 0)
-	ok := _create_process(sys.wide(program), sys.wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), sys.wide(replace(dir, "/", "\\")), start, info)
+	r := _create_process(sys.wide(program), sys.wide(command_line(program, args)), 0, 0, 0, START_FLAGS, env_block(vars), sys.wide(replace(dir, "/", "\\")), start)
 	code := error_code()
 	_attr_end(list)
 	sys.release(list)
-	if ok == 0 { fail why(code) }
-	p.process = sys.get64(info, 0)
-	close_handle(sys.get64(info, 8))
-	p.pid = sys.get32(info, 16)
+	if r.result == 0 { fail why(code) }
+	p.process = r.made.process
+	close_handle(r.made.thread)
+	p.pid = r.made.pid
 }
 
 // A próxima leva da saída; "" quando o pseudoconsole fechou. Espera: é para uma thread própria.
 fn pty_read(output int) str {
 	b := make([]byte, 32768, 0)
-	got := make([]byte, 4, 0)
-	if _read(output, b, len(b), got, 0) == 0 { return "" }
-	return str(b[..sys.get32(got, 0)])
+	r := _read(output, b, len(b), 0)
+	if r.result == 0 { return "" }
+	return str(b[..r.got])
 }
 
 fn pty_write(p Pty, text str) bool { return write_pipe(p.input, text) }
 
 fn write_pipe(pipe int, text str) bool {
 	at := 0
-	got := make([]byte, 4, 0)
 	while at < len(text) {
 		part := bytes(text[at..min(len(text), at + 16384)])
-		if _write(pipe, part, len(part), got, 0) == 0 { return false }
-		at += sys.get32(got, 0)
+		r := _write(pipe, part, len(part), 0)
+		if r.result == 0 { return false }
+		at += r.got
 	}
 	return true
 }
@@ -112,9 +115,9 @@ fn pty_resize(p Pty, cols int, rows int) { _resize_pty(p.console, _size(cols, ro
 // Espera o processo terminar e devolve o código de saída.
 fn process_wait(process int) int {
 	_wait(process, 0xffffffff)
-	code := make([]byte, 4, 0)
-	if _exit_code(process, code) == 0 { return 1 }
-	return sys.get32(code, 0)
+	r := _exit_code(process)
+	if r.result == 0 { return 1 }
+	return r.code & 0xffffffff
 }
 
 // Encerra o shell e fecha o pseudoconsole: o Windows avisa e encerra tudo que está ligado a ele. A entrada e a saída quem

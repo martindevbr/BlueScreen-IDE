@@ -13,16 +13,32 @@
 import "github.com/martindevbr/guarana/sys"
 import "../guard"
 
-extern "kernel32.dll" "SetHandleInformation" fn _set_inherit(h int, mask int, flags int) i32
-extern "kernel32.dll" "CreateFileW" fn _open_null(path ptr, access int, share int, sec int, how int, flags int, model int) int
-extern "kernel32.dll" "CreateJobObjectW" fn _job_new(sec int, name int) int
-extern "kernel32.dll" "SetInformationJobObject" fn _job_set(job int, class int, info ptr, n int) i32
-extern "kernel32.dll" "QueryInformationJobObject" fn _job_ask(job int, class int, info ptr, n int, got int) i32
-extern "kernel32.dll" "AssignProcessToJobObject" fn _job_add(job int, process int) i32
-extern "kernel32.dll" "TerminateJobObject" fn _job_end(job int, code int) i32
-extern "kernel32.dll" "ResumeThread" fn _resume(h int) i32
-extern "kernel32.dll" "PeekNamedPipe" fn _peek_pipe(h int, buf int, n int, got int, there ptr, left int) i32
-extern "kernel32.dll" "CancelIoEx" fn _cancel_read(h int, ov int) i32
+extern "kernel32.dll" {
+	"SetHandleInformation" fn _set_inherit(h int, mask int, flags int) i32
+	"CreateFileW" fn _open_null(path ptr, access int, share int, sec int, how int, flags int, model int) int
+	"CreateJobObjectW" fn _job_new(sec int, name int) int
+	"SetInformationJobObject" fn _job_set(job int, class int, info _Limits, n int) i32
+	"QueryInformationJobObject" fn _job_ask(job int, class int, out info _Alive, n int, got int) i32
+	"AssignProcessToJobObject" fn _job_add(job int, process int) i32
+	"TerminateJobObject" fn _job_end(job int, code int) i32
+	"ResumeThread" fn _resume(h int) i32
+	"PeekNamedPipe" fn _peek_pipe(h int, buf int, n int, got int, out there u32, left int) i32
+	"CancelIoEx" fn _cancel_read(h int, ov int) i32
+}
+
+// JOBOBJECT_EXTENDED_LIMIT_INFORMATION e JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+extern struct _Limits {
+	process_time, job_time int
+	flags u32
+	least, most int
+	active u32
+	affinity int
+	priority, scheduling u32
+	io [6]int
+	process_memory, job_memory, peak_process, peak_job int
+}
+
+extern struct _Alive { times [4]int  faults, total, active, ended u32 }
 
 const _HANDLES_ATTRIBUTE = 0x20002
 
@@ -38,11 +54,10 @@ struct _Pipe { near int  far int }
 
 // `far` é a ponta do programa: só ela pode ser herdada.
 fn _pipe(writes bool) !_Pipe {
-	r := make([]byte, 8, 0)
-	w := make([]byte, 8, 0)
-	if _create_pipe(r, w, 0, 65536) == 0 { fail why(error_code()) }
-	p := _Pipe{near: sys.get64(r, 0), far: sys.get64(w, 0)}
-	if !writes { p = _Pipe{near: sys.get64(w, 0), far: sys.get64(r, 0)} }
+	r := _create_pipe(0, 65536)
+	if r.result == 0 { fail why(error_code()) }
+	p := _Pipe{near: r.read, far: r.write}
+	if !writes { p = _Pipe{near: r.write, far: r.read} }
 	_set_inherit(p.far, 1, 1)
 	return p
 }
@@ -91,9 +106,9 @@ fn _start(path str, line str, o ChildOptions, open []int) !Child {
 }
 
 fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
-	size := make([]byte, 8, 0)
+	size := [0]
 	_attr_init(0, 1, 0, size)
-	list := sys.reserve(sys.get64(size, 0))
+	list := sys.reserve(size[0])
 	// só estes canos passam para o programa: os de outro que comece no mesmo instante ficariam presos abertos nele
 	handles := sys.reserve(8 * len(far))
 	for i, h in far { sys.poke64(handles + 8 * i, h) }
@@ -103,41 +118,30 @@ fn _create(c Child, path str, line str, o ChildOptions, far []int) ! {
 		sys.release(handles)
 		fail why(code)
 	}
-	start := make([]byte, 112, 0)
-	sys.put32(start, 0, 112)
-	sys.put32(start, 60, 0x100)
-	sys.put64(start, 80, far[0])
-	sys.put64(start, 88, far[1])
-	sys.put64(start, 96, far[len(far) - 1])
-	sys.put64(start, 104, list)
-	info := make([]byte, 24, 0)
+	start := _Start{size: size_of[_Start](), flags: 0x100, input: far[0], output: far[1], errors: far[len(far) - 1], attributes: list}
 	dir := o.dir
 	if dir == "" { dir = current_dir() }
 	// parado até entrar no grupo que o encerra, sem janela de console, ambiente em UTF-16, início estendido
-	ok := _create_process(sys.wide(path), sys.wide(line), 0, 0, 1, 0x08080404, env_block(_vars(o.vars)), sys.wide(replace(dir, "/", "\\")), start, info)
+	r := _create_process(sys.wide(path), sys.wide(line), 0, 0, 1, 0x08080404, env_block(_vars(o.vars)), sys.wide(replace(dir, "/", "\\")), start)
 	code := error_code()
 	_attr_end(list)
 	sys.release(list)
 	sys.release(handles)
-	if ok == 0 { fail why(code) }
-	c.process = sys.get64(info, 0)
-	c.pid = sys.get32(info, 16)
+	if r.result == 0 { fail why(code) }
+	c.process = r.made.process
+	c.pid = r.made.pid
 	c.job = _job(o.memory)
 	_job_add(c.job, c.process)
-	_resume(sys.get64(info, 8))
-	close_handle(sys.get64(info, 8))
+	_resume(r.made.thread)
+	close_handle(r.made.thread)
 }
 
 // O grupo do programa: quando a última porta para ele se fecha, também por uma queda da IDE, o Windows encerra todos.
 fn _job(memory int) int {
 	job := _job_new(0, 0)
-	limits := make([]byte, 144, 0)
-	sys.put32(limits, 16, 0x2000)
-	if memory > 0 {
-		sys.put32(limits, 16, 0x2200)
-		sys.put64(limits, 120, memory)
-	}
-	_job_set(job, 9, limits, 144)
+	limits := _Limits{flags: 0x2000}
+	if memory > 0 { limits = _Limits{flags: 0x2200, job_memory: memory} }
+	_job_set(job, 9, limits, size_of[_Limits]())
 	return job
 }
 
@@ -189,9 +193,9 @@ fn child_read(pipe int) str { return pty_read(pipe) }
 
 // Quantos bytes já esperam numa saída, sem esperar por eles; -1 quando ela acabou.
 fn child_there(pipe int) int {
-	n := make([]byte, 8, 0)
-	if _peek_pipe(pipe, 0, 0, 0, n, 0) == 0 { return -1 }
-	return sys.get32(n, 0)
+	r := _peek_pipe(pipe, 0, 0, 0, 0)
+	if r.result == 0 { return -1 }
+	return r.there
 }
 
 // Lê uma saída até o fim e a põe num canal, numa thread própria. Fecha o cano e o canal.
@@ -220,11 +224,9 @@ fn child_wait(c Child, ms int) ?int {
 	limit := ms
 	if ms < 0 { limit = 0xffffffff }
 	if _wait(c.process, limit) != 0 { return none }
-	code := make([]byte, 4, 0)
-	if _exit_code(c.process, code) == 0 { return -1 }
-	v := sys.get32(code, 0)
-	if v > 0x7fffffff { return v - 0x100000000 }
-	return v
+	r := _exit_code(c.process)
+	if r.result == 0 { return -1 }
+	return r.code
 }
 
 // Encerra o programa e tudo o que ele abriu, também os netos que já não têm pai.
@@ -232,9 +234,9 @@ fn child_stop(c Child) { _job_end(c.job, 1) }
 
 // Quantos processos do grupo ainda vivem.
 fn child_alive(c Child) int {
-	info := make([]byte, 48, 0)
-	if _job_ask(c.job, 1, info, 48, 0) == 0 { return 0 }
-	return sys.get32(info, 40)
+	r := _job_ask(c.job, 1, size_of[_Alive](), 0)
+	if r.result == 0 { return 0 }
+	return r.info.active
 }
 
 // Devolve os recursos (as saídas quem fecha é quem as lê). O que sobrou do grupo é encerrado; com `keep` continua até

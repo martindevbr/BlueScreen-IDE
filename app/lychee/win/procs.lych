@@ -1,10 +1,19 @@
 // Os processos da máquina numa olhada: quem é filho de quem.
 
-import "github.com/martindevbr/guarana/sys"
+extern "kernel32.dll" {
+	"CreateToolhelp32Snapshot" fn _snapshot(flags int, pid int) int
+	"Process32FirstW" fn _first_process(h int, entry _Entry) i32
+	"Process32NextW" fn _next_process(h int, entry _Entry) i32
+}
 
-extern "kernel32.dll" "CreateToolhelp32Snapshot" fn _snapshot(flags int, pid int) int
-extern "kernel32.dll" "Process32FirstW" fn _first_process(h int, entry ptr) i32
-extern "kernel32.dll" "Process32NextW" fn _next_process(h int, entry ptr) i32
+extern struct _Entry {
+	size, usage, id u32
+	heap int
+	module, threads, parent u32
+	priority i32
+	flags u32
+	name [260]wchar
+}
 
 struct Process { id int  parent int  name str }
 
@@ -12,11 +21,10 @@ fn processes() []Process {
 	out := []
 	h := _snapshot(2, 0)
 	if h == -1 || h == 0 { return out }
-	e := make([]byte, 568, 0)
-	sys.put32(e, 0, 568)
+	e := _Entry{size: size_of[_Entry]()}
 	more := _first_process(h, e)
 	while more != 0 {
-		append(out, Process{id: sys.get32(e, 8), parent: sys.get32(e, 32), name: narrow_at(e, 44, 260)})
+		append(out, Process{id: e.id, parent: e.parent, name: e.name})
 		more = _next_process(h, e)
 	}
 	close_handle(h)

@@ -3,8 +3,10 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
-extern "kernel32.dll" "GetLocaleInfoW" fn _locale(id int, what int, buf ptr, n int) i32
+extern "kernel32.dll" {
+	"MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
+	"GetLocaleInfoW" fn _locale(id int, what int, buf ptr, n int) i32
+}
 
 const MAX_LINE = 65536
 

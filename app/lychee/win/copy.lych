@@ -3,8 +3,10 @@
 import "std/fs"
 import "github.com/martindevbr/guarana/sys"
 
-extern "kernel32.dll" "CopyFileExW" fn _copy_file(from ptr, to ptr, progress int, data int, stop int, flags int) i32
-extern "kernel32.dll" "GetDiskFreeSpaceExW" fn _free_space(dir ptr, mine ptr, all_ int, free int) i32
+extern "kernel32.dll" {
+	"CopyFileExW" fn _copy_file(from ptr, to ptr, progress int, data int, stop int, flags int) i32
+	"GetDiskFreeSpaceExW" fn _free_space(dir ptr, mine ptr, all_ int, free int) i32
+}
 
 // `missed`: o que não deu para copiar, com o motivo.
 struct Copied { files int  bytes int  missed []str }

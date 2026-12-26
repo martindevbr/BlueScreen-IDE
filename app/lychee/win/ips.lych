@@ -2,8 +2,10 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "iphlpapi.dll" "GetIpAddrTable" fn _addr_table(table ptr, size ptr, sorted int) int
-extern "iphlpapi.dll" "GetBestInterface" fn _best_way(addr int, index ptr) int
+extern "iphlpapi.dll" {
+	"GetIpAddrTable" fn _addr_table(table ptr, size ptr, sorted int) int
+	"GetBestInterface" fn _best_way(addr int, index ptr) int
+}
 
 // `everyone`: o endereço que chega a todos os aparelhos desta rede.
 struct Net4 { ip str  everyone str }
