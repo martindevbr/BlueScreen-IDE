@@ -94,13 +94,19 @@ def photo(name):
 
 opened = lambda: any(p == '/' for p, _, _ in seen)
 
+# as duas ferramentas procuram o aparelho em pastas diferentes quando ninguém diz qual
+os.environ['ANDROID_AVD_HOME'] = os.path.abspath(f'{OUT}/avd')
+os.makedirs(os.environ['ANDROID_AVD_HOME'], exist_ok=True)
 subprocess.run(f'yes | {TOOLS}/sdkmanager --install "{IMAGE}" emulator platform-tools > /dev/null', shell=True, check=True)
 subprocess.run(f'echo no | {TOOLS}/avdmanager create avd -f -n bs -k "{IMAGE}" -d pixel_5', shell=True, check=True, stdout=subprocess.DEVNULL)
 emulator = subprocess.Popen([f'{SDK}/emulator/emulator', '-avd', 'bs', '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', 'swiftshader_indirect'],
                             stdout=open(f'{OUT}/emulador.txt', 'w'), stderr=subprocess.STDOUT)
 server = None
 try:
-    check('o Android liga', bool(until(lambda: adb('shell', 'getprop', 'sys.boot_completed').strip() == '1', 400)))
+    on = until(lambda: emulator.poll() is not None or adb('shell', 'getprop', 'sys.boot_completed').strip() == '1', 400) and emulator.poll() is None
+    check('o Android liga', on, open(f'{OUT}/emulador.txt', errors='replace').read()[-3000:])
+    if not on:
+        sys.exit(1)
     adb('shell', 'settings', 'put', 'global', 'window_animation_scale', '0')
     check('o app se instala', 'Success' in adb('install', APK, ms=180))
     server, mark = pc('primeiro')
