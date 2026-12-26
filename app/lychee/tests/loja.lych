@@ -1,0 +1,59 @@
+// Os plugins da loja de verdade, um por um: instalar, abrir cada tela dele, configurar e remover, sem um erro na página.
+//   lychee build app/lychee/tests/loja.lych -o target/loja.exe
+//   set LOJA=<pasta do repositório BlueScreen-Plugins>
+//   target\estacao.exe target\loja.exe [plugins]     na raiz do repositório, depois de montar
+// Cada um tem o próprio BlueScreen e uma pasta de pessoa vazia. Os prints ficam em target/shots.
+
+import "github.com/martindevbr/longan"
+import "std/fs"
+import "std/json"
+import "pagina_apoio.lych"
+
+struct _Seen { server bool  routes []str  settings int  tools []str  pages []str }
+
+fn main() ! {
+	shop := env("LOJA") or ""
+	if shop == "" { fail "falta LOJA, a pasta do repositório BlueScreen-Plugins" }
+	tests := []
+	for e in list_dir(shop + "\\plugins")? { append(tests, longan.Test{name: e, do: _plugin}) }
+	exit(longan.run(tests, longan.Options{at_once: 3, wait_ms: 20000})?)
+}
+
+fn _plugin(p longan.Page) ! { with_ide(p, _one)? }
+
+fn _one(x Ide) ! {
+	p := x.p
+	id := json_quote(p.name)
+	put(x, "LEIAME.md", "# Olá\n\nação\n")?
+	new_repo(x)?
+	trust_it(x)?
+	longan.eval(p, "api('plugins/remote').then(r => r.plugins.find(q => q.id === ${id})).then(q => apiPost('plugins/install', {server: q.server, id: q.id, version: q.version}))")?
+	longan.reload(p)?
+	longan.until(p, "a página com o plugin", "S.started === true && BS.plugins.list.some(q => q.id === ${id})")?
+	open_project(x)?
+	mine := "BS.plugins.list.find(q => q.id === ${id})"
+	assert longan.get[str](p, "${mine}.error || ''")? == ""
+	longan.until(p, "o servidor do plugin", "!${mine}.server || api('plugins').then(r => (r.plugins || r).find(q => q.id === ${id}).routes.length > 0)")?
+	seen := longan.get[_Seen](p, "(o => ({server: ${mine}.server, routes: ${mine}.routes, settings: ${mine}.settingsSchema.length, tools: o.tools || [], pages: o.pages || []}))(BS.plugins.owned[${id}] || {})")?
+	println("${p.name}: ${json_encode(seen)}")
+	for t in seen.tools {
+		longan.eval(p, "openTool(${json_quote(t)}); 1")?
+		sleep(700)
+		longan.shot(p, "loja-${p.name}-${t}")?
+	}
+	for t in seen.pages {
+		longan.eval(p, "BS.pages.open(${json_quote(t)}); 1")?
+		longan.until(p, "a tela ${t}", "BS.pages.isOpen(${json_quote(t)})")?
+		sleep(700)
+		longan.shot(p, "loja-${p.name}-tela-${t}")?
+	}
+	if seen.settings > 0 {
+		longan.eval(p, "void pluginSettings(${id})")?
+		longan.until(p, "as configurações", "!!document.querySelector('.dlg.scrim:not([hidden])')")?
+		longan.shot(p, "loja-${p.name}-configurar")?
+		longan.press(p, "Escape")?
+	}
+	longan.eval(p, "apiPost('plugins/uninstall', {id: ${id}, data: true})")?
+	longan.reload(p)?
+	longan.until(p, "a página sem o plugin", "S.started === true && !BS.plugins.list.some(q => q.id === ${id})")?
+}
