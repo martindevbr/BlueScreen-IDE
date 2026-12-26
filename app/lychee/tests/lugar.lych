@@ -5,7 +5,7 @@ import "github.com/martindevbr/guarana/sys"
 extern "user32.dll" "GetThreadDesktop" fn _desktop_of(thread int) int
 extern "user32.dll" "GetProcessWindowStation" fn _station_now() int
 extern "kernel32.dll" "GetCurrentThreadId" fn _thread() i32
-extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
+extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h, what int, buf ptr, n, need int) i32
 
 fn _name_of(h int) str {
 	b := make([]byte, 512, 0)

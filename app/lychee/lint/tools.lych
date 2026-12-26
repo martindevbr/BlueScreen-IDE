@@ -15,7 +15,7 @@ fn _run(cmd []str, dir str, ms int) RunResult { return run(cmd, RunOptions{dir: 
 
 fn _first_line(s str) str { return split(trim(s) + "\n", "\n")[0] }
 
-fn check_with_tool(p Place, ext str, text str) Result {
+fn check_with_tool(p Place, ext, text str) Result {
 	if ext == "java" { return _java(p, text) }
 	if _is("js mjs cjs jsx ts tsx vue", ext) { return _javascript(p, ext) }
 	if _is("py pyw", ext) { return _python(p) }
@@ -37,7 +37,7 @@ fn check_with_tool(p Place, ext str, text str) Result {
 }
 
 // O que a ferramenta disse, uma linha por problema. Os grupos de `pattern`: o que vem antes, a linha e o texto.
-fn _said(tool str, rule str, text str, pattern str) Result {
+fn _said(tool, rule, text, pattern str) Result {
 	c := Check{rule: rule}
 	line := base.re(pattern)
 	for l in lines(text) {
@@ -48,14 +48,14 @@ fn _said(tool str, rule str, text str, pattern str) Result {
 }
 
 // "linha|coluna|texto", como os nossos pedidos ao PowerShell e ao Python respondem.
-fn _fields(tool str, rule str, text str) Result {
+fn _fields(tool, rule, text str) Result {
 	out := Result{tool: tool}
 	for m in tokens("(?m)^\\s*(\\d+)\\|(\\d+)\\|(.*?)\\s*$", text) { put(out.problems, parse_int(m.groups[0]) or 1, parse_int(m.groups[1]) or 1, ERROR, m.groups[2], rule) }
 	return out
 }
 
 // "texto at nome line 12, resto" ou "nome:12: texto", como quase todos dizem.
-fn _by_itself(p Place, name str, flag str) Result {
+fn _by_itself(p Place, name, flag str) Result {
 	program := win.which(name)
 	if program == "" { return Result{note: "${name} não encontrado: sem checagem de sintaxe"} }
 	r := _run([program, flag, p.file], base.parent(p.file), 30000)

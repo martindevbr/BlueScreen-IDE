@@ -5,29 +5,29 @@ import "github.com/martindevbr/guarana/sys"
 import "../win"
 import "lugar.lych"
 
-extern "user32.dll" "FindWindowExW" fn _next(owner int, after int, class int, title int) int
+extern "user32.dll" "FindWindowExW" fn _next(owner, after, class, title int) int
 extern "user32.dll" "GetWindowTextW" fn _title(h int, buf ptr, n int) i32
 extern "user32.dll" "GetClassNameW" fn _class(h int, buf ptr, n int) i32
 extern "user32.dll" "GetWindowThreadProcessId" fn _owner_pid(h int, pid ptr) i32
 extern "user32.dll" "IsWindowVisible" fn _visible(h int) i32
 extern "user32.dll" "GetWindowRect" fn _rect(h int, r ptr) i32
-extern "user32.dll" "GetWindow" fn _related(h int, what int) int
-extern "user32.dll" "SetWindowPos" fn _place(h int, after int, x int, y int, w int, hh int, flags int) i32
+extern "user32.dll" "GetWindow" fn _related(h, what int) int
+extern "user32.dll" "SetWindowPos" fn _place(h, after, x, y, w, hh, flags int) i32
 extern "user32.dll" "SetProcessDpiAwarenessContext" fn _real_pixels(c int) i32
-extern "user32.dll" "SendMessageW" fn _send(h int, msg int, a int, b ptr) int
-extern "user32.dll" "PostMessageW" fn post_to(h int, msg int, a int, b int) i32
+extern "user32.dll" "SendMessageW" fn _send(h, msg, a int, b ptr) int
+extern "user32.dll" "PostMessageW" fn post_to(h, msg, a, b int) i32
 extern "user32.dll" "OpenClipboard" fn _clip_open(h int) i32
 extern "user32.dll" "CloseClipboard" fn _clip_close() i32
 extern "user32.dll" "EmptyClipboard" fn _clip_empty() i32
-extern "user32.dll" "SetClipboardData" fn _clip_set(kind int, h int) int
+extern "user32.dll" "SetClipboardData" fn _clip_set(kind, h int) int
 extern "user32.dll" "GetClipboardData" fn _clip_get(kind int) int
-extern "kernel32.dll" "GlobalAlloc" fn _galloc(flags int, n int) int
+extern "kernel32.dll" "GlobalAlloc" fn _galloc(flags, n int) int
 extern "kernel32.dll" "GlobalLock" fn _glock(h int) int
 extern "kernel32.dll" "GlobalUnlock" fn _gunlock(h int) i32
-extern "kernel32.dll" "OpenProcess" fn _open(access int, inherit int, pid int) int
-extern "kernel32.dll" "VirtualQueryEx" fn _region(process int, at int, info ptr, n int) int
-extern "kernel32.dll" "ReadProcessMemory" fn _peek(process int, at int, buf ptr, n int, got ptr) i32
-extern "ntdll.dll" "NtQueryInformationProcess" fn _ask_process(process int, what int, buf ptr, n int, got int) i32
+extern "kernel32.dll" "OpenProcess" fn _open(access, inherit, pid int) int
+extern "kernel32.dll" "VirtualQueryEx" fn _region(process, at int, info ptr, n int) int
+extern "kernel32.dll" "ReadProcessMemory" fn _peek(process, at int, buf ptr, n int, got ptr) i32
+extern "ntdll.dll" "NtQueryInformationProcess" fn _ask_process(process, what int, buf ptr, n, got int) i32
 
 const WM_CLOSE = 0x10
 const WM_KEYDOWN = 0x100
@@ -83,7 +83,7 @@ fn parts_of(h int) []Window {
 
 fn owner_of(h int) int { return _related(h, 4) }
 
-fn move_to(h int, x int, y int, width int, height int) { _place(h, 0, x, y, width, height, 0x14) }
+fn move_to(h, x, y, width, height int) { _place(h, 0, x, y, width, height, 0x14) }
 
 // Letra por letra, como um teclado.
 fn type_into(h int, text str) {
@@ -132,7 +132,7 @@ fn copied_text() !?str {
 	return text
 }
 
-fn _times(all_ str, part str) int {
+fn _times(all_, part str) int {
 	n := 0
 	at := find(all_, part)
 	while at >= 0 {

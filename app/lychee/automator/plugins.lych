@@ -11,7 +11,7 @@ fn _plugin_program(s Val) str { return either(word(get(s, "run"), "program"), "n
 
 fn _word_list(v Val) []str { return map(filter(items(v), x => is_txt(x)), x => txt(x)) }
 
-fn run_plugin(r Run, n Node, p Val, input Val, body []int, note Note) !Val {
+fn run_plugin(r Run, n Node, p, input Val, body []int, note Note) !Val {
 	s := r.w.specs.of[n.kind] or fail oops(409, "o plugin deste nó está desligado ou foi removido")
 	program := _plugin_program(s)
 	job := Obj({"node": Txt(n.kind[find_last(n.kind, ".") + 1..]), "params": p, "input": input, "data": get(s, "data"), "secrets": nothing()})
@@ -37,7 +37,7 @@ fn run_plugin(r Run, n Node, p Val, input Val, body []int, note Note) !Val {
 // Os segredos que um texto cita, para um programa ler do ambiente: em que variável está cada referência, e as variáveis.
 struct EnvSecrets { names map[str]str  vars map[str]str }
 
-fn env_secrets(w Worker, plugin str, program str, text str) !EnvSecrets {
+fn env_secrets(w Worker, plugin, program, text str) !EnvSecrets {
 	x := EnvSecrets{names: make(map[str]str), vars: make(map[str]str)}
 	for found in [vault_secrets(w, plugin, program, text)?, resolve_creds(w.file, text)?] {
 		for mark, value in found {
@@ -69,7 +69,7 @@ const _LIVE_KEPT = 200
 // O que a tela mostra do serviço enquanto ele roda.
 struct _Service { live []Val  seen int  status str  events int  dirty bool  told int  last Val }
 
-fn _say(v _Service, text str, level str) {
+fn _say(v _Service, text, level str) {
 	v.seen += 1
 	append(v.live, Obj({"n": Int(v.seen), "t": Int(now_ms()), "s": Txt(_cut(text, 500)), "l": Txt(level)}))
 	v.live = v.live[max(0, len(v.live) - _LIVE_KEPT)..]
@@ -82,7 +82,7 @@ fn _say(v _Service, text str, level str) {
 //   { "port": "nome", "value": ... }                                um evento: roda o que está ligado nessa porta
 // Os eventos rodam um de cada vez, na ordem. Um trecho que falha não derruba o serviço. Quem o encerra é o Parar do
 // fluxo, que leva o programa junto, ou ele mesmo, saindo.
-fn _service(r Run, n Node, s Val, job Val, body []int, note Note) !Val {
+fn _service(r Run, n Node, s, job Val, body []int, note Note) !Val {
 	// para o programa não mandar evento que ninguém ouve
 	put(job, "ports", strs(_unique(map(filter(r.f.edges, e => e.from == n.id), e => e.from_port), 1000)))
 	program := _plugin_program(s)

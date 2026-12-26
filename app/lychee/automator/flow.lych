@@ -10,7 +10,7 @@ fn no_flow() Flow { return Flow{v: Nil} }
 
 fn flow_of(v Val) !Flow { return flow_by(v, forms())? }
 
-fn flow_by(v Val, form Val) !Flow {
+fn flow_by(v, form Val) !Flow {
 	o := shaped_by(v, "fluxo", get(form, "fluxo"))?
 	f := Flow{v: o, id: word(o, "id"), name: word(o, "name")}
 	for n in list_at(o, "nodes") { append(f.nodes, _node_of(n, get(form, "nó"))?) }
@@ -26,7 +26,7 @@ fn flow_by(v Val, form Val) !Flow {
 	return f
 }
 
-fn _node_of(v Val, form Val) !Node {
+fn _node_of(v, form Val) !Node {
 	o := shaped_by(v, "nó", form)?
 	for k in ["position", "size"] {
 		xs := map(list_at(o, k), x => Num(real(x) or 0.0))
@@ -96,7 +96,7 @@ fn reach(edges []Edge, stack []str) map[str]bool {
 }
 
 // O que vem depois de um nó por uma porta ("": por todas), e o que vem antes dele.
-fn after(f Flow, id str, port str) map[str]bool { return reach(f.edges, map(filter(f.edges, e => (e.from == id && (port == "" || e.from_port == port))), e => e.to)) }
+fn after(f Flow, id, port str) map[str]bool { return reach(f.edges, map(filter(f.edges, e => (e.from == id && (port == "" || e.from_port == port))), e => e.to)) }
 
 fn before(f Flow, id str) map[str]bool { return reach(map(f.edges, e => Edge{from: e.to, to: e.from}), map(filter(f.edges, e => e.to == id), e => e.from)) }
 

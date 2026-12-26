@@ -92,7 +92,7 @@ fn _second(t Trial, o Program, p longan.Page, dir str, seen map[str]str) ! {
 	longan.detach(other)
 }
 
-fn _document(t Trial, dir str, name str, seen map[str]str) ! {
+fn _document(t Trial, dir, name str, seen map[str]str) ! {
 	d := open_with(t, [dir + "\\" + name], seen)?
 	p := page_of(t, d, "doc=")?
 	longan.until(p, "o documento", "typeof S === 'object' && S.tabs.length === 1")?

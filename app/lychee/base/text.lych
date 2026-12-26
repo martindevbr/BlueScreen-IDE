@@ -31,7 +31,7 @@ fn rune_len(s str, i int) int {
 }
 
 // O número da letra de `n` bytes que começa em `i`.
-fn rune_at(s str, i int, n int) int {
+fn rune_at(s str, i, n int) int {
 	c := int(s[i])
 	if n > 1 { c = c & (0x7F >> n) }
 	for k in 1..n { c = c << 6 | int(s[i + k]) & 63 }
@@ -42,7 +42,7 @@ fn rune_at(s str, i int, n int) int {
 fn inner(s str, i int) bool { return i < len(s) && int(s[i]) & 0xC0 == 0x80 }
 
 // Onde se chega andando `n` letras a partir de `at`: para a frente, ou para trás com `n` negativo.
-fn walk(s str, at int, n int) int {
+fn walk(s str, at, n int) int {
 	i := at
 	for k in 0..n {
 		if i >= len(s) { return len(s) }
@@ -89,7 +89,7 @@ fn decode_text(data str) Decoded {
 }
 
 // O texto do editor de volta nos bytes do arquivo. Falha com a letra que não existe no Windows-1252.
-fn encode_text(text str, encoding str, bom bool) !str {
+fn encode_text(text, encoding str, bom bool) !str {
 	if encoding != "windows-1252" {
 		if !bom || starts_with(text, BOM) { return text }
 		return BOM + text

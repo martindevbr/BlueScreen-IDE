@@ -113,7 +113,7 @@ fn _ssh_copy(j Job) !Val {
 // ---------- curl (SMTP, IMAP, FTP, MQTT) ----------
 
 // Uma opção do curl com o valor entre aspas. Quebra de linha viraria outra opção: é recusada.
-fn option(name str, s str) !str {
+fn option(name, s str) !str {
 	if has_any(s, ["\n", "\r", "\0"]) { fail wrong("um dos campos tem quebra de linha onde não pode") }
 	return "${name} = \"${replace(replace(s, "\\", "\\\\"), "\"", "\\\"")}\"\n"
 }

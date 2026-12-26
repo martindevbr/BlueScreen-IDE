@@ -48,7 +48,7 @@ fn asked(s Side, n int) str {
 	return text
 }
 
-fn first_difference(a str, b str) str {
+fn first_difference(a, b str) str {
 	x := lines(a)
 	y := lines(b)
 	for i in 0..min(len(x), len(y)) {
@@ -60,7 +60,7 @@ fn first_difference(a str, b str) str {
 const OK_FLOW = "{\"id\":null,\"name\":\"Avisa\",\"description\":null,\"active\":true,\"notes\":[\"confira {{x}} a senha S3nha!zz\"],\"secrets\":[{\"name\":\"Senha Vista\",\"value\":\"vista#99\"}],\"nodes\":[{\"id\":\"n1\",\"type\":\"trigger.manual\",\"params\":{}},{\"id\":\"n2\",\"type\":\"windows.powershell\",\"title\":\"Roda\",\"params\":{\"script\":\"echo vista#99 {{cred:senha-loja}}\"}},{\"id\":\"n3\",\"type\":\"http.request\",\"params\":{\"url\":\"https://outro.com/x\",\"headers\":{\"A\":\"{{cred:senha-loja}}\"}}}],\"edges\":[{\"from\":\"n1\",\"from_port\":\"out\",\"to\":\"n2\",\"to_port\":\"in\"},{\"from\":\"n2\",\"from_port\":\"out\",\"to\":\"n3\",\"to_port\":\"in\"}]}"
 
 // O mesmo pedido nos dois lados: compara o que cada um mandou à IA e o que respondeu à página.
-fn both(t Tally, sides []Side, what str, route str, body str, answers []str, rounds int) []Response {
+fn both(t Tally, sides []Side, what, route, body str, answers []str, rounds int) []Response {
 	got := []
 	for s in sides {
 		prepare(s, answers)
@@ -136,7 +136,7 @@ fn main() ! {
 	exit(0)
 }
 
-fn _slow(url str, agent str, done chan str) {
+fn _slow(url, agent str, done chan str) {
 	r := http_fetch("POST", url + "/api/automator/generate", {"content-type": "application/json", H_KEY: test_key()}, "{\"request\":\"algo\",\"job\":\"j1\",\"provider\":\"${agent}\"}") catch e { Response{body: e} }
 	send(done, "${r.status} ${r.body}")
 }

@@ -22,7 +22,7 @@ fn _runs_of(r Req) !str {
 	return tasks.run_list(r.app.runs, dir)
 }
 
-fn _there(root str, rel str) bool {
+fn _there(root, rel str) bool {
 	p := place(root, rel) or return false
 	return win.exists(p.path)
 }

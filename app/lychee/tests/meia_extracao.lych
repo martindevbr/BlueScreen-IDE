@@ -44,7 +44,7 @@ fn main() ! {
 	if bad > 0 { exit(1) }
 }
 
-fn _put(dir str, zip str, version str) ! {
+fn _put(dir, zip, version str) ! {
 	r := run([exe_path(), "por", dir, zip, version])?
 	if r.code != 0 { fail "extrair ${version}: ${r.err}" }
 }

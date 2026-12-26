@@ -31,7 +31,7 @@ fn get_text(url str) !str {
 fn get_json(url str) !Json { return json_parse(get_text(url)?) catch e { fail "${host_of(url)}: ${e}" } }
 
 // Baixa para um arquivo, com o andamento no trabalho e a soma feita enquanto chega.
-fn _download(w Work, url str, name str, size int, sum ?Sum, to str) ! {
+fn _download(w Work, url, name str, size int, sum ?Sum, to str) ! {
 	if !starts_with(url, "https://") { fail "endereço sem https: ${url}" }
 	http_timeout(60000)
 	s := http_stream("GET", mirrored(url), {"User-Agent": "BlueScreen-IDE"}, "") catch e { fail "download: ${e}" }
@@ -60,7 +60,7 @@ fn _download(w Work, url str, name str, size int, sum ?Sum, to str) ! {
 	say_line(w, "Soma conferida")
 }
 
-fn _receive(w Work, s HttpStream, f int, d win.Digest, name str, told int, total int) ! {
+fn _receive(w Work, s HttpStream, f int, d win.Digest, name str, told, total int) ! {
 	got := 0
 	while p := http_piece(s)? {
 		win.write_all(f, p)?
@@ -72,7 +72,7 @@ fn _receive(w Work, s HttpStream, f int, d win.Digest, name str, told int, total
 }
 
 // Baixa url (zip ou tar.gz) e extrai em `dest`. `flatten`: o pacote tem uma pasta só por fora, e vale o que há nela.
-fn fetch_package(w Work, url str, name str, size int, sum ?Sum, dest str, flatten bool) ! {
+fn fetch_package(w Work, url, name str, size int, sum ?Sum, dest str, flatten bool) ! {
 	win.make_dirs(base.parent(dest))?
 	pack := dest + ".download"
 	_download(w, url, name, size, sum, pack)?
@@ -92,7 +92,7 @@ fn fetch_package(w Work, url str, name str, size int, sum ?Sum, dest str, flatte
 	say_line(w, "Instalado em ${dest}")
 }
 
-fn _swap(src str, dest str) ! {
+fn _swap(src, dest str) ! {
 	old := dest + ".old"
 	had := win.exists(dest)
 	if had {
@@ -107,7 +107,7 @@ fn _swap(src str, dest str) ! {
 }
 
 // Um arquivo só, guardado como veio.
-fn fetch_file(w Work, url str, dir str) ! {
+fn fetch_file(w Work, url, dir str) ! {
 	name := base.file_name(url)
 	win.make_dirs(dir)?
 	say_step(w, "Baixando ${name}…")

@@ -17,7 +17,7 @@ struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Ma
 const _NO_MAVEN = "Nenhum Maven encontrado (procurei em ~/Tools, C:\\ e MAVEN_HOME)"
 
 // O que vale antes de os plugins falarem.
-fn _start(h hub.Hub, home str, dir str) Info {
+fn _start(h hub.Hub, home, dir str) Info {
 	i := Info{dir: dir, root: work.checkout_root(dir), kind: work.vcs_of(h, dir), repo: "user"}
 	p := poms_of(i.root)
 	i.poms = p.all_
@@ -36,12 +36,12 @@ fn _rel(i Info) str {
 struct _Context { project str  root str  rel str  vcs ?str  aggregator ?str  poms []str  mavens []kits.Maven  jdks []kits.Jdk }
 
 // O contexto que os plugins recebem para dizer o que acrescentam.
-fn info_context(h hub.Hub, home str, dir str) str {
+fn info_context(h hub.Hub, home, dir str) str {
 	i := _start(h, home, dir)
 	return base.json(_Context{project: dir, root: i.root, rel: _rel(i), vcs: base.opt(i.kind), aggregator: base.opt(i.pom), poms: i.poms, mavens: i.mavens, jdks: i.jdks})
 }
 
-fn info(h hub.Hub, home str, dir str, more []Contribution) Info {
+fn info(h hub.Hub, home, dir str, more []Contribution) Info {
 	i := _start(h, home, dir)
 	want := ""
 	for c in more {

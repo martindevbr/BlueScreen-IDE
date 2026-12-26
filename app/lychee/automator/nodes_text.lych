@@ -4,10 +4,10 @@ import "../rx"
 
 fn _user_regex(pattern str) !rx.Prog { return regex(pattern) catch e { fail wrong("expressão regular inválida: ${e}") } }
 
-fn matches(pattern str, s str) !bool { return rx.captures(_user_regex(pattern)?, s, 0)? != none }
+fn matches(pattern, s str) !bool { return rx.captures(_user_regex(pattern)?, s, 0)? != none }
 
 // `s` com cada ocorrência trocada por `to`, onde valem $1, ${nome} e $$.
-fn replace_all(p rx.Prog, s str, to str) !str {
+fn replace_all(p rx.Prog, s, to str) !str {
 	marks := every_match(regex("\\\$(?:(\\\$)|\\{([^}]+)\\}|(\\w+))")?, to)?
 	b := []
 	at := 0
@@ -47,7 +47,7 @@ fn _ready(what str) str {
 		"email": "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+",
 		"url": "https?://[^\\s\"'<>)]+",
 		"doc": "\\d{2}\\.?\\d{3}\\.?\\d{3}/?\\d{4}-?\\d{2}|\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}",
-		"phone": "(?:\\+?55\\s?)?\\(?\\d{2}\\)?\\s?9?\\d{4}[-\\s]?\\d{4}"
+		"phone": "(?:\\+?55\\s?)?\\(?\\d{2}\\)?\\s?9?\\d{4}[-\\s]?\\d{4}",
 	}[what] or ""
 }
 
@@ -138,7 +138,7 @@ fn br_format(v float, decimals int) str {
 	return str(b) + pick(s.found, "," + s.right, "")
 }
 
-fn need_number(p Val, key str, label str) !float {
+fn need_number(p Val, key, label str) !float {
 	t := needed(p, key, "falta o ${label}")?
 	return br_num(t) or fail wrong("\"${_cut(t, 60)}\" não é um número (${label})")
 }
@@ -150,11 +150,11 @@ fn _write_number(j Job) !Val {
 	return Txt({"money": "R\$ ${s}", "percent": s + "%"}[either(word(j.p, "style"), "money")] or s)
 }
 
-fn _test_node(kind str, params str) Node { return Node{v: Nil, id: "n", kind: kind, params: _j(params)} }
+fn _test_node(kind, params str) Node { return Node{v: Nil, id: "n", kind: kind, params: _j(params)} }
 
 fn _test_worker() Worker { return Worker{fresh: nothing(), link: Link{notes: make(chan str), done: make(chan int)}, flow: no_flow(), specs: Specs{}, tmp: env("TEMP") or "."} }
 
-fn _run_test(kind str, params str) str {
+fn _run_test(kind, params str) str {
 	w := _test_worker()
 	w.nodes = all_nodes()
 	w.specs = specs_of([], [])
@@ -176,7 +176,7 @@ test "nós de texto" {
 		["text.case", "{\"text\":\"ação ß ÿ\",\"mode\":\"upper\"}", "{\"out\":\"AÇÃO SS Ÿ\"}"],
 		["text.count", "{\"text\":\"um dois\\ntrês\"}", "{\"out\":{\"chars\":12,\"lines\":2,\"words\":3}}"],
 		["text.number", "{\"value\":\"-1234567,891\",\"decimals\":1}", "{\"out\":\"R\$ -1.234.567,9\"}"],
-		["text.replace", "{\"text\":\"a\",\"find\":\"(\",\"regex\":\"yes\"}", "ERRO expressão regular inválida"]
+		["text.replace", "{\"text\":\"a\",\"find\":\"(\",\"regex\":\"yes\"}", "ERRO expressão regular inválida"],
 	]
 	for c in cases {
 		got := _run_test(c[0], c[1])

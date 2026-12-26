@@ -12,16 +12,16 @@ struct Command { program str  args []str  stdin bool }
 // "edit" (arquivos da pasta) ou "full" (arquivos e comandos, sem confirmação).
 fn _access(key str) []str {
 	return {
-	"codex/read": ["--sandbox", "read-only"],
-	"codex/edit": ["--sandbox", "workspace-write"],
-	"codex/full": ["--dangerously-bypass-approvals-and-sandbox"],
-	"claude/read": ["--permission-mode", "plan", "--tools", "Read,Glob,Grep", "--strict-mcp-config", "--disable-slash-commands"],
-	"claude/edit": ["--permission-mode", "acceptEdits"],
-	"claude/full": ["--dangerously-skip-permissions"]
+		"codex/read": ["--sandbox", "read-only"],
+		"codex/edit": ["--sandbox", "workspace-write"],
+		"codex/full": ["--dangerously-bypass-approvals-and-sandbox"],
+		"claude/read": ["--permission-mode", "plan", "--tools", "Read,Glob,Grep", "--strict-mcp-config", "--disable-slash-commands"],
+		"claude/edit": ["--permission-mode", "acceptEdits"],
+		"claude/full": ["--dangerously-skip-permissions"],
 	}[key] or []
 }
 
-fn cli_command(c Cli, model_wanted str, effort_wanted str, prompt str, access_wanted str) !Command {
+fn cli_command(c Cli, model_wanted, effort_wanted, prompt, access_wanted str) !Command {
 	model := clean(model_wanted)
 	effort := clean(effort_wanted)
 	access := either(access_wanted, "read")

@@ -53,7 +53,7 @@ fn lasting_secret(home str) str {
 	return s
 }
 
-fn same_secret(a str, b str) bool {
+fn same_secret(a, b str) bool {
 	if len(a) != len(b) || a == "" { return false }
 	d := 0
 	for i in 0..len(a) { d = d | (int(a[i]) ^ int(b[i])) }
@@ -77,7 +77,7 @@ fn redeem(h hub.Hub, t str) bool {
 }
 
 // "http://127.0.0.1:4790/?doc=x" com a entrada; os outros parâmetros ficam.
-fn with_ticket(url str, t str) str {
+fn with_ticket(url, t str) str {
 	sep := "?"
 	if contains(url, "?") { sep = "&" }
 	return "${url}${sep}${PARAM}=${t}"
@@ -111,7 +111,7 @@ fn _answer_twins(pipe int, text str) {
 }
 
 // Atende os outros BlueScreen. `false` quando o nome já tem dono: um segundo início não será reconhecido.
-fn open_door(port int, home str, token str) bool {
+fn open_door(port int, home, token str) bool {
 	pipe := win.named_pipe(_pipe_of(port, home))
 	if pipe == 0 { return false }
 	spawn(_answer_twins, pipe, json_encode(Twin{pid: proc_id(), token: token, home: home}))

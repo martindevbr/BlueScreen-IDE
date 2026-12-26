@@ -17,14 +17,14 @@ fn _grow(p Patch) int { return len(p.lines) - (p.o1 - p.o0) }
 
 fn total_lines(patches []Patch, orig int) int { return max(0, orig + sum(map(patches, _grow))) }
 
-fn _file(home str, path str) str { return "${home}\\edits\\${hex_encode(sha256(bytes(base.fold_case(path))))[..32]}.json" }
+fn _file(home, path str) str { return "${home}\\edits\\${hex_encode(sha256(bytes(base.fold_case(path))))[..32]}.json" }
 
-fn edits_load(home str, path str) Edits {
+fn edits_load(home, path str) Edits {
 	f := _file(home, path)
 	return json_decode[Edits](base.kept_quietly(f)) or Edits{}
 }
 
-fn edits_save(home str, path str, e Edits) ! {
+fn edits_save(home, path str, e Edits) ! {
 	f := _file(home, path)
 	if len(e.patches) == 0 && len(e.undo) == 0 && len(e.redo) == 0 {
 		base.drop_kept(f)
@@ -35,7 +35,7 @@ fn edits_save(home str, path str, e Edits) ! {
 
 // Troca as linhas [v0, v1) do arquivo editado por `new`. O remendo que encosta no trecho é absorvido, então eles
 // continuam em ordem e sem se tocar.
-fn apply(patches []Patch, orig int, v0 int, v1 int, new []str) ![]Patch {
+fn apply(patches []Patch, orig, v0, v1 int, new []str) ![]Patch {
 	total := total_lines(patches, orig)
 	if v0 < 0 || v0 > v1 || v1 > total { fail base.oops(409, "Linhas fora do arquivo (${v0}–${v1} de ${total})") }
 	starts := []
@@ -83,7 +83,7 @@ fn _to_orig(patches []Patch, starts []int, v int) int {
 // Um pedaço do arquivo editado: `n` linhas do disco a partir de `from`, ou do remendo `patch`.
 struct Piece { patch int  from int  n int }
 
-fn pieces(patches []Patch, orig int, from int, to int) []Piece {
+fn pieces(patches []Patch, orig, from, to int) []Piece {
 	all_ := []
 	o := 0
 	for i, p in patches {

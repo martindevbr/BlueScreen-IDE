@@ -30,9 +30,9 @@ fn _all(c _Case) ![]str {
 	return json_decode[_Lines](lines_json(c.h, c.home, c.f, 0, 100000, true)?)?.lines
 }
 
-fn _hits(c _Case, q str, case bool, re bool) !_SearchJson { return json_decode[_SearchJson](search(c.h, c.home, c.f, work.Query{text: q, case: case, regex: re})?)? }
+fn _hits(c _Case, q str, case, re bool) !_SearchJson { return json_decode[_SearchJson](search(c.h, c.home, c.f, work.Query{text: q, case: case, regex: re})?)? }
 
-fn _new(name str, text str) !_Case {
+fn _new(name, text str) !_Case {
 	d := win.temp_dir("big")
 	win.make_dirs(d)?
 	c := _Case{h: hub.hub_start(), home: d + "\\home", f: "${d}\\${name}.log"}
@@ -67,7 +67,7 @@ test "índice, linhas e busca" {
 	win.delete_all(base.parent(c.f))
 }
 
-fn _change(c _Case, model []str, from int, to int, text str) ![]str {
+fn _change(c _Case, model []str, from, to int, text str) ![]str {
 	edit(c.h, c.home, c.f, from, to, text, false, "")?
 	out := model[..from]
 	for l in split(text, "\n") { append(out, l) }

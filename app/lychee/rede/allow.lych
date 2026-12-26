@@ -40,7 +40,7 @@ fn _bare(rel str) str {
 }
 
 // "" quando o aparelho pode mexer neste caminho do projeto; senão, por que não.
-fn path_refusal(y Yard, project str, rel str) str {
+fn path_refusal(y Yard, project, rel str) str {
 	// a rota limpa o começo e o fim do nome antes de usar: aqui também
 	p := base.absolute(_bare(rel), project)
 	if !base.within(project, p) { return "fora do projeto" }
@@ -55,7 +55,7 @@ fn _project_ok(y Yard, given str) bool {
 }
 
 // O pedido inteiro: os projetos têm de estar dentro da pasta, e cada caminho dentro do projeto.
-fn refusal(y Yard, method str, name str, q map[str]str, body str) str {
+fn refusal(y Yard, method, name str, q map[str]str, body str) str {
 	for k in ["project", "root", "path"] {
 		v := q[k] or ""
 		if v != "" && !_project_ok(y, v) { return "pela rede, só projetos dentro da pasta do BlueScreen" }

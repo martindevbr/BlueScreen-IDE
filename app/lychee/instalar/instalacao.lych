@@ -84,7 +84,7 @@ fn make_dir(dir str) ! {
 	fail why
 }
 
-fn _shortcut(dir str, exe str) ! {
+fn _shortcut(dir, exe str) ! {
 	win.make_dirs(dir)?
 	shell.shortcut("${dir}\\${TITLE}.lnk", exe, "BlueScreen IDE")?
 }
@@ -110,7 +110,7 @@ fn announce(c Choices) ! {
 }
 
 // Depois de uma atualização, Configurações > Aplicativos mostra a versão nova.
-fn note_version(dir str, version str) {
+fn note_version(dir, version str) {
 	w := places()
 	// numa pasta que veio do antigo, a entrada é a do instalador dele
 	for k in [w.uninstall, "${w.apps}\\${_OLD_KEY}"] {

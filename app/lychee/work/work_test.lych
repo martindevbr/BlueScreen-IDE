@@ -3,7 +3,7 @@ import "../hub"
 import "../watch"
 import "../win"
 
-fn _put(d str, rel str, text str) ! {
+fn _put(d, rel, text str) ! {
 	f := "${d}\\${replace(rel, "/", "\\")}"
 	win.make_dirs(base.parent(f))?
 	win.save(f, text)?

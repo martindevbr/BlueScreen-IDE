@@ -12,7 +12,7 @@ const _CAPTION = "BlueScreen · Cofre"
 const _FIELDS = 100
 const _SHOW = 50
 
-fn confirm_box(title str, text str, yes str, look forms.Look) bool {
+fn confirm_box(title, text, yes str, look forms.Look) bool {
 	return forms.ask(forms.Form{caption: _CAPTION, title: title, parts: [forms.Part{text: text}], yes: yes, no: "Não", careful: true, secret: true, look: look})
 }
 
@@ -58,7 +58,7 @@ fn _part(f Ask, id int) forms.Part {
 }
 
 // Mostra a caixa e espera. Os valores vêm em UTF-16, na ordem dos campos; quem recebe apaga com clipboard.wipe.
-fn type_box(title str, text str, fields []Ask, look forms.Look) ?[][]byte {
+fn type_box(title, text str, fields []Ask, look forms.Look) ?[][]byte {
 	parts := [forms.Part{text: text}]
 	hidden := []
 	first := _FIELDS

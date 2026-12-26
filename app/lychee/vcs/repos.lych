@@ -105,7 +105,7 @@ fn _names_of(out str) map[str]bool {
 
 // Os commits de um período (segundos unix), do mais novo para o mais antigo, com os arquivos de cada um. Com um remoto,
 // diz de cada um se falta enviar ("local") ou baixar ("remote").
-fn timeline(h hub.Hub, dir str, since int, until int, n int) str {
+fn timeline(h hub.Hub, dir str, since, until, n int) str {
 	most := "${min(2000, max(1, n))}"
 	kind := work.vcs_of(h, dir)
 	if kind == "svn" { return base.slim(_timeline_svn(dir, since, until, most)) }
@@ -136,7 +136,7 @@ fn timeline(h hub.Hub, dir str, since int, until int, n int) str {
 	return base.slim(out)
 }
 
-fn _timeline_svn(dir str, since int, until int, most str) []Commit {
+fn _timeline_svn(dir str, since, until int, most str) []Commit {
 	to := "HEAD"
 	if until > 0 { to = "{${iso_text(until, zone_fixed(0))}}" }
 	r := svn_long(dir, ["log", "-r", "${to}:{${iso_text(since, zone_fixed(0))}}", "-l", most, "--xml", "-v"], 45000)
@@ -145,7 +145,7 @@ fn _timeline_svn(dir str, since int, until int, most str) []Commit {
 	return _moments_svn(r.out, regex_replace(base.re("^\\^+|/+$"), top, ""), since, until)
 }
 
-fn _moments_svn(xml str, top str, since int, until int) []Commit {
+fn _moments_svn(xml, top str, since, until int) []Commit {
 	out := []
 	for e in _entries(xml) {
 		c := _commit_svn(e)

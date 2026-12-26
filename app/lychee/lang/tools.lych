@@ -31,7 +31,7 @@ const _KEY = "ferramentas"
 
 fn tools_dir(home str) str { return home + "\\tools" }
 
-fn _words(s str, sep str) []str { return filter(split(s, sep), w => w != "") }
+fn _words(s, sep str) []str { return filter(split(s, sep), w => w != "") }
 
 fn _rows() []str { return work.rows(embed("tools.txt")) }
 
@@ -64,7 +64,7 @@ fn _find_tools(home str) []Tool {
 
 // Um programa que existe pode não servir: o debugpy é um módulo do Python, e o atalho do rustup existe mesmo sem o
 // componente instalado.
-fn _works(id str, prog str) bool {
+fn _works(id, prog str) bool {
 	ask := []
 	if id == "debugpy" { ask = [prog, "-c", "import debugpy"] } else if ends_with(lower(base.parent(prog)), "\\.cargo\\bin") { ask = [prog, "--version"] } else { return true }
 	r := run(ask, RunOptions{timeout: 15000}) or return false
@@ -120,7 +120,7 @@ fn _tools_json(list []Tool) str {
 	return "{\"tools\":${regex_replace(base.re(",\"(?:auto|needs|sdk)\":\"\"|,\"sdk_min\":0"), base.json(list), "")}}"
 }
 
-fn tool_of(h hub.Hub, home str, id str) ?Tool {
+fn tool_of(h hub.Hub, home, id str) ?Tool {
 	for t in tools(h, home, false) {
 		if t.id == id { return t }
 	}

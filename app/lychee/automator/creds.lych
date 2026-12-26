@@ -12,7 +12,7 @@ const _PURPOSE = "bluescreen-automator-creds"
 fn creds_file(file str) str { return base.join(base.parent(file), "automator-credentials.json") }
 
 // Um arquivo JSON daqui; vazio quando não existe. O que não dá para ler nunca é gravado por cima.
-fn read_json(path str, what str) !Val {
+fn read_json(path, what str) !Val {
 	return _kept_val(path) catch e { fail oops(500, "${what} (${path}) não deu para ler: ${e}. Conserte ou tire o arquivo do lugar; nada foi gravado por cima.") }
 }
 
@@ -40,7 +40,7 @@ fn cred_name(m Mark) str {
 fn cred_marks(s str) []Mark { return filter(secret_marks(s, "cred:"), m => cred_name_ok(cred_name(m))) }
 
 // O valor de cada referência do texto, pela referência como foi escrita. Credencial que falta é erro, com o nome.
-fn resolve_creds(file str, s str) !map[str]str {
+fn resolve_creds(file, s str) !map[str]str {
 	found := {}
 	for m in cred_marks(s) {
 		name := cred_name(m)
@@ -86,7 +86,7 @@ fn _edit_creds(d Desk, change fn(Val) !) ! {
 	})?
 }
 
-fn add_cred(d Desk, name str, user str, value str, label str, origin str) ! {
+fn add_cred(d Desk, name, user, value, label, origin str) ! {
 	if !cred_name_ok(name) { fail wrong("nome de credencial inválido: use letras, números, - e _ (até 64)") }
 	size := base.rune_count(value)
 	if value == "" || size > 16384 { fail wrong("valor vazio ou grande demais para uma credencial") }

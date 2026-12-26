@@ -3,7 +3,7 @@
 import "std/fs"
 import "../win"
 
-fn _sample(names map[str]str, stage map[str]str) !str {
+fn _sample(names, stage map[str]str) !str {
 	d := win.temp_dir("troca")
 	for k, v in names {
 		win.make_dirs(_parent(_at(d, k)))?

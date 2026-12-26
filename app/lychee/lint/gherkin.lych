@@ -30,7 +30,7 @@ enum _Owner { Nobody, Step, Example }
 // `line` e `col`: onde se está. `words` vazio: idioma sem dicionário. `open`: o cenário atual, se há um.
 struct _Feature { out []Problem  words [][]str  line int  col int  feature int  scenarios int  content bool  early bool  background_seen bool  scenario_seen bool  names map[str]int  open []_Scenario  in_examples bool  free bool  owner _Owner  tags int  last int  width int  first_row int  fence str  fence_at _Use }
 
-fn _put(f _Feature, sev str, msg str, rule str) { put(f.out, f.line, f.col, sev, msg, rule) }
+fn _put(f _Feature, sev, msg, rule str) { put(f.out, f.line, f.col, sev, msg, rule) }
 
 fn _wrong_here(f _Feature, msg str) { _put(f, ERROR, msg, "gherkin") }
 
@@ -193,7 +193,7 @@ fn _tag_line(f _Feature, t str) {
 	f.owner = Nobody
 }
 
-fn _table_line(f _Feature, l str, t str) {
+fn _table_line(f _Feature, l, t str) {
 	// \| é um | dentro da célula
 	plain := replace(replace(t, "\\\\", "\x01"), "\\|", "\x02")
 	cells := map(split(plain, "|")[1..], x => trim(replace(replace(x, "\x02", "|"), "\x01", "\\")))

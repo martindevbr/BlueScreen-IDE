@@ -18,7 +18,7 @@ fn is_unc(p str) bool {
 	return len(t) >= 2 && _slash(t[0]) && _slash(t[1])
 }
 
-fn join(dir str, rest str) str {
+fn join(dir, rest str) str {
 	if rest == "" { return dir }
 	if is_absolute(rest) || _drive(rest) { return rest }
 	if _slash(rest[0]) { return dir[..min(2, len(dir))] + rest }
@@ -27,7 +27,7 @@ fn join(dir str, rest str) str {
 }
 
 // Absoluto, com barras invertidas e sem `.` nem `..`; não precisa existir. `here` é a pasta de onde se parte.
-fn absolute(p str, here str) str {
+fn absolute(p, here str) str {
 	full := replace(join(here, p), "/", "\\")
 	head := ""
 	if starts_with(full, "\\\\") { head = "\\\\" } else if _drive(full) { head = full[..2] }
@@ -41,7 +41,7 @@ fn absolute(p str, here str) str {
 }
 
 // O texto sem as letras de `set` que estiverem no fim.
-fn without_end(s str, set str) str {
+fn without_end(s, set str) str {
 	n := len(s)
 	while n > 0 && contains(set, chr(s[n - 1])) { n -= 1 }
 	return s[..n]
@@ -50,24 +50,24 @@ fn without_end(s str, set str) str {
 fn _bare(p str) str { return fold_case(without_end(p, "\\/")) }
 
 // `target` é a pasta `root` ou está dentro dela? Os dois já absolutos.
-fn within(root str, target str) bool {
+fn within(root, target str) bool {
 	r := _bare(root)
 	t := _bare(target)
 	return t == r || starts_with(t, r + "\\")
 }
 
-fn same(a str, b str) bool { return _bare(a) == _bare(b) }
+fn same(a, b str) bool { return _bare(a) == _bare(b) }
 
 // O mesmo arquivo ou a mesma pasta no disco, também por um nome curto (C:\Users\RUNNER~1) ou uma junção. Se um dos dois
 // não existe mais, vale o texto.
-fn same_file(a str, b str) bool { return same(_real(a), _real(b)) || same(a, b) }
+fn same_file(a, b str) bool { return same(_real(a), _real(b)) || same(a, b) }
 
 fn _real(path str) str { return win.real_path(path) or path }
 
-fn within_real(root str, target str) bool { return within(_real(root), _real(target)) }
+fn within_real(root, target str) bool { return within(_real(root), _real(target)) }
 
 // O caminho a partir de `root`, com barras normais; "." é a própria pasta.
-fn relative(root str, full str) str {
+fn relative(root, full str) str {
 	if same(root, full) { return "." }
 	if !within(root, full) { return slashes(full) }
 	return slashes(full[len(_bare(root)) + 1..])

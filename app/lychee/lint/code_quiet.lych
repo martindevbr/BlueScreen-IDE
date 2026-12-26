@@ -22,7 +22,7 @@ const _RULES = [
 	"long-function|max-lines-per-function too_many_lines R0915 too-many-statements PLR0915 LongMethod MethodLength funlen readability-function-size ExcessiveMethodLength NcssCount",
 	"too-many-params|max-params R0913 PLR0913 too-many-arguments LongParameterList ParameterLists ExcessiveParameterList ParameterNumber",
 	"complexity|C901 R0912 too-many-branches PLR0912 cognitive_complexity CyclomaticComplexMethod ComplexMethod CyclomaticComplexity gocyclo cyclop gocognit readability-function-cognitive-complexity NPathComplexity",
-	"deep-nesting|max-depth R1702 too-many-nested-blocks PLR1702 NestedBlockDepth nestif BlockNesting AvoidDeeplyNestedIfStmts"
+	"deep-nesting|max-depth R1702 too-many-nested-blocks PLR1702 NestedBlockDepth nestif BlockNesting AvoidDeeplyNestedIfStmts",
 ]
 
 const _CLIPPY = " all pedantic nursery style complexity correctness suspicious perf restriction cargo "
@@ -42,7 +42,7 @@ const _MARKS = [
 	"@phpstan-ignore-next-line|next", "@phpstan-ignore-line|line", "@phpstan-ignore|here", "@psalm-suppress|item",
 	"@diagnostic disable-next-line|next", "@diagnostic disable-line|line", "@diagnostic disable|start|luals", "@diagnostic enable|end|luals", "luacheck: ignore|here",
 	"ReSharper disable once|next", "ReSharper disable|start|resharper", "ReSharper restore|end|resharper",
-	"pragma warning disable|start|pragma", "pragma warning restore|end|pragma", "cppcheck-suppress|here"
+	"pragma warning disable|start|pragma", "pragma warning restore|end|pragma", "cppcheck-suppress|here",
 ]
 
 // Sem uma destas no arquivo, não há o que procurar.
@@ -248,7 +248,7 @@ fn _item_end(x Code, i int) int {
 	return len(x.toks) - 1
 }
 
-fn _rules_only(name str, text str) str { return join(map((code(name, text) or Result{}).problems, p => p.rule), " ") }
+fn _rules_only(name, text str) str { return join(map((code(name, text) or Result{}).problems, p => p.rule), " ") }
 
 test "calar uma regra só" {
 	assert _misses([
@@ -260,6 +260,6 @@ test "calar uma regra só" {
 		"a.java¦class A {\n @SuppressWarnings(\"unused\")\n void f() {\n  int a = 1;\n }\n void g() { int b = 1; }\n}¦unused-variable", "a.java¦class A { @SuppressWarnings({\"PMD.EmptyCatchBlock\", \"x\"}) void f() { try { a(); } catch (E e) { } } }¦",
 		"a.kt¦@file:Suppress(\"UNUSED_VARIABLE\")\nfun f() {\n val a = 1\n}¦", "a.cs¦#pragma warning disable CS0219\nclass A { void F() { int a = 1; } }\n#pragma warning restore CS0219\nclass B { void F() { int a = 1; } }¦unused-variable",
 		"a.cs¦class A { [SuppressMessage(\"Style\", \"IDE0059:Remover\")] void F() { int a = 1; } }¦", "a.c¦void f(void) {\n  // NOLINTBEGIN\n  int a = 1;\n  // NOLINTEND\n  int b = 1;\n}¦unused-variable",
-		"a.go¦package a\n\n//nolint:unusedvariable\nfunc f() {\n\ta := 1\n}\n¦", "a.rb¦# rubocop:disable Lint/UselessAssignment\ndef a\n  b = 1\n  nil\nend\n# rubocop:enable Lint/UselessAssignment\ndef c\n  d = 1\n  nil\nend¦unused-variable", "a.lua¦---@diagnostic disable-next-line: duplicate-key\nt = { a = 1, a = 2 }¦"
+		"a.go¦package a\n\n//nolint:unusedvariable\nfunc f() {\n\ta := 1\n}\n¦", "a.rb¦# rubocop:disable Lint/UselessAssignment\ndef a\n  b = 1\n  nil\nend\n# rubocop:enable Lint/UselessAssignment\ndef c\n  d = 1\n  nil\nend¦unused-variable", "a.lua¦---@diagnostic disable-next-line: duplicate-key\nt = { a = 1, a = 2 }¦",
 	], _rules_only) == ""
 }

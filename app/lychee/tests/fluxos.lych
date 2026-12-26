@@ -16,7 +16,7 @@ struct Side { name str  url str  dir str }
 
 struct Got { text str  ms int }
 
-fn api(s Side, method str, route str, body str) !automator.Val {
+fn api(s Side, method, route, body str) !automator.Val {
 	r := http_fetch(method, "${s.url}/api/${route}", {"content-type": "application/json", H_KEY: test_key()}, body)?
 	if r.status != 200 { fail "${route}: ${r.status} ${r.body[..min(300, len(r.body))]}" }
 	return automator.val_parse(r.body)?
@@ -145,7 +145,7 @@ fn main() ! {
 			// foi igual nos dois em 24/12/2026, guardado do lado de cá
 			x = Got{text: automator.txt(automator.get(automator.val_parse(embed("fluxos_navegador.json"))?, name)), ms: y.ms}
 			if contains(a, "--guardar") { automator.put(kept, name, automator.Txt(y.text)) }
-		} else { 
+		} else {
 			x = one(old, c, name, server) catch e { Got{text: "não rodou: ${e}"} }
 			x.text = replace(x.text, server.http, "{S}")
 		}

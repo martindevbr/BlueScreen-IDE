@@ -4,14 +4,14 @@ import "std/fs"
 import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" {
-	"CopyFileExW" fn _copy_file(from ptr, to ptr, progress int, data int, stop int, flags int) i32
-	"GetDiskFreeSpaceExW" fn _free_space(dir ptr, mine ptr, all_ int, free int) i32
+	"CopyFileExW" fn _copy_file(from, to ptr, progress, data, stop, flags int) i32
+	"GetDiskFreeSpaceExW" fn _free_space(dir, mine ptr, all_, free int) i32
 }
 
 // `missed`: o que não deu para copiar, com o motivo.
 struct Copied { files int  bytes int  missed []str }
 
-fn copy_file(from str, to str) ! {
+fn copy_file(from, to str) ! {
 	// 1: nunca por cima de um arquivo que já existe
 	if _copy_file(wide_path(from), wide_path(to), 0, 0, 0, 1) == 0 { fail why(error_code()) }
 }
@@ -29,13 +29,13 @@ fn all_the_way(size int) bool { return true }
 const STOPPED = "cancelado"
 
 // Atalhos e junções ficam de fora: o que eles apontam não é da pasta.
-fn copy_tree(from str, to str, go fn(int) bool) !Copied {
+fn copy_tree(from, to str, go fn(int) bool) !Copied {
 	c := Copied{}
 	_copy_into(from, to, "", c, go)?
 	return c
 }
 
-fn _copy_into(from str, to str, rel str, c Copied, go fn(int) bool) ! {
+fn _copy_into(from, to, rel str, c Copied, go fn(int) bool) ! {
 	make_dirs(to)?
 	for e in list(from) {
 		name := rel + e.name
@@ -52,7 +52,7 @@ fn _copy_into(from str, to str, rel str, c Copied, go fn(int) bool) ! {
 }
 
 // Copia ao lado e só então põe o nome certo: uma queda no meio não deixa uma pasta pela metade parecendo inteira.
-fn copy_folder(from str, to str, go fn(int) bool) !Copied {
+fn copy_folder(from, to str, go fn(int) bool) !Copied {
 	next := "${to}.vindo-${unique()}"
 	errdefer delete_all(next)
 	c := copy_tree(from, next, go)?

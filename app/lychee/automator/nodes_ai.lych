@@ -2,7 +2,7 @@
 import "../base"
 
 // Pergunta a um agente. `over`: o que o nó pediu (model, effort, access, timeout_min) no lugar do que é do agente.
-fn ask_agent(list []Cli, id str, prompt str, dir str, over Val, stop fn() bool) !Ran {
+fn ask_agent(list []Cli, id, prompt, dir str, over Val, stop fn() bool) !Ran {
 	c := first(filter(list, x => x.id == id)) or fail wrong("agente de IA não encontrado: ${id}. Confira em Agentes de IA.")
 	x := cli_command(c, either(trimmed(over, "model"), c.model), either(trimmed(over, "effort"), c.effort), prompt, word(over, "access"))?
 	return execute(x.program, x.args, Exec{dir: dir, input: pick(x.stdin, prompt, ""), ms: int_in(over, "timeout_min", 3, 1, 60) * 60000, stop: stop})?

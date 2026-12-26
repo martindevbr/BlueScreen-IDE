@@ -201,7 +201,7 @@ fn _in_c(x Code, i int) int {
 }
 
 // $"a {valor} b": {{ é uma chave só; dentro de { } vai código.
-fn _holes(x Code, at int, from int, held bool) int {
+fn _holes(x Code, at, from int, held bool) int {
 	s := x.s
 	k := from
 	while k < len(s) {

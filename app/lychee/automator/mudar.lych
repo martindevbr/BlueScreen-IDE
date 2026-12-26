@@ -56,7 +56,7 @@ fn take_flows(d Desk, file str) ![]base.Moved {
 }
 
 // Os itens de uma lista do arquivo que ainda não estão aqui, pelo id.
-fn _add_new(b Book, old Book, key str) []Val {
+fn _add_new(b, old Book, key str) []Val {
 	mine := items(get(b.v, key))
 	ids := map(mine, x => word(x, "id"))
 	more := filter(items(get(old.v, key)), x => (word(x, "id") != "" && !contains(ids, word(x, "id"))))

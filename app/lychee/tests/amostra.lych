@@ -5,7 +5,7 @@ import "std/fs"
 import "../base"
 import "../win"
 
-fn _put(d str, rel str, data str) ! {
+fn _put(d, rel, data str) ! {
 	f := base.join(d, replace(rel, "/", "\\"))
 	win.make_dirs(base.parent(f))?
 	win.save(f, data)?

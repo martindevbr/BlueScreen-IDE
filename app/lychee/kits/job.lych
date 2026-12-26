@@ -48,7 +48,7 @@ fn say_line(w Work, text str) {
 	if time_ms() - w.told > 150 { _publish(w) }
 }
 
-fn say_progress(w Work, name str, got int, total int) {
+fn say_progress(w Work, name str, got, total int) {
 	size := max(1, max(got, total))
 	w.job.progress = float(got) / float(size)
 	w.job.step = "Baixando ${name}… ${fmt(float(got) / 1048576.0, 1)} de ${fmt(float(size) / 1048576.0, 1)} MB"

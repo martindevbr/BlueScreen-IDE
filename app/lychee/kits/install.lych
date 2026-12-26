@@ -92,12 +92,12 @@ struct _List { kinds []_Listed }
 fn list_json(home str) str { return base.json(_List{kinds: map(kinds(), k => _Listed{id: k.id, name: k.name, desc: k.desc, root: root_of_kind(home, k.id), installed: installed(home, k), explicit: chosen(home, k.id) != ""})}) }
 
 // Só o que a IDE baixou: uma pasta logo abaixo da do tipo, nunca a própria, nada mais fundo nem fora.
-fn _ours(home str, kind str, path str) bool {
+fn _ours(home, kind, path str) bool {
 	p := base.absolute(path, home)
 	return base.same(base.parent(p), root_of_kind(home, kind)) && base.file_name(p) != ""
 }
 
-fn remove_sdk(h hub.Hub, home str, kind str, path str) ! {
+fn remove_sdk(h hub.Hub, home, kind, path str) ! {
 	kind_of(kind)?
 	if kind == "rust" {
 		tool := _rustup()
@@ -115,7 +115,7 @@ fn remove_sdk(h hub.Hub, home str, kind str, path str) ! {
 }
 
 // Começa a baixar (ou acompanha, se já está baixando).
-fn install_sdk(h hub.Hub, home str, kind str, id str) !str {
+fn install_sdk(h hub.Hub, home, kind, id str) !str {
 	k := kind_of(kind)?
 	job := "sdk:${kind}:${id}"
 	if w := job_begin(h, job) { spawn(_install_sdk, w, home, k, id) }

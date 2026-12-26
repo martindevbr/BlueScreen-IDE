@@ -22,7 +22,7 @@ fn safe(what str, work fn()) bool {
 	return true
 }
 
-fn slip(what str, e str) {
+fn slip(what, e str) {
 	text := "erro em ${what}: ${plain(e)}"
 	eprintln(text)
 	append_file("${data_home()}\\bluescreen.log", "${date_format(zone_date(zone_local() or zone_fixed(0), unix_time()), "%Y-%m-%d %H:%M:%S")} ${text}\n") catch _e { }

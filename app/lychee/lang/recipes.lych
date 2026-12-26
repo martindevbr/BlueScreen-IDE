@@ -44,7 +44,7 @@ fn needs_sdk(id str) str {
 }
 
 // Um programa dentro do que a IDE baixou em tools\<id>, até quatro pastas abaixo.
-fn downloaded(home str, id str, prog str) str { return _below("${tools_dir(home)}\\${id}", map(["exe", "cmd", "bat"], e => lower("${prog}.${e}")), 4) }
+fn downloaded(home, id, prog str) str { return _below("${tools_dir(home)}\\${id}", map(["exe", "cmd", "bat"], e => lower("${prog}.${e}")), 4) }
 
 fn _below(dir str, names []str, depth int) str {
 	inside := win.list(dir)
@@ -62,7 +62,7 @@ fn _below(dir str, names []str, depth int) str {
 
 fn install_status(h hub.Hub, id str) str { return kits.job_status(h, "tool:${id}") }
 
-fn install_tool(h hub.Hub, home str, id str) !str {
+fn install_tool(h hub.Hub, home, id str) !str {
 	why := lacking(id)
 	if why == "" { why = "a IDE ainda não sabe instalar esta ferramenta sozinha" }
 	p := _pick(id) or fail base.oops(400, why)
@@ -70,13 +70,13 @@ fn install_tool(h hub.Hub, home str, id str) !str {
 	return install_status(h, id)
 }
 
-fn _install(w kits.Work, home str, id str, p []str) {
+fn _install(w kits.Work, home, id str, p []str) {
 	if !guard.safe("a instalação de uma ferramenta", () => _install_now(w, home, id, p)) {
 		kits.job_end(w, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
 }
 
-fn _install_now(w kits.Work, home str, id str, p []str) {
+fn _install_now(w kits.Work, home, id str, p []str) {
 	failed := ""
 	_bring(w, home, id, p) catch e { failed = e }
 	if failed == "" {
@@ -92,7 +92,7 @@ fn _install_now(w kits.Work, home str, id str, p []str) {
 	kits.job_end(w, failed)
 }
 
-fn _bring(w kits.Work, home str, id str, p []str) ! {
+fn _bring(w kits.Work, home, id str, p []str) ! {
 	to := "${tools_dir(home)}\\${id}"
 	if p[1] == "cmd" {
 		line := split(p[2], " ")
@@ -107,7 +107,7 @@ fn _bring(w kits.Work, home str, id str, p []str) ! {
 	}
 }
 
-fn _asset(rel Json, first str, last str) !Json {
+fn _asset(rel Json, first, last str) !Json {
 	for a in base.items_at(rel, "assets") {
 		n := base.text_at(a, "name")
 		if starts_with(n, first) && ends_with(n, last) && len(n) >= len(first) + len(last) { return a }

@@ -4,8 +4,8 @@
 import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" {
-	"MultiByteToWideChar" fn _to_wide(page int, flags int, src ptr, n int, dst ptr, size int) i32
-	"GetLocaleInfoW" fn _locale(id int, what int, buf ptr, n int) i32
+	"MultiByteToWideChar" fn _to_wide(page, flags int, src ptr, n int, dst ptr, size int) i32
+	"GetLocaleInfoW" fn _locale(id, what int, buf ptr, n int) i32
 }
 
 const MAX_LINE = 65536
@@ -58,7 +58,7 @@ fn lines_end(s Lines) []str {
 }
 
 // Até onde vão as letras inteiras: a do fim pode ter chegado pela metade.
-fn _whole_letters(s str, from int, to int) int {
+fn _whole_letters(s str, from, to int) int {
 	i := to - 1
 	low := max(from, to - 3)
 	while i >= low && int(s[i]) & 0xC0 == 0x80 { i -= 1 }

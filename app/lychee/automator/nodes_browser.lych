@@ -50,7 +50,7 @@ fn session_of(j Job, p Val) !Session {
 fn _tell_page(w Worker, port int, s Session) { ask_core(w, "browser_page", {"port": Int(port), "target": Txt(s.target), "clean": Txt(s.clean)}) or Nil }
 
 // Fecha a aba; se não sobrou outra página aberta no perfil, o navegador fecha junto.
-fn close_browser(port int, target str, once str) {
+fn close_browser(port int, target, once str) {
 	others := filter(pages(port), t => (word(t, "id") != target && !contains(["", "about:blank", "edge://newtab/", "chrome://newtab/"], word(t, "url"))))
 	if len(others) > 0 && once == "" {
 		close_page(port, target)

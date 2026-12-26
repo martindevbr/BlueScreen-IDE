@@ -7,10 +7,10 @@ import "std/proc"
 import "../win"
 import "limpo.lych"
 
-extern "kernel32.dll" "OpenProcess" fn _open(access int, inherit int, pid int) int
+extern "kernel32.dll" "OpenProcess" fn _open(access, inherit, pid int) int
 extern "kernel32.dll" "CloseHandle" fn _close(h int) i32
 extern "psapi.dll" "EnumProcessModulesEx" fn _modules(h int, list ptr, n int, need ptr, which int) i32
-extern "psapi.dll" "GetModuleFileNameExW" fn _name(h int, module int, buf ptr, n int) i32
+extern "psapi.dll" "GetModuleFileNameExW" fn _name(h, module int, buf ptr, n int) i32
 
 const _MORE = ["version.dll", "winhttp.dll", "uxtheme.dll", "textshaping.dll", "propsys.dll", "msimg32.dll"]
 
@@ -44,7 +44,7 @@ fn main() ! {
 }
 
 // Abre o programa por três segundos e diz os caminhos do que ele carregou.
-fn _loaded(me str, dir str) ![]str {
+fn _loaded(me, dir str) ![]str {
 	cmd := [me]
 	for a in args()[2..] { append(cmd, a) }
 	p := proc_start(cmd, RunOptions{dir: dir, output: dir + "\\saida.log"})?

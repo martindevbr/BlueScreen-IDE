@@ -44,7 +44,7 @@ fn _read(dir str) !Pack {
 	return p
 }
 
-fn _collect(dir str, rel str, p Pack) ! {
+fn _collect(dir, rel str, p Pack) ! {
 	for e in win.list(dir) {
 		if e.link || starts_with(e.name, ".") { continue }
 		path := rel + e.name
@@ -113,7 +113,7 @@ fn _file(st Store, name str) {
 	_log("publicado ${id} ${version}")
 }
 
-fn _carry(from str, to str) ! {
+fn _carry(from, to str) ! {
 	win.make_dirs(base.parent(to))?
 	win.move(from, to)?
 }
@@ -131,7 +131,7 @@ fn _entry(st Store, id str) !Listed {
 	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: base.text_or(m, "name", id), description: base.text_at(m, "description"), author: base.text_at(m, "author"), requires: json_get(m, "requires") or JNull, icon: base.opt(_icon(dir, icon))}
 }
 
-fn _icon(dir str, name str) str {
+fn _icon(dir, name str) str {
 	if name == "" { return "" }
 	e := win.stat("${dir}\\${name}") or return ""
 	if e.link || e.size > 65536 { return "" }
@@ -160,7 +160,7 @@ fn _no(status int, text str) Response { return _json(status, "{\"error\":${base.
 
 struct _Bundle { id str  version str  sha256 str  size int  manifest Json  files []plugins.Item }
 
-fn _bundle(st Store, id str, wanted str) Response {
+fn _bundle(st Store, id, wanted str) Response {
 	if !plugins.valid_id(id) { return _no(400, "id inválido") }
 	vs := _versions(st, id)
 	if wanted == "" && len(vs) > 0 { wanted = vs[0] }

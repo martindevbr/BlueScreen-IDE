@@ -13,7 +13,7 @@ const WHOLE = 1073741824
 
 struct View { m Marks  e Edits  orig int  stale bool }
 
-fn view(h hub.Hub, home str, path str) !View {
+fn view(h hub.Hub, home, path str) !View {
 	m := marks(h, path)?
 	e := edits_load(home, path)
 	return View{m: m, e: e, orig: line_count(m), stale: len(e.patches) > 0 && e.epoch != m.epoch}
@@ -32,7 +32,7 @@ fn _valid(v View) []Patch {
 
 struct _About { size int  lines int  orig int  done bool  scanned int  progress float  error ?str  dirty bool  edits int  stale bool  undo int  redo int }
 
-fn info(h hub.Hub, home str, path str) !str {
+fn info(h hub.Hub, home, path str) !str {
 	v := view(h, home, path)?
 	m := v.m
 	p := _valid(v)
@@ -63,7 +63,7 @@ fn _put_line(r _Room, text str, more int) {
 	append(r.out.lines, line)
 }
 
-fn lines_json(h hub.Hub, home str, path str, from int, want int, full bool) !str {
+fn lines_json(h hub.Hub, home, path str, from, want int, full bool) !str {
 	v := view(h, home, path)?
 	limit := MAX_LINES
 	if full { limit = MAX_FULL_LINES }
@@ -84,7 +84,7 @@ fn lines_json(h hub.Hub, home str, path str, from int, want int, full bool) !str
 }
 
 // Lê `n` linhas do disco. De uma linha gigante guarda só o começo.
-fn _from_disk(f int, m Marks, r _Room, from int, n int) {
+fn _from_disk(f int, m Marks, r _Room, from, n int) {
 	at := line_start(f, m, from)
 	cap := 4 * MAX_COL
 	if r.full { cap = MAX_FULL_BYTES }
@@ -124,7 +124,7 @@ fn _from_disk(f int, m Marks, r _Room, from int, n int) {
 
 // Troca as linhas [from, to) pelo texto; `drop` apaga as linhas (texto vazio seria uma linha vazia). Entregas seguidas do
 // mesmo `group` (a página manda a cada pausa) são um passo só do desfazer.
-fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool, group str) !str {
+fn edit(h hub.Hub, home, path str, from, to int, text str, drop bool, group str) !str {
 	v := view(h, home, path)?
 	if !done(v.m) { fail base.oops(409, "Espere terminar de indexar o arquivo para editar.") }
 	if v.stale { fail base.oops(409, "O arquivo mudou no disco depois das suas edições; descarte-as para continuar.") }
@@ -146,7 +146,7 @@ fn edit(h hub.Hub, home str, path str, from int, to int, text str, drop bool, gr
 }
 
 // "undo", "redo" ou "discard"; descartar também pode ser desfeito.
-fn history(h hub.Hub, home str, path str, what str) !str {
+fn history(h hub.Hub, home, path, what str) !str {
 	e := edits_load(home, path)
 	if !contains(["undo", "redo", "discard"], what) { fail base.oops(400, "a: undo, redo ou discard") }
 	from := e.undo
@@ -193,7 +193,7 @@ fn _segments(f int, v View) ![]_Seg {
 
 struct _Done { saved bool  mode str  ms int  size int  mtime float }
 
-fn save(h hub.Hub, home str, path str) !str {
+fn save(h hub.Hub, home, path str) !str {
 	t := time_ms()
 	v := view(h, home, path)?
 	if v.stale { fail base.oops(409, "O arquivo mudou no disco depois das suas edições; não dá para aplicá-las.") }
@@ -236,7 +236,7 @@ fn _write(src int, v View, path str) !str {
 	return _with(out, () => _in_place(src, out, segs, size))?
 }
 
-fn _in_place(src int, out int, segs []_Seg, size int) !str {
+fn _in_place(src, out int, segs []_Seg, size int) !str {
 	if all(segs, s => len(s.data) == s.to - s.from) {
 		for s in segs {
 			win.seek(out, s.from)?
@@ -262,7 +262,7 @@ fn _in_place(src int, out int, segs []_Seg, size int) !str {
 }
 
 // Lê de `from` a `to`, um bloco por vez.
-fn _each_part(f int, from int, to int, take fn(str) !) ! {
+fn _each_part(f, from, to int, take fn(str) !) ! {
 	at := from
 	while at < to {
 		part := win.read_at(f, at, min(CHUNK, to - at))
@@ -272,7 +272,7 @@ fn _each_part(f int, from int, to int, take fn(str) !) ! {
 	}
 }
 
-fn _compose(src int, size int, segs []_Seg, out int) !str {
+fn _compose(src, size int, segs []_Seg, out int) !str {
 	at := 0
 	for s in append(segs[..], _Seg{from: size, to: size}) {
 		_each_part(src, at, s.from, fn(part str) ! { win.write_all(out, part)? })?

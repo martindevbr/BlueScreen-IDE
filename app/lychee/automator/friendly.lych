@@ -9,7 +9,7 @@ struct _Tip { kind str  any []str  also []str  text str }
 
 fn has_any(s str, list []str) bool { return any(list, x => contains(s, x)) }
 
-fn friendly(kind str, msg str) str {
+fn friendly(kind, msg str) str {
 	if contains(msg, DETAIL) || clean(msg) == "" { return msg }
 	low := folded(msg)
 	// o código HTTP citado no erro entra como <404>

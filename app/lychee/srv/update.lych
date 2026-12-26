@@ -175,7 +175,7 @@ fn _compile_steps(app App, j _Job, dir str) ! {
 }
 
 // Tudo no lugar para o reinício.
-fn _ready(app App, j _Job, dir str, version str) ! {
+fn _ready(app App, j _Job, dir, version str) ! {
 	j.progress = 0.95
 	win.save("${atualizar.work_dir(dir)}\\de.txt", app.version)?
 	hub.drop(app.hub, "atualizacao-ultima")

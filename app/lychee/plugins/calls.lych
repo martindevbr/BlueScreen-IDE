@@ -8,7 +8,7 @@ const H_TOKEN = "x-bluescreen-token"
 
 struct Ask { method str  route str  query str  body str  type str  internal bool  far bool  guest Guest }
 
-fn _headers(s Site, internal bool, far bool, type str) map[str]str {
+fn _headers(s Site, internal, far bool, type str) map[str]str {
 	h := {H_TOKEN: s.token, "x-bluescreen-remote": "0", "x-bluescreen-internal": "0"}
 	if far { h["x-bluescreen-remote"] = "1" }
 	if internal { h["x-bluescreen-internal"] = "1" }
@@ -16,7 +16,7 @@ fn _headers(s Site, internal bool, far bool, type str) map[str]str {
 	return h
 }
 
-fn _url(o Owner, route str, query str) str {
+fn _url(o Owner, route, query str) str {
 	if query == "" { return "http://127.0.0.1:${o.port}/api/${route}" }
 	return "http://127.0.0.1:${o.port}/api/${route}?${query}"
 }
@@ -40,7 +40,7 @@ fn pass(s Site, o Owner, a Ask) !Response {
 }
 
 // Um gancho do núcleo: POST com JSON, como chamada interna. Falha com o que o plugin disse.
-fn call(s Site, route str, body str) !Json {
+fn call(s Site, route, body str) !Json {
 	o := route_owner(s, route) or fail "nenhum plugin atende ${route}"
 	http_timeout(120000)
 	r := http_fetch("POST", _url(o, route, ""), _headers(s, true, false, "application/json"), body)?

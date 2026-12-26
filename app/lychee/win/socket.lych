@@ -5,14 +5,14 @@ import "../guard"
 
 extern "ws2_32.dll" {
 	"WSAStartup" fn _sock_start(version int, data ptr) i32
-	"socket" fn _sock_new(family int, kind int, protocol int) int
+	"socket" fn _sock_new(family, kind, protocol int) int
 	"connect" fn _sock_connect(s int, addr ptr, n int) i32
-	"recv" fn _sock_recv(s int, buf ptr, n int, flags int) i32
-	"send" fn _sock_send(s int, buf ptr, n int, flags int) i32
-	"shutdown" fn _sock_shutdown(s int, how int) i32
+	"recv" fn _sock_recv(s int, buf ptr, n, flags int) i32
+	"send" fn _sock_send(s int, buf ptr, n, flags int) i32
+	"shutdown" fn _sock_shutdown(s, how int) i32
 	"closesocket" fn _sock_close(s int) i32
 }
-extern "kernel32.dll" "SetHandleInformation" fn _keep_socket(h int, mask int, flags int) i32
+extern "kernel32.dll" "SetHandleInformation" fn _keep_socket(h, mask, flags int) i32
 
 // 0 quando ninguém atende na porta.
 fn local_connect(port int) int {

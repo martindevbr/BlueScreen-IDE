@@ -19,7 +19,7 @@ fn need_trust(d Desk, dir str) ! {
 }
 
 // O campo, sem o qual o nó não roda.
-fn needed(p Val, key str, why str) !str {
+fn needed(p Val, key, why str) !str {
 	v := trimmed(p, key)
 	if v == "" { fail wrong(why) }
 	return v

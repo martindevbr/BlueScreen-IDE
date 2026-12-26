@@ -42,14 +42,14 @@ fn _server(req Request) !Response {
 
 fn _serve() { http_serve(HERE, _server) catch e { eprintln(e) } }
 
-fn _one(a App, kind str, params str) str {
+fn _one(a App, kind, params str) str {
 	flow := save(a, "Cofre", "${node("t", "trigger.manual", "{\"sample\":\"dado {{vault:api}}\"}")},${node("n", kind, params)}", ["t:out>n"], false)
 	said := node_said(run_flow(a, flow, 30000), "n")
 	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
 	return said
 }
 
-fn _request(path str, secret str) str { return "{\"url\":\"http://127.0.0.1:${HERE}${path}\",\"method\":\"POST\",\"headers\":{\"Authorization\":\"Bearer {{vault:${secret}}}\"},\"body\":\"corpo ção\"}" }
+fn _request(path, secret str) str { return "{\"url\":\"http://127.0.0.1:${HERE}${path}\",\"method\":\"POST\",\"headers\":{\"Authorization\":\"Bearer {{vault:${secret}}}\"},\"body\":\"corpo ção\"}" }
 
 fn main() ! {
 	dir := args()[1]

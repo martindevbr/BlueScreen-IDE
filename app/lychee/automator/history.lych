@@ -107,7 +107,7 @@ fn open_history(d Desk) ! {
 	close_journal(d)
 }
 
-fn _interrupted(rows []RunRow, old []RunRow, began []RunRow, live []str) []RunRow {
+fn _interrupted(rows, old, began []RunRow, live []str) []RunRow {
 	add_all(old, began)
 	for r in old {
 		if r.id != "" && !any(rows, x => x.id == r.id) { rows = put_run(rows, r) }

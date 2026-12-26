@@ -4,11 +4,11 @@ import "std/fs"
 import "github.com/martindevbr/guarana/sys"
 import "../win"
 
-extern "advapi32.dll" "RegGetValueW" fn _value(root int, key ptr, name ptr, flags int, kind int, data int, size int) i32
+extern "advapi32.dll" "RegGetValueW" fn _value(root int, key, name ptr, flags, kind, data, size int) i32
 
-extern "advapi32.dll" fn RegOpenKeyExW(root int, key ptr, zero int, access int, out ptr) i32
+extern "advapi32.dll" fn RegOpenKeyExW(root int, key ptr, zero, access int, out ptr) i32
 extern "advapi32.dll" fn RegCloseKey(h int) i32
-extern "advapi32.dll" fn RegQueryInfoKeyW(h int, class int, n int, zero int, keys ptr, longest int, longest_class int, values ptr, longest_name int, longest_value int, sd int, time int) i32
+extern "advapi32.dll" fn RegQueryInfoKeyW(h, class, n, zero int, keys ptr, longest, longest_class int, values ptr, longest_name, longest_value, sd, time int) i32
 extern "advapi32.dll" fn RegDeleteKeyW(root int, key ptr) i32
 
 const _LINK = "00021401-0000-0000-c000-000000000046"
@@ -31,7 +31,7 @@ fn link_target(path str) str {
 	return out
 }
 
-fn link_save(path str, exe str, words str, about str) ! {
+fn link_save(path, exe, words, about str) ! {
 	sys.com_start()
 	l := sys.com_create(_LINK, _LINK_FACE)?
 	sys.com_text(l, 20, exe)
@@ -47,7 +47,7 @@ fn link_save(path str, exe str, words str, about str) ! {
 	if code != 0 { fail sys.why(code) }
 }
 
-fn reg_has(key str, name str) bool { return _value(sys.USER, sys.wide(key), sys.wide(name), 0xffff, 0, 0, 0) == 0 }
+fn reg_has(key, name str) bool { return _value(sys.USER, sys.wide(key), sys.wide(name), 0xffff, 0, 0, 0) == 0 }
 
 fn _empty(key str) bool {
 	out := make([]byte, 8, 0)
@@ -61,7 +61,7 @@ fn _empty(key str) bool {
 }
 
 // Tira uma chave sem nada dentro, e as de cima que ficarem vazias, sempre abaixo de `stop`.
-fn reg_drop_empty(key str, stop str) {
+fn reg_drop_empty(key, stop str) {
 	at := key
 	while starts_with(at, stop + "\\") && _empty(at) {
 		if RegDeleteKeyW(sys.USER, sys.wide(at)) != 0 { return }

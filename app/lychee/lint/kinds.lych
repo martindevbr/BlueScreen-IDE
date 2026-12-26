@@ -9,7 +9,7 @@ import "../base"
 struct Names { base str  ext str }
 
 // "" quando nenhuma linha serve.
-fn _family(key str, head str) str {
+fn _family(key, head str) str {
 	for l in lines(embed("formats.txt")) {
 		p := split(l, " ~ ")
 		if !contains(p[0] + " ", " ${key} ") || (len(p) > 1 && len(tokens(p[1], head)) == 0) { continue }
@@ -19,7 +19,7 @@ fn _family(key str, head str) str {
 }
 
 // O nome e a extensão em minúsculas; sem extensão, a primeira linha (#!/usr/bin/env python3) decide.
-fn names_of(rel str, text str) Names {
+fn names_of(rel, text str) Names {
 	n := Names{base: base.fold_case(base.file_name(replace(rel, "/", "\\")))}
 	dot := find_last(n.base, ".")
 	if dot > 0 { n.ext = n.base[dot + 1..] }
@@ -38,7 +38,7 @@ fn is_binary(ext str) bool {
 }
 
 // "" quando não é um formato que se confere só pelo texto.
-fn classify(name str, ext str, text str) str {
+fn classify(name, ext, text str) str {
 	head := text[..min(len(text), 4000)]
 	k := _family("=${name}", head)
 	if k != "" { return k }

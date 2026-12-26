@@ -12,7 +12,7 @@ fn _signer() !_Signer {
 	return _Signer{private: k, public: hex_encode(ecdsa_public("P-256", k)?)}
 }
 
-fn _sign(s _Signer, version str, sum str) !str { return base64_encode(ecdsa_sign("P-256", s.private, sha256(bytes(signed_text(version, sum))))?) }
+fn _sign(s _Signer, version, sum str) !str { return base64_encode(ecdsa_sign("P-256", s.private, sha256(bytes(signed_text(version, sum))))?) }
 
 test "revisão: só vale a assinatura desta versão, desta soma e desta chave" {
 	s := _signer()?

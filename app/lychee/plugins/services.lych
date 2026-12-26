@@ -83,7 +83,7 @@ fn _allowed(f Fill, b Json) ! {
 	if len(f.vault) > 0 { cofre.check(f.who.vault, f.who.plugin, f.vault, cofre.Program(base.text_at(b, "program")))? }
 }
 
-fn _decode(text str, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
+fn _decode(text, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
 
 struct _Executed { ok bool  code int  out str  err str  timedOut bool }
 

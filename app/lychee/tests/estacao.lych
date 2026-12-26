@@ -8,14 +8,14 @@ import "../win"
 import "limpo.lych"
 import "lugar.lych"
 
-extern "user32.dll" "CreateWindowStationW" fn _station_new(name int, flags int, access int, sec int) int
+extern "user32.dll" "CreateWindowStationW" fn _station_new(name, flags, access, sec int) int
 extern "user32.dll" "SetProcessWindowStation" fn _station_use(h int) i32
-extern "user32.dll" "CreateDesktopW" fn _desktop_new(name ptr, device int, mode int, flags int, access int, sec int) int
-extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h int, what int, buf ptr, n int, need int) i32
-extern "kernel32.dll" "CreateMutexW" fn _mutex_new(sec int, first int, name ptr) int
-extern "kernel32.dll" "WaitForMultipleObjects" fn _wait_any(n int, handles ptr, all int, ms int) i32
-extern "kernel32.dll" "WaitForSingleObject" fn _wait(h int, ms int) i32
-extern "kernel32.dll" "CreateProcessW" fn _create(app ptr, line ptr, ps int, ts int, inherit int, flags int, vars int, dir int, start ptr, info ptr) i32
+extern "user32.dll" "CreateDesktopW" fn _desktop_new(name ptr, device, mode, flags, access, sec int) int
+extern "user32.dll" "GetUserObjectInformationW" fn _object_info(h, what int, buf ptr, n, need int) i32
+extern "kernel32.dll" "CreateMutexW" fn _mutex_new(sec, first int, name ptr) int
+extern "kernel32.dll" "WaitForMultipleObjects" fn _wait_any(n int, handles ptr, all, ms int) i32
+extern "kernel32.dll" "WaitForSingleObject" fn _wait(h, ms int) i32
+extern "kernel32.dll" "CreateProcessW" fn _create(app, line ptr, ps, ts, inherit, flags, vars, dir int, start, info ptr) i32
 extern "kernel32.dll" "GetExitCodeProcess" fn _exit_code(h int, code ptr) i32
 extern "kernel32.dll" "GetStdHandle" fn _std(which int) int
 

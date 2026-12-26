@@ -33,7 +33,7 @@ fn _by_text(n Names, text str) ?Result {
 	return Result{tool: title_of(k), problems: _rules(k, n.ext, s)}
 }
 
-fn _rules(k str, ext str, s str) []Problem {
+fn _rules(k, ext, s str) []Problem {
 	if starts_with(k, "code:") { return pairs(s, language(k[5..])) }
 	if starts_with(k, "csv") { return csv(s, replace(k[min(4, len(k))..], "tab", "\t")) }
 	if k == "html" { return html(s, ext) }
@@ -48,7 +48,7 @@ fn _rules(k str, ext str, s str) []Problem {
 	return rule(s)
 }
 
-fn _both(a []Problem, b []Problem) []Problem {
+fn _both(a, b []Problem) []Problem {
 	base.add(a, b)
 	return a
 }
@@ -67,7 +67,7 @@ fn _utf16(data str) str {
 }
 
 // O arquivo como está no disco.
-fn lint_file(p Place, rel str, data str, plugin Asker) Result {
+fn lint_file(p Place, rel, data str, plugin Asker) Result {
 	text := _utf16(data)
 	if is_binary(names_of(rel, "").ext) || (text == "" && base.looks_binary(data)) { return Result{note: "Binário, sem lint"} }
 	if text == "" { text = base.decode_text(data).text }
@@ -114,7 +114,7 @@ fn _code_and_tool(p Place, n Names, text str) Result {
 }
 
 // Enquanto se escreve (`typing`) ou onde nenhuma ferramenta pode rodar: só as regras de texto.
-fn lint_live(rel str, text str, plugin Asker, typing bool) Result {
+fn lint_live(rel, text str, plugin Asker, typing bool) Result {
 	n := names_of(rel, text)
 	quiet := Result{note: "Sem lint ao vivo para este tipo", quiet: true}
 	r := _by_text(n, text) or quiet

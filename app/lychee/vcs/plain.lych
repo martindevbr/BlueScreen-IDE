@@ -65,7 +65,7 @@ const _URL = "(?:https://|ssh://|git@[A-Za-z0-9.-]+:|/|[A-Za-z]:/)[A-Za-z0-9._~@
 const _NAME = "[A-Za-z0-9_][A-Za-z0-9._/-]*"
 
 // O que cada seção pode ter, linha por linha.
-fn _plain_line(section str, l str) bool {
+fn _plain_line(section, l str) bool {
 	forms := {
 		"core": "repositoryformatversion = 0|bare = false|(?:filemode|logallrefupdates|symlinks|ignorecase) = (?:true|false)",
 		"remote": "url = ${_URL}|fetch = \\+refs/heads/(?:\\*|${_NAME}):refs/remotes/${_NAME}(?:/\\*)?",

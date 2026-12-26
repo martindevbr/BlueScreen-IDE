@@ -3,7 +3,7 @@
 import "github.com/martindevbr/guarana/shell"
 import "../base"
 
-fn _secret_ok(a str, b str) bool {
+fn _secret_ok(a, b str) bool {
 	if len(a) != len(b) || a == "" { return false }
 	diff := 0
 	for i in 0..len(a) { diff = diff | (int(a[i]) ^ int(b[i])) }
@@ -82,7 +82,7 @@ fn _help(d Desk, l Live, v Val) !Val {
 }
 
 // Um aviso para a pessoa, no canto da tela; fica também no registro da IDE.
-fn show_notice(d Desk, title str, text str) {
+fn show_notice(d Desk, title, text str) {
 	base.note(d.home, "${title}: ${replace(text, "\n", " · ")}")
 	if s := d.shell {
 		tell := s.notify

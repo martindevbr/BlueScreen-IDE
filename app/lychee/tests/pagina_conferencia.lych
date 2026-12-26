@@ -94,7 +94,7 @@ const _ROW = "document.querySelector('.action-widget .monaco-list-row.focused')?
 
 // O editor refaz o menu quando chega uma sugestão do servidor de linguagem, e pode pôr a dele antes: vai com as setas
 // até a nossa e, se o menu fechou no meio, pede de novo.
-fn _fix(p longan.Page, line int, title str, want str) ! {
+fn _fix(p longan.Page, line int, title, want str) ! {
 	before := longan.get[str](p, "S.active.model.getValue()")?
 	for try in 0..8 {
 		longan.eval(p, "editor.setPosition({ lineNumber: ${line}, column: 3 }); editor.focus(); editor.trigger('t', 'editor.action.quickFix'); 1")?

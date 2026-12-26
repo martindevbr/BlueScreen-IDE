@@ -81,7 +81,7 @@ fn taking_place(t Trial) ! {
 	if e := why { fail e }
 }
 
-fn _there_and_back(t Trial, vars map[str]str, place str, to int, old str, mine str, command str, links map[str]str, registry str) ! {
+fn _there_and_back(t Trial, vars map[str]str, place str, to int, old, mine, command str, links map[str]str, registry str) ! {
 	o := open_with(t, [], vars)?
 	p := started(t, o)?
 	longan.eval(p, "store.set('daqui', 'antes'); BS.settings.open('sobre')")?

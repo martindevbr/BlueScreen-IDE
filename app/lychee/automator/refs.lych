@@ -9,7 +9,7 @@ const _SECRETS = ["cred:", "vault:", "secret:"]
 fn _may_hold(s str) bool { return any(_SECRETS, k => contains(s, k)) }
 
 // As referências a segredos de um texto; `kind` escolhe uma ("cred:"), "" todas.
-fn secret_marks(s str, kind str) []Mark {
+fn secret_marks(s, kind str) []Mark {
 	if !_may_hold(s) { return [] }
 	return marks(s, key => any(_SECRETS, k => (starts_with(key, k) && (kind == "" || kind == k))))
 }
@@ -29,7 +29,7 @@ fn fill_node(params Val, x Seen) !Filled {
 	return Filled{v: each_text(v, s => back(pick(_may_hold(s), replace(s, "{{", "{{${cut}"), s))), cut: cut, foreign: cut_at(found[0].key, ":").left + ":"}
 }
 
-fn _set_aside(s str, key str) str {
+fn _set_aside(s, key str) str {
 	for m in secret_marks(s, "") { s = replace(s, m.text, "\x01${key}${m.text[2..len(m.text) - 2]}\x02${key}") }
 	return s
 }

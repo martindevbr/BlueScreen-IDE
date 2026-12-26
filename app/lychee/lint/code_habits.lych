@@ -33,12 +33,12 @@ fn _by_pieces(f _Found, x Code) {
 	for h in x.holes { _by_pieces(f, h) }
 }
 
-fn _warn(f _Found, at int, msg str, rule str) { _tell_rule(f, at, msg, rule, WARNING) }
+fn _warn(f _Found, at int, msg, rule str) { _tell_rule(f, at, msg, rule, WARNING) }
 
-fn _tell_rule(f _Found, at int, msg str, rule str, sev str) { _put_at(f.out, f.x.s, at, sev, msg, rule) }
+fn _tell_rule(f _Found, at int, msg, rule, sev str) { _put_at(f.out, f.x.s, at, sev, msg, rule) }
 
 // O conserto do último problema: apagar de `from` até `to`.
-fn _fixed(f _Found, title str, from int, to int) {
+fn _fixed(f _Found, title str, from, to int) {
 	if len(f.out) == 0 || len(f.out) >= MOST { return }
 	a := spot(f.x.s, from)
 	b := spot(f.x.s, to)
@@ -97,7 +97,7 @@ fn _dead_code(f _Found) {
 }
 
 // A linha de `n` continua a de `p`?
-fn _goes_on(p Tok, n Tok) bool {
+fn _goes_on(p, n Tok) bool {
 	if p.kind == 'o' && !_is(") ] } ++ --", p.text) { return true }
 	return n.kind == 'o' && !_is("{ ( [ @ * & ! - <", n.text)
 }
@@ -238,7 +238,7 @@ fn _chain(x Code, i int) int {
 	return k
 }
 
-fn _said_same(x Code, a int, b int, n int) bool {
+fn _said_same(x Code, a, b, n int) bool {
 	for k in 0..n {
 		if _word(x, a + k) != _word(x, b + k) { return false }
 	}
@@ -318,7 +318,7 @@ fn _in_tries(x Code, out map[int]bool) {
 const _HIDDEN = " getValue setValue provideDelegate invoke plus minus times div rem contains get set iterator next hasNext compareTo rangeTo inc dec not unaryMinus unaryPlus plusAssign minusAssign component1 component2 "
 
 // Os nomes que o import de `from` até `to` põe no arquivo.
-fn _brought(x Code, from int, to int, py_from bool) []Tok {
+fn _brought(x Code, from, to int, py_from bool) []Tok {
 	id := x.g.id
 	out := []
 	if from >= to { return out }
@@ -357,7 +357,7 @@ fn _brought(x Code, from int, to int, py_from bool) []Tok {
 
 fn _documents(s str) bool { return starts_with(s, "/**") || starts_with(s, "///") || starts_with(s, "//!") || (s[0] == '#' && starts_with(trim_start(s[1..]), "type:")) }
 
-fn _used(s str, name str, from int, to int, notes []Note, starts []int) bool {
+fn _used(s, name str, from, to int, notes []Note, starts []int) bool {
 	at := find(s, name)
 	while at >= 0 {
 		end := at + len(name)
@@ -390,6 +390,6 @@ test "descuidos" {
 		"a.py¦try:\n  a()\nexcept:\n  pass\n¦3:empty-catch 3:bare-except", "a.py¦def f():\n  raise X\n  a()\n¦3:unreachable", "a.py¦a = {'x': 1, 'x': 2}\n¦1:duplicate-key", "a.py¦a = {x: 1, x: 2}\n¦1:duplicate-key",
 		"a.java¦import a.B;\nclass C { void f() { throw x; g(); } }¦1:unused-import 2:unreachable", "a.java¦class C { int f() { if (a) { b = 1; } else if (a) { c = 1; } } }¦1:duplicate-condition", "a.go¦func f() {\n\treturn\n\ta()\n}¦3:unreachable",
 		"a.rs¦fn f() { dbg!(x); }¦1:debugger", "a.php¦<?php \$a = ['x' => 1, 'x' => 2]; var_dump(\$a);¦1:duplicate-key 1:debugger", "a.rb¦a = { b: 1, b: 2 }\nfit 'x' do end¦1:duplicate-key 2:focused-test", "a.lua¦t = { a = 1, a = 2 }¦1:duplicate-key",
-		"a.c¦int f() { return a; END_MACRO }¦", "a.cs¦int F() { return 1; int G() { return 2; } }¦", "a.ps1¦return \$a -and\n  \$b¦", "a.kt¦fun f() { return\n  a() }¦2:unreachable"
+		"a.c¦int f() { return a; END_MACRO }¦", "a.cs¦int F() { return 1; int G() { return 2; } }¦", "a.ps1¦return \$a -and\n  \$b¦", "a.kt¦fun f() { return\n  a() }¦2:unreachable",
 	], _lines_and_rules) == ""
 }

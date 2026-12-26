@@ -33,7 +33,7 @@ fn _lan_of(app App, on bool) !str {
 	return network_json(app, true)
 }
 
-fn _secret_for(v cofre.Vault, plugin str, name str, program str) !str {
+fn _secret_for(v cofre.Vault, plugin, name, program str) !str {
 	value := cofre.resolve(v, plugin, name)?
 	if program != "" { cofre.check(v, plugin, [name], cofre.Program(program))? }
 	return value

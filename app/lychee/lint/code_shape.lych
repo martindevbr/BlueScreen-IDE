@@ -9,7 +9,6 @@ struct Func { head int  name str  from int  to int  args int }
 // Antes de um ( estas não dão nome a uma função.
 const _NOT_NAMES = " if for while switch try catch with return synchronized using lock fixed foreach unchecked checked when until elseif new typeof sizeof throw case else do in of not and or declare await "
 
-
 fn _next(x Code, i int) int { return max(i, x.toks[i].mate) + 1 }
 
 // O pedaço de antes, sem entrar no par que acaba ali.

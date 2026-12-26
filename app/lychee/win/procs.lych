@@ -1,7 +1,7 @@
 // Os processos da máquina numa olhada: quem é filho de quem.
 
 extern "kernel32.dll" {
-	"CreateToolhelp32Snapshot" fn _snapshot(flags int, pid int) int
+	"CreateToolhelp32Snapshot" fn _snapshot(flags, pid int) int
 	"Process32FirstW" fn _first_process(h int, entry _Entry) i32
 	"Process32NextW" fn _next_process(h int, entry _Entry) i32
 }

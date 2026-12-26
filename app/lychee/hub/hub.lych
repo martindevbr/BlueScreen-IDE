@@ -48,7 +48,7 @@ fn hub_start() Hub {
 }
 
 // Guarda `value` por `ttl` ms.
-fn put(h Hub, key str, value str, ttl int) { send(h.ask, Put(key, value, ttl)) }
+fn put(h Hub, key, value str, ttl int) { send(h.ask, Put(key, value, ttl)) }
 
 fn get(h Hub, key str) ?str { return _get(h, key, false) }
 

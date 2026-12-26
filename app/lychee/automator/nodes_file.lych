@@ -33,7 +33,7 @@ fn _write_file(j Job) !Val {
 }
 
 // Filtro de nomes com * e ?, sem diferenciar maiúsculas.
-fn wildcard(pattern str, name str) bool { return matches("(?i)^${replace(replace(_escape_rx(either(pattern, "*")), "\\*", ".*"), "\\?", ".")}\$", name) or false }
+fn wildcard(pattern, name str) bool { return matches("(?i)^${replace(replace(_escape_rx(either(pattern, "*")), "\\*", ".*"), "\\?", ".")}\$", name) or false }
 
 fn _list_files(j Job) !Val {
 	dir := path_of(j.p, "path")?
@@ -45,7 +45,7 @@ fn _list_files(j Job) !Val {
 }
 
 // Dentro de `to`, com o nome `name`, se `to` é uma pasta.
-fn _into(to str, name str) str { return pick(win.folder(to), base.join(to, name), to) }
+fn _into(to, name str) str { return pick(win.folder(to), base.join(to, name), to) }
 
 fn _manage_file(j Job) !Val {
 	from := path_of(j.p, "from")?
@@ -65,7 +65,7 @@ fn _manage_file(j Job) !Val {
 
 // ---------- compactar e descompactar ----------
 
-fn _gather(dir str, name str, skip str, found map[str]str) ! {
+fn _gather(dir, name, skip str, found map[str]str) ! {
 	for e in win.list(dir) {
 		p := base.join(dir, e.name)
 		if base.same(p, skip) || e.link { continue }
@@ -79,7 +79,7 @@ fn _stem(path str) str {
 	return path[..len(path) - len(ext) - int(ext != "")]
 }
 
-fn _pack(from str, to str) ! {
+fn _pack(from, to str) ! {
 	found := {}
 	// a pasta entra com o nome dela na frente, como o Windows faz em "Enviar para > Pasta compactada"
 	if win.folder(from) { _gather(from, base.file_name(from), to, found)? } else { found[base.file_name(from)] = from }

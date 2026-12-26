@@ -4,11 +4,11 @@
 
 import "github.com/martindevbr/guarana/sys"
 
-extern "crypt32.dll" fn CryptProtectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
-extern "crypt32.dll" fn CryptUnprotectData(data ptr, name int, salt ptr, zero int, prompt int, flags int, out ptr) i32
+extern "crypt32.dll" fn CryptProtectData(data ptr, name int, salt ptr, zero, prompt, flags int, out ptr) i32
+extern "crypt32.dll" fn CryptUnprotectData(data ptr, name int, salt ptr, zero, prompt, flags int, out ptr) i32
 extern "kernel32.dll" fn LocalFree(p int) int
 
-fn _wipe_at(p int, n int) { sys.poke(p, make([]byte, n, 0)) }
+fn _wipe_at(p, n int) { sys.poke(p, make([]byte, n, 0)) }
 
 fn _dpapi(data []byte, salt str, seal bool) ?[]byte {
 	p := sys.held_bytes(data)

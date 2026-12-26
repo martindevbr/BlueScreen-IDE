@@ -6,14 +6,14 @@ import "../win"
 
 extern "advapi32.dll" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text ptr, version int, out ptr, size int) i32
 extern "advapi32.dll" fn ConvertSidToStringSidW(sid int, out ptr) i32
-extern "advapi32.dll" fn ConvertStringSidToSidW(text ptr, out ptr) i32
-extern "advapi32.dll" fn GetSecurityDescriptorDacl(sd int, present ptr, dacl ptr, default_ ptr) i32
-extern "advapi32.dll" fn SetNamedSecurityInfoW(name ptr, kind int, what int, owner int, group int, dacl int, sacl int) i32
-extern "advapi32.dll" fn GetNamedSecurityInfoW(name ptr, kind int, what int, owner ptr, group int, dacl ptr, sacl int, sd ptr) i32
-extern "advapi32.dll" fn GetEffectiveRightsFromAclW(acl int, trustee ptr, mask ptr) i32
-extern "advapi32.dll" fn OpenProcessToken(process int, access int, out ptr) i32
-extern "advapi32.dll" fn GetTokenInformation(t int, class int, out int, n int, got ptr) i32
-extern "kernel32.dll" fn GetVolumeInformationW(root ptr, name int, n int, serial int, longest int, flags ptr, fs int, m int) i32
+extern "advapi32.dll" fn ConvertStringSidToSidW(text, out ptr) i32
+extern "advapi32.dll" fn GetSecurityDescriptorDacl(sd int, present, dacl, default_ ptr) i32
+extern "advapi32.dll" fn SetNamedSecurityInfoW(name ptr, kind, what, owner, group, dacl, sacl int) i32
+extern "advapi32.dll" fn GetNamedSecurityInfoW(name ptr, kind, what int, owner ptr, group int, dacl ptr, sacl int, sd ptr) i32
+extern "advapi32.dll" fn GetEffectiveRightsFromAclW(acl int, trustee, mask ptr) i32
+extern "advapi32.dll" fn OpenProcessToken(process, access int, out ptr) i32
+extern "advapi32.dll" fn GetTokenInformation(t, class, out, n int, got ptr) i32
+extern "kernel32.dll" fn GetVolumeInformationW(root ptr, name, n, serial, longest int, flags ptr, fs, m int) i32
 
 // Usuários autenticados, usuários e todos.
 const _OTHERS = ["S-1-5-11", "S-1-5-32-545", "S-1-1-0"]

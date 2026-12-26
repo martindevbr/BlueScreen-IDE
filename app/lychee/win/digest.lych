@@ -3,11 +3,11 @@
 import "github.com/martindevbr/guarana/sys"
 
 extern "bcrypt.dll" {
-	"BCryptOpenAlgorithmProvider" fn _alg_open(out ptr, name ptr, maker int, flags int) i32
-	"BCryptCloseAlgorithmProvider" fn _alg_close(h int, flags int) i32
-	"BCryptCreateHash" fn _hash_new(alg int, out ptr, obj int, size int, key int, keysize int, flags int) i32
-	"BCryptHashData" fn _hash_add(h int, data ptr, n int, flags int) i32
-	"BCryptFinishHash" fn _hash_end(h int, out ptr, n int, flags int) i32
+	"BCryptOpenAlgorithmProvider" fn _alg_open(out, name ptr, maker, flags int) i32
+	"BCryptCloseAlgorithmProvider" fn _alg_close(h, flags int) i32
+	"BCryptCreateHash" fn _hash_new(alg int, out ptr, obj, size, key, keysize, flags int) i32
+	"BCryptHashData" fn _hash_add(h int, data ptr, n, flags int) i32
+	"BCryptFinishHash" fn _hash_end(h int, out ptr, n, flags int) i32
 	"BCryptDestroyHash" fn _hash_free(h int) i32
 }
 

@@ -8,7 +8,7 @@ import "ws_cliente.lych"
 struct Talk { name str  path str  says []str  want int }
 
 // {"id":1,"method":m,"params":p}
-fn _ask(m str, p str) str { return "{\"id\":1,\"method\":\"${m}\",\"params\":${p}}" }
+fn _ask(m, p str) str { return "{\"id\":1,\"method\":\"${m}\",\"params\":${p}}" }
 
 fn talks() []Talk {
 	w := "/api/rpc/ws?tool="
@@ -16,7 +16,7 @@ fn talks() []Talk {
 }
 
 // O que a página receberia: o "ready" sem o que muda, e as respostas.
-fn talk_with(url str, dir str, t Talk) []str {
+fn talk_with(url, dir str, t Talk) []str {
 	out := []
 	path := replace(t.path, "{P}", replace(base.slashes(dir), " ", "%20"))
 	ws := client_open(url, path) catch e { return [e] }

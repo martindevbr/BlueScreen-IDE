@@ -8,7 +8,7 @@ import "../win"
 struct _Element { attrs str  inner str }
 
 // Todos os elementos com este nome, na ordem (não serve para um dentro de outro igual, que estes arquivos não têm).
-fn _elements(s str, name str) []_Element {
+fn _elements(s, name str) []_Element {
 	list := []
 	at := find(s, "<" + name)
 	while at >= 0 {
@@ -28,7 +28,7 @@ fn _elements(s str, name str) []_Element {
 }
 
 // O conteúdo do primeiro.
-fn _first_inner(s str, name str) str { return (first(_elements(s, name)) or _Element{}).inner }
+fn _first_inner(s, name str) str { return (first(_elements(s, name)) or _Element{}).inner }
 
 const _SIGNS = [["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&apos;", "'"], ["&#10;", "\n"], ["&#13;", ""], ["&amp;", "&"]]
 
@@ -41,7 +41,7 @@ fn _unxml(s str) str {
 
 fn _xml(s str) str { return _esc(str(filter(bytes(s), c => (c >= 32 && c != 127 || c == '\n' || c == '\t')))) }
 
-fn _attr(attrs str, name str) ?str {
+fn _attr(attrs, name str) ?str {
 	h := cut_at(attrs, " ${name}=\"")
 	if !h.found { return none }
 	return _unxml(cut_at(h.right, "\"").left)
@@ -92,7 +92,7 @@ fn _looks(styles str) ![]str {
 	return map(_elements(_first_inner(styles, "cellXfs"), "xf"), x => custom[_attr(x.attrs, "numFmtId") or "0"] or "")
 }
 
-fn _cell_value(c _Element, shared []str, looks []str) Val {
+fn _cell_value(c _Element, shared, looks []str) Val {
 	raw := _unxml(_first_inner(c.inner, "v"))
 	kind := _attr(c.attrs, "t") or ""
 	if kind == "s" { return Txt(nth(shared, parse_int(trim(raw)) or -1) or "") }
@@ -105,7 +105,7 @@ fn _cell_value(c _Element, shared []str, looks []str) Val {
 	return number_val(x)
 }
 
-fn read_xlsx(path str, want str, header bool) !Val {
+fn read_xlsx(path, want str, header bool) !Val {
 	if !win.regular(path) { fail oops(404, "arquivo não encontrado: ${path}") }
 	ext := lower(base.extension(path))
 	if ext == "xls" { fail wrong("este é o formato antigo do Excel (.xls). Abra no Excel e salve como .xlsx.") }
@@ -133,7 +133,7 @@ fn read_xlsx(path str, want str, header bool) !Val {
 	return _as_items(rows, header)
 }
 
-fn _sheet_path(book str, rels str, want str) !str {
+fn _sheet_path(book, rels, want str) !str {
 	sheets := filter(_elements(book, "sheet"), e => _attr(e.attrs, "r:id") != none)
 	name := (e _Element) => _attr(e.attrs, "name") or ""
 	sheet := first(filter(sheets, s => (want == "" || folded(clean(name(s))) == folded(want)))) or fail oops(404, "a planilha não tem a aba \"${want}\". Abas: ${join(map(sheets, s => name(s)), ", ")}")
@@ -176,7 +176,7 @@ fn _as_number(v Val) Val {
 	return number_val(br_num(t) or return v)
 }
 
-fn _text_cell(at str, s str, style str) str { return "<c r=\"${at}\" t=\"inlineStr\"${style}><is><t xml:space=\"preserve\">${_xml(_cut(s, 32000))}</t></is></c>" }
+fn _text_cell(at, s, style str) str { return "<c r=\"${at}\" t=\"inlineStr\"${style}><is><t xml:space=\"preserve\">${_xml(_cut(s, 32000))}</t></is></c>" }
 
 fn _cell_xml(at str, v Val) str {
 	v = _as_number(v)

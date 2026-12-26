@@ -26,7 +26,7 @@ fn _test_vault() !Vault {
 	return Vault{home: home, hub: hub.hub_start(), look: forms.Look{}, plugins: [Plugin{id: "p1", name: "Um", enabled: true, asks: asks}, Plugin{id: "p2", name: "Dois", asks: JNull}]}
 }
 
-fn _put(v Vault, name str, value str) ! {
+fn _put(v Vault, name, value str) ! {
 	_change(v, fn(s Store) ! { append(s.entries, Entry{name: name, value: _seal(value), hosts: ["api.github.com"], programs: ["gh"], grants: {"p1": Grant{use_: true}}, length: len(value)}) })?
 }
 

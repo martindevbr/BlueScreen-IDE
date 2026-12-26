@@ -20,7 +20,7 @@ fn _third_party(path str) bool {
 	return any(["/vendor/", "/vendors/", "/third-party/", "/third_party/", "/thirdparty/", "/bower_components/", "/lib/jquery/", "/lib/bootstrap/"], d => contains(p, d)) || any([".min.js", ".min.css", ".bundle.js"], e => ends_with(p, e))
 }
 
-fn overview(h hub.Hub, eye watch.Watcher, project str, systems str, tmp str) !str {
+fn overview(h hub.Hub, eye watch.Watcher, project, systems, tmp str) !str {
 	ix := index_of(h, eye, project, false, tmp)?
 	o := _Overview{files: ix.files, bytes: ix.bytes}
 	// uma linguagem por linha, com as extensões dela

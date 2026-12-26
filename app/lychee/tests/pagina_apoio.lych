@@ -129,7 +129,7 @@ fn open_project(x Ide) ! {
 	longan.until(x.p, "o projeto aberto", "S.project?.path === ${json_quote(x.dir)}")?
 }
 
-fn put(x Ide, name str, text str) ! {
+fn put(x Ide, name, text str) ! {
 	path := "${x.dir}\\${name}"
 	make_dir(path_parent(path))?
 	write_file(path, text)?
@@ -142,13 +142,13 @@ fn open_file(x Ide, name str) ! {
 }
 
 // Um pedido do PC, com a chave, sem passar pela página.
-fn from_pc(x Ide, route str, body str) !Json {
+fn from_pc(x Ide, route, body str) !Json {
 	r := asked(x, route, body)?
 	if r.status != 200 { fail "${route}: ${r.status} ${r.body}" }
 	return json_parse(r.body)?
 }
 
-fn asked(x Ide, route str, body str) !Response {
+fn asked(x Ide, route, body str) !Response {
 	if body == "" { return keyed_get("${x.url}/api/${route}")? }
 	return keyed_post("${x.url}/api/${route}", body)?
 }
@@ -173,9 +173,9 @@ fn new_repo(x Ide) ! {
 }
 
 // Uma rota pela página, como ela mesma chama; o projeto vai junto.
-fn api(x Ide, route str, body str) !Json { return api_with(x, route, "{}", body)? }
+fn api(x Ide, route, body str) !Json { return api_with(x, route, "{}", body)? }
 
-fn api_with(x Ide, route str, query str, body str) !Json {
+fn api_with(x Ide, route, query, body str) !Json {
 	how := ""
 	if body != "" { how = ", {method: 'POST', body: ${json_quote(body)}}" }
 	return longan.eval(x.p, "api('${route}', {project: S.project?.path, ...${query}}${how})")?

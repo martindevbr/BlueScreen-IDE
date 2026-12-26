@@ -104,7 +104,7 @@ fn _close(p _Pass, x Code, fr _Frame) {
 		_Limit{n: lines_, most: _MOST_LINES, rule: "long-function", what: "tem ${lines_} linhas"},
 		_Limit{n: f.args, most: _MOST_ARGS, rule: "too-many-params", what: "tem ${f.args} parâmetros"},
 		_Limit{n: fr.paths, most: _MOST_PATHS, rule: "complexity", what: "tem complexidade ciclomática ${fr.paths}"},
-		_Limit{n: fr.most, most: _MOST_LEVELS, rule: "deep-nesting", what: "tem ${fr.most} níveis de aninhamento"}
+		_Limit{n: fr.most, most: _MOST_LEVELS, rule: "deep-nesting", what: "tem ${fr.most} níveis de aninhamento"},
 	] {
 		if r.n > r.most { _tell_rule(p.found, at, "${who} ${r.what} (limite ${r.most})", r.rule, INFO) }
 	}
@@ -394,6 +394,6 @@ test "medidas e variáveis sem uso" {
 		"a.ts¦function f() { const m = new Map<string, number>(); return m; }¦", "a.py¦def f():\n  a = 1\n  b = 2\n  return locals\n¦2:unused-variable 3:unused-variable", "a.py¦def f():\n  a = 1\n  return locals()\n¦", "a.py¦def f():\n  class A:\n    b = 1\n  return A\n¦",
 		"a.rs¦fn f() { let a = 1; let b = 2; println!(\"{b}\"); }¦1:unused-variable", "a.java¦class A { int b = 1; void f() { int a = 1; String[][] c = {}; g(c); } }¦1:unused-variable", "a.java¦class A { void f() { g(new B() { int c = 1; }); } }¦",
 		"a.cs¦class A { void F() { var a = 1; using var b = c; } }¦1:unused-variable", "a.kt¦fun f() {\n val a = 1\n}¦2:unused-variable", "a.rb¦def f\n  a = 1\n  nil\nend¦2:unused-variable", "a.go¦func f() {\n\ta := 1\n}¦2:unused-variable",
-		"a.c¦void f(void) { int a = 1; int b; g(&b); }¦1:unused-variable", "a.c¦void f(void) { int a = 1; USE(b); }¦", "a.cpp¦void f() { lock_guard<mutex> a(b); int c = 1; }¦"
+		"a.c¦void f(void) { int a = 1; int b; g(&b); }¦1:unused-variable", "a.c¦void f(void) { int a = 1; USE(b); }¦", "a.cpp¦void f() { lock_guard<mutex> a(b); int c = 1; }¦",
 	], _lines_and_rules) == ""
 }

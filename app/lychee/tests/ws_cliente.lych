@@ -7,7 +7,7 @@ import "chave.lych"
 
 struct Client { c NetConn  ended bool }
 
-fn client_open(url str, path str) !Client {
+fn client_open(url, path str) !Client {
 	host := url[7..]
 	c := net_connect("127.0.0.1", parse_int(split(host, ":")[1])?)?
 	net_timeout(c, 20000)?

@@ -11,7 +11,7 @@ struct Need { dir str  kind str  label str  reason str  missing int  total int  
 
 const _SKIP = ["node_modules", "target", "dist", "build", "out", "vendor", "venv", "env", "bin", "obj", "__pycache__", "coverage"]
 
-fn _need(kind str, label str, rel str, reason str, tool str, commands []str) Need { return Need{dir: rel, kind: kind, label: label, reason: reason, tool: tool, tool_ok: win.which(tool) != "", commands: commands} }
+fn _need(kind, label, rel, reason, tool str, commands []str) Need { return Need{dir: rel, kind: kind, label: label, reason: reason, tool: tool, tool_ok: win.which(tool) != "", commands: commands} }
 
 fn check_needs(root str) []Need {
 	dirs := work.near_folders(root, name => contains(_SKIP, name))
@@ -46,7 +46,7 @@ fn check_needs(root str) []Need {
 }
 
 // Da pasta `d` para cima até a raiz do projeto, alguma tem um destes arquivos?
-fn _above(root str, d str, names []str) bool {
+fn _above(root, d str, names []str) bool {
 	if any(names, n => win.regular(base.join(d, n))) { return true }
 	up := base.parent(d)
 	return !base.same(d, root) && up != d && up != "" && _above(root, up, names)
@@ -99,7 +99,7 @@ fn _has_env(f work.Folder) bool {
 fn _env_named(places []str, prefix str) bool { return any(places, p => any(win.list(p), e => starts_with(base.fold_case(e.name), base.fold_case(prefix)) && win.regular("${p}\\${e.name}\\pyvenv.cfg"))) }
 
 // O valor de `name = "..."` ou `name: ...` na primeira linha que o traz.
-fn _named(text str, mark str) str {
+fn _named(text, mark str) str {
 	found := base.all_of("(?m)^\\s*name[ \\t]*${mark}(.*)$", text)
 	if len(found) == 0 { return "" }
 	return regex_replace(base.re("[\"']"), trim(found[0]), "")
@@ -126,15 +126,15 @@ fn _conda_need(f work.Folder, rel str) ?Need {
 fn _ignore_key(root str) str { return base.without_end(base.fold_case(root), "\\") }
 
 // Uma pasta ignorada vale para o que há dentro dela; a raiz ("") vale só para os manifestos da própria raiz.
-fn _under_ignored(dir str, ignored str) bool { return dir == ignored || (ignored != "" && starts_with(dir, ignored + "/")) }
+fn _under_ignored(dir, ignored str) bool { return dir == ignored || (ignored != "" && starts_with(dir, ignored + "/")) }
 
-fn needs_shown(home str, root str) []Need {
+fn needs_shown(home, root str) []Need {
 	skip := base.texts_at(base.kept_json(home, home + "\\deps-ignore.json") or JNull, _ignore_key(root))
 	return filter(check_needs(root), n => !any(skip, s => _under_ignored(n.dir, s)))
 }
 
 // { dir, ignore } ou { clear: true }. Devolve a lista que ficou.
-fn ignore_need(home str, root str, b Json) ![]str {
+fn ignore_need(home, root str, b Json) ![]str {
 	file := home + "\\deps-ignore.json"
 	m := base.json_file(home, file, 500)?
 	k := _ignore_key(root)

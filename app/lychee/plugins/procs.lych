@@ -192,7 +192,7 @@ fn _carry_now(inbox chan _Msg, id int, stream str, from chan str, hide []str) {
 	if rest != "" { send(inbox, Said(id, stream, win.console_text(rest))) }
 }
 
-fn _await(inbox chan _Msg, id int, p Proc, out chan int, err chan int) {
+fn _await(inbox chan _Msg, id int, p Proc, out, err chan int) {
 	code := proc_wait(p, -1) or -1
 	// encerrado por fora, diz o que o Windows diz
 	if code == -9 { code = 1 }
@@ -240,7 +240,7 @@ fn proc_input(ps Procs, plugin str, id int, text str, shut bool) ! {
 fn proc_kill(ps Procs, plugin str, id int) ! { proc_stop(_look(ps, plugin, id)?.proc, 0) }
 
 // O que saiu desde `since`, esperando até `wait_ms` por novidade.
-fn proc_read(ps Procs, plugin str, id int, since int, wait_ms int) !str {
+fn proc_read(ps Procs, plugin str, id, since, wait_ms int) !str {
 	if !hub.sprouted(ps.seed) { fail base.oops(404, _GONE) }
 	reply := make(chan str)
 	send(ps.inbox, Read(id, plugin, since, time_ms() + min(30000, max(0, wait_ms)), reply))

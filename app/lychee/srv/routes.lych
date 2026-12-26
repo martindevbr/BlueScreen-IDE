@@ -28,12 +28,12 @@ fn _search_live(r Req) !Response {
 	return ws_accept(r.http, work.search_live, work.Live{at: _where(r)?, q: _query(r)})
 }
 
-fn _full(name str, lan str, do fn(Req) !Response) Route {
+fn _full(name, lan str, do fn(Req) !Response) Route {
 	cut := find(name, " ")
 	return Route{name: name[cut + 1..], only: name[..max(0, cut)], lan: lan, do: do}
 }
 
-fn _json(name str, lan str, do fn(Req) !str) Route { return _full(name, lan, r => ok(do(r)?)) }
+fn _json(name, lan str, do fn(Req) !str) Route { return _full(name, lan, r => ok(do(r)?)) }
 
 fn _table() []Route {
 	return [
@@ -185,7 +185,7 @@ fn route_of(name str) ?Route {
 }
 
 // O que um aparelho da rede pode com esta rota: "" (nada), OF_PLUGIN ou o método.
-fn lan_right(method str, name str) str {
+fn lan_right(method, name str) str {
 	x := route_of(name) or return ""
 	words := split(x.lan, " ")
 	if !contains(words, method) { return "" }

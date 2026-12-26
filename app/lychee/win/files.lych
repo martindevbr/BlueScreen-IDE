@@ -4,31 +4,31 @@
 import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" {
-	"FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op int, filter int, flags int) int
+	"FindFirstFileExW" fn _find_first(pattern ptr, info int, data ptr, op, filter, flags int) int
 	"FindNextFileW" fn _find_next(h int, data ptr) i32
 	"FindClose" fn _find_close(h int) int
 	"GetFileAttributesExW" fn _attributes(path ptr, level int, data ptr) i32
-	"CreateFileW" fn _create_file(path ptr, access int, share int, sec int, how int, flags int, model int) int
+	"CreateFileW" fn _create_file(path ptr, access, share, sec, how, flags, model int) int
 	"GetFileInformationByHandle" fn _file_info(h int, data ptr) i32
-	"GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n int, flags int) i32
-	"ReadFile" fn _read_at(h int, buf ptr, n int, got ptr, ov ptr) i32
-	"ReadFile" fn _read_text(h int, buf ptr, n int, got ptr, ov ptr) i32
+	"GetFinalPathNameByHandleW" fn _final_path(h int, buf ptr, n, flags int) i32
+	"ReadFile" fn _read_at(h int, buf ptr, n int, got, ov ptr) i32
+	"ReadFile" fn _read_text(h int, buf ptr, n int, got, ov ptr) i32
 	"WriteFile" fn _write_at(h int, buf ptr, n int, got ptr, ov int) i32
 	"FlushFileBuffers" fn _flush(h int) i32
-	"MoveFileExW" fn _move(from ptr, to ptr, flags int) i32
-	"SetFileInformationByHandle" fn _set_info(h int, class int, info ptr, n int) i32
-	"CreateHardLinkW" fn _hard_link(new ptr, old ptr, sec int) i32
+	"MoveFileExW" fn _move(from, to ptr, flags int) i32
+	"SetFileInformationByHandle" fn _set_info(h, class int, info ptr, n int) i32
+	"CreateHardLinkW" fn _hard_link(new, old ptr, sec int) i32
 }
 extern "advapi32.dll" {
 	"GetFileSecurityW" fn _get_rights(path ptr, what int, sd ptr, n int, need ptr) i32
-	"SetKernelObjectSecurity" fn _set_rights(h int, what int, sd ptr) i32
+	"SetKernelObjectSecurity" fn _set_rights(h, what int, sd ptr) i32
 }
 extern "kernel32.dll" {
 	"DeleteFileW" fn _delete(path ptr) i32
 	"RemoveDirectoryW" fn _remove_dir(path ptr) i32
 	"SetFileAttributesW" fn _set_attributes(path ptr, a int) i32
 	"CreateDirectoryW" fn _create_dir(path ptr, sec int) i32
-	"SetFilePointerEx" fn _seek(h int, to int, now int, from int) i32
+	"SetFilePointerEx" fn _seek(h, to, now, from int) i32
 	"QueryPerformanceCounter" fn _ticks(out ptr) i32
 	"GetCurrentProcessId" fn _process() i32
 	"GetCurrentThreadId" fn _thread() i32
@@ -50,13 +50,13 @@ fn _ms(data []byte, at int) float {
 	return (float(t / 10000000) + float(t % 10000000 * 100) / 1000000000.0) * 1000.0
 }
 
-fn _size_of(data []byte, high int, low int) int { return sys.get32(data, high) << 32 | sys.get32(data, low) }
+fn _size_of(data []byte, high, low int) int { return sys.get32(data, high) << 32 | sys.get32(data, low) }
 
 // O que há numa pasta, na ordem do disco. Vazio também quando a pasta não abre.
 fn list(dir str) []Entry { return list_like(dir, "*") }
 
 // Só os nomes que casam com `pattern` (* e ?): numa pasta enorme, o resto nem ocupa memória.
-fn list_like(dir str, pattern str) []Entry {
+fn list_like(dir, pattern str) []Entry {
 	out := []
 	data := make([]byte, 592, 0)
 	h := _find_first(wide_path("${dir}\\${pattern}"), 1, data, 0, 0, 2)
@@ -126,7 +126,7 @@ fn open_read(path str) !int {
 
 // Até `n` bytes a partir de `at`; menos (ou nenhum) no fim do arquivo.
 // O Windows escreve direto no texto recém-criado, que ninguém mais vê ainda: por uma lista de bytes seriam duas cópias.
-fn read_at(h int, at int, n int) str {
+fn read_at(h, at, n int) str {
 	if n < 4096 {
 		b := make([]byte, n, 0)
 		return str(b[..read_into(h, at, b)])
@@ -141,7 +141,7 @@ fn read_at(h int, at int, n int) str {
 	return s[..done]
 }
 
-fn read_into(h int, at int, b []byte) int {
+fn read_into(h, at int, b []byte) int {
 	got := make([]byte, 8, 0)
 	ov := make([]byte, 32, 0)
 	sys.put64(ov, 16, at)
@@ -161,7 +161,7 @@ fn write_all(h int, data str) ! {
 	}
 }
 
-fn seek(h int, to int) ! {
+fn seek(h, to int) ! {
 	if _seek(h, to, 0, 0) == 0 { fail why(error_code()) }
 }
 
@@ -208,7 +208,7 @@ fn _held(code int) bool { return code == 5 || code == 32 || code == 33 || code =
 // Troca `path` pelo arquivo `from`, num passo só e já no disco ao voltar. Um arquivo que já existia mantém as permissões,
 // os atributos e a data de criação. (O ReplaceFile do Windows faz isso em vários passos: morto no meio dele, o programa
 // deixava a pasta sem arquivo nenhum, 14 vezes em 250.)
-fn put_in_place(from str, path str) ! {
+fn put_in_place(from, path str) ! {
 	h := _create_file(wide_path(from), 0x40100, 7, 0, 3, 0x80, 0)
 	if h != -1 {
 		_dress_as(h, path)
@@ -217,7 +217,7 @@ fn put_in_place(from str, path str) ! {
 	move_over(from, path)?
 }
 
-fn move_over(from str, path str) ! {
+fn move_over(from, path str) ! {
 	wait := 1
 	while _move(wide_path(from), wide_path(path), 9) == 0 {
 		code := error_code()
@@ -251,7 +251,7 @@ fn _rights(path str) []byte {
 }
 
 // O mesmo arquivo com mais um nome, sem copiar nada. `false` onde o disco não sabe fazer isso (FAT).
-fn link_file(new str, old str) bool { return _hard_link(wide_path(new), wide_path(old), 0) != 0 }
+fn link_file(new, old str) bool { return _hard_link(wide_path(new), wide_path(old), 0) != 0 }
 
 fn erase(path str) bool {
 	wait := 1
@@ -291,7 +291,7 @@ fn _erase_any(path str) bool {
 	return erase(path)
 }
 
-fn move(from str, to str) ! {
+fn move(from, to str) ! {
 	if _move(wide_path(from), wide_path(to), 0) == 0 { fail why(error_code()) }
 }
 
@@ -312,7 +312,7 @@ fn unique() str {
 
 // Grava num arquivo ao lado e troca: quem lê no meio, ou uma queda de energia, encontra o antigo ou o novo inteiro.
 // Num atalho, quem é trocado é o arquivo para onde ele aponta. Só grava direto quando a pasta não deixa criar ao lado.
-fn save(path str, data str) ! {
+fn save(path, data str) ! {
 	at := path
 	if e := stat(path) {
 		if e.link { at = real_path(path) or path }
@@ -321,7 +321,7 @@ fn save(path str, data str) ! {
 }
 
 // O mesmo, sem a saída de gravar direto: ou fica inteiro, ou falha e o antigo continua lá.
-fn save_whole(path str, data str) ! {
+fn save_whole(path, data str) ! {
 	cut := max(find_last(path, "\\"), find_last(path, "/"))
 	tmp := "${path[..cut + 1]}.${path[cut + 1..]}.bs-${unique()}.tmp"
 	h := create_new(tmp)?
@@ -330,7 +330,7 @@ fn save_whole(path str, data str) ! {
 	move_over(tmp, path)?
 }
 
-fn _fill_new(h int, path str, data str) ! {
+fn _fill_new(h int, path, data str) ! {
 	defer close_handle(h)
 	// se o programa morrer aqui, o próprio Windows apaga o que ficou pela metade
 	_doomed(h, true)
@@ -346,7 +346,7 @@ fn _doomed(h int, yes bool) {
 	_set_info(h, 4, b, 1)
 }
 
-fn _save_direct(path str, data str) ! {
+fn _save_direct(path, data str) ! {
 	// abrir sem cortar: se a gravação não puder começar, o conteúdo antigo continua lá
 	h := _create_file(wide_path(path), 0x40000000, 1, 0, 4, 0x80, 0)
 	if h == -1 { fail why(error_code()) }

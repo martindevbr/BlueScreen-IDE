@@ -15,7 +15,7 @@ fn _watch(st equipe.Store) {
 	}
 }
 
-fn _option(name str, variable str, other str) str {
+fn _option(name, variable, other str) str {
 	a := args()
 	for i in 0..len(a) - 1 {
 		if a[i] == name && trim(a[i + 1]) != "" { return a[i + 1] }

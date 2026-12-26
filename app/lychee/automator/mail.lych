@@ -47,7 +47,7 @@ fn address(s str) !Address {
 }
 
 // Um corpo ou um anexo em base64, em linhas de 76 letras.
-fn _mime_part(heads str, data str) str {
+fn _mime_part(heads, data str) str {
 	e := base64_encode(bytes(data))
 	b := []
 	push(b, "${heads}\r\nContent-Transfer-Encoding: base64\r\n\r\n")
@@ -108,7 +108,7 @@ fn _mail_send(j Job) !Val {
 // ---------- ler ----------
 
 // Os conjuntos de letras que aparecem em e-mail daqui: UTF-8 e os latinos.
-fn _in_charset(data str, charset str) str {
+fn _in_charset(data, charset str) str {
 	c := lower(bare_path(charset))
 	if !has_any(c, ["8859", "1252"]) && c != "latin1" && (c != "us-ascii" || base.is_ascii(data)) { return base.lossy(data) }
 	b := []
@@ -143,7 +143,7 @@ fn decode_words(s str) str {
 }
 
 // Parâmetro de um cabeçalho: boundary="x", charset=utf-8, filename="a.pdf".
-fn _header_param(value str, name str) str {
+fn _header_param(value, name str) str {
 	h := first(_all_matches("(?i)(?:^|[^a-z0-9])${name}=(?:\"([^\"]*)|([^; \\t]*))", value)) or return ""
 	return decode_words(clean(h.groups[1] + h.groups[2]))
 }
@@ -188,7 +188,7 @@ fn _children(x _MailPart) []_MailPart {
 fn _safe_name(s str) str { return either(strip_end(strip_end(str(map(bytes(s), c => pick(c < 32 || c == 127 || contains("\\/:*?\"<>|", chr(c)), byte('_'), c))), " "), "."), "anexo") }
 
 // Grava sem escrever por cima: nota.pdf, nota (2).pdf…
-fn _save_attachment(dir str, name str, data str) !str {
+fn _save_attachment(dir, name, data str) !str {
 	path := base.join(dir, name)
 	k := 2
 	while win.exists(path) {
@@ -206,7 +206,7 @@ fn _html_to_text(html str) !str {
 }
 
 // Uma mensagem inteira em campos. Com `save_dir`, os anexos são gravados lá.
-fn parse_mail(raw str, save_dir str) !Val {
+fn parse_mail(raw, save_dir str) !Val {
 	root := _part_of(raw)
 	bodies := {"text/plain": "", "text/html": ""}
 	files := []

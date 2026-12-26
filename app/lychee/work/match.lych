@@ -42,7 +42,7 @@ fn _library(m Matcher, ascii bool) ?Regex {
 }
 
 // As ocorrências de uma linha: todas as que não são vazias, ou só a primeira.
-fn _in_line(m Matcher, line str, ascii bool, first bool) []rx.Span {
+fn _in_line(m Matcher, line str, ascii, first bool) []rx.Span {
 	if re := _library(m, ascii) {
 		if !first { return map(filter(regex_find_all(re, line), x => x.end > x.start), x => rx.Span{start: x.start, end: x.end}) }
 		x := regex_find(re, line) or return []
@@ -90,14 +90,14 @@ fn _line_end(s str, at int) int {
 	return end
 }
 
-fn _line_start(s str, at int, least int) int {
+fn _line_start(s str, at, least int) int {
 	i := at
 	while i > least && s[i - 1] != '\n' { i -= 1 }
 	return i
 }
 
 // Anota o que vai de `from` a `to` no texto todo, na linha que começa em `start`.
-fn _note(x _Scan, start int, end int, from int, to int) {
+fn _note(x _Scan, start, end, from, to int) {
 	if len(x.out) >= x.limit { return }
 	x.line += newlines(x.text, x.counted, start)
 	x.counted = start
@@ -106,7 +106,7 @@ fn _note(x _Scan, start int, end int, from int, to int) {
 
 // A biblioteca procura no pedaço todo de uma vez, quando pode. Uma ocorrência que passa de uma linha para a outra não
 // vale aqui: nesse caso o pedaço é olhado linha por linha.
-fn _whole_piece(x _Scan, from int, to int) bool {
+fn _whole_piece(x _Scan, from, to int) bool {
 	if x.m.by_line { return false }
 	re := _library(x.m, x.ascii) or return false
 	piece := x.text
@@ -122,7 +122,7 @@ fn _whole_piece(x _Scan, from int, to int) bool {
 	return true
 }
 
-fn _line_by_line(x _Scan, from int, to int) {
+fn _line_by_line(x _Scan, from, to int) {
 	hay := _hay(x.m, x.text)
 	at := from
 	while at < to && len(x.out) < x.limit {

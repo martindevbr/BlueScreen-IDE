@@ -30,14 +30,14 @@ fn _change_path(root Val, keys []str, x ?Val) ! {
 
 fn _path_keys(path str) []str { return filter(split(path, "."), k => k != "") }
 
-fn _merge(a Val, b Val, deep bool) {
+fn _merge(a, b Val, deep bool) {
 	for k, v in fields(b) {
 		if deep && is_obj(v) && is_obj(get(a, k)) { _merge(get(a, k), v, true) } else { put(a, k, v) }
 	}
 }
 
 // Números pelo valor ("10" depois de "9"), o resto pelo texto, sem diferenciar maiúsculas.
-fn goes_before(a Val, b Val) bool {
+fn goes_before(a, b Val) bool {
 	if x := number_of(a) {
 		if y := number_of(b) { return x < y }
 	}
@@ -171,7 +171,7 @@ test "nós de JSON" {
 		["json.pluck", "{\"list\":[{\"a\":1},{}],\"field\":\"a\"}", "[1,null]"],
 		["json.sort", "{\"list\":[\"10\",\"9\",\"b\",\"A\"],\"field\":\"\",\"limit\":3}", "[\"9\",\"10\",\"A\"]"],
 		["json.group", "{\"list\":[{\"k\":1},{\"k\":2},{\"k\":2}],\"field\":\"k\"}", "[{\"count\":2,\"items\":[{\"k\":2},{\"k\":2}],\"key\":2},{\"count\":1,\"items\":[{\"k\":1}],\"key\":1}]"],
-		["json.count", "{\"value\":\"ação\"}", "4"]
+		["json.count", "{\"value\":\"ação\"}", "4"],
 	]
 	for c in cases {
 		got := _run_test(c[0], c[1])

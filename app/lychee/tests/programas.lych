@@ -30,7 +30,7 @@ fn _project(a App, name str, files [][]str) !str {
 }
 
 // Roda a tarefa pelo nome, como o clique nela, e devolve a saída inteira; "ERRO: ..." quando não terminou bem.
-fn _task(a App, dir str, label str) str {
+fn _task(a App, dir, label str) str {
 	info := j(api(a, "build/info?project=${_query(dir)}", ""))
 	tasks := automator.items(automator.get(info, "tasks"))
 	mine := filter(tasks, t => automator.text_of(t, "label") == label)
@@ -122,7 +122,7 @@ fn _install(a App, t Tally, tool str) bool {
 
 struct _Lsp { ws Client  said []str }
 
-fn _rpc(id int, method str, params str) str {
+fn _rpc(id int, method, params str) str {
 	if id == 0 { return "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}" }
 	return "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"${method}\",\"params\":${params}}"
 }
@@ -146,7 +146,7 @@ fn _wait(l _Lsp, mark str) !str {
 }
 
 // Abre o arquivo, espera o erro que ele tem e pergunta o que há no ponto dado.
-fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str, line int, col int, about str) ! {
+fn _language(a App, t Tally, tool, dir, file, tongue, wrong str, line, col int, about str) ! {
 	uri := "file:///${replace(_query(dir), ":", "%3A")}/${file}"
 	eprintln("${tool}: abre o servidor")
 	ws := client_open(a.url, "/api/rpc/ws?tool=${tool}&root=${_query(dir)}")?
@@ -156,7 +156,7 @@ fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str,
 	client_close(ws)
 }
 
-fn _talk(l _Lsp, t Tally, tool str, dir str, file str, uri str, tongue str, wrong str, line int, col int, about str) ! {
+fn _talk(l _Lsp, t Tally, tool, dir, file, uri, tongue, wrong str, line, col int, about str) ! {
 	_wait(l, "\"ready\"")?
 	client_send(l.ws, _rpc(1, "initialize", "{\"processId\":null,\"rootUri\":\"${uri[..len(uri) - len(file) - 1]}\",\"capabilities\":{\"textDocument\":{\"publishDiagnostics\":{},\"hover\":{\"contentFormat\":[\"plaintext\"]}}}}"))?
 	_wait(l, "\"capabilities\"")?

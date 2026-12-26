@@ -26,7 +26,7 @@ fn _free_port() int {
 }
 
 // A pasta de trabalho do jdtls, uma por projeto: o mesmo nome da versão em Rust, para o índice valer nas duas.
-fn _data_dir(home str, id str, root str) str {
+fn _data_dir(home, id, root str) str {
 	high := 0
 	low := 0
 	for c in root {
@@ -46,7 +46,7 @@ fn _data_dir(home str, id str, root str) str {
 	return "${home}\\lsp-data\\${id}-${text}"
 }
 
-fn _connect(port int, tries int) int {
+fn _connect(port, tries int) int {
 	for i in 0..tries {
 		s := win.local_connect(port)
 		if s != 0 { return s }

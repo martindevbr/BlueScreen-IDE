@@ -85,7 +85,7 @@ struct _Found { at int  hits [][]Hit  broken bool }
 
 // Quantos arquivos vão de cada vez: poucos no começo e perto do fim dos achados que cabem, para não ler à toa; muitos
 // quando os achados são raros, que assim custa menos passá-los.
-fn _lot_size(seen int, found int, threads int) int {
+fn _lot_size(seen, found, threads int) int {
 	if seen < 100 { return 8 }
 	if found == 0 { return 40 }
 	return max(4, min(40, (MAX_HITS - found) * seen / found / (2 * threads)))
@@ -191,7 +191,7 @@ fn _hit(rel str, x Spot) Hit {
 }
 
 // Quebras de linha em s[from..to].
-fn newlines(s str, from int, to int) int {
+fn newlines(s str, from, to int) int {
 	n := 0
 	for i in from..to {
 		if s[i] == '\n' { n += 1 }
@@ -199,7 +199,7 @@ fn newlines(s str, from int, to int) int {
 	return n
 }
 
-fn _no_cr(s str, start int, end int) str {
+fn _no_cr(s str, start, end int) str {
 	if end > start && s[end - 1] == '\r' { return s[start..end - 1] }
 	return s[start..end]
 }

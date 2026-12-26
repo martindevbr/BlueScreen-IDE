@@ -25,7 +25,7 @@ fn main() ! {
 	if wrong > 0 { exit(1) }
 }
 
-fn _write(file str, mode str) ! {
+fn _write(file, mode str) ! {
 	i := 0
 	while true {
 		i += 1
@@ -36,7 +36,7 @@ fn _write(file str, mode str) ! {
 	}
 }
 
-fn _die(dir str, mode str, deaths int) !int {
+fn _die(dir, mode str, deaths int) !int {
 	file := "${dir}\\${mode}.json"
 	gone := 0
 	torn := 0

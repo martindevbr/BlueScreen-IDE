@@ -3,7 +3,7 @@
 import "../base"
 import "../win"
 
-fn _file(d str, rel str, data str) ! {
+fn _file(d, rel, data str) ! {
 	f := base.join(d, replace(rel, "/", "\\"))
 	win.make_dirs(base.parent(f))?
 	win.save(f, data)?

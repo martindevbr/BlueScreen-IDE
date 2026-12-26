@@ -12,7 +12,7 @@ import "apoio.lych"
 
 fn _j(s str) automator.Val { return automator.val_parse(s) or automator.Nil }
 
-fn _node(kind str, more str) str { return "{\"type\":\"${kind}\",\"name\":\"Nó ${kind}\",\"desc\":\"d\",\"params\":{\"a\":\"\"}${more}}" }
+fn _node(kind, more str) str { return "{\"type\":\"${kind}\",\"name\":\"Nó ${kind}\",\"desc\":\"d\",\"params\":{\"a\":\"\"}${more}}" }
 
 fn prepare(dir str) ! {
 	at := dir + "\\casa\\plugins\\provador"
@@ -28,7 +28,7 @@ fn prepare(dir str) ! {
 	win.save(at + "\\ui.js", "// nada\n")?
 }
 
-fn _with(kind str, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"{\\\"port\\\":\\\"nao\\\",\\\"value\\\":7}\"}")},${node("n", "plugin.provador.${kind}", params)}" }
+fn _with(kind, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"{\\\"port\\\":\\\"nao\\\",\\\"value\\\":7}\"}")},${node("n", "plugin.provador.${kind}", params)}" }
 
 // O que ficou no histórico, sem o que muda a cada vez (hora, duração, onde fica a pasta).
 fn _steady(v automator.Val) automator.Val {
@@ -61,7 +61,7 @@ fn cases() []Case {
 		Case{name: "tempo limite", nodes: _with("dorme", "{}"), edges: ["t:out>n"], want: ["tempo limite"]},
 		Case{name: "serviço que acaba", nodes: "${_with("vigia", "{}")},${node("x", "math.calc", "{\"a\":\"{{input.n}}\",\"b\":\"2\",\"op\":\"add\"}")},${node("d", "util.text", "{\"text\":\"volta {{nodes.n.index}}\"}")}", edges: ["t:out>n", "n:pedido>x", "x:out>d"], want: ["\"events\":3", "começou", "uma linha solta", "no ar", "falhou", "\"out\":5", "volta 3"]},
 		Case{name: "serviço que cai", nodes: _with("cai", "{}"), edges: ["t:out>n"], want: ["caiu a rede", "\"failed\""]},
-		Case{name: "serviço não recebe segredo", nodes: _with("vigia", "{\"a\":\"{{cred:prova}}\"}"), edges: ["t:out>n"], want: ["ainda não recebe segredos"]}
+		Case{name: "serviço não recebe segredo", nodes: _with("vigia", "{\"a\":\"{{cred:prova}}\"}"), edges: ["t:out>n"], want: ["ainda não recebe segredos"]},
 	]
 }
 
@@ -93,7 +93,7 @@ fn plugin_part(a App, t Tally, rust str) {
 fn _poll(a App, id str, from int, what str) automator.Val { return j(api(a, "automator/record", "{\"action\":\"${what}\",\"id\":\"${id}\",\"from\":${from}}")) }
 
 // Pergunta até as linhas terem `want`; devolve o texto da resposta.
-fn _until(a App, id str, want str, ms int) str {
+fn _until(a App, id, want str, ms int) str {
 	end := time_ms() + ms
 	text := ""
 	while time_ms() < end {

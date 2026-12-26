@@ -55,7 +55,7 @@ fn index_of(h hub.Hub, eye watch.Watcher, project str, fresh bool, tmp str) !Sum
 	})?
 }
 
-fn _kept(h hub.Hub, eye watch.Watcher, project str, key str) ?Summary {
+fn _kept(h hub.Hub, eye watch.Watcher, project, key str) ?Summary {
 	x := json_decode[Summary](hub.get(h, key) or "") or return none
 	if !win.regular(x.list) { return none }
 	if x.mark < 0 { return x }
@@ -69,7 +69,7 @@ fn _kept(h hub.Hub, eye watch.Watcher, project str, key str) ?Summary {
 
 // Só não é novidade o texto que a lista já tem e continua ali. Na dúvida é: `list` não traz os binários nem os grandes, e
 // uma pasta avisa só dela mesma, também quando outra de mesmo nome toma o lugar.
-fn _news(list str, project str, path str) bool {
+fn _news(list, project, path str) bool {
 	if any(split(path, "/"), ignored) { return false }
 	return !contains(list, "\n${path}\n") || !win.regular(on_disk(project, path))
 }
@@ -118,12 +118,12 @@ fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
 }
 
 // Os textos do projeto que não vêm de fora nem são gerados.
-fn own_paths(h hub.Hub, eye watch.Watcher, project str, tmp str) ![]str { return filter(_paths(h, eye, project, tmp)?.list, f => !_third_party(f)) }
+fn own_paths(h hub.Hub, eye watch.Watcher, project, tmp str) ![]str { return filter(_paths(h, eye, project, tmp)?.list, f => !_third_party(f)) }
 
 struct _Paths { list []str  cut bool }
 
 // Os textos do projeto. A lista mora na guarda, que joga fora o mais antigo quando enche: aí se varre de novo.
-fn _paths(h hub.Hub, eye watch.Watcher, project str, tmp str) !_Paths {
+fn _paths(h hub.Hub, eye watch.Watcher, project, tmp str) !_Paths {
 	x := index_of(h, eye, project, false, tmp)?
 	if t := hub.get(h, _paths_key(project)) { return _Paths{list: lines(t), cut: x.cut} }
 	x = index_of(h, eye, project, true, tmp)?

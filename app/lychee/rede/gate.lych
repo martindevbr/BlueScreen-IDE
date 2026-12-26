@@ -126,7 +126,7 @@ fn _relay_out(ws Ws, url str) ! {
 	ws_close(core, 1000, "")
 }
 
-fn _both(ws Ws, core Ws) ! {
+fn _both(ws, core Ws) ! {
 	theirs := ws_messages(ws)
 	ours := ws_messages(core)
 	while true {

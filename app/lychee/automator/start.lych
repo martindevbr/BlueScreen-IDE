@@ -19,7 +19,7 @@ fn need(list []Plugin, id str) ! {
 }
 
 // O registro de uma execução que começa agora, sem os nós.
-fn _head(run str, f Flow, via str, by str) Val {
+fn _head(run str, f Flow, via, by str) Val {
 	h := Obj({"id": Txt(run), "flow_id": Txt(f.id), "name": Txt(f.name), "started_at": Int(now_ms()), "status": Txt("running"), "scheduled": Yes(by == "" && via != ""), "via": Txt(via)})
 	if by != "" { put(h, "called_by", Txt(by)) }
 	return h
@@ -73,7 +73,7 @@ fn _watch_now(p Proc, run str, port int, secret str) {
 }
 
 // Sem deixar a conexão aberta: ela prenderia uma thread do servidor até a próxima vez.
-fn _tell(port int, secret str, what str) bool { return (http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret, "connection": "close"}, "") or Response{}).status == 200 }
+fn _tell(port int, secret, what str) bool { return (http_fetch("POST", "http://127.0.0.1:${port}/api/automator/inner/${what}", {H_KEY: secret, "connection": "close"}, "") or Response{}).status == 200 }
 
 // Fecha a execução: o registro inteiro vai para o histórico e a vaga é liberada.
 fn finish(d Desk, l Live, status str, error Val) {

@@ -12,7 +12,7 @@ const _STYLE = "<link rel=\"stylesheet\" href=\""
 // Os arquivos que as linhas com este começo chamam, e a página com uma linha só no lugar delas.
 struct Joined { html str  files []str }
 
-fn _take(html str, open str, close str, line str) Joined {
+fn _take(html, open, close, line str) Joined {
 	out := []
 	files := []
 	for l in split(html, "\n") {
@@ -29,7 +29,7 @@ fn _take(html str, open str, close str, line str) Joined {
 	return Joined{html: join(out, "\n"), files: files}
 }
 
-fn _put(dir str, name str, files []str, head str, between str) ! {
+fn _put(dir, name str, files []str, head, between str) ! {
 	parts := []
 	for f in files { append(parts, read_file("${dir}/${f}")?) }
 	write_file("${dir}/${name}", head + join(parts, between))?

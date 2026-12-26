@@ -71,7 +71,7 @@ fn _speaks_utf8(script str) str {
 }
 
 // Um script do PowerShell, num arquivo com BOM: acentos certos e blocos de várias linhas.
-fn powershell(w Worker, script str, dir str, ms int, vars map[str]str) !str {
+fn powershell(w Worker, script, dir str, ms int, vars map[str]str) !str {
 	file := "${w.tmp}\\${win.unique()}.ps1"
 	win.save(file, "\xEF\xBB\xBF" + _speaks_utf8(script))?
 	r := finally(() => win.erase(file), () => execute("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], Exec{dir: dir, vars: vars, ms: ms})?)?

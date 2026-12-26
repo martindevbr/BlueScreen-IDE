@@ -18,9 +18,9 @@ fn check(t Tally, what str, ok bool, seen str) {
 	}
 }
 
-fn send_to(a App, method str, path str, headers map[str]str, body str) Response { return http_fetch(method, a.url + path, headers, body) catch e { return Response{status: 0, body: e} } }
+fn send_to(a App, method, path str, headers map[str]str, body str) Response { return http_fetch(method, a.url + path, headers, body) catch e { return Response{status: 0, body: e} } }
 
-fn api(a App, route str, body str) Response {
+fn api(a App, route, body str) Response {
 	if body == "" { return send_to(a, "GET", "/api/" + route, {H_KEY: test_key()}, "") }
 	return send_to(a, "POST", "/api/" + route, {"content-type": "application/json", H_KEY: test_key()}, body)
 }
@@ -29,14 +29,14 @@ fn j(r Response) automator.Val { return automator.val_parse(r.body) or automator
 
 fn field(r Response, key str) str { return automator.text_of(j(r), key) }
 
-fn save(a App, name str, nodes str, edges []str, active bool) str {
+fn save(a App, name, nodes str, edges []str, active bool) str {
 	list := map(edges, e => "{\"from\":\"${split(split(e, ">")[0], ":")[0]}\",\"from_port\":\"${(split(split(e, ">")[0], ":")[1..])[0]}\",\"to\":\"${split(e, ">")[1]}\",\"to_port\":\"in\"}")
 	r := api(a, "automator/flows", "{\"name\":\"${name}\",\"active\":${active},\"nodes\":[${nodes}],\"edges\":[${join(list, ",")}]}")
 	if r.status != 200 { println("não salvou ${name}: ${r.body}") }
 	return field(r, "id")
 }
 
-fn node(id str, kind str, params str) str { return "{\"id\":\"${id}\",\"type\":\"${kind}\",\"params\":${params},\"position\":[0,0]}" }
+fn node(id, kind, params str) str { return "{\"id\":\"${id}\",\"type\":\"${kind}\",\"params\":${params},\"position\":[0,0]}" }
 
 fn last_run(a App, flow str) automator.Val {
 	xs := automator.items(j(api(a, "automator/runs?flow=${flow}&limit=1", "")))

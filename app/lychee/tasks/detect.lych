@@ -137,7 +137,7 @@ fn _cmake(k _Look, plain _Kind) {
 
 // O nome do sistema pelo que ele é e onde está ("npm@web/package.json"): criar uma pasta no projeto não troca a tarefa
 // que "Executar de novo" lembra.
-fn _system_id(f Found, name str, file str) str {
+fn _system_id(f Found, name, file str) str {
 	id := "${regex_replace(base.re("^-|-$"), regex_replace(base.re("[^a-z0-9\\u{b8}-\\u{10ffff}]+"), base.fold_case(name), "-"), "")}@${file}"
 	same := len(filter(f.systems, s => s.id == id || starts_with(s.id, id + "~")))
 	if same > 0 { return "${id}~${same + 1}" }
@@ -197,7 +197,7 @@ fn _in_folder(f Found, all_ []_Kind, have map[str]bool, rel str, here work.Folde
 
 // Os sistemas e as tarefas do projeto. O pom.xml de `maven_root` fica de fora: tem tratamento próprio, com escolha de
 // Maven, JDK e repositório.
-fn detect(project str, maven_root str) Found {
+fn detect(project, maven_root str) Found {
 	f := Found{}
 	all_ := _kinds()
 	have := {}

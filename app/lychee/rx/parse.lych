@@ -200,7 +200,7 @@ fn _group(x _Parser) ![]Op {
 	return out
 }
 
-fn _close(x _Parser, from int, lines bool, all_ bool, first []Op, body []Op, fixed bool) ![]Op {
+fn _close(x _Parser, from int, lines, all_ bool, first, body []Op, fixed bool) ![]Op {
 	if !_eat(x, ")") { fail "falta fechar o parêntese da posição ${from}" }
 	x.lines = lines
 	x.all = all_

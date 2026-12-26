@@ -57,7 +57,7 @@ fn _page(p longan.Page) ! {
 }
 
 // Abre o fluxo pela lista e o painel do nó; nada passa da borda.
-fn _node(p longan.Page, flow str, id str) ! {
+fn _node(p longan.Page, flow, id str) ! {
 	longan.until(p, "o fluxo na lista", "[...document.querySelectorAll('.am-flow .am-fname')].some(e => e.innerText.includes(${json_quote(flow)}))")?
 	longan.click(p, "text=${flow}")?
 	longan.click(p, ".am-node[data-id=\"${id}\"]")?

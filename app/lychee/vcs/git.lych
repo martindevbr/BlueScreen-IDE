@@ -28,7 +28,7 @@ fn _bad(r str) bool { return r != "" && !safe_rev(r) }
 fn fixed(r str) bool { return regex_match(base.re("^(?:[0-9a-f]{40}|[0-9a-f]{64})$"), r) }
 
 // Uma revisão do SVN também não muda.
-fn _settled(kind str, r str) bool { return (kind == "git" && fixed(r)) || (kind == "svn" && is_digits(r) && len(r) < 12) }
+fn _settled(kind, r str) bool { return (kind == "git" && fixed(r)) || (kind == "svn" && is_digits(r) && len(r) < 12) }
 
 struct _Answer { text str  good bool }
 
@@ -43,7 +43,7 @@ fn _kept(h hub.Hub, key str, keep bool, work fn() _Answer) str {
 }
 
 // A resposta de uma pergunta ao Git que cabe numa linha.
-fn _word(dir str, args str) str { return trim(git(dir, split(args, " ")).out) }
+fn _word(dir, args str) str { return trim(git(dir, split(args, " ")).out) }
 
 // A pasta dentro do repositório: "" na raiz, "sub/dir/" abaixo dela.
 fn _prefix(h hub.Hub, dir str) str {
@@ -55,7 +55,7 @@ fn _prefix(h hub.Hub, dir str) str {
 }
 
 // O caminho a partir da pasta aberta; nenhum, se está fora dela. O Git põe entre aspas os nomes com letras especiais.
-fn _below(prefix str, path str) ?str {
+fn _below(prefix, path str) ?str {
 	p := regex_replace(base.re("^\"(.+)\"$"), path, "$1")
 	if !starts_with(p, prefix) { return none }
 	return p[len(prefix)..]
@@ -89,7 +89,7 @@ fn summary(h hub.Hub, dir str) str { return base.slim(_state(h, dir)) }
 fn _noise(f Changed) bool { return (f.code == "?" || f.code == "I") && any(split(f.path, "/"), p => work.ignored(p)) }
 
 // Põe em cada arquivo as linhas somadas e removidas que `--numstat` conta.
-fn _count(files []Changed, out str, prefix str) {
+fn _count(files []Changed, out, prefix str) {
 	stat := {}
 	for l in lines(out) {
 		f := split(l, "\t")
@@ -104,7 +104,7 @@ fn _count(files []Changed, out str, prefix str) {
 }
 
 // ":100644 100644 a b M\tcaminho" de `git show --raw`, e depois as linhas somadas e removidas.
-fn _raw(out str, prefix str) []Changed {
+fn _raw(out, prefix str) []Changed {
 	files := []
 	for l in lines(out) {
 		if !starts_with(l, ":") { continue }
@@ -117,7 +117,7 @@ fn _raw(out str, prefix str) []Changed {
 }
 
 // O que mudou na pasta e ainda não foi para um commit.
-fn _working(dir str, prefix str) []Changed {
+fn _working(dir, prefix str) []Changed {
 	r := _together(dir, ["status --porcelain -uall --ignore-submodules=dirty -- .", "diff --no-ext-diff --no-textconv --ignore-submodules=dirty --numstat HEAD -- ."])
 	files := []
 	for l in lines(r[0].out) {
@@ -135,7 +135,7 @@ fn _working(dir str, prefix str) []Changed {
 struct _Span { a str  b str }
 
 // mode: working (o que mudou na pasta), last (um commit) ou range (de `from` até `rev`, ou até o disco).
-fn _span(kind str, dir str, mode str, rev str, from str) _Span {
+fn _span(kind, dir, mode, rev, from str) _Span {
 	head := {"git": "HEAD", "svn": "BASE"}[kind] or ""
 	if mode == "working" { return _Span{a: head} }
 	if mode == "range" { return _Span{a: base.opt(from) or head, b: rev} }
@@ -147,7 +147,7 @@ fn _span(kind str, dir str, mode str, rev str, from str) _Span {
 	return _Span{a: "${(parse_int(b) or 0) - 1}", b: b}
 }
 
-fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
+fn changes(h hub.Hub, dir, mode, rev, from str) str {
 	kind := work.vcs_of(h, dir)
 	all_ := _Changes{vcs: base.opt(kind)}
 	if kind == "" || _bad(rev) || _bad(from) { return base.slim(all_) }
@@ -202,7 +202,7 @@ fn log(h hub.Hub, dir str, n int, file str) str {
 // As duas versões de um arquivo. O lado do disco diz como está gravado, porque dá para editar nele.
 struct _Pair { original str  modified str  encoding ?str  bom ?bool }
 
-fn _with_disk(original str, path str) str {
+fn _with_disk(original, path str) str {
 	t := base.decode_text(win.read_all_of(path) or "")
 	p := _Pair{original: original, modified: t.text, encoding: base.opt(t.encoding)}
 	if t.bom { p.bom = true }
@@ -210,21 +210,21 @@ fn _with_disk(original str, path str) str {
 }
 
 // Só o que está no disco: a pasta não tem Git que se possa consultar.
-fn only_disk(dir str, file str) str {
+fn only_disk(dir, file str) str {
 	path := base.absolute(file, dir)
 	if !base.within(dir, path) { return base.json(_Pair{}) }
 	return _with_disk("", path)
 }
 
 // O arquivo como estava numa versão; vazio, se não havia.
-fn _version(kind str, dir str, name str, rev str) str {
+fn _version(kind, dir, name, rev str) str {
 	r := RunResult{}
 	if kind == "svn" { r = svn(dir, ["cat", "-r", rev, "--", _peg(name)]) } else { r = git(dir, ["show", "--no-textconv", "--end-of-options", "${rev}:${name}"]) }
 	if r.code != 0 { return "" }
 	return base.decode_text(r.out).text
 }
 
-fn diff(h hub.Hub, dir str, file str, mode str, rev str, from str) str {
+fn diff(h hub.Hub, dir, file, mode, rev, from str) str {
 	path := base.absolute(file, dir)
 	if _bad(rev) || _bad(from) || !base.within(dir, path) { return base.json(_Pair{}) }
 	kind := work.vcs_of(h, dir)

@@ -162,7 +162,7 @@ fn ask_with(t Trial, route str, body ?str, headers map[str]str) Answer {
 
 fn ask(t Trial, route str) Answer { return ask_with(t, route, none, make(map[str]str)) }
 
-fn tell(t Trial, route str, body str) Answer { return ask_with(t, route, body, make(map[str]str)) }
+fn tell(t Trial, route, body str) Answer { return ask_with(t, route, body, make(map[str]str)) }
 
 fn as_program(t Trial, route str) Answer { return ask_with(t, route, "", {"x-bluescreen": "takeover"}) }
 
@@ -171,7 +171,7 @@ struct _Asked { port int  route str  body str  out chan Answer }
 fn _ask_there(a _Asked) { send(a.out, tell(Trial{port: a.port}, a.route, a.body)) }
 
 // Um pedido que só acaba quando alguém responde à caixa que ele abre.
-fn later(t Trial, route str, body str) chan Answer {
+fn later(t Trial, route, body str) chan Answer {
 	out := make(chan Answer, 1)
 	spawn(_ask_there, _Asked{port: t.port, route: route, body: body, out: out})
 	return out

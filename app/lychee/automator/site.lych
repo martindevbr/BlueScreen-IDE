@@ -5,10 +5,10 @@ import "../win"
 
 fn _count_true(rows []Val, key str) int { return len(filter(rows, r => flag(r, key))) }
 
-fn _row(n int, what str, on str, name str) Val { return Obj({"n": Int(n), "do": Txt(what), "name": Txt(name), "on": Txt(on)}) }
+fn _row(n int, what, on, name str) Val { return Obj({"n": Int(n), "do": Txt(what), "name": Txt(name), "on": Txt(on)}) }
 
 // Preenche a linha de um passo com o que aconteceu.
-fn _scored(row Val, how str, why str, ms int, secrets []str) {
+fn _scored(row Val, how, why str, ms int, secrets []str) {
 	if how == "pulou" {
 		put(row, "skipped", Yes(true))
 		return
@@ -96,7 +96,7 @@ fn _test_site(j Job) !Val {
 // ---------- o relatório ----------
 
 // Um pedaço de HTML com o texto dentro; sem texto, nada.
-fn _tag(name str, class str, inner str) str { return pick(inner == "", "", "<${name}${pick(class == "", "", " class=\"${class}\"")}>${inner}</${name}>") }
+fn _tag(name, class, inner str) str { return pick(inner == "", "", "<${name}${pick(class == "", "", " class=\"${class}\"")}>${inner}</${name}>") }
 
 fn _long(ms Val) str { return "${replace(_seconds(whole(ms) or return ""), ".", ",")} s" }
 

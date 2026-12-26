@@ -42,7 +42,7 @@ fn _each(items []Json, read fn(Json) ?Pkg) []Pkg {
 	return out
 }
 
-fn _at_least(v str, lowest str) bool {
+fn _at_least(v, lowest str) bool {
 	both := [lowest, v]
 	sort_by(both, x => version_key(x))
 	return both[0] == lowest

@@ -33,7 +33,7 @@ fn repo_of(dir str) str {
 	return at
 }
 
-fn _ask(repo str, line str) str {
+fn _ask(repo, line str) str {
 	r := vcs.git(repo, split(line, " "))
 	if r.code != 0 { return "" }
 	return trim(r.out)
@@ -79,7 +79,7 @@ fn code_version(text str) str {
 // O nome com que esta versão é instalada e, se não abrir, recusada: duas compilações podem ter o mesmo número.
 fn label(n News) str { return "${base.opt(n.version) or "0"}-g${n.head[..9]}" }
 
-fn json_of(n News, here str, dir str) str {
+fn json_of(n News, here, dir str) str {
 	list := map(n.commits, c => base.object(["subject", base.quote(c.subject), "hash", base.quote(c.hash), "author", base.quote(c.author), "when", base.quote(c.when)]))
 	return base.object(["available", "true", "mode", "\"source\"", "behind", "${n.behind}", "ahead", "${n.ahead}", "files", "${n.files}", "dirty", "${n.dirty}", "offline", "${n.offline}", "commits", base.list_of(list), "version", base.quote(here), "remoteVersion", base.quote(n.version), "remoteHead", base.quote(n.head), "upstream", base.quote(n.upstream), "repo", base.quote(n.repo), "appDir", base.quote(dir)])
 }
@@ -101,7 +101,7 @@ fn build(dir str, n News, line fn(str)) ! {
 	atualizar.prepare_folder(dir, "${out}\\BlueScreen", label(n))?
 }
 
-fn _compile(repo str, out str, line fn(str)) ! {
+fn _compile(repo, out str, line fn(str)) ! {
 	shell := "${env("SystemRoot") or "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 	args := ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${repo}\\${_BUILD}", "-Pacote", "-SoPasta", "-Saida", out]
 	// os módulos do PowerShell 7, herdados de quem abriu a IDE por ele, não servem no do Windows

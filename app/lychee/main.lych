@@ -68,7 +68,7 @@ fn _take_over(home str) {
 }
 
 // Sem console, um erro que impede de abrir só se vê numa caixa.
-fn _fatal(home str, text str) {
+fn _fatal(home, text str) {
 	base.note(home, text)
 	if (env("BLUESCREEN_JANELA") or "") == "" { nativo.error_box(text) }
 	exit(1)
@@ -99,13 +99,13 @@ fn _start(port int, app srv.App) str {
 }
 
 // Numa thread que acaba: o que um pedido ocupa de memória não fica com a principal, que vive até o fim.
-fn _until_up(port int, token str, out chan str, said chan str) {
+fn _until_up(port int, token str, out, said chan str) {
 	if !guard.safe("o início", () => _until_up_now(port, token, out, said)) {
 		close(said)
 	}
 }
 
-fn _until_up_now(port int, token str, out chan str, said chan str) {
+fn _until_up_now(port int, token str, out, said chan str) {
 	for i in 0..400 {
 		e := recv(out, 5) or ""
 		if e != "" {
@@ -121,10 +121,10 @@ fn _until_up_now(port int, token str, out chan str, said chan str) {
 	}
 }
 
-fn _ask(port int, name str, token str, body str) Response { return http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token, "connection": "close"}, body) or Response{} }
+fn _ask(port int, name, token, body str) Response { return http_fetch("POST", "http://127.0.0.1:${port}/api/${name}", {"x-bluescreen": "takeover", srv.H_TOKEN: token, "connection": "close"}, body) or Response{} }
 
 // `flows`: a pasta das automações. Só a IDE as dispara; uma janela de documento olha para uma pasta sem nenhuma.
-fn _app(dir str, root str, home str, port int, flows str) srv.App {
+fn _app(dir, root, home str, port int, flows str) srv.App {
 	app := srv.App{version: VERSION, root: root, port: port, token: entry.program_secret(), key: entry.new_secret(), home: home, dir: dir, www: dir + "\\wwwroot", hub: hub.hub_start(), watcher: watch.watch_start(), runs: tasks.runs_start(), procs: plugins.procs_start(), room: rede.room_new(), rooms: term.rooms_start(), lasting: entry.lasting_secret(home), desk: automator.open_desk(flows, port)}
 	// os SDKs baixados pela IDE valem para tudo o que ela abrir
 	wait(spawn(_find_sdks, app.hub, home))
@@ -136,7 +136,7 @@ fn _find_sdks(h hub.Hub, home str) { guard.safe("os SDKs", () => kits.apply_path
 struct Start { home str  dir str  root str  port int  devtools bool }
 
 // `ticket`: a entrada da página (entry/).
-fn _window(x Start, h hub.Hub, mode str, title str, query str, ticket str) janela.Options {
+fn _window(x Start, h hub.Hub, mode, title, query, ticket str) janela.Options {
 	return janela.Options{url: entry.with_ticket("http://127.0.0.1:${x.port}/${query}", ticket), home: x.home, devtools: x.devtools, mode: mode, title: title, quiet: (env("BLUESCREEN_JANELA") or "") == "fora", hub: h}
 }
 
@@ -163,7 +163,7 @@ fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_ask
 
 // Uma pasta de dados, um BlueScreen: volta quando este programa é o dono dela. Se já há outro, passa a ele o que se pediu
 // e sai. O outro pode estar ainda abrindo, sem porta nem janela, ou já fechando: nesses casos espera por ele.
-fn _alone(x Start, dir str, window bool, web bool) {
+fn _alone(x Start, dir str, window, web bool) {
 	mark := x.home + "\\aberto.trava"
 	started := time_ms()
 	met := false
@@ -193,7 +193,7 @@ fn _alone(x Start, dir str, window bool, web bool) {
 
 // O BlueScreen já está aberto, e nunca é encerrado daqui: com janela, ela vem para a frente; sem janela (--no-open), este
 // programa vira só a janela dele. `false` quando ele ainda não tem, ou não tem mais, como atender.
-fn _join(x Start, t entry.Twin, dir str, window bool, web bool) bool {
+fn _join(x Start, t entry.Twin, dir str, window, web bool) bool {
 	base.note(x.home, "O BlueScreen já está aberto e atende em http://127.0.0.1:${x.port}.")
 	if window {
 		// quem a pessoa acabou de abrir pode passar adiante o direito de ir para a frente
@@ -228,7 +228,7 @@ fn _open_lan(port int, token str) {
 
 fn _open_lan_now(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } }
 
-fn _ide(x Start, window bool, web bool) {
+fn _ide(x Start, window, web bool) {
 	started := time_ms()
 	app := _app(x.dir, x.root, x.home, x.port, x.home)
 	if window { hub.put(app.hub, srv.HAS_WINDOW, "1", hub.ALWAYS) }
@@ -266,7 +266,7 @@ fn _ide(x Start, window bool, web bool) {
 }
 
 // Mais uma janela, num processo dela, de um BlueScreen que já está aberto.
-fn _guest(x Start, mode str, title str, query str) {
+fn _guest(x Start, mode, title, query str) {
 	t := entry.twin(x.port, x.home) or entry.Twin{}
 	if t.token == "" { _fatal(x.home, "A janela não abriu: o BlueScreen não está aberto.") }
 	o := _window(x, hub.hub_start(), mode, title, query, _ticket_from(x, t))

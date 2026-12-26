@@ -63,7 +63,7 @@ fn _task(x Ide, label str) !str {
 }
 
 // Roda e espera o fim; `answer` é o que se escreve quando o programa pergunta.
-fn _finished(x Ide, order str, answer str) !_Ran {
+fn _finished(x Ide, order, answer str) !_Ran {
 	id := base.text_at(api(x, "build/run", order)?, "id")
 	read := "api('build/read', {id: '${id}', from: 0})"
 	if answer != "" {

@@ -3,7 +3,7 @@
 import "github.com/martindevbr/guarana/sys"
 
 extern "iphlpapi.dll" {
-	"GetIpAddrTable" fn _addr_table(table ptr, size ptr, sorted int) int
+	"GetIpAddrTable" fn _addr_table(table, size ptr, sorted int) int
 	"GetBestInterface" fn _best_way(addr int, index ptr) int
 }
 

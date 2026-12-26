@@ -36,7 +36,7 @@ fn kind_of(id str) !Kind {
 }
 
 // Onde a IDE guarda os SDKs de um tipo. Os JDKs ficam onde o IntelliJ também procura.
-fn root_of_kind(home str, kind str) str {
+fn root_of_kind(home, kind str) str {
 	if kind == "jdk" { return _home() + "\\.jdks" }
 	if kind == "rust" { return env("CARGO_HOME") or (_home() + "\\.cargo") }
 	return "${home}\\sdks\\${kind}"
@@ -45,13 +45,13 @@ fn root_of_kind(home str, kind str) str {
 fn _defaults(home str) Json { return base.kept_json(home, home + "\\sdks.json") or JNull }
 
 // O escolhido à mão para um tipo; "" quando não há (ou a pasta sumiu).
-fn chosen(home str, kind str) str {
+fn chosen(home, kind str) str {
 	p := base.text_at(_defaults(home), kind)
 	if p != "" && win.folder(p) { return p }
 	return ""
 }
 
-fn set_default(h hub.Hub, home str, kind str, path str) ! {
+fn set_default(h hub.Hub, home, kind, path str) ! {
 	kind_of(kind)?
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
 	m := base.json_file(home, home + "\\sdks.json", 400)?
@@ -61,7 +61,7 @@ fn set_default(h hub.Hub, home str, kind str, path str) ! {
 }
 
 // A pasta de programas de um runtime que a IDE não baixa (Ruby, PHP, Perl...).
-fn set_path(h hub.Hub, home str, name str, path str) ! {
+fn set_path(h hub.Hub, home, name, path str) ! {
 	if name == "" || error_of(kind_of(name)) == none { fail base.oops(400, "use sdk/default para os SDKs que a IDE baixa") }
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
 	m := base.json_file(home, home + "\\sdks.json", 400)?
@@ -74,14 +74,14 @@ fn set_path(h hub.Hub, home str, name str, path str) ! {
 }
 
 // As pastas baixadas pela IDE, a mais nova primeiro. As que estão chegando ou saindo não contam.
-fn managed(home str, kind str) []str {
+fn managed(home, kind str) []str {
 	out := filter(_subfolders(root_of_kind(home, kind)), d => !contains(["new", "download", "old"], base.extension(d)))
 	sort_by(out, d => map(version_key(base.file_name(d)), n => -n))
 	return out
 }
 
 // O em uso: o escolhido ou o mais novo baixado. JDK e Rust só quando escolhidos: os do sistema continuam valendo.
-fn default_of(home str, kind str) str {
+fn default_of(home, kind str) str {
 	c := chosen(home, kind)
 	if c != "" || kind == "jdk" || kind == "rust" { return c }
 	m := managed(home, kind)

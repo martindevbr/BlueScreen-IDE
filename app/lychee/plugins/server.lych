@@ -18,7 +18,7 @@ struct Running { id str  port int  routes []str  token str  proc Proc }
 // extensão | programas, do preferido ao último | argumentos antes do arquivo | nome para a pessoa
 const RUNTIMES = ["js|node||Node.js", "mjs|node||Node.js", "cjs|node||Node.js", "py|python,python3,py|-u|Python", "ps1|pwsh,powershell|-NoProfile -NonInteractive -ExecutionPolicy Bypass -File|PowerShell"]
 
-fn _script(dir str, rel str) Launch {
+fn _script(dir, rel str) Launch {
 	ext := lower(base.extension(rel))
 	file := "${dir}\\${replace(rel, "/", "\\")}"
 	if ext == "exe" || ext == "" { return Launch{program: file} }
@@ -77,13 +77,13 @@ fn _token_key(token str) str { return "plugin-dono:${token}" }
 fn token_owner(h hub.Hub, token str) ?str { return hub.get(h, _token_key(token)) }
 
 // Lê uma saída do servidor até o fim, linha por linha, para o registro; a do aviso vai para quem espera por ele.
-fn _listen(home str, id str, from chan str, ready chan str) {
+fn _listen(home, id str, from, ready chan str) {
 	if !guard.safe("a saída de um plugin", () => _listen_now(home, id, from, ready)) {
 		close(ready)
 	}
 }
 
-fn _listen_now(home str, id str, from chan str, ready chan str) {
+fn _listen_now(home, id str, from, ready chan str) {
 	s := win.Lines{}
 	told := false
 	for part in from {

@@ -10,7 +10,7 @@ struct Sound { client int  capture int  rate int  channels int  bits int  real b
 fn _int_at(p int) int { return sys.signed32(sys.read64(p)) }
 
 // Um método que quer saber por qual interface se pede a resposta.
-fn _ask(obj int, slot int, iid str, more []int) int {
+fn _ask(obj, slot int, iid str, more []int) int {
 	id := sys.held_bytes(sys.guid(iid))
 	list := [id]
 	append(list, more...)

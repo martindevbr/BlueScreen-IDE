@@ -13,7 +13,7 @@ import "fora.lych"
 struct Core { proc Proc  port int  url str  home str }
 
 // O que vem depois de um nome nos argumentos: option("--porta", "4800").
-fn option(name str, usual str) str {
+fn option(name, usual str) str {
 	a := args()
 	for i in 0..len(a) - 1 {
 		if a[i] == name { return a[i + 1] }
@@ -36,7 +36,7 @@ fn core_refusal(port int, home str) str {
 }
 
 // `home` nasce de novo; `fill` põe nela o que o núcleo já deve achar. A porta seguinte é a da rede local.
-fn open_core(exe str, port int, home str, lab str, more map[str]str, fill fn(str) !) !Core {
+fn open_core(exe str, port int, home, lab str, more map[str]str, fill fn(str) !) !Core {
 	why := core_refusal(port, home)
 	if why != "" { fail why }
 	if port_busy(port) { fail "a porta ${port} está em uso por outro; escolha outra com --porta" }

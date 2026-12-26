@@ -12,9 +12,9 @@ import "../hub"
 import "../nativo"
 import "../win"
 
-fn _stored(s Site, id str, name str) map[str]Json { return base.kept_map(s.home, _file(s, id, name)) or make(map[str]Json) }
+fn _stored(s Site, id, name str) map[str]Json { return base.kept_map(s.home, _file(s, id, name)) or make(map[str]Json) }
 
-fn _file(s Site, id str, name str) str { return "${data_dir(s, id)}\\${name}" }
+fn _file(s Site, id, name str) str { return "${data_dir(s, id)}\\${name}" }
 
 // Lê, muda e grava um dos JSON, um por vez. null apaga a chave.
 fn _edit(s Site, path str, clear bool, changes map[str]Json) ! {
@@ -43,7 +43,7 @@ fn save_values(s Site, id str, b Json) ! {
 	_edit(s, _file(s, id, "store.json"), base.flag_at(b, "clear"), changes)?
 }
 
-fn secret(s Site, id str, key str) ?str {
+fn secret(s Site, id, key str) ?str {
 	kept := _stored(s, id, "secrets.json")[key] or return none
 	match kept {
 		JStr(t) {
@@ -58,7 +58,7 @@ fn secret(s Site, id str, key str) ?str {
 }
 
 // none apaga.
-fn save_secret(s Site, id str, key str, value ?str) ! {
+fn save_secret(s Site, id, key str, value ?str) ! {
 	if key == "" { fail base.oops(400, "key obrigatório") }
 	sealed := JNull
 	if v := value {
@@ -112,7 +112,7 @@ fn save_settings(s Site, id str, b Json) ! {
 }
 
 // Um caminho dentro de files\; "" é a própria pasta.
-fn file_at(s Site, id str, rel str) !str {
+fn file_at(s Site, id, rel str) !str {
 	r := base.slashes(rel)
 	while starts_with(r, "/") { r = r[1..] }
 	while ends_with(r, "/") { r = r[..len(r) - 1] }

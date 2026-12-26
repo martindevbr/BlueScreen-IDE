@@ -5,13 +5,13 @@ import "std/proc"
 import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" {
-	"CreateNamedPipeW" fn _pipe_new(name ptr, open int, mode int, most int, out int, in_ int, ms int, sec int) int
-	"ConnectNamedPipe" fn _pipe_wait(h int, ov int) i32
+	"CreateNamedPipeW" fn _pipe_new(name ptr, open, mode, most, out, in_, ms, sec int) int
+	"ConnectNamedPipe" fn _pipe_wait(h, ov int) i32
 	"DisconnectNamedPipe" fn _pipe_drop(h int) i32
 	"GetNamedPipeClientProcessId" fn _pipe_client(h int, pid ptr) i32
 	"GetNamedPipeServerProcessId" fn _pipe_server(h int, pid ptr) i32
 	"WaitNamedPipeW" fn _pipe_free(name ptr, ms int) i32
-	"CreateFileW" fn _pipe_open(name ptr, access int, share int, sec int, how int, flags int, model int) int
+	"CreateFileW" fn _pipe_open(name ptr, access, share, sec, how, flags, model int) int
 	"ReadFile" fn _read(h int, buf ptr, n int, out got u32, ov int) i32
 	"WriteFile" fn _write(h int, buf ptr, n int, out got u32, ov int) i32
 	"FlushFileBuffers" fn _pipe_read_all(h int) i32
@@ -83,7 +83,7 @@ fn pipe_ask(name str, ms int, check fn(int) bool) ?Told {
 	return t
 }
 
-fn _greet(h int, me int) {
+fn _greet(h, me int) {
 	for i in 0..2 {
 		who := pipe_visitor(h)
 		if who == me { pipe_answer(h, "olá") } else { pipe_answer(h, "") }

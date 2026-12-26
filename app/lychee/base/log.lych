@@ -2,7 +2,7 @@
 
 import "std/fs"
 
-fn note(home str, text str) {
+fn note(home, text str) {
 	println("  ${text}")
 	flush()
 	append_file("${home}\\bluescreen.log", "${stamp(unix_time(), "%Y-%m-%d %H:%M:%S")} ${text}\n") catch e { }

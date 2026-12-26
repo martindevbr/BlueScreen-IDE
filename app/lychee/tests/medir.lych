@@ -53,7 +53,7 @@ fn main() ! {
 
 fn _still(s Seen, what str) { _line(s, what, "") }
 
-fn _line(s Seen, what str, took str) {
+fn _line(s Seen, what, took str) {
 	m := proc_use(s.core.proc)
 	println("${pad_right(s.name, 7)} ${pad_right(what, 34)} ${pad_left(took, 24)}  memória ${fmt(float(m.memory) / 1048576.0, 1)} MB (pico ${m.peak / 1048576})")
 	flush()

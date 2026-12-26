@@ -32,7 +32,7 @@ fn _known(v Vault, name str) !Entry { return entry_of(_read(v)?, name) or fail b
 
 fn _given(b Json, key str) bool { return (json_get(b, key) or JNull) != JNull }
 
-fn _text_or(b Json, key str, old str) str {
+fn _text_or(b Json, key, old str) str {
 	match json_get(b, key) or JNull {
 		JStr(t) { return trim(t) }
 		else { return old }
@@ -75,7 +75,7 @@ fn _wider(v Vault, cur Entry, r _Reach) str {
 }
 
 // Faz já ou, quando há o que perguntar, só depois do "Sim".
-fn _after_yes(v Vault, title str, text str, yes str, act fn() !) ! {
+fn _after_yes(v Vault, title, text, yes str, act fn() !) ! {
 	if text == "" {
 		act()?
 		return
@@ -187,7 +187,7 @@ fn _enter(v Vault, b Json, name str) ! {
 	clipboard.wipe(old)
 }
 
-fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields []Field, was []Field, old []byte) ! {
+fn _type(v Vault, b Json, name str, cur ?Entry, r _Reach, fields, was []Field, old []byte) ! {
 	at := {}
 	if len(was) > 0 { at = spans(old) or at } else if len(old) > 0 {
 		// um valor só que ganha campos vale como o campo principal
@@ -274,7 +274,7 @@ fn _forget_copy(typed [][]byte, fields []Field) {
 	clipboard.wipe(c)
 }
 
-fn _alias(j Json, name str, old str) str {
+fn _alias(j Json, name, old str) str {
 	if !_given(j, "as") { return old }
 	a := trim(base.text_at(j, "as"))
 	if a == name || !valid_name(a) { return "" }

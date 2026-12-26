@@ -17,14 +17,14 @@ fn clean(s str) str {
 }
 
 // Sem `mark` nas pontas, quantas vezes houver.
-fn strip(s str, mark str) str { return strip_end(strip_start(s, mark), mark) }
+fn strip(s, mark str) str { return strip_end(strip_start(s, mark), mark) }
 
-fn strip_start(s str, mark str) str {
+fn strip_start(s, mark str) str {
 	while starts_with(s, mark) { s = s[len(mark)..] }
 	return s
 }
 
-fn strip_end(s str, mark str) str {
+fn strip_end(s, mark str) str {
 	while ends_with(s, mark) { s = s[..len(s) - len(mark)] }
 	return s
 }
@@ -32,7 +32,7 @@ fn strip_end(s str, mark str) str {
 // O que vem antes e depois do primeiro `mark`; sem ele, tudo antes.
 struct Halves { left str  right str  found bool }
 
-fn cut_at(s str, mark str) Halves {
+fn cut_at(s, mark str) Halves {
 	at := find(s, mark)
 	if at < 0 { return Halves{left: s} }
 	return Halves{left: s[..at], right: s[at + len(mark)..], found: true}
@@ -161,7 +161,7 @@ fn list_of(v Val) []Val {
 }
 
 // Texto e número se comparam pelo valor ("5" é igual a 5); código com zero na frente ("0123") não é número.
-fn _same(a Val, b Val) bool {
+fn _same(a, b Val) bool {
 	x := folded(clean(shown(a)))
 	y := folded(clean(shown(b)))
 	if a == b || x == y { return true }

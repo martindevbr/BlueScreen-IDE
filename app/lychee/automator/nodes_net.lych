@@ -109,7 +109,7 @@ fn _chat(j Job) !Val {
 	return j.input
 }
 
-fn _dynatrace(j Job, method str, path str, body str) !Val {
+fn _dynatrace(j Job, method, path, body str) !Val {
 	site := strip_end(trimmed(j.p, "env"), "/")
 	if !starts_with(site, "https://") { fail wrong("informe o ambiente do Dynatrace, começando com https://") }
 	h := {"Accept": "application/json"}

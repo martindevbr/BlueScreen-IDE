@@ -69,7 +69,7 @@ fn _maven_at(d str) ?Maven {
 	return Maven{home: d, version: append(said, "?")[0], classworlds: "${d}\\boot\\${jars[0].name}"}
 }
 
-fn mavens(chosen str, own str) []Maven {
+fn mavens(chosen, own str) []Maven {
 	places := [env("MAVEN_HOME") or "", env("M2_HOME") or "", chosen, _home_of("mvn")]
 	for b in [own, _home() + "\\Tools", "C:", "C:\\Program Files", "C:\\tools", _home()] {
 		base.add(places, filter(_subfolders(b), d => regex_match(base.re("(?i)^apache-maven-\\d"), base.file_name(d))))

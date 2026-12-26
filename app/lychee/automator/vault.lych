@@ -87,7 +87,7 @@ fn _keep_typed(d Desk, name str, label Val, got [][]byte, exists bool) ! {
 	_edit_creds(d, all => _put_typed(all, name, clean(str(user.b[..user.n])), sealed, size, label)?)?
 }
 
-fn _put_typed(all Val, name str, user str, sealed str, size int, label Val) ! {
+fn _put_typed(all Val, name, user, sealed str, size int, label Val) ! {
 	c := get(all, name)
 	if c == Nil { c = shaped(Obj({"created": Int(now_ms())}), "credencial")? }
 	if sealed != "" {
@@ -105,7 +105,7 @@ fn _put_typed(all Val, name str, user str, sealed str, size int, label Val) ! {
 fn _in_vault(s str) bool { return len(secret_marks(s, "vault:")) + len(secret_marks(s, "secret:")) > 0 }
 
 // Os valores das referências ao Cofre em `s`, para o plugin os usar em `program`. Ficam fora do histórico.
-fn vault_secrets(w Worker, plugin str, program str, s str) !map[str]str {
+fn vault_secrets(w Worker, plugin, program, s str) !map[str]str {
 	found := {}
 	refs := secret_marks(s, "vault:")
 	if len(refs) == 0 { return found }
@@ -131,12 +131,12 @@ fn secret_value(w Worker, v str) !str {
 
 // Uma chamada HTTP de um nó. Com um segredo do Cofre quem a faz é o núcleo: confere se ele pode ir para aquele endereço,
 // não segue redirecionamento e tira o valor da resposta.
-fn fetch_for(w Worker, method str, url str, headers map[str]str, body str, ms int) !Reply {
+fn fetch_for(w Worker, method, url str, headers map[str]str, body str, ms int) !Reply {
 	if !_in_vault(url + body + join(values_of(headers), " ")) { return fetch(method, url, headers, body, ms)? }
 	return _by_core(door_of(w), method, url, headers, body, ms)?
 }
 
-fn _by_core(o Door, method str, url str, headers map[str]str, body str, ms int) !Reply {
+fn _by_core(o Door, method, url str, headers map[str]str, body str, ms int) !Reply {
 	h := nothing()
 	for k, v in headers { put(h, k, Txt(v)) }
 	q := Obj({"url": Txt(url), "method": Txt(method), "headers": h, "timeout": Int(ms), "as": Txt("base64")})
@@ -155,7 +155,7 @@ struct Door { file str  ask fn(Val) !Val }
 fn door_of(w Worker) Door { return Door{file: w.file, ask: q => ask_core(w, "vault_fetch", {"request": q})?} }
 
 // Faz a chamada com o token `name` no cabeçalho Authorization, depois de `scheme`.
-fn fetch_named(o Door, name str, scheme str, method str, url str, headers map[str]str, body str, ms int) !Reply {
+fn fetch_named(o Door, name, scheme, method, url str, headers map[str]str, body str, ms int) !Reply {
 	if name == "" || !plain_name(replace(replace(name, ".", ""), "/", "")) { fail wrong("nome do segredo inválido") }
 	headers["Authorization"] = "${scheme} {{vault:${name}}}"
 	return _by_core(o, method, url, headers, body, ms) catch e {

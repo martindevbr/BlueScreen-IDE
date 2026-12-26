@@ -66,7 +66,7 @@ fn _step(x Code, i int) int {
 	return e
 }
 
-fn _add(x Code, kind byte, at int, end int) int {
+fn _add(x Code, kind byte, at, end int) int {
 	append(x.toks, Tok{kind: kind, at: at, end: end, nl: x.nl, mate: -1, text: x.s[at..end]})
 	return end
 }
@@ -94,7 +94,7 @@ fn _until(x Code, i int, close str) int {
 	return -1
 }
 
-fn pick[T](c bool, a T, b T) T {
+fn pick[T](c bool, a, b T) T {
 	if c { return a }
 	return b
 }
@@ -112,7 +112,7 @@ fn _line_end(s str, i int) int {
 	return e
 }
 
-fn _put_at(out []Problem, s str, at int, sev str, msg str, rule str) {
+fn _put_at(out []Problem, s str, at int, sev, msg, rule str) {
 	p := spot(s, at)
 	put(out, p.line, p.col, sev, msg, rule)
 }
@@ -138,7 +138,7 @@ fn _quoted(x Code, i int) int {
 }
 
 // Um texto entre aspas. `esc`: o sinal que escapa, 0 se nenhum. `into`: o que abre código dentro do texto.
-fn _quotes(x Code, at int, from int, q byte, esc byte, lines bool, twice bool, into []str) int {
+fn _quotes(x Code, at, from int, q, esc byte, lines, twice bool, into []str) int {
 	s := x.s
 	k := from
 	while k < len(s) {
@@ -171,14 +171,14 @@ fn _quotes(x Code, at int, from int, q byte, esc byte, lines bool, twice bool, i
 }
 
 // Um texto sem escapes que acaba em `close`.
-fn _raw(x Code, at int, from int, close str) int {
+fn _raw(x Code, at, from int, close str) int {
 	e := find_from(x.s, close, min(from, len(x.s)))
 	if e < 0 { return _broken(x, at, "Texto não fechado") }
 	return _add(x, 's', at, e + len(close))
 }
 
 // Três aspas. `esc`: com \. `hole`: o que abre código dentro, "" se nada.
-fn _three(x Code, at int, from int, q str, esc bool, hole str) int {
+fn _three(x Code, at, from int, q str, esc bool, hole str) int {
 	s := x.s
 	k := from
 	while k < len(s) {
@@ -251,7 +251,7 @@ fn _one(x Code, i int) int {
 	return _sign(x, i)
 }
 
-fn _noted(x Code, at int, end int) int {
+fn _noted(x Code, at, end int) int {
 	append(x.notes, Note{at: at, end: end})
 	return end
 }

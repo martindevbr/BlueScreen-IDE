@@ -24,7 +24,7 @@ fn plugin_nodes(list []Plugin) []Val {
 const _NEEDED = ["path", "url", "host", "flow", "tool", "server", "topic", "mac", "token", "chat", "expected", "secret", "env", "find", "field", "local", "remote", "to"]
 
 // Tempo em milissegundos aparece em segundos; campo sem o qual o nó não roda é conferido antes de executar.
-fn _field_hints(f Val, usual Val) {
+fn _field_hints(f, usual Val) {
 	label := word(f, "label")
 	if contains(label, "(ms)") {
 		put(f, "label", Txt(replace(label, "(ms)", "(segundos)")))
@@ -43,7 +43,7 @@ fn system_sounds() []str {
 
 fn sounds_dir() str { return "${env("WINDIR") or "C:\\Windows"}\\Media" }
 
-fn _option(value str, label str) Val { return Obj({"value": Txt(value), "label": Txt(label)}) }
+fn _option(value, label str) Val { return Obj({"value": Txt(value), "label": Txt(label)}) }
 
 // ---------- nos.txt ----------
 
@@ -77,7 +77,7 @@ fn _read_option(row str) Val {
 }
 
 // Um campo, ou a coluna de um; as linhas de dentro começam com `inside`. O valor de sempre fica em "usual".
-fn _field(text str, inside str) Val {
+fn _field(text, inside str) Val {
 	columns := split(text, inside + "- ")
 	rows := split(columns[0], inside)
 	f := nothing()
@@ -95,7 +95,7 @@ fn _field(text str, inside str) Val {
 }
 
 // Um nó de nos.txt; `shared` são os campos comuns.
-fn _node(text str, category str, shared map[str]str, clis []Cli) Val {
+fn _node(text, category str, shared map[str]str, clis []Cli) Val {
 	// "+ campo | ajuste" é o campo comum com esse ajuste a mais, na primeira linha dele
 	parts := map(split(replace(text, "\n+ ", "\n- +"), "\n- "), fn(part str) str {
 		if !starts_with(part, "+") { return part }
@@ -174,7 +174,7 @@ fn spec(x Specs, kind str) Val { return x.of[kind] or Nil }
 
 fn spec_name(x Specs, kind str) str { return either(word(spec(x, kind), "name"), kind) }
 
-fn ports(x Specs, kind str, side str) []str { return map(list_at(spec(x, kind), side), p => txt(p)) }
+fn ports(x Specs, kind, side str) []str { return map(list_at(spec(x, kind), side), p => txt(p)) }
 
 test "o catálogo" {
 	few := specs_for(flow_of(val_parse("{\"name\":\"x\",\"nodes\":[${join(map(["logic.if", "windows.alarm", "nada", "logic.if"], k => "{\"id\":\"${k}\",\"type\":\"${k}\"}"), ",")}]}")?)?, [], [])

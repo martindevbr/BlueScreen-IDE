@@ -67,14 +67,14 @@ fn moved(w Watcher, root str, since int) ?[]str {
 	return recv(reply) or none
 }
 
-fn _listen(id int, h int, inbox chan Msg) {
+fn _listen(id, h int, inbox chan Msg) {
 	if !guard.safe("a escuta do projeto", () => _listen_now(id, h, inbox)) {
 		win.close_handle(h)
 		send(inbox, Gone(id))
 	}
 }
 
-fn _listen_now(id int, h int, inbox chan Msg) {
+fn _listen_now(id, h int, inbox chan Msg) {
 	send(inbox, Ready(id))
 	while true {
 		list := win.watch_next(h) catch e { break }
@@ -216,7 +216,7 @@ fn _news(s _State, id int, list []win.Change) {
 	}
 }
 
-fn _push(s _State, w _Watch, kind str, path str) {
+fn _push(s _State, w _Watch, kind, path str) {
 	s.seq += 1
 	append(w.events, _Event{seq: s.seq, kind: kind, path: path})
 }

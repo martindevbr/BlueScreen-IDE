@@ -4,7 +4,7 @@ import "std/regex"
 import "../guard"
 
 // Põe `more` no fim de `list`.
-fn add[T](list []T, more []T) {
+fn add[T](list, more []T) {
 	for x in more { append(list, x) }
 }
 
@@ -15,7 +15,7 @@ fn first(xs []str) str {
 }
 
 // As duas numa lista nova.
-fn joined[T](a []T, b []T) []T {
+fn joined[T](a, b []T) []T {
 	out := a[..]
 	add(out, b)
 	return out
@@ -33,7 +33,7 @@ fn re(pattern str) Regex {
 fn literal(s str) str { return regex_replace(re("[^\\w\\u{80}-\\u{10ffff}]"), s, "\\$0") }
 
 // O primeiro grupo de cada ocorrência.
-fn all_of(pattern str, text str) []str { return map(regex_find_all(re(pattern), text), m => m.groups[0]) }
+fn all_of(pattern, text str) []str { return map(regex_find_all(re(pattern), text), m => m.groups[0]) }
 
 struct _Part[T] { at int  list []T  broken bool }
 

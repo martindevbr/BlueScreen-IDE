@@ -84,7 +84,7 @@ fn _lint_project(r Req) !str {
 	return base.json(out)
 }
 
-fn _check_one(dir str, rel str) _Checked {
+fn _check_one(dir, rel str) _Checked {
 	data := win.read_all_of("${dir}\\${replace(rel, "/", "\\")}") or return _Checked{}
 	if base.looks_binary(data) { return _Checked{} }
 	text := base.decode_text(data).text

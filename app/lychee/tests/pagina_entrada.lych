@@ -87,4 +87,4 @@ fn _no_key_from_outside(x Ide) ! {
 	fail "o início comum não abriu"
 }
 
-fn _drawn(p longan.Page, what str, img str) ! { longan.until(p, what, "(i => !!i && i.complete && i.naturalWidth === 1)(document.querySelector('${img}'))")? }
+fn _drawn(p longan.Page, what, img str) ! { longan.until(p, what, "(i => !!i && i.complete && i.naturalWidth === 1)(document.querySelector('${img}'))")? }

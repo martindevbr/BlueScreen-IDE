@@ -4,9 +4,9 @@
 import "github.com/martindevbr/guarana/sys"
 import "../win"
 
-extern "kernel32.dll" "CreateJobObjectW" fn _job_new(sec int, name int) int
-extern "kernel32.dll" "SetInformationJobObject" fn _job_set(job int, class int, info ptr, n int) i32
-extern "kernel32.dll" "AssignProcessToJobObject" fn _job_add(job int, process int) i32
+extern "kernel32.dll" "CreateJobObjectW" fn _job_new(sec, name int) int
+extern "kernel32.dll" "SetInformationJobObject" fn _job_set(job, class int, info ptr, n int) i32
+extern "kernel32.dll" "AssignProcessToJobObject" fn _job_add(job, process int) i32
 extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
 
 const _KEEP = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE"]

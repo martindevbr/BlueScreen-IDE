@@ -44,13 +44,13 @@ fn _asked(f _Found, list []_Branch) {
 }
 
 // Os pedaços juntos, sem os parênteses de fora.
-fn _text(x Code, from int, to int) str {
+fn _text(x Code, from, to int) str {
 	if to - from > 2 && _word(x, from) == "(" && x.toks[from].mate == to - 1 { return _text(x, from + 1, to - 1) }
 	return join(map(x.toks[from..to], t => t.text), " ")
 }
 
 // Uma chamada, um ++ ou uma atribuição pode dar outra resposta na segunda vez.
-fn _may_change(x Code, from int, to int) bool {
+fn _may_change(x Code, from, to int) bool {
 	if to - from > 2 && _word(x, from) == "(" && x.toks[from].mate == to - 1 { return _may_change(x, from + 1, to - 1) }
 	// <-canal do Go tira outro valor a cada vez
 	if x.g.id == "go" && contains(x.s[x.toks[from].at..x.toks[to - 1].end], "<-") { return true }
@@ -223,6 +223,6 @@ test "a mesma pergunta duas vezes, a que tem uma resposta só" {
 		"a.js¦if (true) a();¦1:constant-condition", "a.js¦while (true) a();¦", "a.py¦if False:\n  a()\n¦1:constant-condition", "a.go¦func f() { if false { a() } }¦", "a.ps1¦if (\$true) { b }¦1:constant-condition", "a.lua¦if true then a() end¦1:constant-condition",
 		"a.js¦if (a) {}¦1:empty-block", "a.js¦if (a) { /* depois */ }¦", "a.js¦if (a) {} else { b(); }¦", "a.rs¦fn f() { if a {} }¦1:empty-block", "a.go¦func f() {\n\tif a {\n\t}\n}¦2:empty-block",
 		"a.js¦if (a) { b(1); } else { b(1); }¦1:identical-branches", "a.js¦if (a) b(); else b();¦1:identical-branches", "a.js¦x = a ? b : b;¦1:identical-branches", "a.py¦x = b if a else b\n¦1:identical-branches", "a.py¦if a:\n  b()\nelse:\n  b()\n¦1:identical-branches", "a.rb¦if a\n  b\nelse\n  b\nend¦1:identical-branches", "a.rs¦fn f() { if let Some(a) = b { c(a) } else { c(a) } }¦",
-		"a.py¦if a:\n  b()\nelif c:\n  d()\nelif a:\n  e()\n¦5:duplicate-condition", "a.lua¦if a then b() elseif a then c() end¦1:duplicate-condition", "a.go¦func f() { if x := a(); x > 0 { b() } else if x := c(); x > 0 { d() } }¦", "a.js¦if (a()) b(); else if (a()) c();¦"
+		"a.py¦if a:\n  b()\nelif c:\n  d()\nelif a:\n  e()\n¦5:duplicate-condition", "a.lua¦if a then b() elseif a then c() end¦1:duplicate-condition", "a.go¦func f() { if x := a(); x > 0 { b() } else if x := c(); x > 0 { d() } }¦", "a.js¦if (a()) b(); else if (a()) c();¦",
 	], _lines_and_rules) == ""
 }

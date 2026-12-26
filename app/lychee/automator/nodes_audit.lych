@@ -88,7 +88,7 @@ fn _port_open(j Job) !Val {
 // ---------- links quebrados ----------
 
 // Os endereços dos <a href="..."> de uma página, cada um uma vez, na ordem.
-fn page_links(html str, from str, most int) []str {
+fn page_links(html, from str, most int) []str {
 	found := map(_all_matches("(?i)<a\\s(?:[^>]*?\\s)?href\\s*=\\s*(?:\"([^\"]*)|'([^']*))", html), h => link_url(from, cut_at(replace(h.groups[1] + h.groups[2], "&amp;", "&"), "#").left) or "")
 	return _unique(filter(found, u => u != ""), most)
 }

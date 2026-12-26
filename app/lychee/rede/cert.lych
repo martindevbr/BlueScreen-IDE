@@ -69,7 +69,7 @@ fn _good(file Cert, now int) ?Cert {
 }
 
 // O certificado guardado em `dir`, ou um novo quando não há, venceu ou se estragou.
-fn cert_of(dir str, host str, ips []str) !Cert {
+fn cert_of(dir, host str, ips []str) !Cert {
 	file := Cert{cert: dir + "\\certificado.pem", key: dir + "\\chave.pem"}
 	if c := _good(file, unix_time()) { return c }
 	win.make_dirs(dir)?

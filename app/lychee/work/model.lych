@@ -16,16 +16,16 @@ struct Model { roots map[str]str  modules map[str]str }
 
 fn ignored(name str) bool { return contains(IGNORED, name) }
 
-fn under(a str, b str) str {
+fn under(a, b str) str {
 	if a == "" { return b }
 	return "${a}/${b}"
 }
 
 // Um caminho do projeto como o Windows o quer.
-fn on_disk(project str, rel str) str { return base.join(project, replace(rel, "/", "\\")) }
+fn on_disk(project, rel str) str { return base.join(project, replace(rel, "/", "\\")) }
 
 // Um trecho do arquivo, ou "" quando ele não abre.
-fn read_part(path str, at int, n int) str {
+fn read_part(path str, at, n int) str {
 	h := win.open_read(path) or return ""
 	text := win.read_at(h, at, n)
 	win.close_handle(h)
@@ -34,7 +34,7 @@ fn read_part(path str, at int, n int) str {
 
 // O que há em cada pasta até `depth` níveis abaixo da raiz, lidas várias ao mesmo tempo. `most`: arquivos demais param a
 // descida. As pastas ignoradas ficam de fora; as que são só um atalho aparecem, mas não se entra nelas.
-fn folders_below(project str, depth int, most int) map[str][]win.Entry {
+fn folders_below(project str, depth, most int) map[str][]win.Entry {
 	dirs := {}
 	level := [""]
 	total := 0
@@ -77,7 +77,7 @@ fn root_of(m Model, rel str) ?Root {
 	return none
 }
 
-fn _add_root(project str, m Model, at str, path str, kind str) {
+fn _add_root(project str, m Model, at, path, kind str) {
 	p := base.slashes(trim(path))
 	if starts_with(p, "./") { p = p[2..] }
 	p = base.without_end(p, "/")
@@ -89,7 +89,7 @@ fn _add_root(project str, m Model, at str, path str, kind str) {
 fn no_comments(x str) str { return regex_replace(base.re("(?s)<!--.*?-->"), x, "") }
 
 // O que há entre <tag> e </tag>, todas as vezes.
-fn between(x str, tag str) []str { return base.all_of("(?s)<${tag}>(.*?)</${tag}>", x) }
+fn between(x, tag str) []str { return base.all_of("(?s)<${tag}>(.*?)</${tag}>", x) }
 
 fn _module_roots(project str, m Model, rel str, names map[str]bool) {
 	here := base.join(project, rel)

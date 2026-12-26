@@ -153,7 +153,7 @@ fn _start(r Rooms, o Open, c ProcOpen) str {
 	return info.id
 }
 
-fn _live(r Rooms, info Info, c ProcOpen, acts chan Act, cols int, rows int) {
+fn _live(r Rooms, info Info, c ProcOpen, acts chan Act, cols, rows int) {
 	l := _Live{info: info, c: c, acts: acts, cols: cols, rows: rows, since: time_ms()}
 	if !guard.safe("um terminal", () => _host(r, l)) { _say(l, base.object(["error", base.quote("um erro da própria IDE parou este terminal; abra outro. O detalhe está em bluescreen.log")])) }
 	_note(r, Gone(info.id))

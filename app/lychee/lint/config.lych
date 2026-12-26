@@ -269,7 +269,7 @@ fn yaml(s str) []Problem {
 }
 
 // `sep`: o separador; "" escolhe o que mais aparece no cabeçalho.
-fn csv(text str, sep str) []Problem {
+fn csv(text, sep str) []Problem {
 	c := Check{rule: "csv"}
 	s := replace(text, "\r\n", "\n")
 	head := split(s[..min(len(s), 65536)], "\n")[0]

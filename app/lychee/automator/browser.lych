@@ -43,7 +43,7 @@ fn tab_open(url str) !Tab {
 	return t
 }
 
-fn _post_cdp(t Tab, session str, method str, params Val) !int {
+fn _post_cdp(t Tab, session, method str, params Val) !int {
 	t.seq += 1
 	m := Obj({"id": Int(t.seq), "method": Txt(method), "params": params})
 	if session != "" { put(m, "sessionId", Txt(session)) }
@@ -59,7 +59,7 @@ fn cdp(t Tab, method str, params map[str]Val) !Val { return cdp_in(t, "", method
 // Quando não faz diferença se deu certo.
 fn try_cdp(t Tab, method str) Val { return cdp(t, method, {}) or Nil }
 
-fn cdp_in(t Tab, session str, method str, params map[str]Val) !Val {
+fn cdp_in(t Tab, session, method str, params map[str]Val) !Val {
 	if !t.open { fail closed_text() }
 	id := _post_cdp(t, session, method, Obj(params))?
 	until := time_ms() + 60000
@@ -84,7 +84,7 @@ fn listen(t Tab, ms int) {
 	if id := whole(get(v, "id")) { t.answers[id] = v } else { _heard(t, word(v, "method"), word(v, "sessionId"), get(v, "params")) }
 }
 
-fn _heard(t Tab, what str, session str, p Val) {
+fn _heard(t Tab, what, session str, p Val) {
 	child := word(p, "sessionId")
 	if what == "Target.attachedToTarget" && child != "" && word(get(p, "targetInfo"), "type") == "iframe" {
 		_post_cdp(t, child, "Runtime.enable", nothing()) or 0
@@ -139,9 +139,9 @@ fn js_deep(t Tab, code str) !Val {
 fn _others(t Tab) []Frame { return filter(t.frames, f => (f.session != "" || f.id != t.main)) }
 
 // O JavaScript que acha o elemento e roda `body` com ele em `el`. Sem elemento: { missing: true }.
-fn code_on(sel str, body str) str { return "(() => { const el = (${find_js()})(${quoted(sel)}); if (!el) return { missing: true }; ${body} })()" }
+fn code_on(sel, body str) str { return "(() => { const el = (${find_js()})(${quoted(sel)}); if (!el) return { missing: true }; ${body} })()" }
 
-fn on_element(t Tab, sel str, body str) !Val { return js_deep(t, code_on(sel, body))? }
+fn on_element(t Tab, sel, body str) !Val { return js_deep(t, code_on(sel, body))? }
 
 // O que está escrito nos quadros que a página não alcança.
 fn frames_text(t Tab) str { return join(map(_others(t), f => "\n" + txt(_js_in(t, f, "(() => { try { if (window.top.document) return ''; } catch (x) { } return document.body ? document.body.innerText.trim() : ''; })()") or Nil)), "") }
@@ -210,7 +210,7 @@ fn find_browser() str {
 // O perfil do navegador (logins), as telas das falhas, as imagens de referência e os relatórios.
 fn browser_dir(file str) str { return "${base.parent(file)}\\automator-navegador" }
 
-fn browser_ask(port int, method str, path str) !Val {
+fn browser_ask(port int, method, path str) !Val {
 	http_timeout(5000)
 	r := http_fetch(method, "http://127.0.0.1:${port}${path}", make(map[str]str), "")?
 	if r.status != 200 { fail "resposta ${r.status}" }

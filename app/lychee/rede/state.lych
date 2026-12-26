@@ -71,7 +71,7 @@ fn may_try(n Net, ip str, now int) int {
 struct Entry { wait int  sid str  closed bool }
 
 // Uma tentativa de entrar. `sid` é a sessão nova; vazia, o PIN estava errado (ou `wait` diz quanto esperar).
-fn enter(h hub.Hub, pin str, ip str) Entry {
+fn enter(h hub.Hub, pin, ip str) Entry {
 	now := time_ms()
 	e := change(h, n => {
 		// o PIN de agora: a tentativa que fecha a rodada o troca
@@ -113,7 +113,7 @@ fn holder(h hub.Hub, ip str, shows fn(str) bool) str {
 
 // A sessão vale, e o pedido veio do mesmo endereço que entrou?
 // A lista manda: renovar a hora pode pôr de volta uma sessão que acabou de ser tirada, e ela não vale por isso.
-fn known(h hub.Hub, sid str, ip str) bool {
+fn known(h hub.Hub, sid, ip str) bool {
 	if !contains(net_of(h).sessions, sid) { return false }
 	s := _session(h, sid) or return false
 	if s.ip != ip { return false }

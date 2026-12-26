@@ -14,12 +14,12 @@ const GUARD = "--guarda"
 const _PATIENCE = 90000
 const _END = 300000
 
-fn _say(home str, text str) { base.note(home, "atualização: ${text}") }
+fn _say(home, text str) { base.note(home, "atualização: ${text}") }
 
 fn _alive(dir str) bool { return win.exists("${work_dir(dir)}\\viva.txt") }
 
 // A página da versão em prova carregou e está falando com o núcleo.
-fn mark_alive(dir str, home str) {
+fn mark_alive(dir, home str) {
 	at := "${work_dir(dir)}\\viva.txt"
 	if win.exists(at) { return }
 	win.save(at, "1") catch e {
@@ -35,7 +35,7 @@ fn mark_opening(dir str) { win.save("${work_dir(dir)}\\abrindo.txt", "${time_ms(
 struct _Wait { quiet int  all int }
 
 // Mais `ms` se passaram; verdade quando não se espera mais.
-fn _too_long(w _Wait, ms int, asked bool, busy bool, patience int) bool {
+fn _too_long(w _Wait, ms int, asked, busy bool, patience int) bool {
 	w.all += ms
 	if asked { w.quiet = 0 } else if !busy { w.quiet += ms }
 	return w.quiet > patience || w.all > _END
@@ -48,7 +48,7 @@ fn on_trial(dir str) bool {
 }
 
 // Abre a cópia que vai fazer a troca e volta; quem chamou deve sair logo. `more`: com que argumentos a IDE reabre.
-fn hand_over(dir str, home str, more []str) ! {
+fn hand_over(dir, home str, more []str) ! {
 	if ready(dir) == "" { fail "não há versão pronta para instalar" }
 	place := "${work_dir(dir)}\\guarda"
 	win.make_dirs(place)?
@@ -99,7 +99,7 @@ fn running(dir str) bool {
 }
 
 // "" quando a versão nova ficou; senão, por que a antiga voltou.
-fn _install(dir str, home str, cmd []str) str {
+fn _install(dir, home str, cmd []str) str {
 	to := ready(dir)
 	if to == "" { return "não há versão pronta para instalar" }
 	from := trim(win.read_all_of("${work_dir(dir)}\\de.txt") or "")
@@ -156,7 +156,7 @@ fn tidy(dir str) {
 	if win.exists("${work_dir(dir)}\\guarda") { delete_tree("${work_dir(dir)}\\guarda") catch e { } }
 }
 
-fn _turns(w _Wait, n int, asked bool, busy bool) bool {
+fn _turns(w _Wait, n int, asked, busy bool) bool {
 	over := false
 	for i in 0..n { over = _too_long(w, 1000, asked, busy, _PATIENCE) || over }
 	return over

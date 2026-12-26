@@ -20,7 +20,7 @@ fn language(id str) Language {
 fn _starts(s str, i int, marks []str) bool { return any(marks, m => has_at(s, i, m)) }
 
 // Depois do comentário de bloco que abre em `i`; -1 se ele não fecha.
-fn _after_block(s str, i int, open str, close str, nest bool) int {
+fn _after_block(s str, i int, open, close str, nest bool) int {
 	depth := 1
 	k := i + len(open)
 	while k < len(s) {

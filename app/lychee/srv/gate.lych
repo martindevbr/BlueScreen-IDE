@@ -27,7 +27,7 @@ fn host_ok(host str, port int) bool {
 
 fn origin_ok(headers map[str]str, host str) bool { return same_site(headers, "http://", host) }
 
-fn same_site(headers map[str]str, way str, host str) bool {
+fn same_site(headers map[str]str, way, host str) bool {
 	if o := headers["origin"] {
 		if lower(o) != way + lower(trim(host)) { return false }
 	}

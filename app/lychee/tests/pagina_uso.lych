@@ -142,4 +142,4 @@ fn _shell(x Ide, id str) ! {
 // O que está à vista no terminal da vez, uma linha por linha.
 const _SCREEN = "[...document.querySelectorAll('.xterm-rows')].filter(e => e.offsetParent).flatMap(e => [...e.children]).map(e => '\\n' + e.textContent.replaceAll('\\u00a0', ' ')).join('')"
 
-fn _shows(x Ide, what str, part str) ! { longan.until(x.p, what, "${_SCREEN}.includes(${json_quote(part)})")? }
+fn _shows(x Ide, what, part str) ! { longan.until(x.p, what, "${_SCREEN}.includes(${json_quote(part)})")? }

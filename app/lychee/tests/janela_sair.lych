@@ -94,7 +94,7 @@ fn only_one(t Trial) ! {
 	println("       o mais demorado até sobrar um: ${slow} ms")
 }
 
-fn _only(t Trial, ten []Program, all_ []Program, one int, how str, last Program) str {
+fn _only(t Trial, ten, all_ []Program, one int, how str, last Program) str {
 	living := filter(all_, alive)
 	if one < 0 || len(living) != 1 { return "${len(living)} programas" }
 	o := living[0]

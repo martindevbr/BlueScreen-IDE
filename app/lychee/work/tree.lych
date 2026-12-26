@@ -30,7 +30,7 @@ fn vcs_of(h hub.Hub, dir str) str {
 // Uma linha da árvore. `sub` e `label`: as pastas juntadas e como mostrar o nome. `java`: o tipo da classe.
 struct _Node { name str  dir bool  vcs ?str  kind ?str  module ?str  sub ?str  label ?str  java ?str  test ?bool }
 
-fn tree(h hub.Hub, project str, rel str, compact bool, fresh bool) !str {
+fn tree(h hub.Hub, project, rel str, compact, fresh bool) !str {
 	m := model_of(h, project, fresh)
 	dir := on_disk(project, rel)
 	if !win.folder(dir) { fail base.oops(404, "Pasta não existe: ${rel}") }
@@ -59,7 +59,7 @@ fn tree(h hub.Hub, project str, rel str, compact bool, fresh bool) !str {
 	return base.json(nodes)
 }
 
-fn _folder(m Model, e win.Entry, r str, path str, in_code bool, compact bool, inside []win.Entry) _Node {
+fn _folder(m Model, e win.Entry, r, path str, in_code, compact bool, inside []win.Entry) _Node {
 	module := m.modules[r] or ""
 	kind := "dir"
 	if own := m.roots[r] { kind = own } else if module != "" { kind = "module" } else if in_code && java_name(e.name) { kind = "package" }

@@ -19,14 +19,14 @@ struct Guest { sid str  ip str  known fn(hub.Hub, str, str) bool }
 
 struct _Talk { site Site  guest Guest  owner Owner  route str  query str }
 
-fn stream_key(s Site, route str, query str, g Guest) Response {
+fn stream_key(s Site, route, query str, g Guest) Response {
 	key := hex_encode(random_bytes(20))
 	hub.put(s.hub, "corrente:${key}", "${g.sid} ${g.ip}\n${route}\n${query}", 43200000)
 	return Response{status: 204, headers: {"X-BlueScreen-Stream": STREAM + key, "Cache-Control": "no-store"}}
 }
 
 // `path`: o endereço com a chave. `gone` fecha quando o navegador vai embora.
-fn stream(s Site, path str, ip str, known fn(hub.Hub, str, str) bool, gone chan int) !Response {
+fn stream(s Site, path, ip str, known fn(hub.Hub, str, str) bool, gone chan int) !Response {
 	what := split(hub.touch(s.hub, "corrente:${path[len(STREAM)..]}") or "", "\n")
 	if len(what) != 3 { fail base.oops(403, "corrente vencida") }
 	who := split(what[0], " ")

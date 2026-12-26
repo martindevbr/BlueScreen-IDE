@@ -21,7 +21,7 @@ fn _whole(text str) bool {
 fn _reads(text str) bool { return _whole(text) && error_of(json_parse(text)) == none }
 
 // Grava `text` (um JSON). O que estava lá, se estava inteiro, vira a cópia mais velha.
-fn keep(path str, text str) ! {
+fn keep(path, text str) ! {
 	win.make_dirs(parent(path))?
 	old := win.read_all_of(path) or ""
 	if old == text { return }
@@ -37,7 +37,7 @@ fn keep(path str, text str) ! {
 }
 
 // O mesmo para segredos: a cópia é igual ao arquivo, então o que foi apagado ou trocado não sobra nela.
-fn keep_only(path str, text str) ! {
+fn keep_only(path, text str) ! {
 	win.make_dirs(parent(path))?
 	win.save_whole(path, text)?
 	win.save_whole(_older(path), text)?
@@ -59,7 +59,7 @@ fn drop_kept(path str) {
 
 // O texto de um arquivo nosso; "" quando ele não existe. Estragado, volta a cópia mais velha, o estragado fica ao lado
 // e a pessoa fica sabendo (kept_notes). Sem cópia que sirva, falha: começar do zero apagaria tudo na próxima gravação.
-fn kept(home str, path str) !str {
+fn kept(home, path str) !str {
 	if !win.regular(path) { return "" }
 	text := win.read_all_of(path)?
 	// o Bloco de Notas antigo punha esta marca no começo
@@ -86,14 +86,14 @@ fn kept(home str, path str) !str {
 	return old
 }
 
-fn kept_json(home str, path str) !Json {
+fn kept_json(home, path str) !Json {
 	t := kept(home, path)?
 	if t == "" { return JNull }
 	return json_parse(t)
 }
 
 // O objeto guardado; vazio quando o arquivo não existe. Outra coisa no lugar dele é erro, nunca "vazio".
-fn kept_map(home str, path str) !map[str]Json {
+fn kept_map(home, path str) !map[str]Json {
 	match kept_json(home, path)? {
 		JObj(m) { return m }
 		JNull { return make(map[str]Json) }
@@ -102,7 +102,7 @@ fn kept_map(home str, path str) !map[str]Json {
 }
 
 // Para mudar e gravar de novo: estragado é erro, com este código, porque gravar por cima perderia o que há nele.
-fn json_file(home str, path str, code int) !map[str]Json { return kept_map(home, path) catch e { fail oops(code, oops_of(e).text) } }
+fn json_file(home, path str, code int) !map[str]Json { return kept_map(home, path) catch e { fail oops(code, oops_of(e).text) } }
 
 // Sobras de quem morreu entre gravar e trocar o nome; as de há pouco podem ser de outra janela que está gravando.
 fn keep_sweep(home str) {
@@ -112,7 +112,7 @@ fn keep_sweep(home str) {
 }
 
 // Recados para a página mostrar uma vez.
-fn note_down(home str, line str) { append_file(home + "\\avisos.txt", replace(line, "\n", " ") + "\n") catch e { } }
+fn note_down(home, line str) { append_file(home + "\\avisos.txt", replace(line, "\n", " ") + "\n") catch e { } }
 
 fn kept_notes(home str) []str {
 	at := home + "\\avisos.txt"

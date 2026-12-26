@@ -62,13 +62,13 @@ fn _boxed(v Vault, f fn() !) ! {
 	hub.drop(v.hub, "cofre-aberto")
 }
 
-fn _confirm(v Vault, title str, text str, yes str) ! {
+fn _confirm(v Vault, title, text, yes str) ! {
 	if !confirm_box(title, text, yes, v.look) { fail base.oops(409, "cancelado") }
 }
 
 struct _Use { at int  plugin str  name str  target str  ok bool  why str }
 
-fn audit(v Vault, plugin str, name str, target str, allowed bool, why str) {
+fn audit(v Vault, plugin, name, target str, allowed bool, why str) {
 	line := base.json(_Use{at: now_ms(), plugin: plugin, name: plain_line(name, 80), target: plain_line(target, 200), ok: allowed, why: why})
 	t := hub.claim(v.hub, "cofre-registro", 2000)
 	old := split(hub.get(v.hub, "cofre-registro") or "", "\n")
@@ -193,7 +193,7 @@ fn reveal_json(v Vault, plugin str, verified bool, full str) !str {
 }
 
 // Para o núcleo: o valor de `nome` ou `nome/campo` para um plugin liberado. O destino é conferido em `check`, antes.
-fn resolve(v Vault, plugin str, full str) !str {
+fn resolve(v Vault, plugin, full str) !str {
 	n := _split_name(full)
 	hit := find_for(_read(v)?, plugin, n.name)
 	if hit == none { audit(v, plugin, n.name, "", false, "não existe no cofre") }

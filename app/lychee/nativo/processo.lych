@@ -5,10 +5,10 @@ import "github.com/martindevbr/guarana/sys"
 import "../win"
 
 extern "kernel32.dll" fn SetDefaultDllDirectories(where int) i32
-extern "kernel32.dll" fn OpenProcess(access int, inherit int, pid int) int
-extern "kernel32.dll" fn QueryFullProcessImageNameW(h int, how int, b ptr, n ptr) i32
-extern "kernel32.dll" fn GetSystemTimes(idle ptr, kernel ptr, user ptr) i32
-extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
+extern "kernel32.dll" fn OpenProcess(access, inherit, pid int) int
+extern "kernel32.dll" fn QueryFullProcessImageNameW(h, how int, b, n ptr) i32
+extern "kernel32.dll" fn GetSystemTimes(idle, kernel, user ptr) i32
+extern "user32.dll" fn MessageBoxW(h int, text, title ptr, kind int) i32
 extern "user32.dll" fn AllowSetForegroundWindow(pid int) i32
 
 // Daqui em diante, uma DLL pedida pelo nome só vem da pasta do Windows. As de antes do início ficam com o manifesto.
@@ -41,7 +41,7 @@ fn cpu_times() CpuTimes {
 }
 
 // Entre as duas medidas sobrou menos de um sétimo dos processadores.
-fn busy_between(a CpuTimes, b CpuTimes) bool { return b.all > a.all && (b.idle - a.idle) * 7 < b.all - a.all }
+fn busy_between(a, b CpuTimes) bool { return b.all > a.all && (b.idle - a.idle) * 7 < b.all - a.all }
 
 test "o PC ocupado" {
 	assert busy_between(CpuTimes{idle: 100, all: 1000}, CpuTimes{idle: 110, all: 1100}) && !busy_between(CpuTimes{idle: 100, all: 1000}, CpuTimes{idle: 150, all: 1100})

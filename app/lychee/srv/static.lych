@@ -22,7 +22,7 @@ fn mime(path str) str {
 }
 
 // Um arquivo como resposta, com a marca (ETag) que deixa o navegador perguntar "mudou?" em vez de baixar de novo.
-fn file_reply(req Request, path str, cache str) ?Response {
+fn file_reply(req Request, path, cache str) ?Response {
 	e := win.stat(path) or return none
 	if e.dir { return none }
 	tag := "\"${e.size}-${e.mtime}\""
@@ -41,7 +41,7 @@ fn stamp(path str) str {
 const FOREVER = "public, max-age=31536000, immutable, no-transform"
 
 // Põe a marca em cada arquivo da casa que a página chama. O vendor/ já fica guardado pelo nome.
-fn stamped(www str, html str) str {
+fn stamped(www, html str) str {
 	t := split(html, "\"")
 	for i in 1..len(t) {
 		if i % 2 == 0 || t[i] == "" || starts_with(t[i], "vendor/") || contains(t[i], ":") || contains(t[i], "..") { continue }

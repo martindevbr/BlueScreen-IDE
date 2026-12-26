@@ -6,9 +6,9 @@ import "../win"
 
 struct Moved { name str  done bool  why str }
 
-fn came(name str, why str) Moved { return Moved{name: name, done: true, why: why} }
+fn came(name, why str) Moved { return Moved{name: name, done: true, why: why} }
 
-fn stayed(name str, why str) Moved { return Moved{name: name, why: why} }
+fn stayed(name, why str) Moved { return Moved{name: name, why: why} }
 
 const HERE_ALREADY = "já existe aqui; ficou o daqui"
 
@@ -29,7 +29,7 @@ fn old_json(path str) !Json {
 }
 
 // Acrescenta a um arquivo nosso (um objeto JSON) o que ele ainda não tem. Devolve os nomes que entraram.
-fn fill_in(home str, path str, more map[str]Json) ![]str {
+fn fill_in(home, path str, more map[str]Json) ![]str {
 	m := json_file(home, path, 500)?
 	out := []
 	for k, v in more {

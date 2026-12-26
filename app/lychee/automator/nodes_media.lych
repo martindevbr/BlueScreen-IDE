@@ -10,9 +10,9 @@ fn _media_in(p Val) !str {
 	return f
 }
 
-fn _ext_of(path str, other str) str { return either(lower(base.extension(path)), other) }
+fn _ext_of(path, other str) str { return either(lower(base.extension(path)), other) }
 
-fn _media_out(p Val, input str, suffix str, ext str) !str {
+fn _media_out(p Val, input, suffix, ext str) !str {
 	name := "${base.file_name(_stem(input))}${suffix}.${ext}"
 	asked := bare_path(text_of(p, "out"))
 	to := pick(asked == "", base.join(base.parent(input), name), _into(full(asked), name))
@@ -24,7 +24,7 @@ fn _media_out(p Val, input str, suffix str, ext str) !str {
 fn _amount(p Val, key str) int { return whole(get(p, key)) or parse_int(trimmed(p, key)) or 0 }
 
 // O que está no campo, se é um da lista (separada por espaços); senão, o primeiro dela.
-fn _choice(p Val, key str, list str) str { return pick(contains(split(list, " "), word(p, key)), word(p, key), split(list, " ")[0]) }
+fn _choice(p Val, key, list str) str { return pick(contains(split(list, " "), word(p, key)), word(p, key), split(list, " ")[0]) }
 
 fn _image(j Job) !Val {
 	op := j.node.kind[6..]
@@ -47,14 +47,14 @@ fn _ff(program str, args []str) !str {
 }
 
 // `args`: as opções separadas por espaço, onde {{entrada}} é o arquivo que chega.
-fn _ffmpeg(input str, args str, to str) !Val {
+fn _ffmpeg(input, args, to str) !Val {
 	all := map(split(args, " "), a => replace(a, "{{entrada}}", input))
 	_ff("ffmpeg", plus(["-hide_banner", "-loglevel", "error", "-y"], plus(filter(all, a => a != ""), [to])))?
 	return Txt(to)
 }
 
 // Uma opção de tempo em segundos (90, 1.5) ou hh:mm:ss; sem o campo, nada.
-fn _time_arg(p Val, key str, option_name str) !str {
+fn _time_arg(p Val, key, option_name str) !str {
 	t := replace(trimmed(p, key), ",", ".")
 	if t == "" { return "" }
 	if !all(bytes(t), c => (is_digit(c) || c == ':' || c == '.')) || !any(bytes(t), c => is_digit(c)) { fail wrong("tempo inválido: ${t} (use segundos, ou 00:01:30)") }

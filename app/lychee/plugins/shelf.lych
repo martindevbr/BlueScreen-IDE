@@ -126,7 +126,7 @@ fn _from_dir(root str) !Shelf {
 	return x
 }
 
-fn _walk_repo(root str, rel str, found map[str][]File) {
+fn _walk_repo(root, rel str, found map[str][]File) {
 	for e in win.list("${root}\\${replace(rel, "/", "\\")}") {
 		if contains([".git", "node_modules", ".origin.json"], e.name) || e.link { continue }
 		if e.dir { _walk_repo(root, "${rel}/${e.name}", found) } else { _sort_in(found, "${rel}/${e.name}", e.size) }
@@ -172,7 +172,7 @@ fn pack_of(x Shelf, id str) ?Pack {
 }
 
 // Compara versões: os números um a um ("1.10" > "1.9"); com eles iguais, a sem sufixo ganha da com ("1.0" > "1.0-beta").
-fn version_cmp(a str, b str) int {
+fn version_cmp(a, b str) int {
 	x := _version(a)
 	y := _version(b)
 	for i in 0..max(len(x.numbers), len(y.numbers)) {

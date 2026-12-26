@@ -12,7 +12,7 @@ const _RECORDING = "automator:gravando"
 // Uma gravação: guarda no quadro comum, que a página lê, o que chegou.
 struct Recording { h hub.Hub  id str  count int }
 
-fn _rec_put(x Recording, what str, text str) { hub.put(x.h, "automator:gravar:${x.id}:${what}", text, HOUR) }
+fn _rec_put(x Recording, what, text str) { hub.put(x.h, "automator:gravar:${x.id}:${what}", text, HOUR) }
 
 fn _rec_get(x Recording, what str) ?str { return hub.get(x.h, "automator:gravar:${x.id}:${what}") }
 

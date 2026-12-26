@@ -122,7 +122,7 @@ fn icon_name(j Json, there fn(str) bool) str {
 }
 
 // Um ícone para a página, que só o usa em <img>, onde um SVG não roda script. Até 64 KB; "" quando não serve.
-fn icon_uri(name str, data str) str {
+fn icon_uri(name, data str) str {
 	if name == "" || data == "" || len(data) > 65536 { return "" }
 	for m in IMAGES {
 		p := split(m, ":")

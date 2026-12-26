@@ -100,7 +100,7 @@ fn _add_icon(w _Win) {
 	if t.shown { w.icon = t } else { tray.dismiss(t) }
 }
 
-fn _say(w _Win, title str, text str) {
+fn _say(w _Win, title, text str) {
 	if t := w.icon { tray.notify(t, title, text) }
 }
 

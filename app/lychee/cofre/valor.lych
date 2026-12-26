@@ -90,7 +90,7 @@ fn put_wide(o Out, w []byte, m Wide, quoted bool) {
 }
 
 // Um valor antigo, já em UTF-8, dentro de um texto JSON.
-fn put_old(o Out, b []byte, from int, to int, escaped bool) {
+fn put_old(o Out, b []byte, from, to int, escaped bool) {
 	for i in from..to {
 		c := int(b[i])
 		if escaped || c >= 0x80 { _byte(o, c) } else { _letter(o, c, true) }

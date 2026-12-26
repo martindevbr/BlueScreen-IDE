@@ -123,7 +123,7 @@ fn _load(s Site, old _State, again bool, without str) !_State {
 	return st
 }
 
-fn _refusal(s Site, p Plugin, off []str, active []str, ids []str) str {
+fn _refusal(s Site, p Plugin, off, active, ids []str) str {
 	if p.broken != "" { return p.broken }
 	missing := filter(base.texts_at(p.json, "requires"), q => !contains(active, q))
 	if len(missing) == 0 { return "" }

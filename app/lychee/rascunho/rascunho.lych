@@ -34,7 +34,7 @@ fn win_ok(id str) bool { return len(id) >= 8 && len(id) <= 40 && all(bytes(id), 
 
 fn _key(path str) str { return hex_encode(sha256(bytes(base.fold_case(path))))[..32] }
 
-fn _at(d Drafts, window str, path str) str { return "${_dir(d)}\\${_key(path)}-${window}.json" }
+fn _at(d Drafts, window, path str) str { return "${_dir(d)}\\${_key(path)}-${window}.json" }
 
 fn _locked[T](d Drafts, f fn() !T) !T {
 	t := hub.claim(d.hub, "rascunhos", 20000)
@@ -54,7 +54,7 @@ fn _here(d Drafts) ! {
 }
 
 // Guarda o texto. "" quando guardou; senão, por que não: "segredo", "grande", "cheio" ou "desligado".
-fn put(d Drafts, window str, path str, x Draft) !str {
+fn put(d Drafts, window, path str, x Draft) !str {
 	r := rules(d.home)
 	if r.off { return "desligado" }
 	// a pasta da IDE tem o cofre e as credenciais
@@ -77,20 +77,20 @@ fn _put_now(d Drafts, file str, x Draft) !str {
 }
 
 // O texto do disco de onde se partiu, com a data e o tamanho dele: só serve para o rascunho que diz a mesma coisa.
-fn put_base(d Drafts, window str, path str, stamp str, text str) ! {
+fn put_base(d Drafts, window, path, stamp, text str) ! {
 	if secret_file(rules(d.home), path) || base.within(d.home, path) || len(text) > MAX_TEXT { return }
 	_locked(d, () => _put_base_now(d, _at(d, window, path) + ".base", "${stamp}\n${text}"))?
 }
 
-fn _put_base_now(d Drafts, file str, text str) !bool {
+fn _put_base_now(d Drafts, file, text str) !bool {
 	_here(d)?
 	win.save_whole(file, text)?
 	return true
 }
 
-fn has_draft(d Drafts, window str, path str) bool { return win.regular(_at(d, window, path)) }
+fn has_draft(d Drafts, window, path str) bool { return win.regular(_at(d, window, path)) }
 
-fn drop(d Drafts, window str, path str) ! { _locked(d, () => _drop_now(_at(d, window, path)))? }
+fn drop(d Drafts, window, path str) ! { _locked(d, () => _drop_now(_at(d, window, path)))? }
 
 fn _drop_now(file str) !bool {
 	win.erase(file + ".base")
@@ -165,7 +165,7 @@ fn _take_now(d Drafts, window str, open []str, only str) ![]Found {
 	return out
 }
 
-fn _base_of(file str, stamp str) ?str {
+fn _base_of(file, stamp str) ?str {
 	t := win.read_all_of(file + ".base") or return none
 	if contains(t, "\x00") || !starts_with(t, stamp + "\n") { return none }
 	return t[len(stamp) + 1..]

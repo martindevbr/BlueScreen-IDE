@@ -3,9 +3,9 @@ import "../base"
 import "../hub"
 import "../win"
 
-fn _case(home str, token str) Drafts { return drafts(home, hub.hub_start(), token) }
+fn _case(home, token str) Drafts { return drafts(home, hub.hub_start(), token) }
 
-fn _x(project str, text str) Draft { return Draft{project: project, file: "src/a.txt", stamp: "5:9", line: 3, col: 7, text: text} }
+fn _x(project, text str) Draft { return Draft{project: project, file: "src/a.txt", stamp: "5:9", line: 3, col: 7, text: text} }
 
 test "guardar, voltar e sair" {
 	home := win.temp_dir("rascunho")

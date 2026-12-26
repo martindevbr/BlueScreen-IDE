@@ -19,7 +19,7 @@ fn _flag(m map[str]Json, key str, other bool) bool {
 	}
 }
 
-fn _size(j Json, key str, other int, least int) int {
+fn _size(j Json, key str, other, least int) int {
 	n := base.number_at(j, key) or return other
 	if n != n || n > 100000.0 || n < 0.0 { return other }
 	return max(least, round(n))
@@ -62,7 +62,7 @@ fn remember(saved map[str]Json, mode str, welcome bool, p guarana.Place) {
 }
 
 // Roda antes de cada página da janela. Dentro de um iframe (a prévia de um projeto) não há janela para comandar.
-fn _script(mode str, max bool, welcome bool) str {
+fn _script(mode str, max, welcome bool) str {
 	return "if(window===window.top){(function(){var call=guarana.call;" + "window.ipc=Object.freeze({postMessage:function(m){call('ipc',String(m)).catch(function(){});}});" + "window.BS_DESKTOP=true;window.BS_MAX=${max};window.BS_WELCOME=${welcome};window.BS_DOC=${mode == "doc"};window.BS_STUDIO=${mode == "studio"};" + "})();}"
 }
 

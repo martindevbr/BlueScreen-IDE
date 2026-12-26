@@ -5,7 +5,7 @@ import "../base"
 
 fn java_name(s str) bool { return regex_match(base.re("^[A-Za-z_$][\\w$]*$"), s) }
 
-fn java_kind_of(text str, name str) str {
+fn java_kind_of(text, name str) str {
 	plain := regex_replace(base.re("(?s)//[^\\n]*|/\\*.*?(\\*/|$)|\"(\\\\.|[^\"\\\\\\n])*\"?"), text, " ")
 	m := regex_find(base.re("([^;{}]*)\\b(class|interface|enum|record)\\s+${base.literal(name)}([^\\w$]|$)"), plain) or return "class"
 	before := m.groups[0]
@@ -17,7 +17,7 @@ fn java_kind_of(text str, name str) str {
 	return "class"
 }
 
-fn java_kind(path str, name str) str { return java_kind_of(read_part(path, 0, 12000), name) }
+fn java_kind(path, name str) str { return java_kind_of(read_part(path, 0, 12000), name) }
 
 test "tipo da classe" {
 	assert java_kind_of("package x;\n// class Errado\npublic abstract class A { }", "A") == "abstract"

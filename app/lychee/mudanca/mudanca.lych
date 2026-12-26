@@ -84,7 +84,7 @@ fn _there(m Move, key str) !str {
 	return _count(len(base.items_at(j, "runs")), "execução", "execuções")
 }
 
-fn _count(n int, one str, many str) str {
+fn _count(n int, one, many str) str {
 	if n == 0 { return "" }
 	if n == 1 { return "1 ${one}" }
 	return "${n} ${many}"
@@ -184,7 +184,7 @@ fn _settings(m Move) ![]base.Moved {
 	})
 }
 
-fn _folder(from str, to str, name str, go fn(int) bool) base.Moved {
+fn _folder(from, to, name str, go fn(int) bool) base.Moved {
 	if !win.folder(from) { return base.stayed(name, "não há no antigo") }
 	if len(win.list(to)) > 0 { return base.stayed(name, base.HERE_ALREADY) }
 	win.delete_all(to)
@@ -274,7 +274,7 @@ fn _own_tools(m Move) ![]base.Moved {
 }
 
 // Os caminhos que apontavam para dentro da pasta antiga passam a apontar para a cópia daqui.
-fn _here(j Json, from str, home str) Json {
+fn _here(j Json, from, home str) Json {
 	match j {
 		JStr(s) {
 			t := replace(s, "/", "\\")

@@ -66,7 +66,7 @@ fn near_folders(project str, skip fn(str) bool) []str {
 	return out
 }
 
-fn _near(project str, rel str, depth int, skip fn(str) bool, out []str) {
+fn _near(project, rel str, depth int, skip fn(str) bool, out []str) {
 	if depth > 2 || len(out) > 400 { return }
 	for e in win.list(on_disk(project, rel)) {
 		if !e.dir || e.link || e.name[0] == '.' || skip(e.name) { continue }

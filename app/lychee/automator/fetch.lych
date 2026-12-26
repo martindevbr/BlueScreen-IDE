@@ -24,12 +24,12 @@ fn web_url(s str) ?str {
 }
 
 // Um endereço escrito dentro da página `from`.
-fn link_url(from str, href str) ?str {
+fn link_url(from, href str) ?str {
 	if clean(href) == "" { return none }
 	return web_url(plugins.next_url(from, clean(href)) or return none)
 }
 
-fn fetch(method str, url str, headers map[str]str, body str, ms int) !Reply {
+fn fetch(method, url str, headers map[str]str, body str, ms int) !Reply {
 	at := web_url(url) or fail wrong("url inválida: ${url} (só http:// e https://)")
 	h := {"User-Agent": AGENT}
 	for k, v in headers {

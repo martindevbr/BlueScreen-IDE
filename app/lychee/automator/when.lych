@@ -16,7 +16,7 @@ fn moment(d Date) int { return zone_unix(here(), d) * 1000 }
 // O dia de `d`, neste minuto do dia.
 fn _at(d Date, minute int) Date { return Date{year: d.year, month: d.month, day: d.day, hour: minute / 60, minute: minute % 60, second: 0, weekday: d.weekday} }
 
-fn _numbers(s str, sep str, n int) ?[]int {
+fn _numbers(s, sep str, n int) ?[]int {
 	p := split(s, sep)
 	if len(p) != n || !all(p, x => (is_digits(x) && len(x) <= 6)) { return none }
 	return map(p, x => parse_int(x) or 0)
@@ -126,7 +126,7 @@ fn time_fields(t int) Val {
 }
 
 // Meses pelo calendário: 31/01 mais um mês é o último dia de fevereiro.
-fn shift_time(t int, n int, unit str) !int {
+fn shift_time(t, n int, unit str) !int {
 	if abs(n) <= pick(unit == "months", 90000, 100000000) {
 		at := t + n * ({"minutes": 60000, "hours": HOUR, "weeks": 7 * DAY}[unit] or DAY)
 		if unit == "months" { at = moment(date_add_months(local(t), n)) + t - _secs(t) * 1000 }

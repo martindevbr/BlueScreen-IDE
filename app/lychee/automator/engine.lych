@@ -19,7 +19,7 @@ fn out(v Val) Val { return Obj({"out": v}) }
 
 fn way(yes bool, v Val) Val { return Obj({pick(yes, "true", "false"): v}) }
 
-fn _call(l Link, what str, body str) !str {
+fn _call(l Link, what, body str) !str {
 	r := http_fetch("POST", "http://127.0.0.1:${l.port}/api/automator/inner/${what}?run=${l.run}", {H_KEY: l.key, "content-type": "text/plain"}, body)?
 	if r.status == 200 { return r.body }
 	fail oops(r.status, word(val_parse(r.body) or Nil, "error"))

@@ -11,7 +11,7 @@ const _JSON = "application/json; charset=utf-8"
 
 fn mine(name str) bool { return any(["automator/", "agents/", "agenda/"], p => starts_with(name, p)) }
 
-fn _reply(code int, kind str, body str) Response { return Response{status: code, type: kind, body: body, headers: {"Cache-Control": "no-store"}} }
+fn _reply(code int, kind, body str) Response { return Response{status: code, type: kind, body: body, headers: {"Cache-Control": "no-store"}} }
 
 fn _body(a Ask) !Val {
 	if clean(a.body) == "" { return nothing() }

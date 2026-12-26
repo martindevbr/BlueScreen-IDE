@@ -13,7 +13,7 @@ fn _launcher(home str) str {
 	return _jar(home + "\\plugins", "org.eclipse.equinox.launcher_")
 }
 
-fn _jar(dir str, prefix str) str {
+fn _jar(dir, prefix str) str {
 	names := filter(win.list(dir), e => !e.dir && starts_with(e.name, prefix) && ends_with(e.name, ".jar"))
 	if len(names) == 0 { return "" }
 	sort_by(names, e => e.name)
@@ -93,7 +93,7 @@ fn _look_jdtls(t Tool, j Jdtls) {
 	for a in ["-jar", _launcher(j.home), "-data", "{data}"] { append(t.args, a) }
 }
 
-fn _joined(a []str, b []str) []str {
+fn _joined(a, b []str) []str {
 	for x in b { append(a, x) }
 	return a
 }

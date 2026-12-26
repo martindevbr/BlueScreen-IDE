@@ -7,7 +7,7 @@ import "../work"
 
 struct Poms { all_ []str  main str }
 
-fn _poms_below(root str, rel str, depth int, out []str) {
+fn _poms_below(root, rel str, depth int, out []str) {
 	list := win.list(base.join(root, replace(rel, "/", "\\")))
 	if any(list, e => e.name == "pom.xml") { append(out, work.under(rel, "pom.xml")) }
 	if depth >= 2 { return }

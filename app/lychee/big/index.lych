@@ -61,7 +61,7 @@ fn marks(h hub.Hub, path str) !Marks {
 	return hub.alone(h, _key(path), 10000, () => _start(h, path, _key(path), e))?
 }
 
-fn _start(h hub.Hub, path str, key str, e win.Entry) !Marks {
+fn _start(h hub.Hub, path, key str, e win.Entry) !Marks {
 	m := Marks{at: [0]}
 	if t := hub.get(h, key) { m = _unpack(t) }
 	// quem monta dá sinal de vida; sem ele por 10 s, a thread morreu
@@ -127,7 +127,7 @@ fn _build_now(h hub.Hub, path str, m Marks) {
 	hub.put(h, key, _pack(m), KEEP_MS)
 }
 
-fn _newlines(b []byte, from int, to int) int {
+fn _newlines(b []byte, from, to int) int {
 	n := 0
 	for i in from..to {
 		if b[i] == '\n' { n += 1 }
@@ -154,7 +154,7 @@ fn _count(m Marks, b []byte, n int) {
 }
 
 // Depois de salvar: igual ao antigo até o byte `from`; refaz o índice só dali em diante.
-fn reindex(h hub.Hub, path str, was Marks, from int, lines_now int) ! {
+fn reindex(h hub.Hub, path str, was Marks, from, lines_now int) ! {
 	e := win.stat(path) or return
 	k := 0
 	for i, p in was.at {

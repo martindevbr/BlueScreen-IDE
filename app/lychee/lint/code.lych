@@ -12,7 +12,7 @@ const MOST_CODE = 4194304
 fn has_code(name str) bool { return tongue_of(lower(base.extension(name))) != none }
 
 // Os erros de um programa ou, se não há nenhum, os avisos. none: não é uma destas linguagens.
-fn code(name str, text str) ?Result {
+fn code(name, text str) ?Result {
 	g := tongue_of(lower(base.extension(name))) or return none
 	x := read_code(text, g)
 	r := Result{tool: g.title, problems: []}
@@ -242,7 +242,7 @@ fn _tested(x Code, i int) bool {
 }
 
 // O que esta palavra fecha.
-fn _closed_by(id str, w str) str {
+fn _closed_by(id, w str) str {
 	if id == "sh" { return pick(w == "fi", " if ", pick(w == "esac", " case ", pick(w == "done", " do ", pick(w == "}", " { ", "")))) }
 	if id == "lua" && w == "until" { return " repeat " }
 	if w != "end" { return "" }
@@ -300,7 +300,7 @@ fn _misses(cases []str, said fn(str, str) str) str {
 	return join(wrong, "\n")
 }
 
-fn _lines_and_rules(name str, text str) str { return join(map((code(name, text) or Result{}).problems, p => "${p.line}:${p.rule}"), " ") }
+fn _lines_and_rules(name, text str) str { return join(map((code(name, text) or Result{}).problems, p => "${p.line}:${p.rule}"), " ") }
 
 test "o que está aberto ou fora do lugar" {
 	assert _misses([
@@ -308,7 +308,7 @@ test "o que está aberto ou fora do lugar" {
 		"a.js¦const a = ;\n¦1:syntax", "a.ts¦function f() { return `a\${b`; }¦1:syntax", "a.tsx¦const a = <b>x</c>;¦1:syntax", "a.java¦class A { void f() { int x = 1;\n}¦1:syntax",
 		"a.rs¦fn main() { let a = \"x; }¦1:syntax", "a.go¦func a() {\n\tx := \n}¦2:syntax", "a.go¦func a() {\n\tf(1]\n}¦2:syntax 2:syntax", "a.c¦int f() { /* x \n return 1; }¦1:syntax",
 		"a.cs¦class A { string s = \"x\n; }¦1:syntax", "a.kt¦fun f() { g(\"\${a\") }¦1:syntax", "a.php¦<?php if (\$a) { echo 'b'; ¦1:syntax", "a.rb¦def a\n  if b\nend\n¦1:syntax",
-		"a.lua¦if a then\nb()\n¦1:syntax", "a.sh¦if true; then\necho a\ndone\n¦1:syntax", "a.sh¦a() { b; }\nx=\$(case \$1 in a) b ;; (c) d ;; esac)\n¦", "a.sh¦a=\$(b\nc)\n(d\n¦3:syntax", "a.sh¦a )\n¦1:syntax", "a.sh¦if [ -f a; then b; fi\n¦1:syntax", "a.sh¦if -f a ]; then b; fi\n¦1:syntax", "a.sh¦[[ a &&\n b ]] || [ a ] && c\n¦", "a.sh¦[[ a ; b\n¦1:syntax", "a.sh¦case a in\n b) (c ;;\nesac\n¦2:syntax", "a.ps1¦if (\$a) { 'b' \n¦1:syntax"
+		"a.lua¦if a then\nb()\n¦1:syntax", "a.sh¦if true; then\necho a\ndone\n¦1:syntax", "a.sh¦a() { b; }\nx=\$(case \$1 in a) b ;; (c) d ;; esac)\n¦", "a.sh¦a=\$(b\nc)\n(d\n¦3:syntax", "a.sh¦a )\n¦1:syntax", "a.sh¦if [ -f a; then b; fi\n¦1:syntax", "a.sh¦if -f a ]; then b; fi\n¦1:syntax", "a.sh¦[[ a &&\n b ]] || [ a ] && c\n¦", "a.sh¦[[ a ; b\n¦1:syntax", "a.sh¦case a in\n b) (c ;;\nesac\n¦2:syntax", "a.ps1¦if (\$a) { 'b' \n¦1:syntax",
 	], _lines_and_rules) == ""
 	assert jsp_code("<p>it's</p>\n<% if (a) { %><b>(</b><%= x( %><% } %>") == [] && len(jsp_code("<% if (a) { %>")) == 1
 }

@@ -10,7 +10,7 @@ import "../win"
 
 struct Fake { http str  smtp int  imap int  ftp int  mqtt int  dir str }
 
-fn _reply(status int, kind str, body str) Response { return Response{status: status, type: kind, body: body} }
+fn _reply(status int, kind, body str) Response { return Response{status: status, type: kind, body: body} }
 
 fn _fake(req Request, dir str) !Response {
 	p := req.path
@@ -53,18 +53,18 @@ fn _mcp(req Request) Response {
 
 fn _serve(dir str) { http_serve(0, _fake, dir) catch e { eprintln(e) } }
 
-fn _keep(dir str, name str, text str) { win.save("${dir}\\${name}.txt", text) catch e { eprintln(e) } }
+fn _keep(dir, name, text str) { win.save("${dir}\\${name}.txt", text) catch e { eprintln(e) } }
 
 fn _say(c NetConn, s str) ! { net_write(c, s + "\r\n")? }
 
-fn _listen(l NetListener, kind str, dir str) {
+fn _listen(l NetListener, kind, dir str) {
 	while true {
 		c := net_accept(l) or return
 		spawn(_talk, c, kind, dir)
 	}
 }
 
-fn _talk(c NetConn, kind str, dir str) {
+fn _talk(c NetConn, kind, dir str) {
 	if kind == "smtp" { _smtp(c, dir) catch e { } } else if kind == "imap" { _imap(c, dir) catch e { } } else if kind == "ftp" { _ftp(c, dir) catch e { } } else { _mqtt(c, dir) catch e { } }
 	net_close(c)
 }

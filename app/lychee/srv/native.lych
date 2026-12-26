@@ -44,7 +44,7 @@ fn _to_front(app App) ! {
 }
 
 // Um aviso no canto da tela, pelo ícone da bandeja.
-fn notify(app App, title str, text str) {
+fn notify(app App, title, text str) {
 	hub.put(app.hub, "janela-aviso", "${replace(title, "\n", " ")}\n${text}", 60000)
 	_tell(app, janela.ASK_NOTIFY)
 }

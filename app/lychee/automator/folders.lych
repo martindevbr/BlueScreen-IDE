@@ -32,7 +32,7 @@ fn folder_list(b Book) []str {
 	return out
 }
 
-fn _in_folder(top str, x str) bool { return x == top || starts_with(x, top + "/") }
+fn _in_folder(top, x str) bool { return x == top || starts_with(x, top + "/") }
 
 fn into_folder(b Book, f Flow, name str) {
 	put_folder(f.v, folder_name(name))
@@ -50,7 +50,7 @@ fn _move_all(b Book, f fn(str) str) {
 	put(b.v, "folder_colors", colors)
 }
 
-fn _free_name(b Book, name str, from str) ! {
+fn _free_name(b Book, name, from str) ! {
 	if name == "" { fail wrong(_BAD_FOLDER) }
 	if any(folder_list(b), x => (folded(x) == folded(name) && (from == "" || !_in_folder(from, x)))) { fail oops(409, "já existe a pasta \"${replace(name, "/", " › ")}\"") }
 }
@@ -87,7 +87,7 @@ fn change_folders(b Book, v Val) ![]str {
 fn all_hex(s str) bool { return all(bytes(lower(s)), c => (is_digit(c) || (c >= 'a' && c <= 'f'))) }
 
 // Renomear e mover para dentro de outra pasta são a mesma coisa: o caminho muda, e o que há dentro vai junto.
-fn _rename_folder(b Book, from str, to str) ! {
+fn _rename_folder(b Book, from, to str) ! {
 	if to == from { return }
 	_free_name(b, to, from)?
 	if _in_folder(from, to) { fail wrong("uma pasta não cabe dentro dela mesma") }

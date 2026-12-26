@@ -99,7 +99,7 @@ fn _expelled(m _Said) ?chan bool {
 const _KINDS = ["hello", "state", "project", "tool", "open", "close", "edit", "need", "full", "save", "sel", "scroll"]
 
 // A chave de uma aba tem o projeto e o arquivo; o que ela disser de fora da pasta não atravessa.
-fn _place_ok(y Yard, project str, path str) bool {
+fn _place_ok(y Yard, project, path str) bool {
 	if project == "" { return path == "" }
 	p := base.absolute(project, y.root)
 	if base.is_unc(project) || !base.is_absolute(project) || !inside(y, p) || any(split(base.slashes(p), "/"), private_part) { return false }

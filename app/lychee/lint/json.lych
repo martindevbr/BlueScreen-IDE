@@ -131,7 +131,7 @@ fn _no_value(x byte, word str) str {
 }
 
 // Um texto que parou em `k`, antes da aspa final: o motivo está na letra em que ele parou.
-fn _bad_text(s str, at int, k int) _Wrong {
+fn _bad_text(s str, at, k int) _Wrong {
 	if k >= len(s) { return _Wrong{at: at, why: "texto não fechado"} }
 	if s[k] == '\n' || s[k] == '\r' { return _Wrong{at: at, why: "texto não fechado nesta linha"} }
 	if s[k] != '\\' { return _Wrong{at: k, why: "caractere de controle dentro do texto: use \\t ou \\u"} }

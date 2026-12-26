@@ -94,7 +94,7 @@ fn _find(p Prog, s str, from int, each bool) !?[]int {
 }
 
 // Roda a partir de `from_pc`; o fim da ocorrência, ou -1.
-fn _match(r _Run, from_pc int, from_at int) int {
+fn _match(r _Run, from_pc, from_at int) int {
 	p := r.p
 	s := r.s
 	bottom := len(r.stack)
@@ -180,9 +180,9 @@ fn _slot(r _Run, slot int) int {
 	return slot
 }
 
-fn _same(p Prog, a str, b str) bool { return a == b || (p.fold && base.fold_case(a) == base.fold_case(b)) }
+fn _same(p Prog, a, b str) bool { return a == b || (p.fold && base.fold_case(a) == base.fold_case(b)) }
 
-fn _look(r _Run, pc int, at int, ahead bool) bool {
+fn _look(r _Run, pc, at int, ahead bool) bool {
 	if ahead { return _match(r, pc, at) >= 0 }
 	// para trás: algum começo cuja ocorrência termina exatamente aqui
 	end := r.end
@@ -222,7 +222,7 @@ fn _steady(op Op) bool {
 	}
 }
 
-fn _show(pattern str, s str) str {
+fn _show(pattern, s str) str {
 	fold := starts_with(pattern, "i:")
 	src := pattern
 	if fold { src = pattern[2..] }

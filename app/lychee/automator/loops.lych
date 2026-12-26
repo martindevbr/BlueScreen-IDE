@@ -3,7 +3,7 @@
 // Até quantas voltas de um laço o histórico guarda nó por nó; as seguintes só aparecem se falharem.
 const LOUD_ROUNDS = 20
 
-fn _num(p Val, key str, other float, lo float, hi float) float { return min(hi, max(lo, number_of(get(p, key)) or other)) }
+fn _num(p Val, key str, other, lo, hi float) float { return min(hi, max(lo, number_of(get(p, key)) or other)) }
 
 fn _nap(p Val) { sleep(int(_num(p, "wait_s", 0.0, 0.0, 3600.0) * 1000.0)) }
 
@@ -27,7 +27,7 @@ fn _round(r Run, n Node, body []int, k int, loud bool, now map[str]Val) !Val {
 	})?
 }
 
-fn _why_inside(e str, more str) str { return oops(422, "${INSIDE}${strip_start(reason(e), INSIDE)}${more}") }
+fn _why_inside(e, more str) str { return oops(422, "${INSIDE}${strip_start(reason(e), INSIDE)}${more}") }
 
 fn _repeat(r Run, n Node, p Val, body []int, input Val, note Note) !Val {
 	each_item := n.kind == "logic.each"

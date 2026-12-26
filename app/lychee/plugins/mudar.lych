@@ -7,7 +7,7 @@ import "../hub"
 import "../win"
 
 // Os arquivos de uma pasta de plugin, menos a ficha de onde ele veio.
-fn _items_in(dir str, rel str, out []Item) ! {
+fn _items_in(dir, rel str, out []Item) ! {
 	for e in win.list(dir) {
 		if rel == "" && e.name == ".origin.json" { continue }
 		at := "${dir}\\${e.name}"
@@ -17,7 +17,7 @@ fn _items_in(dir str, rel str, out []Item) ! {
 }
 
 // "" quando é o mesmo da loja; senão, por que não.
-fn _unlike_store(s Site, id str, dir str) str {
+fn _unlike_store(s Site, id, dir str) str {
 	mine := []
 	_items_in(dir, "", mine) catch e { return e }
 	theirs := _from_store(s, id) catch e { return base.oops_of(e).text }
@@ -51,7 +51,7 @@ fn take_plugins(s Site, from str) ![]base.Moved {
 
 fn has_plugin(s Site, id str) bool { return any(find_plugins(s), p => lower(p.id) == lower(id)) }
 
-fn _take_one(s Site, id str, from str, was_off bool) !base.Moved {
+fn _take_one(s Site, id, from str, was_off bool) !base.Moved {
 	fresh := "${s.home}\\plugin-staging\\${id}-${win.unique()}"
 	x := _bring_in(s, id, from, was_off, fresh) catch e {
 		win.delete_all(fresh)
@@ -60,7 +60,7 @@ fn _take_one(s Site, id str, from str, was_off bool) !base.Moved {
 	return x
 }
 
-fn _bring_in(s Site, id str, from str, was_off bool, fresh str) !base.Moved {
+fn _bring_in(s Site, id, from str, was_off bool, fresh str) !base.Moved {
 	c := win.copy_tree(from, fresh, win.all_the_way)?
 	if len(c.missed) > 0 { fail base.oops(500, "não veio inteiro: ${c.missed[0]}") }
 	p := Plugin{id: id, dir: fresh, user: true, json: JNull}

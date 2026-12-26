@@ -11,16 +11,16 @@ fn _unescape(s str) str {
 	return t
 }
 
-fn _tag(x str, name str) str { return _unescape(base.first(work.between(x, name))) }
+fn _tag(x, name str) str { return _unescape(base.first(work.between(x, name))) }
 
-fn _attribute(tag str, name str) str { return _unescape(base.first(base.all_of("${name}=\"([^\"]*)\"", tag))) }
+fn _attribute(tag, name str) str { return _unescape(base.first(base.all_of("${name}=\"([^\"]*)\"", tag))) }
 
 // Os blocos <logentry ...>...</logentry> de `svn log --xml`.
 fn _entries(xml str) []str { return map(split(xml, "<logentry")[1..], p => split(p, "</logentry>")[0]) }
 
 fn _commits_svn(dir str, args []str) []Commit { return map(_entries(svn(dir, base.joined(["log", "--xml"], args)).out), _commit_svn) }
 
-fn _commit_of_svn(dir str, rev str) ?Commit {
+fn _commit_of_svn(dir, rev str) ?Commit {
 	if rev == "" { return none }
 	for c in _commits_svn(dir, ["-r", rev]) { return c }
 	return none
@@ -46,7 +46,7 @@ fn _state_svn(dir str) State {
 
 // Os arquivos de `svn status --xml` ou de `svn diff --summarize --xml`. Sem --xml, o SVN escreve os nomes na página de
 // código do Windows, e os acentos chegariam quebrados.
-fn _status_files(dir str, xml str) []Changed {
+fn _status_files(dir, xml str) []Changed {
 	letters := {"added": "A", "conflicted": "C", "deleted": "D", "ignored": "I", "modified": "M", "replaced": "R", "external": "X", "unversioned": "?", "incomplete": "!", "missing": "!", "obstructed": "~"}
 	files := []
 	summary := contains(xml, "<paths>")
@@ -63,7 +63,7 @@ fn _status_files(dir str, xml str) []Changed {
 	return files
 }
 
-fn _log_svn(dir str, most str, file str) []Commit {
+fn _log_svn(dir, most, file str) []Commit {
 	args := ["-l", most]
 	if file != "" { base.add(args, ["--", _peg(file)]) }
 	// sem -r, o SVN parte da revisão da pasta, que um commit não muda: o que se acabou de enviar não apareceria
@@ -79,7 +79,7 @@ fn _peg(file str) str {
 }
 
 // A revisão que deixou a linha como está.
-fn _blame_svn(dir str, file str, line int) ?Commit {
+fn _blame_svn(dir, file str, line int) ?Commit {
 	for e in split(svn(dir, ["blame", "--xml", "--", _peg(file)]).out, "<entry")[1..] {
 		if _attribute(e, "line-number") != "${line}" { continue }
 		rev := _attribute(split(e, "</entry>")[0], "revision")

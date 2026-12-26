@@ -21,7 +21,7 @@ fn set_rules(home str, r Rules) ! {
 	base.keep(_file(home), json_encode(r))?
 }
 
-fn _fits(name str, mask str) bool {
+fn _fits(name, mask str) bool {
 	parts := split(mask, "*")
 	if len(parts) == 1 { return name == mask }
 	last := parts[len(parts) - 1]

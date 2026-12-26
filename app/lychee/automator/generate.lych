@@ -227,7 +227,7 @@ fn _write_script(m Making, plugins []Plugin) !Val {
 	return o
 }
 
-fn _put_kept(o Val, d Desk, secrets []Taken, text str, label str) ! {
+fn _put_kept(o Val, d Desk, secrets []Taken, text, label str) ! {
 	kept := keep_secrets(d, secrets, text, label)?
 	put(o, "secrets", kept.report)
 	put(o, "missing_creds", strs(kept.missing))

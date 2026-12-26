@@ -4,23 +4,23 @@
 import "github.com/martindevbr/guarana/sys"
 
 extern "crypt32.dll" {
-	"CryptProtectData" fn _protect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
-	"CryptUnprotectData" fn _unprotect(data ptr, about int, entropy ptr, a int, b int, flags int, out ptr) i32
+	"CryptProtectData" fn _protect(data ptr, about int, entropy ptr, a, b, flags int, out ptr) i32
+	"CryptUnprotectData" fn _unprotect(data ptr, about int, entropy ptr, a, b, flags int, out ptr) i32
 }
 extern "kernel32.dll" "LocalFree" fn _local_free(p int) int
 
-fn _blob(n int, p int) []byte {
+fn _blob(n, p int) []byte {
 	b := make([]byte, 16, 0)
 	sys.put32(b, 0, n)
 	sys.put64(b, 8, p)
 	return b
 }
 
-fn seal(plain str, purpose str) !str { return _crypt(plain, purpose, true)? }
+fn seal(plain, purpose str) !str { return _crypt(plain, purpose, true)? }
 
-fn unseal(sealed str, purpose str) !str { return _crypt(sealed, purpose, false)? }
+fn unseal(sealed, purpose str) !str { return _crypt(sealed, purpose, false)? }
 
-fn _crypt(data str, purpose str, on bool) !str {
+fn _crypt(data, purpose str, on bool) !str {
 	d := sys.reserve(len(data) + 1)
 	sys.poke(d, bytes(data))
 	e := sys.reserve(len(purpose) + 1)

@@ -5,7 +5,7 @@ import "github.com/martindevbr/guarana/frame"
 import "github.com/martindevbr/guarana/sys"
 
 extern "user32.dll" "FindWindowW" fn _find(class ptr, title int) int
-extern "user32.dll" "PostMessageW" fn _post(h int, msg int, a int, b int) i32
+extern "user32.dll" "PostMessageW" fn _post(h, msg, a, b int) i32
 
 const _COPYDATA = 0x4a
 
@@ -13,7 +13,7 @@ const _COPYDATA = 0x4a
 const _ICON = 64
 const _MESSAGE = 72
 
-fn _on_message(h int, what int, a int, b int) int {
+fn _on_message(h, what, a, b int) int {
 	s := frame.GetWindowLongPtrW(h, frame.OURS)
 	if s == 0 || what & 0xffffffff != _COPYDATA { return frame.on_basic(s, h, what, a, b) }
 	head := sys.peek(b, 24)

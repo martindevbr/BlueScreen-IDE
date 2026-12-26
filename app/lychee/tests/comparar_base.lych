@@ -10,9 +10,9 @@ struct Tally { same int  wanted int  bad int }
 
 fn get(path str) Case { return Case{name: path, method: "GET", path: path} }
 
-fn post(path str, body str) Case { return Case{name: "${path} ${body[..min(len(body), 60)]}", method: "POST", path: path, body: body} }
+fn post(path, body str) Case { return Case{name: "${path} ${body[..min(len(body), 60)]}", method: "POST", path: path, body: body} }
 
-fn put(path str, body str) Case { return Case{name: "PUT ${path}", method: "PUT", path: path, body: body, skip: ["mtime"]} }
+fn put(path, body str) Case { return Case{name: "PUT ${path}", method: "PUT", path: path, body: body, skip: ["mtime"]} }
 
 fn on(c Case, why str) Case {
 	c.why = why

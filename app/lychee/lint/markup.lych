@@ -114,7 +114,7 @@ fn _with_rule(c Check, rule str, at int, msg str) {
 	c.rule = was
 }
 
-fn html(s str, ext str) []Problem {
+fn html(s, ext str) []Problem {
 	out := markup(s, true)
 	if !_is("jsp jspf", ext) { return out }
 	c := Check{s: s, rule: "jsp", out: out}

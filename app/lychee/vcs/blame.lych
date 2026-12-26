@@ -8,7 +8,7 @@ import "../work"
 struct _Blame { commit ?Commit  line int }
 
 // `text` é o que está no editor, com o que ainda não foi salvo, quando `edited`.
-fn blame(h hub.Hub, dir str, file str, line int, edited bool, text str) str {
+fn blame(h hub.Hub, dir, file str, line int, edited bool, text str) str {
 	b := _Blame{line: max(1, line)}
 	kind := work.vcs_of(h, dir)
 	if kind == "svn" { b.commit = _blame_svn(dir, file, b.line) }

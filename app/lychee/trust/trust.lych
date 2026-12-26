@@ -43,7 +43,7 @@ fn _nearest(list []str, dir str) int {
 	return most
 }
 
-fn answer(home str, dir str) str {
+fn answer(home, dir str) str {
 	d := folder_of(dir)
 	if d == "" { return ASK }
 	a := answers(home)
@@ -54,9 +54,9 @@ fn answer(home str, dir str) str {
 	return NO
 }
 
-fn trusted(home str, dir str) bool { return answer(home, dir) == YES }
+fn trusted(home, dir str) bool { return answer(home, dir) == YES }
 
-fn set_answer(h hub.Hub, home str, dir str, yes bool) ! {
+fn set_answer(h hub.Hub, home, dir str, yes bool) ! {
 	d := folder_of(dir)
 	if d == "" { fail base.oops(404, "a pasta não existe: ${dir}") }
 	hub.alone(h, "pastas", 10000, () => {
@@ -80,7 +80,7 @@ fn mark_open(h hub.Hub, dir str) {
 }
 
 // Um programa não pode começar aqui: a pessoa disse que só edita, ou a pergunta está na tela.
-fn held(h hub.Hub, home str, dir str) bool {
+fn held(h hub.Hub, home, dir str) bool {
 	a := answer(home, dir)
 	return a == NO || (a == ASK && hub.get(h, _asked(folder_of(dir))) != none)
 }

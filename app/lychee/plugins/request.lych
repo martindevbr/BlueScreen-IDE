@@ -33,7 +33,7 @@ fn _left(until int) !int {
 	return n
 }
 
-fn _add_header(m Message, name str, value str) {
+fn _add_header(m Message, name, value str) {
 	append(m.names, name)
 	append(m.values, value)
 }
@@ -159,7 +159,7 @@ fn _hex(s str) !int {
 }
 
 // Para onde um redirecionamento manda.
-fn next_url(from str, to str) !str {
+fn next_url(from, to str) !str {
 	t := clean_url(split(to, "#")[0])
 	if starts_with(lower(t), "http://") || starts_with(lower(t), "https://") { return t }
 	u := url_parse(from)?

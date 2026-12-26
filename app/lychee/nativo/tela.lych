@@ -6,37 +6,37 @@ import "github.com/martindevbr/guarana/frame"
 import "github.com/martindevbr/guarana/sys"
 import "../base"
 
-extern "user32.dll" fn EnumDisplayMonitors(dc int, clip int, f fn(int, int, int, int) int, l int) i32
+extern "user32.dll" fn EnumDisplayMonitors(dc, clip int, f fn(int, int, int, int) int, l int) i32
 extern "user32.dll" fn SetThreadDpiAwarenessContext(c int) int
 extern "user32.dll" fn GetDC(h int) int
-extern "user32.dll" fn ReleaseDC(h int, dc int) i32
-extern "gdi32.dll" fn SelectObject(dc int, o int) int
+extern "user32.dll" fn ReleaseDC(h, dc int) i32
+extern "gdi32.dll" fn SelectObject(dc, o int) int
 extern "kernel32.dll" fn GlobalLock(h int) int
 extern "kernel32.dll" fn GlobalUnlock(h int) i32
 extern "kernel32.dll" fn GlobalSize(h int) int
-extern "user32.dll" fn GetWindow(h int, what int) int
+extern "user32.dll" fn GetWindow(h, what int) int
 extern "user32.dll" fn GetClassNameW(h int, out ptr, n int) i32
-extern "user32.dll" fn PrintWindow(h int, dc int, how int) i32
+extern "user32.dll" fn PrintWindow(h, dc, how int) i32
 extern "user32.dll" fn GetCursorInfo(c ptr) i32
 extern "user32.dll" fn GetIconInfo(i int, b ptr) i32
-extern "user32.dll" fn DrawIconEx(dc int, x int, y int, i int, w int, h int, step int, b int, how int) i32
+extern "user32.dll" fn DrawIconEx(dc, x, y, i, w, h, step, b, how int) i32
 extern "user32.dll" fn WindowFromPoint(p int) int
-extern "user32.dll" fn GetAncestor(h int, what int) int
+extern "user32.dll" fn GetAncestor(h, what int) int
 extern "gdi32.dll" fn CreateCompatibleDC(dc int) int
 extern "gdi32.dll" fn DeleteDC(dc int) i32
-extern "gdi32.dll" fn CreateDIBSection(dc int, info ptr, use int, bits ptr, section int, at int) int
-extern "gdi32.dll" fn BitBlt(dc int, x int, y int, w int, h int, from int, fx int, fy int, how int) i32
-extern "gdi32.dll" fn StretchBlt(dc int, x int, y int, w int, h int, from int, fx int, fy int, fw int, fh int, how int) i32
-extern "gdi32.dll" fn SetStretchBltMode(dc int, m int) i32
+extern "gdi32.dll" fn CreateDIBSection(dc int, info ptr, use int, bits ptr, section, at int) int
+extern "gdi32.dll" fn BitBlt(dc, x, y, w, h, from, fx, fy, how int) i32
+extern "gdi32.dll" fn StretchBlt(dc, x, y, w, h, from, fx, fy, fw, fh, how int) i32
+extern "gdi32.dll" fn SetStretchBltMode(dc, m int) i32
 extern "gdi32.dll" fn GdiFlush() i32
-extern "dwmapi.dll" fn DwmGetWindowAttribute(h int, what int, v ptr, n int) i32
+extern "dwmapi.dll" fn DwmGetWindowAttribute(h, what int, v ptr, n int) i32
 extern "kernel32.dll" fn GetCurrentProcessId() i32
-extern "ole32.dll" fn CreateStreamOnHGlobal(h int, own int, out ptr) i32
+extern "ole32.dll" fn CreateStreamOnHGlobal(h, own int, out ptr) i32
 extern "ole32.dll" fn GetHGlobalFromStream(s int, out ptr) i32
 
 struct Monitor { area frame.Rect  primary bool }
 
-fn _on_monitor(m int, dc int, r int, s int) int {
+fn _on_monitor(m, dc, r, s int) int {
 	frame.push_event(s, 0, m, 0, "")
 	return 1
 }
@@ -112,7 +112,7 @@ fn open_windows() []Seen {
 // folha em que uma janela se desenha inteira antes.
 struct Sheet { dc int  picture int  before int  bits int  w int  h int  whole ?Sheet }
 
-fn sheet_new(w int, h int, depth int) ?Sheet {
+fn sheet_new(w, h, depth int) ?Sheet {
 	screen := GetDC(0)
 	at := sys.filled(8, [])
 	picture := CreateDIBSection(screen, sys.filled(44, [0, 40, 4, w, 8, -h, 12, depth << 16 | 1]), 0, at, 0, 0)
@@ -130,7 +130,7 @@ fn sheet_new(w int, h int, depth int) ?Sheet {
 }
 
 // A mesma folha enquanto o tamanho não muda; senão, outra no lugar dela.
-fn sheet_sized(old ?Sheet, w int, h int, depth int) ?Sheet {
+fn sheet_sized(old ?Sheet, w, h, depth int) ?Sheet {
 	if s := old {
 		if s.w == w && s.h == h { return s }
 		sheet_free(s)
@@ -146,7 +146,7 @@ fn sheet_free(s Sheet) {
 }
 
 // O tamanho que cabe em `mw` por `mh`, sem aumentar, e par: os gravadores de vídeo pedem.
-fn fit(w int, h int, mw int, mh int) frame.Rect {
+fn fit(w, h, mw, mh int) frame.Rect {
 	k := min(1.0, min(float(mw) / float(max(1, w)), float(mh) / float(max(1, h))))
 	return frame.Rect{w: max(2, int(float(w) * k) / 2 * 2), h: max(2, int(float(h) * k) / 2 * 2)}
 }

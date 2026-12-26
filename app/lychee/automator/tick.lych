@@ -39,15 +39,15 @@ fn _beat(d Desk, first str) {
 }
 
 // Numa thread que acaba: a memória de um pedido não fica com a que vive para sempre.
-fn _tell_to(port int, secret str, what str, done chan bool) {
+fn _tell_to(port int, secret, what str, done chan bool) {
 	if !guard.safe("o relógio dos fluxos", () => _tell_to_now(port, secret, what, done)) {
 		close(done)
 	}
 }
 
-fn _tell_to_now(port int, secret str, what str, done chan bool) { send(done, _tell(port, secret, what)) }
+fn _tell_to_now(port int, secret, what str, done chan bool) { send(done, _tell(port, secret, what)) }
 
-fn _tell_apart(port int, secret str, what str) bool {
+fn _tell_apart(port int, secret, what str) bool {
 	done := make(chan bool, 1)
 	wait(spawn(_tell_to, port, secret, what, done))
 	return recv(done, 0) or false
@@ -138,7 +138,7 @@ fn tick(d Desk, plugins []Plugin, first bool) ! {
 }
 
 // O que venceu entra na fila; devolve os compromissos a avisar.
-fn _collect(d Desk, b Book, flows bool, agenda bool, first bool) []Val {
+fn _collect(d Desk, b Book, flows, agenda, first bool) []Val {
 	now := now_ms()
 	for f in filter(b.flows, f => (flows && active(f))) {
 		if (next_run(f) or now + 1) <= now {
@@ -160,10 +160,10 @@ fn _collect(d Desk, b Book, flows bool, agenda bool, first bool) []Val {
 	return out
 }
 
-fn _wait_turn(b Book, flow str, via str, payload Val, now int) { append(list_at(b.v, "pending"), Obj({"flow_id": Txt(flow), "scheduled": Yes(via != ""), "at": Int(now), "via": Txt(via), "payload": payload})) }
+fn _wait_turn(b Book, flow, via str, payload Val, now int) { append(list_at(b.v, "pending"), Obj({"flow_id": Txt(flow), "scheduled": Yes(via != ""), "at": Int(now), "via": Txt(via), "payload": payload})) }
 
 // O fluxo que já espera a vez não entra de novo; os arquivos novos dele entram no mesmo disparo, em vez de se perderem.
-fn _queue(b Book, flow str, via str, payload Val, now int) {
+fn _queue(b Book, flow, via str, payload Val, now int) {
 	for p in list_at(b.v, "pending") {
 		if word(p, "flow_id") != flow { continue }
 		files := list_at(get(p, "payload"), "files")

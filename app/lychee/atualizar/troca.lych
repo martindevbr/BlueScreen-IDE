@@ -45,7 +45,7 @@ fn files_below(dir str) []str {
 	return out
 }
 
-fn _walk(dir str, at str, out []str, depth int) {
+fn _walk(dir, at str, out []str, depth int) {
 	if depth > 40 { return }
 	for e in win.list(dir) {
 		rel := at + e.name
@@ -54,7 +54,7 @@ fn _walk(dir str, at str, out []str, depth int) {
 	}
 }
 
-fn _at(dir str, rel str) str { return "${dir}\\${replace(rel, "/", "\\")}" }
+fn _at(dir, rel str) str { return "${dir}\\${replace(rel, "/", "\\")}" }
 
 fn read_plan(dir str) !?Plan {
 	if !win.exists(_plan_file(dir)) { return none }
@@ -75,7 +75,7 @@ fn read_plan_state(dir str) str {
 
 fn _write_plan(dir str, p Plan) ! { win.save(_plan_file(dir), json_encode(p))? }
 
-fn _move(from str, to str) ! {
+fn _move(from, to str) ! {
 	win.make_dirs(base.parent(to))?
 	// um antivírus ou o indexador segura um arquivo novo por instantes
 	for i in 0..4 {
@@ -95,7 +95,7 @@ fn installed(dir str) []str {
 }
 
 // Troca `dir` pelo que está em .bs-update\novo. Um erro no meio desfaz o que já foi trocado.
-fn swap(dir str, from str, to str) ! {
+fn swap(dir, from, to str) ! {
 	stage := "${work_dir(dir)}\\novo"
 	names := filter(files_below(stage), r => r != LIST)
 	if !contains(names, EXE) { fail "a versão nova não tem o ${EXE}" }
@@ -130,7 +130,7 @@ fn swap(dir str, from str, to str) ! {
 	_prune(dir, p.gone)
 }
 
-fn _do(dir str, p Plan, stage str, before str) ! {
+fn _do(dir str, p Plan, stage, before str) ! {
 	for r in p.gone { _move(_at(dir, r), _at(before, r))? }
 	for r in p.replaced {
 		if r == EXE {
@@ -168,7 +168,7 @@ fn undo(dir str) ! {
 }
 
 // O programa pode ser este mesmo, rodando: aí o Windows não deixa trocar por cima, mas deixa mudar de nome.
-fn _exe_back(dir str, old str) ! {
+fn _exe_back(dir, old str) ! {
 	at := _at(dir, EXE)
 	if (win.read_all_of(at) or "") == win.read_all_of(old)? { return }
 	win.move_over(old, at) catch e {
@@ -228,7 +228,7 @@ fn confirm(dir str) bool {
 	return true
 }
 
-fn refuse_version(dir str, version str) { win.save("${work_dir(dir)}\\recusada.txt", version) catch e { } }
+fn refuse_version(dir, version str) { win.save("${work_dir(dir)}\\recusada.txt", version) catch e { } }
 
 fn refused(dir str) str { return trim(win.read_all_of("${work_dir(dir)}\\recusada.txt") or "") }
 

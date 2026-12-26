@@ -61,7 +61,7 @@ fn _with_digits(s str) str {
 	return s
 }
 
-fn _made_up(field str, name str, family str) str {
+fn _made_up(field, name, family str) str {
 	if field == "cpf" {
 		t := _with_digits(_digits(9))
 		return "${t[..3]}.${t[3..6]}.${t[6..9]}-${t[9..]}"
@@ -88,7 +88,7 @@ fn _made_up(field str, name str, family str) str {
 		"nascimento": "${_zeros(_dice(28) + 1, 2)}/${_zeros(_dice(12) + 1, 2)}/${1960 + _dice(45)}",
 		"cep": "${_dice(89999) + 10000}-${_digits(3)}",
 		"endereco": "${_one_of("ruas")}, ${_dice(1900) + 10} - ${_one_of("cidades")}",
-		"empresa": _one_of("empresas")
+		"empresa": _one_of("empresas"),
 	}[field] or ""
 }
 

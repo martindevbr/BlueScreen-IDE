@@ -11,7 +11,7 @@ fn _store() !Store {
 	return Store{dir: dir, name: "Equipe <b>", hub: hub.hub_start()}
 }
 
-fn _drop(st Store, folder str, manifest str) ! {
+fn _drop(st Store, folder, manifest str) ! {
 	win.make_dirs("${st.dir}\\${folder}\\sub")?
 	win.save("${st.dir}\\${folder}\\plugin.json", manifest)?
 	win.save("${st.dir}\\${folder}\\ui.js", "// ${folder}")?
@@ -19,7 +19,7 @@ fn _drop(st Store, folder str, manifest str) ! {
 	win.save("${st.dir}\\${folder}\\.segredo", "x")?
 }
 
-fn _ask(st Store, path str, query str) !Json { return json_parse(handle(Request{method: "GET", path: path, query: query}, st)?.body)? }
+fn _ask(st Store, path, query str) !Json { return json_parse(handle(Request{method: "GET", path: path, query: query}, st)?.body)? }
 
 test "versões e nomes" {
 	for v in ["1", "1.0.0", "2.0-beta+3"] { assert valid_version(v) }

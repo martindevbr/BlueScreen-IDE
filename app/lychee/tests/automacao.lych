@@ -112,7 +112,7 @@ fn pick_kind(p str) str {
 	return "windows.command"
 }
 
-fn call(a App, method str, query str, headers map[str]str, body str) Response { return send_to(a, method, "/api/automator/hook?${query}", headers, body) }
+fn call(a App, method, query str, headers map[str]str, body str) Response { return send_to(a, method, "/api/automator/hook?${query}", headers, body) }
 
 fn endpoint(a App, t Tally) {
 	big := repeat("x", 40000)
@@ -301,9 +301,9 @@ fn between_runs(a App, t Tally) {
 	for f in [one, two] { api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${f}\"}") }
 }
 
-fn _write(file str, text str) { win.save(file, text) catch e { println(e) } }
+fn _write(file, text str) { win.save(file, text) catch e { println(e) } }
 
-fn _wait_lines(file str, want int, ms int) str {
+fn _wait_lines(file str, want, ms int) str {
 	until := time_ms() + ms
 	while time_ms() < until {
 		text := win.read_all_of(file) or ""

@@ -38,10 +38,10 @@ fn _certificates(dir str) ! {
 	_tool(["openssl", "x509", "-req", "-in", dir + "\\site.csr", "-CA", dir + "\\ca.pem", "-CAkey", dir + "\\ca.key", "-CAcreateserial", "-out", dir + "\\site.pem", "-days", "20", "-extfile", dir + "\\ext.txt"])?
 }
 
-fn _with(id str, kind str, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"olá\"}")},${node(id, kind, params)}" }
+fn _with(id, kind, params str) str { return "${node("t", "trigger.manual", "{\"sample\":\"olá\"}")},${node(id, kind, params)}" }
 
 // Um fluxo de um nó só; o que ele entregou.
-fn one(a App, kind str, params str) str {
+fn one(a App, kind, params str) str {
 	flow := save(a, "Prova de ${kind}", _with("n", kind, params), ["t:out>n"], false)
 	said := node_said(run_flow(a, flow, 60000), "n")
 	api(a, "automator/flows", "{\"action\":\"delete\",\"id\":\"${flow}\"}")
@@ -50,7 +50,7 @@ fn one(a App, kind str, params str) str {
 
 fn _q(s str) str { return automator.quoted(s) }
 
-fn sql(a App, text str, values str) str { return one(a, "db.query", "{\"kind\":\"postgres\",\"server\":\"127.0.0.1:${PG}\",\"database\":\"loja\",\"user\":\"app\",\"password\":\"{{cred:banco}}\",\"sql\":${_q(text)},\"values\":${values},\"max_rows\":3,\"timeout_s\":5}") }
+fn sql(a App, text, values str) str { return one(a, "db.query", "{\"kind\":\"postgres\",\"server\":\"127.0.0.1:${PG}\",\"database\":\"loja\",\"user\":\"app\",\"password\":\"{{cred:banco}}\",\"sql\":${_q(text)},\"values\":${values},\"max_rows\":3,\"timeout_s\":5}") }
 
 fn database(a App, t Tally) {
 	r := sql(a, "create table p (id serial primary key, nome text unique, preco numeric(10,2), em timestamptz, ok bool, d jsonb); create index on p (preco);", "[]")
@@ -75,7 +75,7 @@ fn database(a App, t Tally) {
 	check(t, "banco desligado", contains(r, "está fora do ar"), r)
 }
 
-fn ssh(a App, t Tally, dir str, user str, home str) {
+fn ssh(a App, t Tally, dir, user, home str) {
 	who := "\"host\":\"127.0.0.1\",\"port\":${SSH},\"user\":\"${user}\",\"key\":${_q(dir + "\\cliente")},\"password\":\"{{cred:chave}}\""
 	r := one(a, "ssh.run", "{${who},\"command\":\"echo ação; echo segunda linha\\necho aviso 1>&2; uname\",\"timeout_s\":30}")
 	check(t, "SSH: roda várias linhas com chave e senha da chave", contains(r, "ação\\nsegunda linha\\nLinux") && contains(r, "\"err\":\"aviso\"") && contains(r, "\"code\":0"), r)

@@ -9,7 +9,7 @@ fn _last_open(c Check, what str) {
 	if n > 0 { bad(c, c.open[n - 1].at, "'${what}' não fechado (${n})") }
 }
 
-fn css(s str, ext str) []Problem {
+fn css(s, ext str) []Problem {
 	c := Check{s: s, rule: "css"}
 	// o começo da última declaração sem ';', para o aviso
 	last := -1

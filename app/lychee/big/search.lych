@@ -11,7 +11,7 @@ struct _Hit { line int  col int  len int  text str  tcol int }
 
 struct _Found { hits []_Hit  total int  more bool }
 
-fn search(h hub.Hub, home str, path str, q work.Query) !str {
+fn search(h hub.Hub, home, path str, q work.Query) !str {
 	if q.text == "" { return base.json(_Found{}) }
 	m := work.matcher(q)?
 	v := view(h, home, path)?

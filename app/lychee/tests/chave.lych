@@ -13,11 +13,11 @@ fn with_key() str { return base.TEST_KEY + test_key() }
 
 fn keyed_get(url str) !Response { return http_fetch("GET", url, {H_KEY: test_key()}, "")? }
 
-fn keyed_post(url str, body str) !Response { return http_fetch("POST", url, {H_KEY: test_key(), "content-type": "text/plain"}, body)? }
+fn keyed_post(url, body str) !Response { return http_fetch("POST", url, {H_KEY: test_key(), "content-type": "text/plain"}, body)? }
 
 const H_PAGE = "x-bluescreen-chave"
 
-fn _first(url str, path str) !str {
+fn _first(url, path str) !str {
 	page := http_get(url + path)?.body
 	at := find(page, "data-chave=\"")
 	if at < 0 { fail "a página não traz a chave" }

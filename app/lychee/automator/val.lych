@@ -119,7 +119,7 @@ fn flag(p Val, key str) bool { return get(p, key) == Yes(true) }
 
 fn int_at(p Val, key str) int { return whole(get(p, key)) or 0 }
 
-fn int_in(p Val, key str, other int, lo int, hi int) int { return min(hi, max(lo, whole(get(p, key)) or other)) }
+fn int_in(p Val, key str, other, lo, hi int) int { return min(hi, max(lo, whole(get(p, key)) or other)) }
 
 fn list_at(p Val, key str) []Val { return items(get(p, key)) }
 
@@ -159,15 +159,15 @@ fn shaped_by(v Val, what str, form Val) !Val {
 
 // ---------- atalhos ----------
 
-fn pick[T](c bool, a T, b T) T {
+fn pick[T](c bool, a, b T) T {
 	if c { return a }
 	return b
 }
 
 // `a`, ou `b` quando ele está em branco.
-fn either(a str, b str) str { return pick(clean(a) != "", a, b) }
+fn either(a, b str) str { return pick(clean(a) != "", a, b) }
 
-fn add_all[T](xs []T, more []T) {
+fn add_all[T](xs, more []T) {
 	for x in more { append(xs, x) }
 }
 
@@ -180,7 +180,7 @@ fn first[T](xs []T) ?T { return nth(xs, 0) }
 
 fn last[T](xs []T) ?T { return nth(xs, len(xs) - 1) }
 
-fn plus[T](a []T, b []T) []T {
+fn plus[T](a, b []T) []T {
 	both := a[..]
 	add_all(both, b)
 	return both
@@ -200,7 +200,7 @@ fn folded(s str) str { return base.fold_case(s) }
 
 fn now_ms() int { return win.now_ms() }
 
-fn save_file(path str, data str) ! {
+fn save_file(path, data str) ! {
 	win.make_dirs(base.parent(path))?
 	win.save(path, data)?
 }

@@ -89,7 +89,7 @@ fn changes(exe str) []str {
 	return out
 }
 
-fn _ours(path str, exe str) bool { return base.same_file(nativo.link_target(path), exe) }
+fn _ours(path, exe str) bool { return base.same_file(nativo.link_target(path), exe) }
 
 // Um atalho com o nome que é do BlueScreen antigo, ou que não abre mais nada. Um que abre outro programa não é nosso.
 fn _of_old(path str) bool {
@@ -122,7 +122,7 @@ fn _plan(exe str, port int) _Place {
 	return p
 }
 
-fn take_place(home str, exe str) ! {
+fn take_place(home, exe str) ! {
 	if place_taken(home) { return }
 	why := take_problem(exe)
 	if why != "" { fail why }

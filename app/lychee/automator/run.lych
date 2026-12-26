@@ -29,7 +29,7 @@ struct Run {
 	hide []str
 }
 
-fn run_flow(w Worker, f Flow, id str, via str, payload Val, stack []str) Ending {
+fn run_flow(w Worker, f Flow, id, via str, payload Val, stack []str) Ending {
 	r := Run{w: w, f: f, id: id, payload: payload, trigger: via, stack: stack, feeds: map(f.nodes, n => filter(f.edges, e => e.to == n.id)), seen: Seen{input: Nil, vars: nothing()}, last: Nil, round: -1}
 	// o botão Executar segue pelo gatilho manual ou, sem ele, pelo primeiro que houver
 	if via == "" {

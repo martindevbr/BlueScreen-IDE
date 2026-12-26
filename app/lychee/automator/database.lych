@@ -48,7 +48,7 @@ fn _bare_sql(sql str) str {
 	return s
 }
 
-fn _postgres(p Val, sql str, values []Val, secs int, most int) !Val {
+fn _postgres(p Val, sql str, values []Val, secs, most int) !Val {
 	db := pg_open(postgres_url(p)?) catch e { fail _sql_refusal(e) }
 	pg_timeout(db, secs * 1000)
 	return finally(() => pg_close(db), () => _run_postgres(db, _bare_sql(sql), map(values, v => pick(v == Nil, PG_NULL, shown(v))), most)?) catch e { fail _sql_refusal(e) }
@@ -78,7 +78,7 @@ fn _run_postgres(db Pg, sql str, values []str, most int) !Val {
 	return _answer_rows(rows, -1, most)
 }
 
-fn _answer_rows(rows []map[str]str, affected int, most int) Val {
+fn _answer_rows(rows []map[str]str, affected, most int) Val {
 	list := map(rows[..min(most, len(rows))], r => val_parse(r["j"] or "") or Nil)
 	return Obj({"rows": Arr(list), "count": Int(len(list)), "affected": Int(affected), "more": Yes(len(rows) > most)})
 }

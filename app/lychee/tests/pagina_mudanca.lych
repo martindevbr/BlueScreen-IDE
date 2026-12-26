@@ -49,7 +49,7 @@ fn old_house(at str) ! {
 	write_file(at + "\\sdks.json", "{\"node\":${json_quote(at + "\\sdks\\node\\20.0.0")}}")?
 }
 
-fn _all(dir str, rel str, out map[str]str) ! {
+fn _all(dir, rel str, out map[str]str) ! {
 	for e in win.list(dir) {
 		at := "${dir}\\${e.name}"
 		if e.dir { _all(at, "${rel}${e.name}\\", out)? } else { out[rel + e.name] = win.read_all_of(at) catch why {

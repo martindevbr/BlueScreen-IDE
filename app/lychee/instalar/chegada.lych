@@ -50,7 +50,7 @@ fn _tell_old(port int, what str) bool {
 
 // Começa a chegada numa cópia à parte, que olha o programa abrir; quem chamou sai. `asked`: foi o antigo que nos abriu, a
 // pedido da pessoa e com tudo salvo. Sem isso, um antigo ainda aberto só vem para a frente.
-fn arrive(dir str, home str, port int, asked bool, more []str) ! {
+fn arrive(dir, home str, port int, asked bool, more []str) ! {
 	if !asked {
 		if o := _old_at(port) {
 			nativo.AllowSetForegroundWindow(o.pid)
@@ -87,7 +87,7 @@ fn run_arrival(args []str) {
 }
 
 // Num teste ninguém fecha a caixa.
-fn _tell(home str, text str) {
+fn _tell(home, text str) {
 	base.note(home, "chegada: ${text}")
 	if len(base.test_args()) == 0 { nativo.error_box(text) }
 }
@@ -105,7 +105,7 @@ fn _old_left(dir str, port int) bool {
 }
 
 // "" quando este programa ficou; senão, o que contar à pessoa.
-fn _settle_in(dir str, home str, port int, more []str) !str {
+fn _settle_in(dir, home str, port int, more []str) !str {
 	_inherit(home, "${dir}\\${atualizar.EXE}", port)?
 	cmd := ["${dir}\\${atualizar.EXE}"]
 	for m in more { append(cmd, m) }
@@ -124,7 +124,7 @@ fn _settle_in(dir str, home str, port int, more []str) !str {
 	return "A versão nova ${why}. O BlueScreen ${_LAST} voltou, com tudo como estava."
 }
 
-fn _go_back(dir str, home str) ! {
+fn _go_back(dir, home str) ! {
 	data := atualizar.fetch(_LAST_URL, _LAST_SIZE)?
 	if hex_encode(sha256(bytes(data))) != _LAST_SUM { fail "o pacote baixado não confere" }
 	atualizar.prepare(dir, data, _LAST)?
@@ -138,7 +138,7 @@ fn _go_back(dir str, home str) ! {
 
 // O lugar já é nosso: os atalhos, o "Abrir com" e a entrada em Aplicativos apontam para este arquivo. Falta a porta. Quem já
 // usava esta versão ao lado da antiga continua com a memória da página.
-fn _inherit(home str, exe str, port int) ! {
+fn _inherit(home, exe str, port int) ! {
 	if win.exists(_file(home)) { return }
 	_write(home, _Place{state: _HERE, port: port, exe: exe, inherited: true})?
 	if win.exists(home + "\\pagina.json") { win.save(home + "\\lembrar.txt", "1")? }
@@ -155,7 +155,7 @@ fn inherited(home str) bool {
 }
 
 // O desinstalador do antigo, que continua sendo o desta pasta, chama com --unregister antes de apagar o que conhece.
-fn unregister(dir str, home str) {
+fn unregister(dir, home str) {
 	exe := "${dir}\\${atualizar.EXE}"
 	kind := _sheets(exe)
 	shell.withdraw(kind)

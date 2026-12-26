@@ -1,7 +1,7 @@
 import "github.com/martindevbr/guarana/sys"
 import "../win"
 
-extern "kernel32.dll" "GetShortPathNameW" fn _short(path ptr, out ptr, size int) i32
+extern "kernel32.dll" "GetShortPathNameW" fn _short(path, out ptr, size int) i32
 
 test "o mesmo arquivo pelo nome curto" {
 	d := win.temp_dir("nome-bem-comprido")

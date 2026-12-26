@@ -5,12 +5,12 @@ import "github.com/martindevbr/guarana/sys"
 
 extern "kernel32.dll" {
 	"CloseHandle" fn _close(h int) int
-	"FormatMessageW" fn _format(flags int, src int, id int, lang int, buf ptr, n int, args int) i32
+	"FormatMessageW" fn _format(flags, src, id, lang int, buf ptr, n, args int) i32
 }
 
 // O texto em UTF-16 que começa em `at` e termina num zero (ou em `max` letras). Quase todo nome é ASCII, e aqui não custa uma
 // chamada ao Windows: uma pasta grande tem milhares.
-fn narrow_at(b []byte, at int, max int) str {
+fn narrow_at(b []byte, at, max int) str {
 	out := []
 	i := at
 	end := min(len(b) - 1, at + 2 * max)

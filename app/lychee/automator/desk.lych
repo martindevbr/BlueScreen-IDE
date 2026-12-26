@@ -150,7 +150,7 @@ fn await_run(d Desk, run str, ms int) bool {
 }
 
 // Conta uma chamada em `key` nos últimos `window` ms: 0 quando cabe no limite, senão quantos ms faltam para caber.
-fn count_call(d Desk, key str, window int, limit int) !int {
+fn count_call(d Desk, key str, window, limit int) !int {
 	return locked(d, "contas", fn() !int {
 		now := now_ms()
 		at := "automator:conta:${key}"
@@ -166,7 +166,7 @@ fn count_call(d Desk, key str, window int, limit int) !int {
 fn live_text(l Live) str { return pick(l.over != "", l.over, "${l.head[..max(1, len(l.head)) - 1]},\"nodes\":[${join(l.nodes, ",")}]}") }
 
 // Sem as threads, para um teste usar as funções daqui sem abrir o servidor.
-fn test_desk(home str, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), seed: hub.seed(), bell: make(chan int)} }
+fn test_desk(home, file str) Desk { return Desk{home: home, file: file, hub: hub.hub_start(), keep: make(chan Keep), seed: hub.seed(), bell: make(chan int)} }
 
 test "quem está rodando" {
 	d := test_desk("", "")

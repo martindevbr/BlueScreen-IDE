@@ -20,7 +20,7 @@ fn _text(b str) !str {
 }
 
 // As chaves da IDE, menos o que é só de lá: a marca da cópia (`bs.espelho`) e qualquer segredo da porta.
-fn page_memory(profile str, origin str) !map[str]str {
+fn page_memory(profile, origin str) !map[str]str {
 	all_ := read_db("${profile}\\EBWebView\\Default\\Local Storage\\leveldb")?
 	head := "_${origin}\x00"
 	out := {}

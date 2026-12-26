@@ -59,7 +59,7 @@ fn run_list(r Runs, dir str) str {
 	return recv(reply) or "[]"
 }
 
-fn run_read(r Runs, id int, from int) ?str {
+fn run_read(r Runs, id, from int) ?str {
 	if !hub.sprouted(r.seed) { return none }
 	reply := make(chan ?str)
 	send(r.inbox, About(id, Read(from, reply)))

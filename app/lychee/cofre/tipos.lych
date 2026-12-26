@@ -168,7 +168,7 @@ fn _entry(name str, j Json) Entry {
 }
 
 // Um cofre que não se lê é um erro, nunca "vazio": a gravação seguinte apagaria todos os segredos.
-fn load(home str, file str) !Store {
+fn load(home, file str) !Store {
 	s := Store{}
 	text := base.kept(home, file) catch e { fail "o cofre não pôde ser lido: ${e}" }
 	if text == "" {
@@ -178,7 +178,7 @@ fn load(home str, file str) !Store {
 	return store_of(text, file)?
 }
 
-fn store_of(text str, file str) !Store {
+fn store_of(text, file str) !Store {
 	s := Store{}
 	odd := "o cofre (${file}) está num formato inesperado; nada foi gravado"
 	j := json_parse(text) or fail odd
@@ -229,7 +229,7 @@ fn entry_of(s Store, name str) ?Entry {
 
 // O segredo que um plugin quer dizer com `name`: o de mesmo nome liberado para ele, ou o que ele recebeu com esse
 // apelido; sem nenhum dos dois, o de mesmo nome (para a mensagem de "sem permissão").
-fn find_for(s Store, plugin str, name str) ?Entry {
+fn find_for(s Store, plugin, name str) ?Entry {
 	exact := entry_of(s, name)
 	if e := exact {
 		if g := e.grants[plugin] {
@@ -244,7 +244,7 @@ fn find_for(s Store, plugin str, name str) ?Entry {
 	return exact
 }
 
-fn host_ok(pattern str, host str) bool {
+fn host_ok(pattern, host str) bool {
 	p := lower(trim(pattern))
 	h := lower(host)
 	if starts_with(p, "*.") { return h == p[2..] || ends_with(h, p[1..]) }

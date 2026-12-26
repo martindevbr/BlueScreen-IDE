@@ -4,9 +4,9 @@ import "std/net"
 
 extern "ws2_32.dll" {
 	"WSAStartup" fn _net_start(version int, data ptr) i32
-	"socket" fn _socket(family int, kind int, protocol int) int
-	"setsockopt" fn _socket_option(s int, level int, name int, value ptr, n int) i32
-	"sendto" fn _send_to(s int, data ptr, n int, flags int, to ptr, size int) i32
+	"socket" fn _socket(family, kind, protocol int) int
+	"setsockopt" fn _socket_option(s, level, name int, value ptr, n int) i32
+	"sendto" fn _send_to(s int, data ptr, n, flags int, to ptr, size int) i32
 	"closesocket" fn _close_socket(s int) i32
 	"WSAGetLastError" fn _net_error() i32
 }

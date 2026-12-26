@@ -6,7 +6,7 @@ fn _date_now(j Job) !Val {
 	return Txt(strftime(f, now_ms() + int_in(j.p, "offset_days", 0, -36500, 36500) * DAY) or fail wrong("formato de data inválido: ${f}"))
 }
 
-fn _zeros(n int, size int) str { return repeat("0", max(0, size - len(str(n)))) + str(n) }
+fn _zeros(n, size int) str { return repeat("0", max(0, size - len(str(n)))) + str(n) }
 
 // Os códigos de data de sempre (%d, %H, %A...); nomes em inglês, como os fluxos de hoje os recebem.
 fn strftime(f str, t int) !str {
@@ -27,7 +27,7 @@ fn strftime(f str, t int) !str {
 		"e": pad_left(str(d.day), 2), "k": pad_left(str(d.hour), 2), "l": pad_left(str(h12), 2), "j": _zeros(day_of_year(d), 3),
 		"B": month, "b": month[..3], "h": month[..3], "A": day, "a": day[..3], "w": str(d.weekday), "u": str((d.weekday + 6) % 7 + 1),
 		"V": two(iso_week(d).week), "G": str(iso_week(d).year), "F": date, "T": "${clock}:${two(d.second)}", "X": "${clock}:${two(d.second)}", "R": clock, "D": short, "x": short,
-		"s": str(_secs(t)), "f": _zeros(t - _secs(t) * 1000, 3) + "000000", "z": replace(zone, ":", ""), "Z": zone, "n": "\n", "t": "\t", "%": "%"
+		"s": str(_secs(t)), "f": _zeros(t - _secs(t) * 1000, 3) + "000000", "z": replace(zone, ":", ""), "Z": zone, "n": "\n", "t": "\t", "%": "%",
 	}
 	b := []
 	parts := split(replace(f, "%%", "%\0"), "%")
@@ -179,7 +179,7 @@ test "nós de dados" {
 		["math.calc", "{\"a\":20,\"op\":\"pct\",\"b\":200}", "{\"out\":10}"],
 		["math.calc", "{\"a\":1,\"op\":\"div\",\"b\":0}", "ERRO não dá para dividir"],
 		["list.dedupe", "{\"list\":[\"A\",\"a \",\"b\"]}", "{\"out\":[\"A\",\"b\"]}"],
-		["list.lookup", "{\"list\":[{\"c\":\"10\"}],\"field\":\"c\",\"equals\":\"10,0\"}", "{\"true\":{\"c\":\"10\"}}"]
+		["list.lookup", "{\"list\":[{\"c\":\"10\"}],\"field\":\"c\",\"equals\":\"10,0\"}", "{\"true\":{\"c\":\"10\"}}"],
 	]
 	for c in cases {
 		got := _run_test(c[0], c[1])

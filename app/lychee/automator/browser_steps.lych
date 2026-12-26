@@ -59,10 +59,10 @@ fn _appear(x Script, sel str) ! {
 
 fn _one_space(s str) str { return folded(join(split_words(replace(s, "\xC2\xA0", " ")), " ")) }
 
-fn words_in(hay str, needle str) bool { return contains(_one_space(hay), _one_space(needle)) }
+fn words_in(hay, needle str) bool { return contains(_one_space(hay), _one_space(needle)) }
 
 // Limpa o campo pelo setter nativo (React e afins percebem) e digita como o teclado faria.
-fn _type_into(x Script, on str, value str) ! {
+fn _type_into(x Script, on, value str) ! {
 	on_element(x.s.tab, on, embed("scripts/limpar.js"))?
 	cdp(x.s.tab, "Input.insertText", {"text": Txt(value)})?
 }
@@ -89,12 +89,12 @@ fn _ask_person(x Script, text str, field bool) !str {
 	fail oops(408, "ninguém respondeu em dez minutos")
 }
 
-fn _need_css(on str, why str) ! {
+fn _need_css(on, why str) ! {
 	if any(["texto", "rotulo", "rótulo"], p => starts_with(folded(on), p)) { fail wrong("${why}, use um seletor CSS (ex.: .item, table tr)") }
 }
 
 // O JavaScript dos passos que só mexem num elemento.
-fn _element_js(what str, value str) str {
+fn _element_js(what, value str) str {
 	if what == "click" { return embed("scripts/clicar.js") }
 	if what == "hover" { return embed("scripts/passar.js") }
 	if what == "scroll" { return "el.scrollIntoView({ block: 'center' }); return {};" }
@@ -197,7 +197,7 @@ fn _other_tab(x Script) ! {
 	}
 }
 
-fn _upload(x Script, on str, file str) ! {
+fn _upload(x Script, on, file str) ! {
 	if !win.regular(file) { fail wrong("não achei o arquivo ${file}") }
 	r := cdp(x.s.tab, "Runtime.evaluate", {"expression": Txt("(${find_js()})(${quoted(on)})")})?
 	cdp(x.s.tab, "DOM.setFileInputFiles", {"files": strs([file]), "objectId": get(get(r, "result"), "objectId")}) catch e { fail _bad_step("esse elemento não é um campo de arquivo (${reason(e)})") }
