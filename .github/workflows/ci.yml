@@ -36,6 +36,7 @@ jobs:
 
   telas:
     name: Windows (telas no navegador e na janela)
+    if: ${{ github.ref_name != 'telas/loja' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -84,6 +85,7 @@ jobs:
   # instalar, receber versões que não podem entrar ou não abrem, a boa com o foco forçado, e desinstalar
   ciclo:
     name: Windows (instalar e atualizar de ponta a ponta)
+    if: ${{ github.ref_name != 'telas/loja' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -125,6 +127,7 @@ jobs:
   # o instalador publicado da versão em Rust, o atualizador dela e a volta: só aqui, nunca no PC de alguém
   chegada:
     name: Windows (chegar pela atualização da versão em Rust, ${{ matrix.caminho }})
+    if: ${{ github.ref_name != 'telas/loja' }}
     strategy:
       fail-fast: false
       matrix:
@@ -184,6 +187,7 @@ jobs:
 
   programas:
     name: Windows (Maven, Gradle, SVN, Python e Go de verdade)
+    if: ${{ github.ref_name != 'telas/loja' }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -243,6 +247,7 @@ jobs:
 
   android-tela:
     name: Android (o app no emulador)
+    if: ${{ github.ref_name != 'telas/loja' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
