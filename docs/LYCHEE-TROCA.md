@@ -44,7 +44,7 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 
 | # | O quê | Quem sente | Tamanho |
 |---|---|---|---|
-| 1 | **Chegar pela atualização do antigo.** Feito, e passa no GitHub com o instalador da 2.6.3: fica no lugar dele, ou volta à 2.6.3. Ali o antigo se atualizou pelo repositório; o caminho dele pelos Releases, que termina na mesma troca de arquivos, ainda não foi rodado | todos os que já usam | P |
+| 1 | **Chegar pela atualização do antigo.** Feito, e passa no GitHub com o instalador da 2.6.3: fica no lugar dele, ou volta à 2.6.3. Os dois caminhos do antigo foram vistos: pelo repositório e pelos Releases, este com um api.github.com de mentira na máquina do teste | todos os que já usam | P |
 | 2 | **Atualizar pelo repositório.** Feito, e passa no mesmo teste | quem instalou do código | feito |
 | 3 | **App do Android.** Feito: HTTPS, com a impressão do certificado conferida pela pessoa; passa no emulador. Falta um celular de verdade e um segundo olhar no tratamento do certificado ([o que falta para sair do Java](CELULAR.md)) | quem usa pelo celular | P |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
