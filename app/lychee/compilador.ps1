@@ -2,8 +2,8 @@
 # usa o que está em app\target\compilador. Para trocar de versão, mude as duas linhas abaixo (a soma está no SHA256SUMS
 # do Release do Lychee).
 $ErrorActionPreference = 'Stop'
-$ver = '0.46.0'
-$sum = '8a26c15272e39009def445e471188147fad06edb79c84fd64939bd50ab24cdb9'
+$ver = '0.48.0'
+$sum = '55cd0fbe984ca50e8d65bd2e50265cfb6619163c15ea523402e0de83372b992b'
 
 $dir = Join-Path $PSScriptRoot "..\target\compilador\$ver"
 $zip = Join-Path $dir 'lychee.zip'
