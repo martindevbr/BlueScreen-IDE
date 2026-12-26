@@ -64,6 +64,9 @@ fn _check(app App, fresh bool) str {
 fn _offer(r Req) str {
 	app := r.app
 	if hub.get(app.hub, "em-prova") != none {
+		// pode chegar antes do pedido da sessão, e vale o mesmo: a página está de pé. Sem o sinal, quem olha a prova
+		// desfaria uma versão boa
+		atualizar.mark_alive(_installed_dir(), app.home)
 		hub.drop(app.hub, "em-prova")
 		if atualizar.confirm(_installed_dir()) { base.note(app.home, "atualização: a versão ${app.version} abriu bem e fica") }
 	}

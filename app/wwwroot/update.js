@@ -130,7 +130,7 @@ bs.actions.add({ label: 'Procurar atualizações do BlueScreen', icon: IC.up, ru
 // quem deixa a IDE aberta o dia todo também recebe: pergunta de novo a cada 30 min e ao voltar para a janela
 // (no máximo a cada 15 min; o núcleo guarda a resposta por 10 min e o GitHub limita as consultas)
 if (!bs.doc) {
-  let last = 0;
+  let last = Date.now(); // a janela ganha o foco ao abrir, antes de a página começar: a primeira pergunta é a dos 6 s
   const again = (ms) => { if (U.poll || Date.now() - last < ms) return; last = Date.now(); check(true); };
   setTimeout(() => { last = Date.now(); check(false); }, 6000);
   setInterval(() => again(25 * 60e3), 30 * 60e3);
