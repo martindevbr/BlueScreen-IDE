@@ -44,9 +44,9 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 
 | # | O quê | Quem sente | Tamanho |
 |---|---|---|---|
-| 1 | **Chegar pela atualização do antigo.** Hoje a versão nova abre ao lado da antiga, que segue aberta; acha que roda do código-fonte; muda o endereço para a porta 4790; e "Desinstalar" abre a IDE | todos os que já usam | M |
-| 2 | **Atualizar pelo repositório.** Quem compila do código tinha `git pull`, compilação e reinício dentro da IDE; agora é à mão | quem instalou do código | M |
-| 3 | **App do Android.** Só fala HTTP e procura na porta 4748. Hoje é preciso ligar "Sem criptografia" e digitar o endereço | quem usa pelo celular | M |
+| 1 | **Chegar pela atualização do antigo.** Feito, e passa no GitHub com o instalador da 2.6.3: fica no lugar dele, ou volta à 2.6.3. Ali o antigo se atualizou pelo repositório; o caminho dele pelos Releases, que termina na mesma troca de arquivos, ainda não foi rodado | todos os que já usam | P |
+| 2 | **Atualizar pelo repositório.** Feito, e passa no mesmo teste | quem instalou do código | feito |
+| 3 | **App do Android.** Feito: HTTPS, com a impressão do certificado conferida pela pessoa; passa no emulador. Falta um celular de verdade e um segundo olhar no tratamento do certificado ([o que falta para sair do Java](CELULAR.md)) | quem usa pelo celular | P |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
 | 5 | 5 MB a mais de memória parado, 2 a 5 ms a mais em algumas buscas, 60 ms no resumo de 30 arquivos de uma vez e 55 ms ao abrir um worktree | ninguém nota | M |
 | 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
