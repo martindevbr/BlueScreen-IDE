@@ -1,0 +1,10 @@
+// A lista do que é do programa, na pasta dele: quem só extrai o zip também se atualiza e se desinstala.
+//   lychee run listar.lych <pasta>
+
+import "std/fs"
+import "../atualizar"
+
+fn main() ! {
+	dir := args()[0]
+	write_file("${dir}\\${atualizar.LIST}", join(filter(atualizar.files_below(dir), r => r != atualizar.LIST), "\n") + "\n")?
+}

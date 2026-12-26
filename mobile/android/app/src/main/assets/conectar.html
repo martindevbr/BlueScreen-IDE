@@ -39,6 +39,13 @@ input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; font: 16px ui-mono
 input:focus { outline: none; border-color: var(--accent); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 15px system-ui, Roboto, sans-serif; }
 .btn.ghost { background: none; color: var(--accent-2); border-color: var(--line); width: 100%; margin-top: 10px; }
+.cf { margin: 0; font-size: 14px; }
+#conferir { border-color: var(--accent); }
+#conferir.mudou { border-color: var(--err); }
+#conferir.mudou h2 { color: var(--err); }
+#cfPrint { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); font: 13px/1.7 ui-monospace, 'Roboto Mono', monospace; overflow-wrap: anywhere; user-select: text; }
+.dois { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.dois .btn.ghost { margin-top: 0; }
 .msg { color: var(--err); font-size: 13px; min-height: 0; margin: 6px 2px 0; }
 .help { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0; }
 .help b { color: var(--fg); font-weight: 600; }
@@ -56,6 +63,13 @@ footer { text-align: center; color: var(--muted); font-size: 12px; }
   </div>
 
   <div class="card err" id="erro" role="alert" hidden><b>Não conectou</b><span id="erroTxt"></span></div>
+
+  <section class="card" id="conferir" role="alertdialog" aria-labelledby="cfT" hidden>
+    <h2 id="cfT"></h2>
+    <p class="cf" id="cfTxt"></p>
+    <code id="cfPrint" hidden></code>
+    <div class="dois"><button class="btn ghost" id="cfNao" type="button">Cancelar</button><button class="btn" id="cfSim" type="button"></button></div>
+  </section>
 
   <section class="card" id="salvos" hidden>
     <h2>Neste celular</h2>
@@ -87,7 +101,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; }
   const $ = (s) => document.querySelector(s);
   const app = window.BSApp;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const host = (u) => String(u).replace(/^http:\/\//, '').replace(/:4748$/, '');
+  const host = (u) => String(u).replace(/^https?:\/\//, '').replace(/:(4748|4791)$/, '');
   const ICON_PC = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
   const ICON_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
@@ -101,7 +115,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; }
     $('#msg').textContent = r || 'Conectando…';
   }
   function linha(pc, lixeira) {
-    const titulo = pc.nome || host(pc.url), sub = [pc.nome ? host(pc.url) : '', pc.projeto].filter(Boolean).join(' · ');
+    const titulo = pc.nome || host(pc.url), sub = [pc.nome ? host(pc.url) : '', pc.projeto, /^http:/.test(pc.url) ? 'sem criptografia' : ''].filter(Boolean).join(' · ');
     const el = document.createElement('div');
     el.className = 'pc';
     el.innerHTML = `<div class="ic">${ICON_PC}</div><div class="t"><b>${esc(titulo)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`
@@ -111,6 +125,29 @@ footer { text-align: center; color: var(--muted); font-size: 12px; }
     if (lixeira) el.querySelector('.x').onclick = () => { app.esquecer(pc.url); salvos(); };
     return el;
   }
+  // o PC respondeu, mas este celular ainda não o conhece
+  window.bsPendente = () => {
+    let p = null;
+    try { p = JSON.parse(app ? app.pendente() : ''); } catch {}
+    const card = $('#conferir');
+    card.hidden = !p;
+    if (!p) return;
+    $('#msg').textContent = '';
+    const pc = host(p.url);
+    card.classList.toggle('mudou', p.mudou);
+    $('#cfT').textContent = p.mudou ? 'O PC se apresentou diferente' : p.impressao ? 'É este o seu PC?' : 'Sem criptografia';
+    $('#cfTxt').textContent = p.mudou
+      ? `O certificado de ${pc} não é o que você aceitou. Outro aparelho pode estar no lugar do PC. Só siga se a impressão for a que aparece agora nas Configurações do BlueScreen, em Rede local:`
+      : p.impressao ? `Compare com a impressão que aparece nas Configurações do BlueScreen em ${pc}, em Rede local:`
+      : `${pc} fala sem criptografia: quem estiver nesta rede pode ver o PIN e tudo o que você abrir. Siga só numa rede em que você confia.`;
+    $('#cfPrint').hidden = !p.impressao;
+    $('#cfPrint').textContent = p.impressao;
+    $('#cfSim').textContent = p.impressao ? 'É igual, abrir' : 'Abrir assim';
+    const fim = (sim) => { card.hidden = true; if (sim) $('#msg').textContent = 'Conectando…'; app.responder(p.url, sim); };
+    $('#cfSim').onclick = () => fim(true);
+    $('#cfNao').onclick = () => fim(false);
+    card.scrollIntoView({ block: 'nearest' });
+  };
   function salvos() {
     let l = [];
     try { l = JSON.parse(app ? app.pcs() : '[]'); } catch {}
@@ -141,6 +178,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; }
   $('#form').onsubmit = (e) => { e.preventDefault(); abrir($('#ip').value || $('#ip').placeholder.replace(/^192\.168\.0\.10$/, '')); };
   salvos();
   procurar();
+  bsPendente();
 })();
 </script>
 </body>

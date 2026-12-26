@@ -90,10 +90,11 @@ fn named_programs(dir str) []str {
 // O ambiente de uma consulta em `dir`. Pelo ambiente, e não por "-c nome=valor": um nome com = no meio seria lido errado.
 // `online`: pode falar com um remoto, e só pelos jeitos de sempre.
 fn _quiet_env(dir str, online bool) map[str]str {
-	r := _tool("git", ["-c", _NO_BARE, "config"], dir, ["--includes", "--show-scope", "-z", "--list"], QUERY)
+	c := _Config{}
+	if !_is_plain(dir) { c = _read_config(_tool("git", ["-c", _NO_BARE, "config"], dir, ["--includes", "--show-scope", "-z", "--list"], QUERY).out) }
 	e := {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 	if online { e["GIT_ALLOW_PROTOCOL"] = "file:git:http:https:ssh" }
-	list := _tamed(_read_config(r.out))
+	list := _tamed(c)
 	e["GIT_CONFIG_COUNT"] = "${len(list)}"
 	for i, s in list {
 		e["GIT_CONFIG_KEY_${i}"] = s.key

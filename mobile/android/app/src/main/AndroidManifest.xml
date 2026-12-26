@@ -26,7 +26,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- bluescreen://abrir?url=http://192.168.0.10:4748 (botão "Já tenho o app" da página /instalar) -->
+            <!-- bluescreen://abrir?url=https://192.168.0.10:4791 (botão "Já tenho o app" da página /instalar) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

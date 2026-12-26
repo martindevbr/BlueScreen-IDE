@@ -32,11 +32,37 @@ fn read_part(path str, at int, n int) str {
 	return text
 }
 
+// O que há em cada pasta até `depth` níveis abaixo da raiz, lidas várias ao mesmo tempo. `most`: arquivos demais param a
+// descida. As pastas ignoradas ficam de fora; as que são só um atalho aparecem, mas não se entra nelas.
+fn folders_below(project str, depth int, most int) map[str][]win.Entry {
+	dirs := {}
+	level := [""]
+	total := 0
+	for d in 0..depth + 1 {
+		if len(level) == 0 { break }
+		lists := base.together(project, level, cpus(), (project, rel) => filter(win.list(on_disk(project, rel)), e => !ignored(e.name)))
+		next := []
+		for i, rel in level {
+			dirs[rel] = lists[i]
+			for e in lists[i] {
+				if !e.dir { total += 1 } else if !e.link && total <= most { append(next, under(rel, e.name)) }
+			}
+		}
+		level = next
+	}
+	return dirs
+}
+
 // O modelo vale por um minuto; `fresh` lê o disco de novo.
-fn model_of(h hub.Hub, project str, fresh bool) Model {
+fn model_of(h hub.Hub, project str, fresh bool) Model { return model_from(h, project, fresh, make(map[str][]win.Entry)) }
+
+// `dirs`: as pastas que quem chama já leu.
+fn model_from(h hub.Hub, project str, fresh bool, dirs map[str][]win.Entry) Model {
 	return json_decode[Model](hub.kept(h, "modelo:${base.fold_case(project)}", 60000, fresh, () => {
 		m := Model{}
-		_scan(project, m, "", 0)
+		all_ := dirs
+		if len(all_) == 0 { all_ = folders_below(project, _DEEP, 100000) }
+		_scan(project, m, all_, "", 0)
 		return json_encode(m)
 	})) or Model{}
 }
@@ -100,8 +126,11 @@ fn _has_java(dir str, depth int) bool {
 	return any(list, e => !e.dir && contains(["java", "kt", "groovy", "scala"], lower(base.extension(e.name)))) || any(list, e => e.dir && !e.link && !ignored(e.name) && _has_java("${dir}\\${e.name}", depth + 1))
 }
 
-fn _scan(project str, m Model, rel str, depth int) {
-	list := win.list(base.join(project, rel))
+// Até onde se procuram módulos.
+const _DEEP = 3
+
+fn _scan(project str, m Model, dirs map[str][]win.Entry, rel str, depth int) {
+	list := dirs[rel] or []
 	names := {}
 	for e in list { names[e.name] = true }
 	kind := ""
@@ -110,9 +139,9 @@ fn _scan(project str, m Model, rel str, depth int) {
 	}
 	if kind != "" && rel != "" { m.modules[rel] = kind }
 	if (kind != "" && kind != "node") || rel == "" { _module_roots(project, m, rel, names) }
-	if depth >= 3 { return }
+	if depth >= _DEEP { return }
 	for e in list {
 		r := under(rel, e.name)
-		if e.dir && !e.link && !ignored(e.name) && e.name[0] != '.' && root_of(m, r) == none { _scan(project, m, r, depth + 1) }
+		if e.dir && !e.link && !ignored(e.name) && e.name[0] != '.' && root_of(m, r) == none { _scan(project, m, dirs, r, depth + 1) }
 	}
 }

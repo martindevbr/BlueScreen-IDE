@@ -246,8 +246,10 @@ fn _ide(x Start, window bool, web bool) {
 	base.note(x.home, "BlueScreen ${VERSION}  ▸  http://127.0.0.1:${x.port}  (${time_ms() - started} ms)")
 	base.note(x.home, "pasta: ${x.root}")
 	here := base.parent(base.absolute(exe_path(), x.dir))
-	if atualizar.on_trial(here) { hub.put(app.hub, "em-prova", "1", 1000000000000) }
-	atualizar.tidy(here)
+	if atualizar.on_trial(here) || env(instalar.ON_TRIAL) != none { hub.put(app.hub, "em-prova", "1", 1000000000000) }
+	// na chegada, a cópia que nos olha está nessa pasta
+	if env(instalar.ON_TRIAL) == none { atualizar.tidy(here) }
+	win.unset_env(instalar.ON_TRIAL)
 	instalar.note_version(here, VERSION)
 	query := ""
 	if instalar.moved_address(x.home) { query = "?lembrar=1" }
@@ -332,6 +334,16 @@ fn _settle(home str, a []str) {
 	}
 }
 
+// Quem nos abriu foi a atualização do BlueScreen antigo, ou a pessoa depois dela: uma cópia cuida da chegada.
+fn _arrives(home str) bool {
+	asked := env("BLUESCREEN_REPLACE") != none
+	win.unset_env("BLUESCREEN_REPLACE")
+	dir := base.parent(base.absolute(exe_path(), home))
+	if !instalar.arriving(dir) || env(instalar.ON_TRIAL) != none { return false }
+	instalar.arrive(dir, home, parse_int(env("BLUESCREEN_PORT") or "") or 4747, asked, args()) catch e { _fatal(home, "A versão nova não conseguiu começar: ${e}") }
+	return true
+}
+
 fn main() {
 	nativo.system_dlls_only()
 	if automator.helper() { return }
@@ -341,7 +353,7 @@ fn main() {
 	// o de teste vai junto quando este programa se abre de novo
 	a := filter(args(), x => !starts_with(x, base.TEST_KEY))
 	if len(a) > 0 && a[0] == atualizar.GUARD {
-		atualizar.guard(a[1..])
+		atualizar.guard(append(a[1..][..], base.test_args()...))
 		return
 	}
 	if len(a) == 3 && a[0] == "--remover" {
@@ -356,6 +368,14 @@ fn main() {
 		instalar.run_change(_home(here), a[1..])
 		return
 	}
+	if len(a) > 0 && a[0] == instalar.ARRIVE {
+		instalar.run_arrival(append(a[1..][..], base.test_args()...))
+		return
+	}
+	if contains(a, "--unregister") {
+		instalar.unregister(base.parent(base.absolute(exe_path(), "C:\\")), _home(here))
+		return
+	}
 	if contains(a, instalar.BACK) {
 		_give_back(_home(here))
 		return
@@ -366,6 +386,7 @@ fn main() {
 	}
 	entry.only_for_tests()
 	home := _home(here)
+	if _arrives(home) { return }
 	usual := parse_int(env("BLUESCREEN_PORT") or "") or (instalar.place_port(home) or 4790)
 	// num teste, a porta dele é a de antes de tomar o lugar
 	if (env("BLUESCREEN_INSTALAR_TESTE") or "") != "" { usual = instalar.place_port(home) or usual }

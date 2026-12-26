@@ -104,7 +104,8 @@ fn _size_text(n int) str {
 
 struct _Row { key str  title str  what str  there str  why str }
 
-struct _State { from str  open bool  items []_Row  asleep int  done Json }
+// `gone`: este BlueScreen entrou no lugar do antigo, que não existe mais.
+struct _State { from str  gone bool  open bool  items []_Row  asleep int  done Json }
 
 // O antigo está aberto: a janela dele segura o perfil, e o programa aparece entre os que rodam. Copiar assim pode trazer
 // um arquivo pela metade.
@@ -121,9 +122,10 @@ fn state_json(m Move) str {
 			r.why = base.oops_of(e).text
 			""
 		}
+		if p[0] == "flows" && instalar.inherited(m.site.home) { r.what = "os ligados continuam ligados" }
 		if r.there != "" || r.why != "" { append(rows, r) }
 	}
-	return base.json(_State{from: m.old.from, open: is_open(m.old), items: rows, asleep: len(automator.asleep(m.desk)), done: json_parse(base.kept_quietly(_record(m.site.home))) or JNull})
+	return base.json(_State{from: m.old.from, gone: instalar.inherited(m.site.home), open: is_open(m.old), items: rows, asleep: len(automator.asleep(m.desk)), done: json_parse(base.kept_quietly(_record(m.site.home))) or JNull})
 }
 
 // Se há de onde trazer e ainda não se trouxe nem se recusou: a tela de boas-vindas oferece.
@@ -137,7 +139,7 @@ fn bring(m Move, key str) !Brought {
 	auto := f + "\\automation.json"
 	if key == "settings" { b.list = _settings(m)? } else if key == "page" {
 		b.page = page_memory(m.old.profile, m.old.origin) catch e { fail base.oops(409, "a memória da janela antiga não deu para ler (${e}); feche o BlueScreen antigo e tente de novo") }
-	} else if key == "choices" { b.list = plugins.take_choices(m.site, f)? } else if key == "data" { b.list = plugins.take_data(m.site, f, _pace(m, map(filter(win.list(f + "\\plugin-data"), e => (e.dir && !e.link && len(win.list("${m.site.home}\\plugin-data\\${e.name}")) == 0)), e => "${f}\\plugin-data\\${e.name}"))?)? } else if key == "plugins" { b.list = plugins.take_plugins(m.site, f)? } else if key == "vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? } else if key == "creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? } else if key == "flows" { b.list = automator.take_flows(m.desk, auto)? } else if key == "agenda" { b.list = automator.take_agenda(m.desk, auto)? } else if key == "history" { b.list = automator.take_history(m.desk, auto)? } else if key == "browser" {
+	} else if key == "choices" { b.list = plugins.take_choices(m.site, f)? } else if key == "data" { b.list = plugins.take_data(m.site, f, _pace(m, map(filter(win.list(f + "\\plugin-data"), e => (e.dir && !e.link && len(win.list("${m.site.home}\\plugin-data\\${e.name}")) == 0)), e => "${f}\\plugin-data\\${e.name}"))?)? } else if key == "plugins" { b.list = plugins.take_plugins(m.site, f)? } else if key == "vault" { b.list = cofre.take_in(m.vault, f + "\\vault.json")? } else if key == "creds" { b.list = automator.take_creds(m.desk, f + "\\automator-credentials.json")? } else if key == "flows" { b.list = _flows(m, auto)? } else if key == "agenda" { b.list = automator.take_agenda(m.desk, auto)? } else if key == "history" { b.list = automator.take_history(m.desk, auto)? } else if key == "browser" {
 		at := f + "\\automator-navegador"
 		b.list = [_folder(at, automator.browser_dir(m.desk.file), "perfil do navegador", _pace(m, filter([at], _d => len(win.list(automator.browser_dir(m.desk.file))) == 0))?)]
 	} else if key == "sdks" { b.list = _kits(m)? } else if key == "deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) } else { fail base.oops(400, "não sei trazer \"${key}\"") }
@@ -160,6 +162,17 @@ fn _write_down(m Move, b Brought) {
 	delete(done, "refused")
 	done[b.key] = JObj({"at": JNum(float(unix_time()) * 1000.0), "came": JNum(float(n)), "of": JNum(float(all_))})
 	base.keep(_record(home), json_text(JObj(done))) catch e { base.note(home, "mudanca.json: ${e}") }
+}
+
+// Sem o antigo não há quem rode os mesmos fluxos: os ligados chegam ligados.
+fn _flows(m Move, file str) ![]base.Moved {
+	list := automator.take_flows(m.desk, file)?
+	if !instalar.inherited(m.site.home) { return list }
+	automator.wake(m.desk)?
+	return map(list, fn(x base.Moved) base.Moved {
+		if x.done { return base.came(x.name, "") }
+		return x
+	})
 }
 
 fn _settings(m Move) ![]base.Moved {

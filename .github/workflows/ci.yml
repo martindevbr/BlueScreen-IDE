@@ -18,7 +18,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# um ramo telas/... roda só as telas
+# um ramo telas/... roda só as telas e a chegada
 jobs:
   windows:
     name: Windows (testes ${{ matrix.parte }}/3)
@@ -81,6 +81,26 @@ jobs:
             target/janela.txt
           retention-days: 5
 
+  # o instalador publicado da versão em Rust, o atualizador dela e a volta: só aqui, nunca no PC de alguém
+  chegada:
+    name: Windows (chegar pela atualização da versão em Rust)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: ./app/lychee/tests/chegada.ps1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chegada
+          path: ${{ runner.temp }}/chegada/*.png
+          retention-days: 5
+
   pacote:
     name: Windows (compilação e pacote)
     if: ${{ !startsWith(github.ref_name, 'telas/') }}
@@ -115,6 +135,52 @@ jobs:
           name: BlueScreen-android-teste
           path: mobile/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 7
+
+  programas:
+    name: Windows (Maven, Gradle, SVN, Python e Go de verdade)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar e rodar
+        shell: pwsh
+        run: |
+          choco install sliksvn -y --no-progress | Select-Object -Last 3
+          $env:PATH += ";$env:ProgramFiles\SlikSvn\bin"
+          & svn --version --quiet; if ($LASTEXITCODE) { throw 'sem svn' }
+          $l = & ./app/lychee/compilador.ps1
+          ./app/lychee/montar.ps1 -Lychee $l
+          Push-Location app/lychee/tests; & $l get; Pop-Location
+          & $l run app/lychee/tests/programas.lych app/target/lychee/bluescreen.exe "$env:RUNNER_TEMP\programas"
+          exit $LASTEXITCODE
+
+  android-tela:
+    name: Android (o app no emulador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Testes e APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -q testReleaseUnitTest lintRelease assembleRelease
+      - name: No emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          python3 mobile/android/emulador.py mobile/android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/emulador"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-tela
+          path: ${{ runner.temp }}/emulador/*.png
+          retention-days: 5
 
   ios:
     name: iOS (app instalável)

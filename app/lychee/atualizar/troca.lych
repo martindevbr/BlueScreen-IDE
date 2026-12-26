@@ -232,6 +232,12 @@ fn refuse_version(dir str, version str) { win.save("${work_dir(dir)}\\recusada.t
 
 fn refused(dir str) str { return trim(win.read_all_of("${work_dir(dir)}\\recusada.txt") or "") }
 
+// Esquece a troca e a lista: a pasta deixa de ser desta versão.
+fn forget(dir str) {
+	for f in [_plan_file(dir), "${work_dir(dir)}\\pronta.txt", "${dir}\\${LIST}"] { win.erase(f) }
+	win.delete_all("${work_dir(dir)}\\antes")
+}
+
 // Desinstalar: os arquivos da lista e a pasta de trabalho da atualização. O que a pessoa pôs ali fica.
 fn remove_installed(dir str, files []str) {
 	for r in files { win.erase(_at(dir, r)) }

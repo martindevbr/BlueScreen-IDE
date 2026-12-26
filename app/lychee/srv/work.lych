@@ -4,6 +4,7 @@ import "std/http"
 import "std/json"
 import "github.com/martindevbr/guarana/dialogs"
 import "../base"
+import "../guard"
 import "../lint"
 import "../plugins"
 import "../vcs"
@@ -27,7 +28,16 @@ fn _tree(r Req) !str {
 
 fn _overview(r Req) !str {
 	dir := project(r)?
-	return work.overview(r.app.hub, r.app.watcher, dir, base.list_of(map(tasks.detect(dir, "").systems, tasks.system_json)), _tmp(r.app))?
+	// os sistemas de build saem de outra leitura do disco, ao mesmo tempo que o índice
+	systems := make(chan str, 1)
+	spawn(_systems, dir, systems)
+	work.index_of(r.app.hub, r.app.watcher, dir, false, _tmp(r.app))?
+	return work.overview(r.app.hub, r.app.watcher, dir, recv(systems) or "[]", _tmp(r.app))?
+}
+
+fn _systems(dir str, out chan str) {
+	guard.safe("os sistemas de build", () => { send(out, base.list_of(map(tasks.detect(dir, "").systems, tasks.system_json))) })
+	close(out)
 }
 
 fn _watch(r Req) !str {

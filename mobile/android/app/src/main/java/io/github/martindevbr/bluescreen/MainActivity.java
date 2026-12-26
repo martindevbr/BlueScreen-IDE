@@ -9,6 +9,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Insets;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +20,7 @@ import android.util.Base64;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -44,7 +47,6 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
@@ -55,7 +57,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * O BlueScreen no Android: uma tela de conexão (assets/conectar.html) e, depois de escolher o PC, a própria IDE do
- * PC (http://ip:4748) em tela cheia. Nada da IDE roda no celular: o app guarda os PCs, acha o BlueScreen na rede
+ * PC (https://ip:4791) em tela cheia. Nada da IDE roda no celular: o app guarda os PCs, acha o BlueScreen na rede
  * (anúncio UDP 4749 do pacote rede, e uma varredura da sub-rede como reserva) e cuida do que o navegador comum não faz
  * bem: tela cheia com as barras do sistema, voltar, arquivos para enviar e baixar e o link bluescreen://abrir.
  */
@@ -67,9 +69,11 @@ public class MainActivity extends Activity {
 
     WebView web;
     SharedPreferences prefs;
-    /** PC aberto agora ("http://ip:porta"), ou null na tela de conexão */
+    /** PC aberto agora ("https://ip:porta"), ou null na tela de conexão */
     volatile String servidor;
     volatile boolean naConexao = true;
+    /** o PC achado que espera a pessoa conferir a impressão (ou aceitar ir sem criptografia) */
+    volatile Sonda.Achado pendente;
     ValueCallback<Uri[]> arquivos;
     long voltouEm;
     final ExecutorService fila = Executors.newCachedThreadPool();
@@ -116,7 +120,7 @@ public class MainActivity extends Activity {
         if (!abrirDoLink(getIntent())) {
             // abrir pelo ícone: volta direto para o último PC (se ele não responder, a tela de conexão aparece com o erro)
             String ultimo = prefs.getString("ultimo", null);
-            if (ultimo != null) abrir(ultimo); else conectar(null);
+            if (ultimo != null) voltarA(ultimo); else conectar(null);
         }
     }
 
@@ -126,14 +130,65 @@ public class MainActivity extends Activity {
         abrirDoLink(intent);
     }
 
-    /** bluescreen://abrir?url=http://192.168.0.10:4748 */
+    /** bluescreen://abrir?url=https://192.168.0.10:4791 */
     boolean abrirDoLink(Intent it) {
         Uri d = it == null ? null : it.getData();
         if (d == null || !"bluescreen".equals(d.getScheme())) return false;
         String u = Enderecos.normalizar(d.getQueryParameter("url"));
         if (u == null) { conectar("O link não tem um endereço de PC válido."); return true; }
-        abrir(u);
+        voltarA(u);
         return true;
+    }
+
+    // ---------- o certificado de cada PC ----------
+    /** a impressão aceita para esta origem, ou null */
+    String aceita(String origem) {
+        try { return new JSONObject(prefs.getString("impressoes", "{}")).optString(origem, null); } catch (Exception e) { return null; }
+    }
+
+    synchronized void aceitar(String origem, String impressao) {
+        try {
+            JSONObject o = new JSONObject(prefs.getString("impressoes", "{}"));
+            if (impressao == null) o.remove(origem); else o.put(origem, impressao);
+            prefs.edit().putString("impressoes", o.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Um PC conhecido abre direto; de um endereço ainda sem impressão aceita, procura-se antes o que responde lá. */
+    void voltarA(String origem) {
+        if (origem.startsWith("https://") && aceita(origem) != null) { abrir(origem); return; }
+        conectar(null);
+        ligar(origem);
+    }
+
+    /** Acha o BlueScreen em `bruto` e o abre, ou pergunta à pessoa se é mesmo ele. */
+    void ligar(String bruto) {
+        pendente = null;
+        fila.execute(() -> {
+            for (String url : Enderecos.candidatos(bruto)) {
+                // quem já falou com criptografia não volta a falar sem ela
+                if (url.startsWith("http://") && aceita(url.replace("http://", "https://")) != null) continue;
+                Sonda.Achado a = Sonda.testar(url, 2500);
+                if (a == null) continue;
+                boolean conhecido = a.impressao.isEmpty() ? guardado(url) : a.impressao.equals(aceita(url));
+                if (conhecido) { runOnUiThread(() -> abrir(url)); return; }
+                pendente = a;
+                js("window.bsPendente && bsPendente()");
+                return;
+            }
+            String url = Enderecos.normalizar(bruto);
+            runOnUiThread(() -> conectar(semResposta(url, "sem resposta")));
+        });
+    }
+
+    boolean guardado(String url) {
+        JSONArray l = guardados();
+        for (int i = 0; i < l.length(); i++) { JSONObject o = l.optJSONObject(i); if (o != null && url.equals(o.optString("url"))) return true; }
+        return false;
+    }
+
+    static String semResposta(String url, String porque) {
+        return "Não deu para abrir " + (url == null ? "o PC" : url.replaceFirst("^https?://", "")) + " (" + porque + "). Confira se o PC está ligado, na mesma rede Wi-Fi e com a Rede local ligada no BlueScreen.";
     }
 
     void abrir(String origem) {
@@ -178,13 +233,14 @@ public class MainActivity extends Activity {
     synchronized void esquecer(String url) {
         JSONArray velha = guardados(), nova = new JSONArray();
         for (int i = 0; i < velha.length(); i++) { JSONObject o = velha.optJSONObject(i); if (o != null && !url.equals(o.optString("url"))) nova.put(o); }
+        aceitar(url, null);
         SharedPreferences.Editor e = prefs.edit().putString("pcs", nova.toString());
         if (url.equals(prefs.getString("ultimo", null))) e.remove("ultimo");
         e.apply();
     }
 
     // ---------- achar o BlueScreen na rede ----------
-    /** Escuta o anúncio por UDP e, ao mesmo tempo, testa a porta 4748 em cada IP da sub-rede do Wi-Fi. */
+    /** Escuta o anúncio por UDP e, ao mesmo tempo, testa as portas do BlueScreen em cada IP da sub-rede do Wi-Fi. */
     void procurar() {
         final Set<String> vistos = Collections.synchronizedSet(new HashSet<>());
         fila.execute(() -> {
@@ -237,7 +293,7 @@ public class MainActivity extends Activity {
                 try {
                     JSONObject o = new JSONObject(new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8));
                     if (!"bluescreen".equals(o.optString("bs"))) continue;
-                    String url = Enderecos.normalizar(p.getAddress().getHostAddress() + ":" + o.optInt("port", Enderecos.PORTA));
+                    String url = Enderecos.normalizar((o.optBoolean("tls") ? "https://" : "http://") + p.getAddress().getHostAddress() + ":" + o.optInt("port", Enderecos.PORTA_ANTIGA));
                     if (url != null) achou(url, o.optString("host", ""), o.isNull("project") ? "" : o.optString("project", ""), vistos);
                 } catch (Exception ignored) { }
             }
@@ -247,22 +303,16 @@ public class MainActivity extends Activity {
     }
 
     void testar(String ip, Set<String> vistos) {
-        String url = "http://" + ip + ":" + Enderecos.PORTA;
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(url + "/api/session").openConnection();
-            c.setConnectTimeout(450);
-            c.setReadTimeout(1200);
-            c.setUseCaches(false);
-            if (c.getResponseCode() != 200) return;
-            try (InputStream in = c.getInputStream()) {
-                byte[] b = new byte[512];
-                int n = in.read(b);
-                // o BlueScreen da rede responde {"remote":true,"authed":...}
-                if (n > 0 && new String(b, 0, n, StandardCharsets.UTF_8).contains("\"remote\":true")) achou(url, "", null, vistos);
-            }
-        } catch (Exception ignored) {
-        } finally { if (c != null) c.disconnect(); }
+        boolean nova = aberta(ip, Enderecos.PORTA), antiga = aberta(ip, Enderecos.PORTA_ANTIGA);
+        for (String url : Enderecos.candidatos(ip)) {
+            if (!(url.endsWith(":" + Enderecos.PORTA) ? nova : antiga)) continue;
+            Sonda.Achado a = Sonda.testar(url, 1200);
+            if (a != null) { achou(url, "", null, vistos); return; }
+        }
+    }
+
+    static boolean aberta(String ip, int porta) {
+        try (java.net.Socket s = new java.net.Socket()) { s.connect(new InetSocketAddress(ip, porta), 450); return true; } catch (Exception e) { return false; }
     }
 
     void achou(String url, String nome, String projeto, Set<String> vistos) {
@@ -301,14 +351,27 @@ public class MainActivity extends Activity {
         /** "" se abriu, ou a mensagem do erro */
         @JavascriptInterface public String conectar(String endereco) {
             if (!naConexao) return "";
-            String u = Enderecos.normalizar(endereco);
-            if (u == null) return "Digite o IP do PC, como 192.168.0.10 (com :porta, se mudou a 4748).";
-            runOnUiThread(() -> abrir(u));
+            if (Enderecos.normalizar(endereco) == null) return "Digite o IP do PC, como 192.168.0.10 (com :porta, se mudou a 4791).";
+            ligar(endereco);
             return "";
+        }
+        /** o PC à espera de um sim: {url, impressao, mudou}; "" se nenhum */
+        @JavascriptInterface public String pendente() {
+            Sonda.Achado a = pendente;
+            if (!naConexao || a == null) return "";
+            try { return new JSONObject().put("url", a.url).put("impressao", a.impressao).put("mudou", aceita(a.url) != null).toString(); } catch (Exception e) { return ""; }
+        }
+        @JavascriptInterface public void responder(String url, boolean sim) {
+            Sonda.Achado a = pendente;
+            if (!naConexao || a == null || !a.url.equals(url)) return;
+            pendente = null;
+            if (!sim) return;
+            if (!a.impressao.isEmpty()) aceitar(a.url, a.impressao);
+            runOnUiThread(() -> abrir(a.url));
         }
         /** arquivo que a página gerou na hora (blob: ou data:), em base64 */
         @JavascriptInterface public void salvar(String nome, String tipo, String base64) {
-            try { gravar(nome, tipo, Base64.decode(base64, Base64.DEFAULT)); }
+            try { gravar(nome, tipo, new java.io.ByteArrayInputStream(Base64.decode(base64, Base64.DEFAULT))); }
             catch (Exception e) { aviso("Não deu para salvar: " + e.getMessage()); }
         }
     }
@@ -340,8 +403,25 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError erro) {
             if (!req.isForMainFrame() || naConexao) return;
-            String pc = servidor == null ? "o PC" : servidor.replace("http://", "");
-            conectar("Não deu para abrir " + pc + " (" + erro.getDescription() + "). Confira se o PC está ligado, na mesma rede Wi-Fi e com a Rede local ligada no BlueScreen.");
+            conectar(semResposta(servidor, String.valueOf(erro.getDescription())));
+        }
+
+        /** O certificado do PC não tem autoridade: passa só o que a pessoa aceitou, e só para o PC que está aberto. */
+        @Override
+        public void onReceivedSslError(WebView v, SslErrorHandler h, SslError erro) {
+            String o = Enderecos.origem(erro.getUrl()), sim = o == null ? null : aceita(o);
+            if (o != null && o.equals(servidor) && sim != null && sim.equals(impressao(erro.getCertificate()))) { h.proceed(); return; }
+            h.cancel();
+            if (o == null || !o.equals(servidor)) return;
+            conectar(null);
+            ligar(o);
+        }
+
+        String impressao(SslCertificate c) {
+            // o próprio certificado, em todas as versões do Android (getX509Certificate só existe do 10 em diante)
+            Bundle b = SslCertificate.saveState(c);
+            byte[] der = b == null ? null : b.getByteArray("x509-certificate");
+            return der == null ? "" : Sonda.impressao(der);
         }
     }
 
@@ -382,6 +462,11 @@ public class MainActivity extends Activity {
             web.evaluateJavascript(js, null);
             return;
         }
+        String origem = Enderecos.origem(url);
+        if (origem != null && url.startsWith("https://")) {
+            if (origem.equals(servidor)) fila.execute(() -> baixarDoPc(url, nome, tipo, aceita(origem)));
+            return;
+        }
         try {
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             String cookies = CookieManager.getInstance().getCookie(url);
@@ -397,19 +482,42 @@ public class MainActivity extends Activity {
         } catch (Exception e) { aviso("Não deu para baixar: " + e.getMessage()); }
     }
 
-    void gravar(String nome, String tipo, byte[] dados) throws Exception {
+    /** O gerenciador de downloads do Android não aceita o certificado do PC: o app mesmo baixa, conferindo a impressão. */
+    void baixarDoPc(String url, String nome, String tipo, String impressao) {
+        HttpURLConnection c = null;
+        try {
+            c = Sonda.abrir(url, impressao);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(60000);
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (cookies != null) c.setRequestProperty("Cookie", cookies);
+            if (c.getResponseCode() != 200) throw new Exception("o PC respondeu " + c.getResponseCode());
+            aviso("Baixando " + nome);
+            try (InputStream in = c.getInputStream()) { gravar(nome, tipo, in); }
+        } catch (Exception e) { aviso("Não deu para baixar: " + e.getMessage()); }
+        finally { if (c != null) c.disconnect(); }
+    }
+
+    static void copiar(InputStream de, OutputStream para) throws Exception {
+        byte[] b = new byte[65536];
+        int n;
+        while ((n = de.read(b)) > 0) para.write(b, 0, n);
+    }
+
+    void gravar(String nome, String tipo, InputStream dados) throws Exception {
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.Downloads.DISPLAY_NAME, nome);
             if (tipo != null && !tipo.isEmpty()) v.put(MediaStore.Downloads.MIME_TYPE, tipo);
             Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (u == null) throw new Exception("pasta Downloads indisponível");
-            try (OutputStream o = getContentResolver().openOutputStream(u)) { if (o == null) throw new Exception("sem acesso"); o.write(dados); }
+            try (OutputStream o = getContentResolver().openOutputStream(u)) { if (o == null) throw new Exception("sem acesso"); copiar(dados, o); }
+            catch (Exception e) { getContentResolver().delete(u, null, null); throw e; }
             aviso("Salvo em Downloads: " + nome);
         } else {
             File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             File f = new File(dir, nome);
-            try (FileOutputStream o = new FileOutputStream(f)) { o.write(dados); }
+            try (FileOutputStream o = new FileOutputStream(f)) { copiar(dados, o); }
             aviso("Salvo em " + f.getAbsolutePath());
         }
     }

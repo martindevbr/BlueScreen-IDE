@@ -28,7 +28,8 @@ struct _Link { path str  copy str  make bool }
 // `new` é o que se escreve; `gone`: o valor sai. `had` e `old`: o que havia.
 struct _Value { key str  name str  new str  gone bool  had bool  old str }
 
-struct _Place { state str  port int  exe str  links []_Link  values []_Value }
+// `inherited`: o lugar veio pela atualização do antigo (chegada.lych), e não há para quem devolver.
+struct _Place { state str  port int  exe str  links []_Link  values []_Value  inherited bool }
 
 fn _file(home str) str { return home + "\\lugar.json" }
 
@@ -41,7 +42,7 @@ fn _write(home str, p _Place) ! { base.keep(_file(home), json_encode(p))? }
 
 fn place_taken(home str) bool {
 	p := _place_of(home) or return false
-	return p.state == _HERE
+	return p.state == _HERE && !p.inherited
 }
 
 // A porta que este BlueScreen usa por ter tomado o lugar; none quando não tomou.

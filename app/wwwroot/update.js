@@ -1,4 +1,4 @@
-/* BlueScreen: atualização (app/lychee/atualizar). Alguns segundos depois de abrir, pergunta ao núcleo se há versão nova
+/* BlueScreen: atualização (app/lychee/atualizar; de quem compila, app/lychee/origem). Alguns segundos depois de abrir, pergunta ao núcleo se há versão nova
    publicada; havendo, aparece o selo no topo. O diálogo mostra o que mudou e o tamanho. O núcleo baixa, confere a
    assinatura e deixa pronta; o andamento vem de update/status. "Pular esta versão" esconde o selo até a próxima. */
 (function (bs) {
@@ -46,16 +46,19 @@ async function check(fresh, quiet = true) {
 function close() { box.classList.add('out'); setTimeout(() => { back.hidden = true; box.classList.remove('out'); }, 180); }
 function openDialog() {
   const i = U.info; if (!i || !i.available) return;
+  const src = i.mode === 'source';
   const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
   const ver = i.remoteVersion && i.remoteVersion !== i.version ? `<span class="v-old">v${esc(i.version)}</span><span class="v-arrow">→</span><span class="v-new">v${esc(i.remoteVersion)}</span>` : `<span class="v-new">${i.behind} ${i.behind > 1 ? 'alterações novas' : 'alteração nova'}</span>`;
   box.innerHTML = `
     <header class="up-hero"><div class="up-glow"></div><span class="up-mark">;)</span>
       <div class="up-badge">${IC.up}</div>
       <div class="up-h"><small>Nova versão do BlueScreen</small><div class="up-ver">${ver}</div>
-      <div class="up-meta">${esc(i.upstream)}${i.size ? ' · ' + mb(i.size) : ''}</div></div>
+      <div class="up-meta">${esc(i.upstream)}${i.size ? ' · ' + mb(i.size) : ''}${src ? ` · ${i.files} arquivo${i.files === 1 ? '' : 's'}` : ''}</div></div>
       <button class="icon-btn up-x" title="Fechar">${IC.x}</button></header>
-    <div class="up-kind quick">${IC.bolt}<div><b>Baixa e reinicia</b>
-      <span>A assinatura do pacote é conferida antes de trocar os arquivos. Seus arquivos abertos são salvos antes de reiniciar.</span></div></div>
+    <div class="up-kind quick">${IC.bolt}<div><b>${src ? 'Compila e reinicia' : 'Baixa e reinicia'}</b>
+      <span>${src ? 'O repositório avança (git pull) e o BlueScreen é compilado neste PC.' : 'A assinatura do pacote é conferida antes de trocar os arquivos.'} Seus arquivos abertos são salvos antes de reiniciar.</span></div></div>
+    ${i.dirty ? '<div class="up-warn">O repositório tem alterações locais: elas são guardadas e reaplicadas depois do git pull.</div>' : ''}
+    ${i.ahead ? `<div class="up-warn">O branch local tem ${i.ahead} commit${i.ahead === 1 ? '' : 's'} que o remoto não tem: se os dois lados andaram, o git pull não avança.</div>` : ''}
     <div class="up-log-h">O que mudou</div>
     <ol class="up-log">${(i.commits || []).map((c, k) => `<li style="--i:${Math.min(k, 14)}">${IC.commit}<div><span class="s">${esc(c.subject)}</span><span class="m">${[c.author, c.when].filter(Boolean).map(esc).join(' · ')}${c.author || c.when ? ' · ' : ''}${c.hash ? `<code>${esc(c.hash)}</code>` : ''}</span></div></li>`).join('')}</ol>
     <footer><button class="up-link up-skip">Pular esta versão</button><span class="spacer"></span>
@@ -127,7 +130,7 @@ bs.actions.add({ label: 'Procurar atualizações do BlueScreen', icon: IC.up, ru
 // quem deixa a IDE aberta o dia todo também recebe: pergunta de novo a cada 30 min e ao voltar para a janela
 // (no máximo a cada 15 min; o núcleo guarda a resposta por 10 min e o GitHub limita as consultas)
 if (!bs.doc) {
-  let last = 0;
+  let last = Date.now(); // a janela ganha o foco ao abrir, antes de a página começar: a primeira pergunta é a dos 6 s
   const again = (ms) => { if (U.poll || Date.now() - last < ms) return; last = Date.now(); check(true); };
   setTimeout(() => { last = Date.now(); check(false); }, 6000);
   setInterval(() => again(25 * 60e3), 30 * 60e3);

@@ -13,7 +13,7 @@ import "../work"
 
 // A primeira pergunta da página: a versão em prova está de pé.
 fn _session(r Req) str {
-	if hub.get(r.app.hub, "em-prova") != none { atualizar.mark_alive(_installed_dir()) }
+	if hub.get(r.app.hub, "em-prova") != none { atualizar.mark_alive(_installed_dir(), r.app.home) }
 	return "{\"remote\":false,\"authed\":true}"
 }
 

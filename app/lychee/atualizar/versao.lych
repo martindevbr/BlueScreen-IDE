@@ -192,6 +192,9 @@ fn _get_more(url str, most int, g _Got, step fn(int, int)) ! {
 	}
 }
 
+// Baixa um arquivo de tamanho sabido; quem chama confere.
+fn fetch(url str, size int) !str { return _get_all(url, size, (n, t) => { })? }
+
 // Baixa e confere. O pacote fica na memória até ser extraído: num arquivo temporário, outro programa poderia trocá-lo
 // entre a conferência e o uso.
 fn download(s Source, o Offer, step fn(int, int)) !str {
@@ -199,7 +202,7 @@ fn download(s Source, o Offer, step fn(int, int)) !str {
 	most := _LARGEST
 	if o.size > 0 { most = min(most, o.size) }
 	data := _get_all(o.url, most, step) catch e { fail "download: ${e}" }
-	sign := _get_all(o.sign_url, 1000, (n, t) => {}) catch e { fail "assinatura: ${e}" }
+	sign := _get_all(o.sign_url, 1000, (n, t) => { }) catch e { fail "assinatura: ${e}" }
 	sum := hex_encode(sha256(bytes(data)))
 	if !signature_ok(s.key, o.version, sum, sign) { fail "O pacote baixado não tem a assinatura do autor (soma ${sum}). Nada foi instalado." }
 	return data
@@ -208,7 +211,22 @@ fn download(s Source, o Offer, step fn(int, int)) !str {
 // Extrai e deixa anotado que está pronto. A anotação da versão anterior cai antes de se mexer em qualquer arquivo, e a
 // nova nasce ao lado: só muda para .bs-update\novo inteira e conferida. Quem cai no meio deixa, no pior caso, nada pronto.
 // As entradas com nomes que saem da pasta a biblioteca recusa.
-fn prepare(dir str, data str, version str) ! {
+fn prepare(dir str, data str, version str) ! { _prepare(dir, version, part => _unpack(data, part)?)? }
+
+// O mesmo a partir de uma pasta já montada neste disco, que muda de lugar.
+fn prepare_folder(dir str, from str, version str) ! {
+	_prepare(dir, version, part => {
+		for need in _NEEDED {
+			if !win.regular("${from}\\${need}") { fail "a versão compilada não tem ${need}" }
+		}
+		delete_dir(part)?
+		win.move(from, part)?
+	})?
+}
+
+const _NEEDED = [EXE, "wwwroot\\index.html"]
+
+fn _prepare(dir str, version str, fill fn(str) !) ! {
 	stage := "${work_dir(dir)}\\novo"
 	part := "${work_dir(dir)}\\chegando"
 	if !win.erase("${work_dir(dir)}\\pronta.txt") && win.exists("${work_dir(dir)}\\pronta.txt") { fail "a anotação da versão anterior está presa por outro programa" }
@@ -216,7 +234,7 @@ fn prepare(dir str, data str, version str) ! {
 		if win.exists(old) { delete_tree(old)? }
 	}
 	win.make_dirs(part)?
-	_unpack(data, part) catch e {
+	fill(part) catch e {
 		delete_tree(part) catch x { }
 		fail e
 	}
@@ -227,7 +245,7 @@ fn prepare(dir str, data str, version str) ! {
 fn _unpack(data str, to str) ! {
 	z := zip_from(data) catch e { fail "o pacote está estragado: ${e}" }
 	zip_extract(z, to) catch e { fail "não deu para extrair o pacote: ${e}" }
-	for need in [EXE, "wwwroot\\index.html"] {
+	for need in _NEEDED {
 		if !win.regular("${to}\\${need}") { fail "o pacote não tem ${need}" }
 	}
 	// tudo o que o pacote diz ter está no disco, com o tamanho dito

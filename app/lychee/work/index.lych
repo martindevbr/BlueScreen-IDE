@@ -85,7 +85,7 @@ fn _sweep_body(h hub.Hub, project str, fresh bool, tmp str, out chan Summary) {
 }
 
 fn _sweep_now(h hub.Hub, project str, fresh bool, tmp str) !Summary {
-	files := _files(project, model_of(h, project, fresh))
+	files := _files(h, project, fresh)
 	s := Summary{cut: len(files) > MAX_INDEX}
 	if s.cut { files = files[..MAX_INDEX] }
 	_java_kinds(h, project, filter(files, f => f.cls != ""))
@@ -136,24 +136,11 @@ fn index_list(x Summary) !str {
 	return t[9..find_last(t, ",\"truncated\":")]
 }
 
-// As pastas nível por nível, várias ao mesmo tempo; depois tudo em ordem.
-fn _files(project str, m Model) []File {
-	dirs := {}
-	level := [""]
-	total := 0
-	for depth in 0..26 {
-		lists := base.together(project, level, min(cpus(), 8), (project, rel) => filter(win.list(on_disk(project, rel)), e => !ignored(e.name)))
-		next := []
-		for i, rel in level {
-			dirs[rel] = lists[i]
-			for e in lists[i] {
-				if !e.dir { total += 1 } else if !e.link && total <= 4 * MAX_INDEX { append(next, under(rel, e.name)) }
-			}
-		}
-		level = next
-	}
+// Tudo na ordem de uma varredura em profundidade.
+fn _files(h hub.Hub, project str, fresh bool) []File {
+	dirs := folders_below(project, 25, 4 * MAX_INDEX)
 	out := []
-	_gather(out, dirs, m, "")
+	_gather(out, dirs, model_from(h, project, fresh, dirs), "")
 	return out
 }
 

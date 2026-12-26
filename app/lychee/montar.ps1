@@ -4,9 +4,10 @@
 #   .\montar.ps1 -Servidor               só o servidor de plugins da equipe, em app\target\lychee
 #   .\montar.ps1 -Pacote [-Versao 3.0.1] [-Fonte <atualizacao.json>] [-Apk <app.apk>] [-Saida <pasta>]
 #        monta <Saida>\BlueScreen (o que se instala), BlueScreen-<versão>-windows-x64.zip e BlueScreen-Setup-<versão>.exe.
+#        -SoPasta para na pasta. Sem -Fonte vale o atualizacao.json daqui, se existir: o endereço e a chave pública de quem publica.
 #        A assinatura do zip é outro passo, no PC de quem publica: ferramentas\assinar.lych
 # O compilador é o de compilador.ps1; -Lychee ou BLUESCREEN_LYCHEE usam outro.
-param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [string]$Parte = '1/1', [switch]$Servidor, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Apk = '', [string]$Saida = '')
+param([string]$Lychee = $env:BLUESCREEN_LYCHEE, [switch]$Testes, [string]$Parte = '1/1', [switch]$Servidor, [switch]$Pacote, [string]$Versao = '', [string]$Fonte = '', [string]$Apk = '', [string]$Saida = '', [switch]$SoPasta)
 $ErrorActionPreference = 'Stop'
 if (-not $Lychee) { $Lychee = & (Join-Path $PSScriptRoot 'compilador.ps1') }
 function Feito([string]$what) { if ($LASTEXITCODE) { throw $what } }
@@ -81,7 +82,16 @@ foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '..\plugins') -Directory) 
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\sdk') (Join-Path $dist 'sdk')
 Copy-Item (Join-Path $PSScriptRoot '..\..\LICENSE'), (Join-Path $PSScriptRoot '..\..\THIRD-PARTY-NOTICES.md') $dist
 [IO.File]::WriteAllText((Join-Path $dist 'versao.txt'), $Versao)
+# para quem se atualiza do repositório saber de que commit partiu (origem\origem.lych)
+if ($SoPasta -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\.git'))) {
+  $commit = & git.exe -C $PSScriptRoot rev-parse HEAD
+  if (-not $LASTEXITCODE) { [IO.File]::WriteAllText((Join-Path $dist 'compilado.txt'), $commit) }
+}
+if (-not $Fonte) { $own = Join-Path $PSScriptRoot 'atualizacao.json'; if (Test-Path -LiteralPath $own) { $Fonte = $own } }
 if ($Fonte) { Copy-Item -LiteralPath $Fonte (Join-Path $dist 'atualizacao.json') }
+& $Lychee run (Join-Path $tools 'listar.lych') $dist
+Feito 'não deu para listar os arquivos'
+if ($SoPasta) { Write-Host "pasta em $dist"; return }
 $zip = Join-Path $Saida "BlueScreen-$Versao-windows-x64.zip"
 & $Lychee run (Join-Path $tools 'compactar.lych') $dist $zip
 Feito 'não deu para compactar'
