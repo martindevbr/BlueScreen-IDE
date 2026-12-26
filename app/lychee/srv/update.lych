@@ -9,9 +9,12 @@ import "../entry"
 import "../guard"
 import "../hub"
 import "../janela"
+import "../origem"
 import "../win"
 
 struct _Job { running bool  step int  steps []str  progress float  line str  error ?str  done bool  restart bool  release bool  started int  lines []str }
+
+const _BUILD_STEPS = ["Trazer do repositório", "Compilar", "Deixar tudo pronto", "Reiniciar"]
 
 const _STEPS = ["Baixar a versão nova", "Conferir a assinatura e extrair", "Deixar tudo pronto", "Reiniciar"]
 
@@ -42,6 +45,13 @@ fn _check(app App, fresh bool) str {
 	}
 	dir := _installed_dir()
 	if dir == "" { return _no_offer("Rodando do código-fonte: atualize pelo repositório.") }
+	if origem.compiled_here(dir) {
+		n := origem.news(dir) catch e { return _no_offer(e) }
+		if !fresh && atualizar.refused(dir) == origem.label(n) { n.behind = 0 }
+		t := origem.json_of(n, app.version, dir)
+		hub.put(app.hub, "atualizacao-ultima", t, 600000)
+		return t
+	}
 	s := atualizar.source_of(dir) catch e { return _no_offer(e) }
 	o := atualizar.check_source(s, app.version) catch e { return _no_offer("Não deu para consultar as versões publicadas: ${e}") }
 	// a que já falhou neste PC só volta a aparecer quando a pessoa procura
@@ -74,7 +84,10 @@ fn _apply(app App) !str {
 	if dir == "" { fail base.oops(409, "Rodando do código-fonte: atualize pelo repositório.") }
 	hub.alone(app.hub, "atualizacao-vez", 5000, () => {
 		if _job(app).running { fail base.oops(409, "A atualização já está rodando.") }
-		_save_job(app, _Job{running: true, steps: _STEPS, restart: true, release: true, started: time_ms()})
+		from_code := origem.compiled_here(dir)
+		steps := _STEPS
+		if from_code { steps = _BUILD_STEPS }
+		_save_job(app, _Job{running: true, steps: steps, restart: true, release: !from_code, started: time_ms()})
 		return true
 	})?
 	spawn(_work, app.port, app.token)
@@ -109,6 +122,10 @@ struct _Pace { said int }
 
 fn _steps(app App, j _Job) ! {
 	dir := _installed_dir()
+	if !j.release {
+		_from_code(app, j, dir)?
+		return
+	}
 	s := atualizar.source_of(dir)?
 	o := atualizar.check_source(s, app.version)?
 	if !o.newer { fail "Nada para atualizar." }
@@ -118,6 +135,50 @@ fn _steps(app App, j _Job) ! {
 		fail e
 	}
 	atualizar.unlock(l)
+}
+
+fn _from_code(app App, j _Job, dir str) ! {
+	l := atualizar.lock(dir)?
+	_compile_steps(app, j, dir) catch e {
+		atualizar.unlock(l)
+		fail e
+	}
+	atualizar.unlock(l)
+}
+
+fn _compile_steps(app App, j _Job, dir str) ! {
+	n := origem.news(dir)?
+	if n.behind == 0 { fail "Nada para atualizar." }
+	j.progress = 0.03
+	_log_line(j, "git pull --ff-only --autostash  (${n.repo})")
+	_save_job(app, j)
+	for l in lines(origem.bring(n.repo)?) { append(j.lines, l) }
+	j.step = 1
+	j.progress = 0.1
+	_log_line(j, "montar.ps1 -Pacote -SoPasta")
+	_save_job(app, j)
+	pace := _Pace{}
+	origem.build(dir, n, l => {
+		_log_line(j, l)
+		// cada passo do montar diz uma linha ou poucas
+		j.progress = min(0.9, j.progress + 0.08)
+		if time_ms() - pace.said < 200 { return }
+		pace.said = time_ms()
+		_save_job(app, j)
+	})?
+	j.step = 2
+	_ready(app, j, dir, origem.label(n))?
+}
+
+// Tudo no lugar para o reinício.
+fn _ready(app App, j _Job, dir str, version str) ! {
+	j.progress = 0.95
+	win.save("${atualizar.work_dir(dir)}\\de.txt", app.version)?
+	hub.drop(app.hub, "atualizacao-ultima")
+	_log_line(j, "versão ${version} pronta; entra ao reiniciar")
+	j.step = 3
+	j.progress = 1.0
+	j.done = true
 }
 
 fn _locked_steps(app App, j _Job, dir str, s atualizar.Source, o atualizar.Offer) ! {
@@ -141,12 +202,7 @@ fn _locked_steps(app App, j _Job, dir str, s atualizar.Source, o atualizar.Offer
 	_save_job(app, j)
 	atualizar.prepare(dir, data, o.version)?
 	j.step = 2
-	j.progress = 0.95
-	win.save("${atualizar.work_dir(dir)}\\de.txt", app.version)?
-	_log_line(j, "versão ${o.version} pronta; entra ao reiniciar")
-	j.step = 3
-	j.progress = 1.0
-	j.done = true
+	_ready(app, j, dir, o.version)?
 }
 
 // A página já salvou o que estava aberto. A cópia que troca os arquivos espera este programa sair.

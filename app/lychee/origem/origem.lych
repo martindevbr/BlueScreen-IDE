@@ -1,0 +1,162 @@
+// A atualização de quem compila: do repositório de que esta instalação saiu. local-build.txt ao lado do programa diz que
+// ela foi compilada aqui, e source.txt diz onde está o repositório; os nomes são os do BlueScreen em Rust.
+//
+// Só se compila o que o remoto do próprio repositório da pessoa trouxe, por git pull, e só quando ela manda. A procura
+// roda pelo Git das consultas (vcs/tame.lych), que não abre programa nenhum que o repositório nomeie.
+
+import "std/fs"
+import "../atualizar"
+import "../base"
+import "../vcs"
+import "../win"
+
+const MARK = "local-build.txt"
+const _WHERE = "source.txt"
+
+// O commit de que o programa foi compilado. Vai no pacote: depois de um pull que não compilou, ou de uma volta à versão
+// anterior, ainda se sabe que há o que instalar.
+const BUILT = "compilado.txt"
+
+const _BUILD = "app\\lychee\\montar.ps1"
+const _LONGEST = 1200000
+
+struct News { repo str  upstream str  base str  head str  version str  commits []vcs.Commit  behind int  ahead int  files int  dirty bool  offline bool }
+
+fn compiled_here(dir str) bool { return win.regular("${dir}\\${MARK}") }
+
+// O repositório de que `dir` foi compilada; "" quando não se acha.
+fn repo_of(dir str) str {
+	at := trim(win.read_all_of("${dir}\\${_WHERE}") or "")
+	if starts_with(at, "\xEF\xBB\xBF") { at = at[3..] }
+	if !base.is_absolute(at) || base.is_unc(at) || !win.exists("${at}\\.git") || !win.regular("${at}\\${_BUILD}") { return "" }
+	return at
+}
+
+fn _ask(repo str, line str) str {
+	r := vcs.git(repo, split(line, " "))
+	if r.code != 0 { return "" }
+	return trim(r.out)
+}
+
+// O que chegou ao remoto desde o commit de que esta instalação saiu.
+fn news(dir str) !News {
+	repo := repo_of(dir)
+	if repo == "" { fail "Este BlueScreen foi compilado do código, mas a pasta do repositório não foi encontrada (${_WHERE})." }
+	if win.which("git") == "" { fail "O git não está no PATH." }
+	n := News{repo: repo}
+	n.offline = vcs.git_ask_remote(repo, ["fetch", "--upload-pack=git-upload-pack", "--quiet", "--no-tags"], 45000).code != 0
+	n.upstream = _ask(repo, "rev-parse --abbrev-ref --symbolic-full-name @{u}")
+	n.head = _ask(repo, "rev-parse @{u}")
+	if n.upstream == "" || !vcs.fixed(n.head) { fail "O branch atual do repositório não segue nenhum branch remoto." }
+	n.base = trim(win.read_all_of("${dir}\\${BUILT}") or "")
+	// um commit que o repositório já não conhece (um histórico refeito) não serve de ponto de partida
+	if !vcs.fixed(n.base) || _ask(repo, "cat-file -t ${n.base}") != "commit" { n.base = _ask(repo, "rev-parse HEAD") }
+	if !vcs.fixed(n.base) { fail "O repositório ainda não tem nenhum commit." }
+	n.behind = parse_int(_ask(repo, "rev-list --count ${n.base}..${n.head}")) or 0
+	n.ahead = parse_int(_ask(repo, "rev-list --count ${n.head}..HEAD")) or 0
+	n.files = len(filter(lines(_ask(repo, "diff --name-only ${n.base} ${n.head}")), l => trim(l) != ""))
+	n.dirty = _ask(repo, "status --porcelain --untracked-files=no") != ""
+	n.version = code_version(_ask(repo, "show ${n.head}:app/lychee/main.lych"))
+	for l in lines(_ask(repo, "log --no-merges -n 60 --format=%h%x1f%an%x1f%at%x1f%s ${n.base}..${n.head}")) {
+		f := split(l, "\x1f")
+		if len(f) >= 4 { append(n.commits, vcs.Commit{hash: f[0], author: f[1], when: base.ago(parse_int(f[2]) or 0), subject: join(f[3..], " ")}) }
+	}
+	return n
+}
+
+// A versão escrita no main.lych; "" quando não há.
+fn code_version(text str) str {
+	for l in lines(text) {
+		if starts_with(l, "const VERSION = \"") {
+			v := split(l, "\"")[1]
+			if atualizar.version_ok(v) { return v }
+		}
+	}
+	return ""
+}
+
+// O nome com que esta versão é instalada e, se não abrir, recusada: duas compilações podem ter o mesmo número.
+fn label(n News) str { return "${base.opt(n.version) or "0"}-g${n.head[..9]}" }
+
+fn json_of(n News, here str, dir str) str {
+	list := map(n.commits, c => base.object(["subject", base.quote(c.subject), "hash", base.quote(c.hash), "author", base.quote(c.author), "when", base.quote(c.when)]))
+	return base.object(["available", "true", "mode", "\"source\"", "behind", "${n.behind}", "ahead", "${n.ahead}", "files", "${n.files}", "dirty", "${n.dirty}", "offline", "${n.offline}", "commits", base.list_of(list), "version", base.quote(here), "remoteVersion", base.quote(n.version), "remoteHead", base.quote(n.head), "upstream", base.quote(n.upstream), "repo", base.quote(n.repo), "appDir", base.quote(dir)])
+}
+
+// Avança o repositório; o que a pessoa mudou nele e não está num commit é guardado e reaplicado. O que o Git disse.
+fn bring(repo str) !str {
+	r := vcs.git_write(repo, ["pull", "--ff-only", "--autostash"], 180000)
+	said := trim(win.console_text(r.out + "\n" + r.err))
+	if r.code != 0 { fail "O git pull não conseguiu avançar. Resolva no repositório e tente de novo.\n${said}" }
+	return said
+}
+
+// Compila numa pasta da própria instalação e deixa a versão pronta para o reinício. `line` recebe o que o compilador diz.
+fn build(dir str, n News, line fn(str)) ! {
+	out := "${atualizar.work_dir(dir)}\\obra"
+	win.delete_all(out)
+	_compile(n.repo, out, line) catch e {
+		win.delete_all(out)
+		fail e
+	}
+	atualizar.prepare_folder(dir, "${out}\\BlueScreen", label(n)) catch e {
+		win.delete_all(out)
+		fail e
+	}
+	win.delete_all(out)
+}
+
+fn _compile(repo str, out str, line fn(str)) ! {
+	shell := "${env("SystemRoot") or "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+	args := ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "${repo}\\${_BUILD}", "-Pacote", "-SoPasta", "-Saida", out]
+	// os módulos do PowerShell 7, herdados de quem abriu a IDE por ele, não servem no do Windows
+	c := win.child_start(shell, args, win.ChildOptions{dir: repo, joined: true, no_input: true, vars: {"PSModulePath": ""}}) catch e { fail "o PowerShell não abriu: ${e}" }
+	parts := make(chan str)
+	spawn(win.child_pump, c.output, parts)
+	until := time_ms() + _LONGEST
+	rest := ""
+	late := false
+	while true {
+		piece := recv(parts, 1000) catch e {
+			if e != "timeout" { break }
+			if time_ms() > until && !late {
+				late = true
+				win.child_stop(c)
+			}
+			continue
+		}
+		rest += piece
+		said := split(rest, "\n")
+		for l in said[..len(said) - 1] { _tell(line, l) }
+		rest = said[len(said) - 1]
+	}
+	_tell(line, rest)
+	code := win.child_wait(c, 10000) or -1
+	win.child_free(c, false)
+	if late { fail "A compilação passou de ${_LONGEST / 60000} minutos e foi encerrada." }
+	if code != 0 { fail "A compilação falhou; o programa instalado ficou como estava." }
+}
+
+fn _tell(line fn(str), text str) {
+	t := trim(win.console_text(text))
+	if t != "" { line(t) }
+}
+
+test "de onde saiu" {
+	d := win.temp_dir("origem")
+	win.make_dirs("${d}\\app")?
+	win.make_dirs("${d}\\repo\\.git")?
+	win.make_dirs("${d}\\repo\\app\\lychee")?
+	assert !compiled_here("${d}\\app") && repo_of("${d}\\app") == ""
+	win.save("${d}\\app\\${_WHERE}", "${d}\\repo\r\n")?
+	assert repo_of("${d}\\app") == ""
+	win.save("${d}\\repo\\${_BUILD}", "")?
+	assert repo_of("${d}\\app") == "${d}\\repo"
+	for bad in ["repo", "\\\\pc\\repo", "${d}\\outro"] {
+		win.save("${d}\\app\\${_WHERE}", bad)?
+		assert repo_of("${d}\\app") == ""
+	}
+	assert code_version("// x\nconst VERSION = \"3.1.0-lychee.2\"\n") == "3.1.0-lychee.2"
+	assert code_version("const VERSION = \"..\\x\"") == "" && code_version("") == ""
+	win.delete_all(d)
+}

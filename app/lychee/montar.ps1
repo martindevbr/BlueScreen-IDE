@@ -82,6 +82,11 @@ foreach ($p in Get-ChildItem (Join-Path $PSScriptRoot '..\plugins') -Directory) 
 Copy-Item -Recurse (Join-Path $PSScriptRoot '..\sdk') (Join-Path $dist 'sdk')
 Copy-Item (Join-Path $PSScriptRoot '..\..\LICENSE'), (Join-Path $PSScriptRoot '..\..\THIRD-PARTY-NOTICES.md') $dist
 [IO.File]::WriteAllText((Join-Path $dist 'versao.txt'), $Versao)
+# para quem se atualiza do repositório saber de que commit partiu (origem\origem.lych)
+if ($SoPasta -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\.git'))) {
+  $commit = & git.exe -C $PSScriptRoot rev-parse HEAD
+  if (-not $LASTEXITCODE) { [IO.File]::WriteAllText((Join-Path $dist 'compilado.txt'), $commit) }
+}
 if (-not $Fonte) { $own = Join-Path $PSScriptRoot 'atualizacao.json'; if (Test-Path -LiteralPath $own) { $Fonte = $own } }
 if ($Fonte) { Copy-Item -LiteralPath $Fonte (Join-Path $dist 'atualizacao.json') }
 & $Lychee run (Join-Path $tools 'listar.lych') $dist

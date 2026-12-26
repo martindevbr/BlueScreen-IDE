@@ -34,7 +34,7 @@ function Ours { @(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-O
 # o que a pessoa tem, fora o que o antigo reescreve sozinho
 function Get-Data { (Get-ChildItem $old -Recurse -File | Where-Object { $_.Name -in 'settings.json', 'dado.txt', 'plugins.json' } | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join "`n" }
 function Update {
-  $c = Api 'update/check?fresh=1'; if ($c.behind -lt 1 -or -not $c.needsBuild) { throw "o antigo não viu a versão nova: $($c | ConvertTo-Json -Compress)" }
+  $c = Api 'update/check?fresh=1'; if ($c.behind -lt 1 ) { throw "o antigo não viu a versão nova: $($c | ConvertTo-Json -Compress)" }
   Api 'update/apply' '{}' | Out-Null
   $s = Until 300 { $x = Api 'update/status'; if (-not $x.running) { $x } }
   if (-not $s.done) { throw "o antigo não se atualizou: $($s.error)`n$($s.tail -join "`n")" }
@@ -64,8 +64,8 @@ try {
   Push-Location "$w\autor"
   $merge = (& git.exe commit-tree "$head^{tree}" -p $tag -p $head -m 'a troca').Trim()
   Git reset -q --hard $merge
-  # esta não abre: a página dela não diz nada
-  Set-Content app\wwwroot\index.html '<p>nada</p>'
+  # esta não abre: os programas da página dela não rodam
+  foreach ($f in 'api.js', 'base.js', 'update.js') { Set-Content app\wwwroot\$f ')))' }
   Git commit -qam 'uma versao que nao abre'
   Git push -q origin HEAD:main
   Pop-Location
@@ -90,7 +90,7 @@ try {
   Photo 'voltou'
 
   Push-Location "$w\autor"
-  Git checkout -q $merge -- app/wwwroot/index.html
+  Git checkout -q $merge -- app/wwwroot
   Set-Content app\lychee\novidade.txt 'x'; Git add -A
   Git commit -qm 'a versao boa'; Git push -q origin HEAD:main
   Pop-Location
@@ -111,7 +111,28 @@ try {
   Check 'oferece trazer os dados' ($m.gone -and ($m.items | Where-Object key -eq 'flows')) ($m | ConvertTo-Json -Depth 4 -Compress)
   Api 'mudanca' '{"bring":"flows","anyway":true}' | Out-Null
   Check 'o fluxo ligado continua ligado' ((Get-Content -Raw "$new\automation.json" | ConvertFrom-Json).flows[0].active)
-  Check 'sabe que é uma instalação' ((Api 'update/check?fresh=1').reason -notmatch 'fonte') (Api 'update/check?fresh=1').reason
+
+  # daqui em diante ela mesma se atualiza pelo repositório
+  $u = Api 'update/check?fresh=1'
+  Check 'segue o repositório de onde foi compilada' ($u.available -and $u.mode -eq 'source' -and $u.behind -eq 0) ($u | ConvertTo-Json -Compress)
+  Push-Location "$w\autor"
+  Set-Content app\lychee\origem\defeito.lych 'fn {'; Git add -A; Git commit -qm 'nao compila'; Git push -q origin HEAD:main
+  Pop-Location
+  Api 'update/check?fresh=1' | Out-Null; Api 'update/apply' '{}' | Out-Null
+  $s = Until 300 { $x = Api 'update/status'; if (-not $x.running) { $x } }
+  Check 'o que não compila é dito' ($s.error -like 'A compila*') ($s | ConvertTo-Json -Compress)
+  $u = Api 'update/check?fresh=1'
+  Check 'e continua por instalar' ($u.behind -eq 1 -and -not (Test-Path "$dir\.bs-update\obra")) ($u | ConvertTo-Json -Compress)
+  Push-Location "$w\autor"
+  Git rm -q app/lychee/origem/defeito.lych; Git commit -qm 'compila de novo'; Git push -q origin HEAD:main
+  $tip = (& git.exe rev-parse HEAD).Trim()
+  Pop-Location
+  $was = Update
+  $c = Until 120 { $x = Api 'config'; if ($x.pid -ne $was) { $x } }
+  Check 'a compilada entra' ($c -and (Get-Content "$dir\compilado.txt") -eq $tip) (Log | Out-String)
+  Check 'e está em dia' ([bool](Until 60 { (Api 'update/check?fresh=1').behind -eq 0 }))
+  Photo 'compilada'
+
 
   & $exe --quit | Out-Null
   Check 'sai' ([bool](Until 20 { (Ours).Count -eq 0 }))
