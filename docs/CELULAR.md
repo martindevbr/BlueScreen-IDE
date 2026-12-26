@@ -94,3 +94,22 @@ Testar no emulador: o PC aparece para ele como `10.0.2.2`. Digite `10.0.2.2:4791
 | `app/wwwroot/qr.js` | gerador de QR code (sem biblioteca de fora) |
 | `mobile/android/` | app Android (Java puro, sem AndroidX) |
 | `mobile/ios/verificar-pwa.mjs` | conferência do app do iPhone na esteira |
+
+## O que falta à Lychee para o app sair do Java
+
+O app tem 766 linhas de Java (`MainActivity`, `Sonda`, `Enderecos`), que não devem crescer. `lychee build --target android` (docs/ANDROID.md da Lychee, 25/12/2026) já dá o APK assinado, o nome, o ícone, a cor, a página própria, o `localStorage` e o voltar dentro da página. Para trocar um pelo outro, precisaria de:
+
+| # | O quê | Exatamente |
+|---|---|---|
+| 1 | **Certificado escolhido pela pessoa** | Um pedido HTTPS a um IP que devolve a impressão SHA-256 do certificado apresentado sem confiar nele, e outro que só fala se a impressão for a dada, conferida antes de qualquer byte do pedido sair. Hoje só servem certificados com autoridade |
+| 2 | **Abrir a página de um servidor em tela cheia** | O app mostra `https://<ip>:4791/` na mesma janela, com a mesma regra do item 1 também para imagens, scripts e WebSocket; a página de fora não enxerga nada do app. Hoje um endereço de fora abre no navegador |
+| 3 | **Um lugar só do app** | Guardar e apagar textos (PCs, impressões aceitas, último PC) que a página do servidor não lê. E os cookies do servidor, onde está a sessão do PIN, gravados no disco quando o app vai para trás. Nada disso no backup |
+| 4 | **Pedidos do app sem CORS, e `http://`** | Procurar `GET /api/...` num IP da rede com prazo por pedido (1,2 a 2,5 s). O `http://` é só para PCs com a versão antiga: sem ele, ela fica de fora |
+| 5 | **Achar o PC na rede** | Os IPv4 do aparelho; abrir TCP com prazo de 450 ms, 48 ao mesmo tempo; ouvir UDP na porta 4749 com a trava de multicast do Wi-Fi. Só a varredura já serve, mais devagar e sem o nome do PC |
+| 6 | **Link que abre o app** | `bluescreen://abrir?url=...` declarado no `lychee.mod`; o endereço chega ao programa ao abrir e com o app já aberto |
+| 7 | **Enviar e baixar arquivos** | `<input type=file>`, um ou vários; gravar em Downloads o que o servidor manda (com o cookie e a regra do item 1) e o que a página gera (`blob:` e `data:`), sem carregar tudo na memória no primeiro caso |
+| 8 | **Voltar decidido pelo programa** | Com a página do servidor aberta, o voltar chega ao app, que manda `Esc` à página ou volta à escolha do PC |
+| 9 | **Pequenos** | Margens das barras, do recorte e do teclado; girar sem recarregar; zoom do texto em 100%; um nome no `User-Agent`; saber que a página não abriu e por quê |
+| 10 | **Para quem já tem o app** | O mesmo `id` (`io.github.martindevbr.bluescreen`), versão maior e a mesma chave de assinatura. A daqui é RSA num `.jks`; a da Lychee é P-256 em PEM: ela teria de aceitar a RSA, ou todos reinstalam |
+
+Sem 1, 2, 3 e 7 o app perderia o que faz hoje; 5, 6 e 8 têm saída pior, mas têm.

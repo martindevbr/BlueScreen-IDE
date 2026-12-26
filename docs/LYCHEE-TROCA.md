@@ -18,14 +18,16 @@ As 116 rotas e os 4 WebSockets do núcleo em Rust, com a mesma tela: editor, bus
 | Do início até o núcleo atender | 31 a 47 ms | 28 a 46 ms |
 | Memória do núcleo, parado | **3,2 MB** | 8,1 MB |
 | Memória do núcleo, projeto de 10.000 arquivos em uso | **14 MB** | 17 MB |
-| Abrir um projeto de 10.000 arquivos, com o índice da busca | 86 ms | **76 ms** |
-| Resumo e texto de 30 arquivos | 443 ms | 443 ms |
+| Abrir um projeto de 10.000 arquivos, repositório comum | 94 ms | 96 ms |
+| O índice da busca, logo depois | 17 ms | **1 ms** |
+| Abrir o mesmo dentro de um worktree do Git | **70 a 77 ms** | 126 a 134 ms |
+| Resumo do Git e texto de 30 arquivos, repositório comum | **577 ms** | 637 ms |
 | Busca que acha logo o bastante | 16 ms | **3 ms** |
 | Busca num texto raro, o projeto inteiro | 183 ms | **160 ms** |
 | Busca que para em 300 a 400 arquivos, com texto / com expressão | **12 / 12 ms** | 14 / 16 ms |
 | Seis buscas juntas | 63 ms | **44 ms** |
 
-Tempos: medianas de 8 rodadas em 26/12, os dois núcleos alternados, cada um recém-aberto. A janela (WebView2) gasta bem mais memória que o núcleo e é a mesma nos dois.
+Tempos: medianas de séries de 4 a 8 rodadas na noite de 25/12, os dois núcleos alternados, cada um recém-aberto. O PC não estava livre em todas: compare só dentro da linha. O worktree perde porque o atalho que poupa um `git config` por consulta (`vcs/plain.lych`) só vale para um repositório comum com a configuração que o próprio Git escreve; qualquer outro paga 17 ms por consulta. A janela (WebView2) gasta bem mais memória que o núcleo e é a mesma nos dois.
 
 ## O que faz melhor
 
@@ -46,7 +48,7 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 | 2 | **Atualizar pelo repositório.** Quem compila do código tinha `git pull`, compilação e reinício dentro da IDE; agora é à mão | quem instalou do código | M |
 | 3 | **App do Android.** Só fala HTTP e procura na porta 4748. Hoje é preciso ligar "Sem criptografia" e digitar o endereço | quem usa pelo celular | M |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
-| 5 | 5 MB a mais de memória parado, e 2 a 5 ms a mais em algumas buscas | ninguém nota | M |
+| 5 | 5 MB a mais de memória parado, 2 a 5 ms a mais em algumas buscas, 60 ms no resumo de 30 arquivos de uma vez e 55 ms ao abrir um worktree | ninguém nota | M |
 | 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
 | 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
 | 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |
