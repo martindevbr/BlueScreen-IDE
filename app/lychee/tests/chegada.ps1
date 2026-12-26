@@ -15,7 +15,7 @@ $new = Join-Path $env:USERPROFILE '.bluescreen-lychee'
 $inno = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B3F2D1A-9C4E-4E8B-A7D2-B1E5C0F3A9D4}_is1'
 $script:bad = 0
 function Check([string]$what, [bool]$ok, $extra = '') { if ($ok) { "ok     $what" } else { $script:bad++; "FALHOU $what  ($extra)" } }
-function Git { & git @args 2>&1 | Out-Null; if ($LASTEXITCODE) { throw "git $args" } }
+function Git { & git.exe @args 2>&1 | Out-Null; if ($LASTEXITCODE) { throw "git $args" } }
 function Api([string]$path, $body = $null) {
   $h = @{ 'x-bluescreen' = 'ui'; 'x-bluescreen-token' = $token }
   if ($null -eq $body) { return Invoke-RestMethod "http://127.0.0.1:4747/api/$path" -Headers $h -TimeoutSec 20 }
@@ -32,7 +32,7 @@ function Photo([string]$name) {
 }
 function Ours { @(Get-Process BlueScreen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" }) }
 # o que a pessoa tem, fora o que o antigo reescreve sozinho
-function Data { (Get-ChildItem $old -Recurse -File | Where-Object { $_.Name -in 'settings.json', 'dado.txt', 'plugins.json' } | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join "`n" }
+function Get-Data { (Get-ChildItem $old -Recurse -File | Where-Object { $_.Name -in 'settings.json', 'dado.txt', 'plugins.json' } | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join "`n" }
 function Update {
   $c = Api 'update/check?fresh=1'; if ($c.behind -lt 1 -or -not $c.needsBuild) { throw "o antigo não viu a versão nova: $($c | ConvertTo-Json -Compress)" }
   Api 'update/apply' '{}' | Out-Null
@@ -53,16 +53,16 @@ try {
 
   # o repositório de quem publica: a 2.6.3, e depois este ramo junto a ela
   $src = $PWD.Path
-  $head = (& git rev-parse HEAD).Trim(); $tag = (& git rev-parse "v$last^{commit}").Trim()
+  $head = (& git.exe rev-parse HEAD).Trim(); $tag = (& git.exe rev-parse "v$last^{commit}").Trim()
   Git clone -q --bare . "$w\remoto.git"
-  & git -C "$w\remoto.git" for-each-ref --format='%(refname)' refs/heads | Where-Object { $_ -ne 'refs/heads/main' } | ForEach-Object { Git -C "$w\remoto.git" update-ref -d $_ }
+  & git.exe -C "$w\remoto.git" for-each-ref --format='%(refname)' refs/heads | Where-Object { $_ -ne 'refs/heads/main' } | ForEach-Object { Git -C "$w\remoto.git" update-ref -d $_ }
   Git -C "$w\remoto.git" update-ref refs/heads/main $tag
   Git -C "$w\remoto.git" symbolic-ref HEAD refs/heads/main
   Git clone -q "$w\remoto.git" "$w\fonte"
   Git clone -q "$w\remoto.git" "$w\autor"
   foreach ($a in @('user.name', 'teste'), @('user.email', 'teste@exemplo.invalid')) { Git config --global $a[0] $a[1] }
   Push-Location "$w\autor"
-  $merge = (& git commit-tree "$head^{tree}" -p $tag -p $head -m 'a troca').Trim()
+  $merge = (& git.exe commit-tree "$head^{tree}" -p $tag -p $head -m 'a troca').Trim()
   Git reset -q --hard $merge
   # esta não abre: a página dela não diz nada
   Set-Content app\wwwroot\index.html '<p>nada</p>'
@@ -79,13 +79,13 @@ try {
   Start-Process $exe $key
   $c = Until 60 { Api 'config' }
   Check 'o antigo abre' ($c.version -eq $last) $c.version
-  $data = Data
+  $data = Get-Data
 
   $was = Update
   $c = Until 240 { $x = Api 'config'; if ($x.version -eq $last -and $x.pid -ne $was) { $x } }
   Check 'uma versão que não abre devolve a antiga, aberta' ($c.version -eq $last) (Log | Out-String)
   Check 'com a página e a lista dela' ((Get-Item "$dir\wwwroot\index.html").Length -gt 100 -and (Test-Path "$dir\.bluescreen-files") -and -not (Test-Path "$dir\.bluescreen-lychee") -and -not (Test-Path "$new\lugar.json"))
-  Check 'e os dados como estavam' ((Data) -eq $data)
+  Check 'e os dados como estavam' ((Get-Data) -eq $data)
   Check 'em Aplicativos, a versão antiga' ((Get-ItemProperty $inno).DisplayVersion -eq $last) (Get-ItemProperty $inno).DisplayVersion
   Photo 'voltou'
 
@@ -102,7 +102,7 @@ try {
   Check 'a antiga saiu' ($null -eq (Get-Process -Id $was -ErrorAction SilentlyContinue))
   Start-Sleep 3
   Check 'um programa só' ((Ours).Count -eq 1) ((Ours | ForEach-Object Path) -join ', ')
-  Check 'os dados do antigo como estavam' ((Data) -eq $data)
+  Check 'os dados do antigo como estavam' ((Get-Data) -eq $data)
   Check 'em Aplicativos, a versão nova' ((Get-ItemProperty $inno).DisplayVersion -eq $c.version) (Get-ItemProperty $inno).DisplayVersion
   $sh = New-Object -ComObject WScript.Shell
   foreach ($l in 'Programs', 'Desktop') { $at = Join-Path ([Environment]::GetFolderPath($l)) 'BlueScreen.lnk'; Check "o atalho em $l" ($sh.CreateShortcut($at).TargetPath -eq $exe) $sh.CreateShortcut($at).TargetPath }
@@ -123,7 +123,7 @@ try {
   $left = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name)
   Check 'desinstala' (-not (Test-Path $exe) -and -not (Test-Path 'HKCU:\Software\Classes\BlueScreen.Planilha') -and -not (Test-Path $inno)) ($left -join ', ')
   Check 'sem sobras do programa' (@($left | Where-Object { $_ -notin 'source.txt', 'local-build.txt' }).Count -eq 0) ($left -join ', ')
-  Check 'e os dados ficam' ((Data) -eq $data -and (Test-Path "$new\automation.json"))
+  Check 'e os dados ficam' ((Get-Data) -eq $data -and (Test-Path "$new\automation.json"))
 } catch { $script:bad++; "FALHOU $_"; $_.ScriptStackTrace; Log; Photo 'erro' } finally {
   Ours | ForEach-Object { & taskkill /F /T /PID $_.Id 2>&1 | Out-Null }
 }
