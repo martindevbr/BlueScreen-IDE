@@ -11,7 +11,7 @@ extern "kernel32.dll" "GetCurrentProcess" fn _myself() int
 
 const _KEEP = ["PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "USERPROFILE"]
 // Dos próprios testes e do compilador.
-const _OURS = ["LAB", "LYCHEE", "LYCHEE_PKG", "PROVA", "AGENTE", "WV", "LISTA", "LOJA"]
+const _OURS = ["LAB", "LYCHEE", "LYCHEE_PKG", "PROVA", "AGENTE", "WV", "LISTA", "LOJA", "DEPURAR"]
 
 fn _of_core(name str) bool { return contains(_KEEP, upper(name)) || starts_with(upper(name), "BLUESCREEN_") }
 

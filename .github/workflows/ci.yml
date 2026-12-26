@@ -216,8 +216,50 @@ jobs:
           }
           exit $bad
 
+  depurar:
+    name: Windows (os depuradores de verdade)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar o programa e o teste
+        shell: pwsh
+        run: |
+          $l = & ./app/lychee/compilador.ps1
+          ./app/lychee/montar.ps1 -Lychee $l
+          Push-Location app/lychee/tests; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas dos testes' }
+          foreach ($n in 'estacao', 'depurar') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
+      - name: Os depuradores que a IDE manda instalar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # os mesmos comandos de app/lychee/lang/tools.txt
+          pip install -q debugpy
+          go install github.com/go-delve/delve/cmd/dlv@latest
+          gem install debug --no-document
+          New-Item -ItemType Directory target/ncd | Out-Null
+          gh release download -R Samsung/netcoredbg -p 'netcoredbg-win64.zip' -D target/ncd
+          Expand-Archive target/ncd/netcoredbg-win64.zip target/ncd
+          "$pwd\target\ncd\netcoredbg" >> $env:GITHUB_PATH
+          "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+          & "$env:ProgramFiles\LLVM\bin\lldb-dap.exe" --version
+          $vars = @{ JAVA_HOME = $env:JAVA_HOME_25_X64 ?? $env:JAVA_HOME_21_X64 }
+          foreach ($n in 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'ComSpec', 'CommonProgramFiles') { $vars[$n] = [Environment]::GetEnvironmentVariable($n) }
+          "DEPURAR=$($vars | ConvertTo-Json -Compress)" >> $env:GITHUB_ENV
+      - name: Parar, olhar, passar e continuar em cada linguagem
+        run: target\estacao.exe target\depurar.exe
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: depurar
+          path: target/shots
+          retention-days: 5
+
   loja:
     name: Windows (os plugins da loja, um por um)
+    if: ${{ github.ref_name != 'telas/loja' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

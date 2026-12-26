@@ -1,0 +1,133 @@
+// O depurador de cada linguagem, de verdade, pela página: parar no breakpoint, ver a pilha e as variáveis, avaliar,
+// passar por cima, continuar até o fim e parar no meio. Baixa ferramentas: é para as máquinas do GitHub.
+//   lychee build app/lychee/tests/depurar.lych -o target/depurar.exe
+//   set DEPURAR=<as variáveis que os SDKs esperam, em JSON>
+//   target\estacao.exe target\depurar.exe [linguagens]     na raiz do repositório, depois de montar
+
+import "github.com/martindevbr/longan"
+import "std/json"
+import "pagina_apoio.lych"
+
+// O programa soma 1, 2 e 3 em `total`, na função `soma`, e escreve "soma: 6". `line` é a da soma.
+struct _Case { file str  text str  line int  more [][]str  tools []str  before []str  program str }
+
+const _PY = "def soma(lista):\n    total = 0\n    for n in lista:\n        total += n\n    return total\n\n\nif __name__ == \"__main__\":\n    print(\"soma:\", soma([1, 2, 3]))\n"
+const _JS = "function soma(lista) {\n  let total = 0;\n  for (const n of lista) {\n    total += n;\n  }\n  return total;\n}\n\nconsole.log('soma:', soma([1, 2, 3]));\n"
+const _GO = "package main\n\nimport \"fmt\"\n\nfunc soma(lista []int) int {\n\ttotal := 0\n\tfor _, n := range lista {\n\t\ttotal += n\n\t}\n\treturn total\n}\n\nfunc main() {\n\tfmt.Println(\"soma:\", soma([]int{1, 2, 3}))\n}\n"
+const _JAVA = "public class App {\n    static int soma(int[] lista) {\n        int total = 0;\n        for (int n : lista) {\n            total += n;\n        }\n        return total;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(\"soma: \" + soma(new int[]{1, 2, 3}));\n    }\n}\n"
+const _RUST = "fn soma(lista: &[i32]) -> i32 {\n    let mut total = 0;\n    for n in lista {\n        total += n;\n    }\n    total\n}\n\nfn main() {\n    println!(\"soma: {}\", soma(&[1, 2, 3]));\n}\n"
+const _C = "#include <stdio.h>\n\nint soma(int *lista, int quantos) {\n    int total = 0;\n    for (int i = 0; i < quantos; i++) {\n        total += lista[i];\n    }\n    return total;\n}\n\nint main(void) {\n    int lista[] = {1, 2, 3};\n    printf(\"soma: %d\\n\", soma(lista, 3));\n    return 0;\n}\n"
+const _CS = "class App\n{\n    static int Soma(int[] lista)\n    {\n        int total = 0;\n        foreach (int n in lista)\n        {\n            total += n;\n        }\n        return total;\n    }\n\n    static void Main()\n    {\n        System.Console.WriteLine(\"soma: \" + Soma(new[] { 1, 2, 3 }));\n    }\n}\n"
+const _RB = "def soma(lista)\n  total = 0\n  lista.each do |n|\n    total += n\n  end\n  total\nend\n\nputs \"soma: #{soma([1, 2, 3])}\"\n"
+const _CSPROJ = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n"
+
+fn _cases() map[str]_Case {
+	return {
+		"python": _Case{file: "app.py", text: _PY, line: 4},
+		"node": _Case{file: "app.js", text: _JS, line: 4, tools: ["js-debug"]},
+		"go": _Case{file: "main.go", text: _GO, line: 8, more: [["go.mod", "module demo\n\ngo 1.21\n"]]},
+		"java": _Case{file: "App.java", text: _JAVA, line: 5, tools: ["jdtls", "java-debug"]},
+		"rust": _Case{file: "src\\main.rs", text: _RUST, line: 4, more: [["Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"]]},
+		"c": _Case{file: "app.c", text: _C, line: 6},
+		"csharp": _Case{file: "App.cs", text: _CS, line: 8, more: [["demo.csproj", _CSPROJ]], before: ["dotnet", "build", "-v", "q"], program: "bin\\Debug\\net8.0\\demo.dll"},
+		"ruby": _Case{file: "app.rb", text: _RB, line: 4},
+	}
+}
+
+fn main() ! {
+	tests := []
+	all_ := _cases()
+	for name in keys(all_) { append(tests, longan.Test{name: name, do: _debugger}) }
+	exit(longan.run(tests, longan.Options{at_once: 2, wait_ms: 60000})?)
+}
+
+fn _debugger(p longan.Page) ! { with_ide(p, _one)? }
+
+fn _install(x Ide, tool str) ! {
+	url := "rpc/install?tool=${tool}"
+	r := asked(x, url, "{}")?
+	limit := time_ms() + 180000
+	while contains(r.body, "\"state\":\"running\"") && time_ms() < limit {
+		sleep(1000)
+		r = asked(x, url, "")?
+	}
+	if !contains(r.body, "\"state\":\"done\"") { fail "a IDE não instalou o ${tool}: ${r.body}" }
+	println("${x.p.name}: a IDE instalou o ${tool}")
+}
+
+fn _state(p longan.Page) !str { return longan.get[str](p, "document.querySelector('#dbState').textContent")? }
+
+// O que o painel mostra, para quando algo não vem.
+fn _seen(p longan.Page) str {
+	return longan.get[str](p, "['#dbState', '#dbWhere', '#dbFrames', '#dbVars', '#dbOut2', '.toast', '#bcOut'].map(q => q + ': ' + [...document.querySelectorAll(q)].map(e => e.innerText).join(' / ').slice(-900)).join('\\n')") or "?"
+}
+
+fn _until(p longan.Page, what str, code str) ! {
+	longan.until(p, what, code) catch e {
+		longan.shot(p, "depurar-${p.name}-falhou")?
+		fail "${e}\n${_seen(p)}"
+	}
+}
+
+// Parado na linha, com `total` valendo isso.
+fn _paused(p longan.Page, line int, total int) ! {
+	_until(p, "parado na linha ${line} com total = ${total}", "document.querySelector('#dbState').textContent.startsWith('pausado') && document.querySelector('#dbWhere').textContent.endsWith(':${line}') && [...document.querySelectorAll('#dbVars .va')].some(r => r.querySelector('.nm').textContent === 'total' && r.querySelector('.vl')?.textContent === '${total}')")?
+}
+
+fn _one(x Ide) ! {
+	p := x.p
+	c := _cases()[p.name]
+	put(x, c.file, c.text)?
+	for f in c.more { put(x, f[0], f[1])? }
+	new_repo(x)?
+	trust_it(x)?
+	if len(c.before) > 0 {
+		r := run(c.before, RunOptions{dir: x.dir, env: core_vars(x)})?
+		if r.code != 0 { fail "${join(c.before, " ")}: ${r.out}${r.err}" }
+	}
+	for t in c.tools { _install(x, t)? }
+	longan.eval(p, "bs.lsp.tools(true).then(() => 1)")?
+	open_project(x)?
+	name := replace(c.file, "\\", "/")
+	open_file(x, name)?
+	longan.eval(p, "editor.setPosition({lineNumber: ${c.line}, column: 1}); editor.focus(); 1")?
+	longan.press(p, "Ctrl+F8")?
+	_until(p, "o breakpoint", "document.querySelectorAll('#dbBps .bp').length === 1")?
+	at := time_ms()
+	_begin(x, c)?
+	_paused(p, c.line, 0)?
+	println("${p.name}: parou em ${time_ms() - at} ms")
+	assert contains(lower(longan.get[str](p, "document.querySelector('#dbFrames .fr').innerText")?), "soma")
+	longan.shot(p, "depurar-${p.name}")?
+	// o console avalia no frame parado
+	longan.fill(p, "#dbEval", "total + 100")?
+	longan.press(p, "Enter")?
+	_until(p, "a conta no console", "document.querySelector('#dbOut2').innerText.split('total + 100').pop().includes('100')")?
+	longan.press(p, "F9")?
+	_paused(p, c.line, 1)?
+	longan.press(p, "F8")?
+	_until(p, "o passo", "document.querySelector('#dbState').textContent.startsWith('pausado') && !document.querySelector('#dbWhere').textContent.endsWith(':${c.line}') || [...document.querySelectorAll('#dbVars .va')].some(r => r.querySelector('.nm').textContent === 'total' && r.querySelector('.vl')?.textContent === '3')")?
+	// sem o breakpoint, até o fim
+	longan.eval(p, "document.querySelector('#dbBps .bp .db-x').click(); 1")?
+	sleep(500)
+	longan.press(p, "F9")?
+	_until(p, "o fim", "document.querySelector('#dbState').textContent === 'encerrado'")?
+	_until(p, "o que o programa escreveu", "document.body.innerText.includes('soma: 6')")?
+	// de novo, e parar no meio
+	longan.eval(p, "editor.setPosition({lineNumber: ${c.line}, column: 1}); editor.focus(); 1")?
+	longan.press(p, "Ctrl+F8")?
+	_begin(x, c)?
+	_paused(p, c.line, 0)?
+	longan.press(p, "Ctrl+F2")?
+	_until(p, "parado pela pessoa", "document.querySelector('#dbState').textContent === 'encerrado'")?
+	println("${p.name}: ${_state(p)?}")
+}
+
+// Shift+F9 no editor; o .NET pergunta qual programa.
+fn _begin(x Ide, c _Case) ! {
+	longan.press(x.p, "Shift+F9")?
+	if c.program == "" { return }
+	_until(x.p, "a pergunta do programa", "!!document.querySelector('#dpIn')?.offsetParent")?
+	longan.fill(x.p, "#dpIn", "${x.dir}\\${c.program}")?
+	longan.click(x.p, "#dpOk")?
+}

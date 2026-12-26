@@ -81,7 +81,11 @@ fn app_exe() str { return env("BLUESCREEN_EXE") or "app\\target\\lychee\\bluescr
 
 fn core_vars(x Ide) map[str]str {
 	home := x.lab + "\\casa"
-	return {"BLUESCREEN_HOME": home, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json", "BLUESCREEN_PORT": str(x.port), "BLUESCREEN_LAN_PORT": str(x.port + 1), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_SEM_LIXEIRA": x.lab, "TEMP": x.lab + "\\temp", "TMP": x.lab + "\\temp"}
+	vars := {"BLUESCREEN_HOME": home, "BLUESCREEN_AUTOMATION_FILE": home + "\\automation.json", "BLUESCREEN_PORT": str(x.port), "BLUESCREEN_LAN_PORT": str(x.port + 1), "BLUESCREEN_LAN_HOST": "127.0.0.1", "BLUESCREEN_SEM_LIXEIRA": x.lab, "TEMP": x.lab + "\\temp", "TMP": x.lab + "\\temp"}
+	// os SDKs de verdade precisam de mais do que o ambiente limpo tem
+	more := json_decode[map[str]str](env("DEPURAR") or "{}") or {}
+	for k, v in more { vars[k] = v }
+	return vars
 }
 
 fn _core(x Ide) !Proc {
