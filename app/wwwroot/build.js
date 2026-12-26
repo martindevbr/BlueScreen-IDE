@@ -73,8 +73,8 @@ function renderBuild() {
     if (!BC.loading && !BC.err) bcLoadInfo(); return;
   }
   const i = BC.info; const p = bcPref(); const running = BC.run?.kind === 'local' && BC.run.status === 'running';
-  const mvnSel = p.mvn && i.mavens.some(m => m.home === p.mvn) ? p.mvn : i.mvnDefault; const jdkSel = p.jdk && i.jdks.some(j => j.home === p.jdk) ? p.jdk : i.jdkDefault;
-  const repos = i.repos || []; const repoSel = repos.some(r => r.id === p.repo) || p.repo === 'user' ? p.repo : i.repoDefault;
+  const { mvn: mvnSel, jdk: jdkSel, repo: repoSel } = bcSelected();
+  const repos = i.repos || [];
   // tarefa principal (de um plugin) fica destacada e mostra a descrição; detail lista os passos
   const task = (t) => `<div class="btask ${t.main ? 'main' : ''} ${running ? 'off' : ''}" data-task="${esc(t.id)}" title="${esc(t.steps.map(s => s.label).join('\n'))}">
       <span class="play">${PLAY}</span><div class="tx"><div class="lb">${esc(t.label)}${t.long ? '<span class="tag" title="fica rodando até você parar">contínuo</span>' : ''}</div><div class="ds">${esc(t.main ? t.desc : t.steps[0].label)}</div>

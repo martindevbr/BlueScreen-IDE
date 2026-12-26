@@ -13,7 +13,6 @@ const on = () => store.get('logWarn', true);
 // "não avisar até crescer": guarda o tamanho de quando a pessoa pediu
 const snoozed = () => store.get('logSnooze', {}) || {};
 const quiet = (f) => { const s = snoozed()[f.path]; return s && f.size < s + MB; };
-const size = (n) => n >= MB ? (n / MB).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.round(n / 1024) + ' KB';
 const KIND = { ide: 'da IDE', plugin: 'de plugin', project: 'do projeto' };
 const WARN = svg('<path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>');
 const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, ''), nameOf = (p) => fileName(p);
@@ -32,32 +31,32 @@ async function check() {
   paint();
   const fresh = L.files.filter(f => !quiet(f) && !L.warned.has(f.path));
   fresh.forEach(f => L.warned.add(f.path));
-  if (fresh.length) toast(fresh.length === 1 ? `Log pesado: ${fresh[0].name} (${KIND[fresh[0].kind]}) está com ${size(fresh[0].size)}. Veja no aviso da barra de baixo.` : `${fresh.length} logs passaram de 1 MB. Veja no aviso da barra de baixo.`);
+  if (fresh.length) toast(fresh.length === 1 ? `Log pesado: ${fresh[0].name} (${KIND[fresh[0].kind]}) está com ${sizeText(fresh[0].size)}. Veja no aviso da barra de baixo.` : `${fresh.length} logs passaram de 1 MB. Veja no aviso da barra de baixo.`);
 }
 function paint() {
   const list = L.files.filter(f => !quiet(f));
   el.hidden = !list.length;
   if (!list.length) return;
-  el.innerHTML = `${WARN}${list.length === 1 ? `${esc(list[0].name)} ${size(list[0].size)}` : `${list.length} logs pesados`}`;
-  el.title = 'Logs com mais de 1 MB:\n' + list.map(f => `${f.name} · ${size(f.size)} · ${KIND[f.kind]}`).join('\n') + '\nClique para abrir, esvaziar ou deixar de avisar';
+  el.innerHTML = `${WARN}${list.length === 1 ? `${esc(list[0].name)} ${sizeText(list[0].size)}` : `${list.length} logs pesados`}`;
+  el.title = 'Logs com mais de 1 MB:\n' + list.map(f => `${f.name} · ${sizeText(f.size)} · ${KIND[f.kind]}`).join('\n') + '\nClique para abrir, esvaziar ou deixar de avisar';
 }
 function open(f) { bs.openFile(nameOf(f.path), 'editor', null, false, dirOf(f.path)); }
 async function trim(f) {
   try {
     const r = await apiPost('logs/trim', { path: f.path, keep: KEEP }, { project: S.project ? S.project.path : '' });
-    toast(`${f.name}: de ${size(f.size)} para ${size(r.size)} (ficou o final)`, 'ok');
+    toast(`${f.name}: de ${sizeText(f.size)} para ${sizeText(r.size)} (ficou o final)`, 'ok');
   } catch (e) { toast(`${f.name}: ${e.message}`, 'err'); }
   check();
 }
-function snooze(f) { const s = snoozed(); s[f.path] = f.size; store.set('logSnooze', s); paint(); toast(`${f.name}: aviso de novo só quando passar de ${size(f.size + MB)}`); }
+function snooze(f) { const s = snoozed(); s[f.path] = f.size; store.set('logSnooze', s); paint(); toast(`${f.name}: aviso de novo só quando passar de ${sizeText(f.size + MB)}`); }
 function menu(e) {
   const list = L.files.filter(f => !quiet(f)); if (!list.length) return;
   const items = [];
   for (const f of list) {
     if (items.length) items.push('-');
     items.push(
-      { label: `Abrir ${f.name} (${size(f.size)}, ${KIND[f.kind]})`, icon: bs.I.open, action: () => open(f) },
-      { label: `Esvaziar, deixando só o final (${size(KEEP)})`, icon: bs.I.edit, action: () => trim(f) },
+      { label: `Abrir ${f.name} (${sizeText(f.size)}, ${KIND[f.kind]})`, icon: bs.I.open, action: () => open(f) },
+      { label: `Esvaziar, deixando só o final (${sizeText(KEEP)})`, icon: bs.I.edit, action: () => trim(f) },
       { label: 'Mostrar no Explorer', icon: bs.I.explorer, action: () => bs.reveal(f.path) },
       { label: 'Não avisar até crescer mais 1 MB', icon: bs.I.copy, action: () => snooze(f) },
     );

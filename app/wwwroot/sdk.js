@@ -142,20 +142,19 @@ function renderDl(k, pkgs) {
   box.querySelector('#sdkVendor')?.addEventListener('change', (e) => { SD.vendor = e.target.value; store.set('sdkVendor', SD.vendor); renderDl(k, pkgs); });
   box.querySelector('#sdkPre').onchange = (e) => { SD.pre = e.target.checked; renderDl(k, pkgs); };
   box.querySelector('#sdkRef').onclick = () => { delete SD.pkgs[k.id]; renderMain(); };
-  const prog = box.querySelector('#sdkProg'), bar = prog.querySelector('.nt-bar'), fill = bar.querySelector('i'), step = prog.querySelector('.nt-step'), log = prog.querySelector('.nt-log');
+  const prog = box.querySelector('#sdkProg'), steps = stepsIn(prog), { bar, fill, step, log } = steps;
   prog.querySelector('[data-a="log"]').onclick = () => { log.hidden = !log.hidden; };
   box.querySelector('#sdkGo').onclick = async () => {
     const p = cur(); if (!p) return;
     const go = box.querySelector('#sdkGo'); go.disabled = true; prog.hidden = false; prog.classList.remove('err'); prog.dataset.st = 'running';
-    const show = (j) => { setBar(bar, j.progress); if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
     try {
-      await install(k.id, p, show);
+      await install(k.id, p, steps.show);
       prog.dataset.st = 'done'; bar.classList.remove('indet'); fill.style.width = '100%'; step.textContent = 'Instalado';
       toast(`${k.name} ${p.vendor_name ? p.vendor_name + ' ' : ''}${p.version} instalado`, 'ok');
       afterChange(k.id);
       await loadKinds(); if (SD.sel === k.id) render();
     } catch (e) {
-      prog.dataset.st = ''; prog.classList.add('err'); bar.classList.remove('indet'); step.textContent = e.message; if (e.log) log.textContent = e.log.join('\n'); go.disabled = false;
+      steps.fail(e); go.disabled = false;
     }
   };
 }

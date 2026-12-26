@@ -114,11 +114,7 @@ function xsOpenExt(tab) {
   ensureEditors();
   let x = xsExtTab(tab);
   if (!x) {
-    const disk = tab.conflict ? tab.conflict.disk : tab.saved;
-    x = { key: tab.path + '::ext', path: tab.path, mode: 'diff', owner: tab, project: tab.project, lang: tab.lang, changeMode: 'ext', editable: true, model: tab.model, original: monaco.editor.createModel(disk, tab.lang) };
-    Object.defineProperty(x, 'problems', { get: () => tab.problems });
-    Object.defineProperty(x, 'dirty', { get: () => tab.dirty, set() {} });
-    S.tabs.splice(S.tabs.indexOf(tab) + 1, 0, x);
+    x = sideTab(tab, { key: tab.path + '::ext', changeMode: 'ext' }, tab.conflict ? tab.conflict.disk : tab.saved);
   }
   activate(x);
 }

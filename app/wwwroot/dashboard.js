@@ -14,7 +14,6 @@ function loadOverview(force) {
     .catch(e => { if (S.project?.path === proj) { S.overview = { for: proj, error: e.message }; renderDashboard(); } })
     .finally(() => { if (S.overviewLoading === proj) S.overviewLoading = null; });
 }
-const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 function langBar(langs) {
   const tot = langs.reduce((a, l) => a + l.bytes, 0) || 1;
   return `<div class="lbar">${langs.map(l => `<i style="flex:${l.bytes};background:${LANG_COLOR[l.name] || 'var(--muted)'}" title="${esc(l.name)} · ${(l.bytes * 100 / tot).toFixed(1)}%"></i>`).join('')}</div>
@@ -74,7 +73,7 @@ function renderDashboard() {
     const sys = o.systems || [];
     const rec = seRecent().slice(0, 8);
     main = `<div class="ov">
-      <section><h2>${esc(p.name)}</h2><p class="lead">${o.files} arquivos · ${fmtBytes(o.bytes || 0)}${o.languages?.length ? ' · principalmente ' + esc(o.languages[0].name) : ''}. Este projeto não tem README.md; <a id="ovNewReadme">criar um</a> deixa esta tela com a descrição do projeto.</p></section>
+      <section><h2>${esc(p.name)}</h2><p class="lead">${o.files} arquivos · ${sizeText(o.bytes || 0)}${o.languages?.length ? ' · principalmente ' + esc(o.languages[0].name) : ''}. Este projeto não tem README.md; <a id="ovNewReadme">criar um</a> deixa esta tela com a descrição do projeto.</p></section>
       ${o.languages?.length ? `<section><h3>Linguagens</h3>${langBar(o.languages)}</section>` : ''}
       <section><h3>Build</h3>${sys.length ? `<div class="ovsys">${sys.map(x => `<button class="ovs ${x.available ? '' : 'missing'}" data-go="build" title="${esc(x.note || x.file)}"><b>${esc(x.name)}</b><span>${esc(x.file || '')}</span>${x.available ? '' : `<em>sem ${esc(x.tool)}</em>`}</button>`).join('')}</div>` : '<p class="muted">Nenhum sistema de build reconhecido. Arquivos soltos podem ser executados com <kbd>Ctrl+Shift+F10</kbd>.</p>'}</section>
       <section><h3>Comece por aqui</h3><div class="ovgo">

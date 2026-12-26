@@ -223,13 +223,12 @@ async function quick(dir, typeId) {
 // pasta de destino: a pasta clicada, a pasta do arquivo clicado, a seleção da árvore ou a pasta da aba aberta
 function targetDir() {
   const S = bs.S;
+  const selected = () => (S.treeRowsCache || []).find(x => x.p === S.treeSel)?.dir ? S.treeSel : dirName(S.treeSel);
   if (document.activeElement?.closest('#treeRoot') && S.treeSel != null) {
-    const r = (S.treeRowsCache || []).find(x => x.p === S.treeSel);
-    return r?.dir ? S.treeSel : dirName(S.treeSel);
+    return selected();
   }
   if (S.active?.project === S.project?.path && S.active.mode === 'editor') return dirName(S.active.path);
-  if (S.treeSel != null) { const r = (S.treeRowsCache || []).find(x => x.p === S.treeSel); return r?.dir ? S.treeSel : dirName(S.treeSel); }
-  return '';
+  return S.treeSel != null ? selected() : '';
 }
 // que tipo de pasta é (pelo que a árvore já sabe): 'code' (source root ou pacote), 'res', 'web' ou ''
 function context(dir) {

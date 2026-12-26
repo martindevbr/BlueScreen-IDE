@@ -21,7 +21,6 @@ const VW_LABEL = { image: 'imagem', pdf: 'PDF', audio: 'áudio', video: 'vídeo'
 const vwExt = (p) => (fileName(p).split('.').pop() || '').toLowerCase();
 const vwKind = (path) => { if (VW.forceText.has(path)) return null; const e = vwExt(path); for (const [k, list] of Object.entries(VW_KINDS)) if (list.includes(e)) return k; return null; };
 const vwUrl = (t, extra = '') => door.url(`/api/raw?project=${encodeURIComponent(t.project)}&file=${encodeURIComponent(t.path)}&v=${t.ver || 0}${extra}`);
-const vwSize = (n) => n == null ? '' : n < 1024 ? n + ' B' : n < 1 << 20 ? (n / 1024).toFixed(1) + ' KB' : n < 1 << 30 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 
 function vwOpen(path, kind, line) {
   ensureEditors();
@@ -79,9 +78,9 @@ function vwBuild(t) {
   onClick(el, '[data-a]', (b) => vwAct(t, b.dataset.a));
   return el;
 }
-function vwMeta(t) { const m = t.el?.querySelector('[data-meta]'); if (m) m.textContent = [t.dims, vwSize(t.size)].filter(Boolean).join(' · '); }
+function vwMeta(t) { const m = t.el?.querySelector('[data-meta]'); if (m) m.textContent = [t.dims, sizeText(t.size)].filter(Boolean).join(' · '); }
 function vwAct(t, a) {
-  if (a === 'reveal') return reveal(t.project + '\\' + t.path.replace(/\//g, '\\'));
+  if (a === 'reveal') return reveal(tabPath(t));
   if (a === 'fit') { t.view.fit = !t.view.fit; t.view.zoom = 1; return vwZoom(t); }
   if (a === 'in' || a === 'out') return vwSetZoom(t, (t.view.fit ? vwFitScale(t) : t.view.zoom) * (a === 'in' ? 1.25 : 0.8));
   if (a === 'bg') { const order = ['chk', 'light', 'dark']; const n = order[(order.indexOf(store.get('vwBg', 'chk')) + 1) % 3]; store.set('vwBg', n); S.tabs.filter(x => x.kind === 'image' && x.el).forEach(x => { const s = x.el.querySelector('[data-stage]'); s.className = 'vw-stage bg-' + n; }); return; }
@@ -134,7 +133,7 @@ async function vwHex(t) {
       out += `${hex(t.hexAt + i, 8)}  ${h} ${a}\n`;
     }
     pre.textContent += out; t.hexAt += b.length;
-    more.hidden = t.hexAt >= t.size; more.textContent = `Carregar mais 64 KB (${vwSize(t.hexAt)} de ${vwSize(t.size)})`;
+    more.hidden = t.hexAt >= t.size; more.textContent = `Carregar mais 64 KB (${sizeText(t.hexAt)} de ${sizeText(t.size)})`;
   } catch (e) { pre.textContent = 'Não deu para ler o arquivo: ' + e.message; }
   vwMeta(t);
 }
@@ -164,7 +163,7 @@ function vwReload(t) {
 (function vwInit() {
   VW.el = document.createElement('div'); VW.el.id = 'vw'; VW.el.style.display = 'none';
   $('#mon').appendChild(VW.el);
-  BS.fileViewer = { kind: vwKind, open: vwOpen, openBig: vwOpenBig, show: vwShow, reload: vwReload, kinds: VW_KINDS, labels: VW_LABEL, forceText: VW.forceText, custom: VW.custom, bar: vwBar, size: vwSize, act: vwAct, url: vwUrl,
+  BS.fileViewer = { kind: vwKind, open: vwOpen, openBig: vwOpenBig, show: vwShow, reload: vwReload, kinds: VW_KINDS, labels: VW_LABEL, forceText: VW.forceText, custom: VW.custom, bar: vwBar, size: sizeText, act: vwAct, url: vwUrl,
     // abas de visualizador que editam (arquivo grande): salvar passa pelo tipo
     save: (t, auto) => VW.custom[t.kind]?.save?.(t, auto) };
   BS.hooks.on('tab:close', (t) => {

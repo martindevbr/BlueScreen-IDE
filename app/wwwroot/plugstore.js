@@ -25,7 +25,6 @@ const IC = {
   bug: svg('<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M9 4.5l1.5 2.5M15 4.5L13.5 7M3.5 12H7M17 12h3.5M4.5 18l3-1.5M19.5 18l-3-1.5M4.5 6.5l3 2M19.5 6.5l-3 2"/>'),
   idea: svg('M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.9.7-1.5 1.6-1.5 2.5h-4c0-.9-.6-1.8-1.5-2.5z'),
 };
-const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
 // quem fez: o autor do primeiro commit da pasta do plugin (quem publicou) e, menor, quem editou por último
 const when = (iso) => { const t = Date.parse(iso || ''); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d < 1 ? 'hoje' : d === 1 ? 'ontem' : d < 30 ? `há ${d} dias` : d < 60 ? 'há 1 mês' : d < 365 ? `há ${Math.floor(d / 30)} meses` : new Date(t).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }); };
 const day = (iso) => { const t = Date.parse(iso || ''); return t ? new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };
@@ -110,7 +109,7 @@ async function install(list, agreed) {
     } catch (e) { toast(`${p.name}: ${e.message}`, 'err'); }
     P.busy.delete(p.id);
   }
-  if (done) toast(done > 1 ? `${done} plugins instalados` : `${list[0].name} ${list[0].installed ? 'atualizado' : 'instalado'}${list[0].disk ? ` · ocupa ${size(list[0].disk)} no disco` : ''}`, 'ok');
+  if (done) toast(done > 1 ? `${done} plugins instalados` : `${list[0].name} ${list[0].installed ? 'atualizado' : 'instalado'}${list[0].disk ? ` · ocupa ${sizeText(list[0].disk)} no disco` : ''}`, 'ok');
   await check(true);
 }
 
@@ -296,8 +295,8 @@ function facts(p) {
     p.made?.last?.date && ['Atualizado', esc(day(p.made.last.date))],
     p.category && ['Categoria', esc(catName(p.category))],
     p.license && ['Licença', p.license === 'NOASSERTION' ? '<span title="O autor ainda não escolheu a licença: até lá, o código não pode ser reaproveitado">a definir</span>' : esc(p.license)],
-    ['Tamanho', `${size(p.size || 0)} <small>${plural(p.files || 0, 'arquivo')}</small>`],
-    p.installed && p.disk && ['No disco', size(p.disk)],
+    ['Tamanho', `${sizeText(p.size || 0)} <small>${plural(p.files || 0, 'arquivo')}</small>`],
+    p.installed && p.disk && ['No disco', sizeText(p.disk)],
     p.runtime && ['Roda com', esc(p.runtime)],
     p.minBlueScreen && ['BlueScreen', `${esc(p.minBlueScreen)} ou mais novo`],
     p.requires?.length && ['Precisa de', p.requires.map(esc).join(', ')],
