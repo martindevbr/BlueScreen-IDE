@@ -58,7 +58,8 @@ fn _uses_plugins(name str) bool { return contains(name, "plugin") || name == "re
 
 fn _with(x Ide, do fn(Ide) !, entered bool) !bool {
 	delete_tree(x.lab)?
-	make_dir(x.dir)?
+	// dois testes que criam a mesma pasta de cima ao mesmo tempo: um dos dois falha (até o Lychee 0.48)
+	make_dir(x.dir) catch e { make_dir(x.dir)? }
 	// os plugins de mentira abrem três programas: só para quem os testa
 	if _uses_plugins(x.p.name) { copy_dir("app\\lychee\\tests\\falsos\\plugins", x.lab + "\\casa\\plugins")? }
 	make_dir(x.lab + "\\temp")?

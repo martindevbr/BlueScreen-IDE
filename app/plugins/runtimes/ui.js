@@ -249,7 +249,7 @@ async function debug(t, en) {
       const st = { ...last, program: 'rdbg', args: ['--open', `--port=${port}`, '--host=127.0.0.1', '--command', '--', last.program, ...last.args], label: `rdbg ${last.label}` };
       const id = await runInConsole([...steps.slice(0, -1), st], title); if (!id) return;
       if (!await waitRun(id, /Debugger can attach via TCP\/IP|wait for debugger connection/i)) { toast('O rdbg não abriu a porta (veja o console do Build)'); return; }
-      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title, nonstop: true } });
+      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title } });
     }
     case 'c': case 'cpp': case 'rust': {
       const tool = await bs.debug.need(t.lang); if (!tool) return;
@@ -262,12 +262,14 @@ async function debug(t, en) {
         const bin = sel[sel.indexOf('--bin') + 1], ex = sel[sel.indexOf('--example') + 1];
         program = sel.includes('--bin') ? `${cwd}/target/debug/${bin}.exe` : sel.includes('--example') ? `${cwd}/target/debug/examples/${ex}.exe` : null;
       } else if (isProg(build[0] && build[0].program, 'rustc')) build[0].args.push('-g');
+      // o LLDB no Windows não lê os nomes de arquivo do DWARF 5, que é o padrão do gcc
+      else if (build[0] && (isProg(build[0].program, 'gcc') || isProg(build[0].program, 'g++'))) build[0].args.push('-gdwarf-4');
       if (build.length) {
         const id = await runInConsole(build, 'Compilar para depurar'); if (!id) return;
         if (await waitRun(id, null) !== 'ok') { toast('A compilação falhou (veja o console do Build)'); return; }
       }
       if (!program) return plain(); // cargo sem --bin: pergunta o executável (debug.js)
-      const cfg = tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd } : { request: 'launch', program, args, cwd, stopOnEntry: false };
+      const cfg = tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd, terminal: 'console', consoleMode: 'evaluate' } : { request: 'launch', program, args, cwd, stopOnEntry: false };
       return bs.debug.start(t, { tool: tool.id, title, args: cfg });
     }
     case 'python': {
@@ -292,7 +294,7 @@ async function debug(t, en) {
       const tool = await bs.debug.need('go'); if (!tool) return;
       const a = last.args; // run <arquivo|.> [args]
       const program = a[1] === '.' ? last.cwd : a[1];
-      return bs.debug.start(t, { tool: tool.id, title, args: { request: 'launch', mode: 'debug', program, args: a.slice(2), cwd: last.cwd } });
+      return bs.debug.start(t, { tool: tool.id, title, args: { request: 'launch', mode: 'debug', program, args: a.slice(2), cwd: last.cwd, outputMode: 'remote' } });
     }
     default: return plain();
   }

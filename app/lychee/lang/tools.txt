@@ -24,8 +24,8 @@ lsp | dart | Dart Analysis Server | dart | dart | language-server --protocol=lsp
 lsp | zls | ZLS (Zig) | zig | zls |  | winget install zigtools.zls |
 dap | debugpy | debugpy (Python) | python | python,py | -m debugpy.adapter | pip install debugpy |
 dap | delve | Delve (Go) | go | dlv | dap --listen=127.0.0.1:{port} | go install github.com/go-delve/delve/cmd/dlv@latest | tcp
-dap | lldb-dap | LLDB (C, C++ e Rust) | c,cpp,rust | lldb-dap,lldb-vscode |  | winget install LLVM.LLVM |
-dap | codelldb | CodeLLDB (C, C++ e Rust) | c,cpp,rust | codelldb | --port {port} | baixe o CodeLLDB (github.com/vadimcn/codelldb) e ponha adapter/ no PATH | tcp
+dap | codelldb | CodeLLDB (C, C++ e Rust) | c,cpp,rust | codelldb | --port {port} | a IDE baixa o CodeLLDB do GitHub (vadimcn/codelldb) | tcp
+dap | lldb-dap | LLDB do LLVM (C e C++) | c,cpp | lldb-dap,lldb-vscode |  | winget install LLVM.LLVM |
 dap | netcoredbg | netcoredbg (.NET) | csharp | netcoredbg | --interpreter=vscode | scoop install netcoredbg |
 dap | java-debug | Java Debug (jdtls) | java |  |  | a IDE baixa o plugin de depuração do jdtls (com.microsoft.java.debug.plugin) | tcp
 dap | js-debug | js-debug (Node.js) | javascript,typescript | node |  | a IDE baixa o js-debug do GitHub (microsoft/vscode-js-debug) | tcp

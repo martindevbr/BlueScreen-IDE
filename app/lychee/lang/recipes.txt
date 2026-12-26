@@ -22,6 +22,10 @@ json | cmd | npm install -g vscode-langservers-extracted | Node.js (npm)
 yaml | cmd | npm install -g yaml-language-server | Node.js (npm)
 bash | cmd | npm install -g bash-language-server | Node.js (npm)
 zls | github | zigtools/zls |  | x86_64-windows.zip
+debugpy | cmd | pip install --upgrade debugpy | Python (pip)
+delve | cmd | go install github.com/go-delve/delve/cmd/dlv@latest | Go
+codelldb | github | vadimcn/codelldb | codelldb-win32-x64 | .vsix
+netcoredbg | github | Samsung/netcoredbg | netcoredbg-win64 | .zip
 js-debug | github | microsoft/vscode-js-debug | js-debug-dap-v | .tar.gz
 rdbg | cmd | gem install debug | Ruby (gem)
 java-debug | file | https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar

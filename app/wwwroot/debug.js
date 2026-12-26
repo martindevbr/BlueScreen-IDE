@@ -139,7 +139,7 @@ async function launchArgs(tool, tab) {
   const abs = tabPath(tab); const root = tab.project; const dir = abs.replace(/[\\/][^\\/]*$/, '');
   switch (tool.id) {
     case 'debugpy': return { type: 'python', request: 'launch', name: tab.path, program: abs, cwd: root, console: 'internalConsole', justMyCode: true, redirectOutput: true };
-    case 'delve': return { request: 'launch', mode: 'debug', program: dir, cwd: root };
+    case 'delve': return { request: 'launch', mode: 'debug', program: dir, cwd: root, outputMode: 'remote' };
     case 'js-debug': return { type: 'pwa-node', request: 'launch', name: tab.path, program: abs, cwd: root, console: 'internalConsole', outputCapture: 'std', skipFiles: ['<node_internals>/**'] };
     // Java e Ruby depuram o programa rodando no console do Build: quem prepara é o plugin Runtimes
     case 'java-debug': case 'rdbg': toast('Para depurar ' + tab.lang + ', ative o plugin Runtimes (ele roda o programa com o depurador)'); return null;
@@ -155,7 +155,7 @@ async function launchArgs(tool, tab) {
       }));
       if (!program) return null;
       const args = (store.get(k + ':args', '') || '').match(/"[^"]*"|\S+/g) || [];
-      return tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd: root } : { request: 'launch', program, args, cwd: root, stopAtEntry: false };
+      return tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd: root, terminal: 'console', consoleMode: 'evaluate' } : { request: 'launch', program, args, cwd: root, stopAtEntry: false };
     }
   }
 }
@@ -199,12 +199,22 @@ async function start(tab = S.active, o) {
 }
 function wire(s) {
   s.events.output = (b) => { if (b.category !== 'telemetry') out(b.output, b.category); };
-  s.events.stopped = (b) => { if (DB.s === s) onStopped(b); };
+  s.events.stopped = (b) => { if (DB.s === s) (s.skip && b.reason === 'pause' ? started(s, b) : onStopped(b)); s.skip = false; };
   s.events.continued = () => { if (DB.s === s) onContinued(); };
   s.events.terminated = () => { if (DB.s === s || DB.all[0] === s) end(); };
   s.events.exited = (b) => out(`Processo terminou com código ${b.exitCode}`, b.exitCode ? 'stderr' : 'bs');
   s.events.breakpoint = (b) => { const bp = b.breakpoint; if (!bp || !bp.source || !bp.source.path) return; const rel = relOf(bp.source.path); if (rel == null) return; const m = bpsOf(rel); const x = m.get(bp.line); if (x) { x.verified = bp.verified; const t = editorAt(bp.source.path); if (t) bpPaint(t); renderBps(); } };
-  s.onclose = () => { if (DB.s === s || DB.all[0] === s) end(); };
+  s.onexit = (code) => { if (code && DB.s === s) out(`${s.tool.name} fechou sozinho (código ${code})`, 'stderr'); };
+  s.onclose = () => { for (const w of [...s.waiters.values()]) w.fail(new Error('o depurador fechou')); s.waiters.clear(); if (DB.s === s || DB.all[0] === s) end(); };
+}
+// o rdbg para na primeira linha do programa: segue, a não ser que haja um breakpoint nela
+async function started(s, b) {
+  try {
+    const f = (await s.req('stackTrace', { threadId: b.threadId, startFrame: 0, levels: 1 })).stackFrames?.[0], rel = f && relOf(f.source?.path);
+    const bp = rel != null && bpsOf(rel).get(f.line);
+    if (!bp || bp.enabled === false) { await s.req('continue', { threadId: b.threadId }); return; }
+  } catch {}
+  if (DB.s === s) onStopped(b);
 }
 // exceções: os filtros que o depurador oferece ("todas", "não tratadas"...), escolhidos por depurador
 const excKey = (s) => 'dbExc:' + ((s?.tool?.id) || '');
@@ -218,7 +228,7 @@ function renderExc() {
   el.querySelectorAll('input').forEach(i => i.onchange = () => { store.set(excKey(s), [...el.querySelectorAll('input:checked')].map(x => x.value)); DB.all.forEach(excSync); });
 }
 async function handshake(s, tool, request, args) {
-  s.tool = tool;
+  s.tool = tool; s.skip = tool.id === 'rdbg';
   const initialized = new Promise((ok) => { s.events.initialized = ok; });
   s.caps = await s.req('initialize', { clientID: 'bluescreen', clientName: 'BlueScreen', adapterID: tool.id, locale: 'pt-BR', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true, supportsVariablePaging: false, supportsRunInTerminalRequest: false, supportsStartDebuggingRequest: true, supportsProgressReporting: false, supportsInvalidatedEvent: false });
   // launch/attach só responde depois do configurationDone: os breakpoints vão no meio
@@ -445,7 +455,10 @@ function clearPaused() { const p = DB.paused; if (p && !p.model.isDisposed()) p.
 function clearOut() { $('#dbOut2').innerHTML = ''; }
 function out(text, cat) {
   const el = $('#dbOut2'); const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-  const d = document.createElement('div'); d.className = 'db-ln ' + (cat || 'stdout'); d.textContent = String(text).replace(/\n$/, ''); el.appendChild(d);
+  const cls = 'db-ln ' + (cat || 'stdout'), s = String(text), last = el.lastElementChild;
+  // o depurador entrega a saída aos pedaços: o que não terminou em linha nova continua na mesma
+  const d = last && last.open_ && last.className === cls ? last : el.appendChild(document.createElement('div'));
+  d.className = cls; d.textContent += s.replace(/\n$/, ''); d.open_ = /^std/.test(cat || '') && !s.endsWith('\n');
   while (el.childElementCount > 3000) el.firstElementChild.remove();
   if (atEnd) el.scrollTop = el.scrollHeight;
 }

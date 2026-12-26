@@ -23,13 +23,13 @@ const _CSPROJ = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>E
 
 fn _cases() map[str]_Case {
 	return {
-		"python": _Case{file: "app.py", text: _PY, line: 4},
+		"python": _Case{file: "app.py", text: _PY, line: 4, tools: ["debugpy"]},
 		"node": _Case{file: "app.js", text: _JS, line: 4, tools: ["js-debug"]},
-		"go": _Case{file: "main.go", text: _GO, line: 8, more: [["go.mod", "module demo\n\ngo 1.21\n"]]},
+		"go": _Case{file: "main.go", text: _GO, line: 8, tools: ["delve"], more: [["go.mod", "module demo\n\ngo 1.21\n"]]},
 		"java": _Case{file: "App.java", text: _JAVA, line: 5, tools: ["jdtls", "java-debug"]},
-		"rust": _Case{file: "src\\main.rs", text: _RUST, line: 4, more: [["Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"]], program: "target\\debug\\demo.exe"},
-		"c": _Case{file: "app.c", text: _C, line: 6},
-		"csharp": _Case{file: "App.cs", text: _CS, line: 8, more: [["demo.csproj", _CSPROJ]], before: ["dotnet", "build", "-v", "q"], program: "bin\\Debug\\net8.0\\demo.dll"},
+		"rust": _Case{file: "src\\main.rs", text: _RUST, line: 4, tools: ["codelldb"], more: [["Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"]], program: "target\\debug\\demo.exe"},
+		"c": _Case{file: "app.c", text: _C, line: 6, tools: ["codelldb"]},
+		"csharp": _Case{file: "App.cs", text: _CS, line: 8, tools: ["netcoredbg"], more: [["demo.csproj", _CSPROJ]], before: ["dotnet", "build", "-v", "q"], program: "bin\\Debug\\net8.0\\demo.dll"},
 		"ruby": _Case{file: "app.rb", text: _RB, line: 4},
 	}
 }
@@ -112,7 +112,7 @@ fn _one(x Ide) ! {
 	sleep(500)
 	longan.press(p, "F9")?
 	_until(p, "o fim", "document.querySelector('#dbState').textContent === 'encerrado'")?
-	_until(p, "o que o programa escreveu", "document.body.innerText.includes('soma: 6')")?
+	_until(p, "o que o programa escreveu", "(document.querySelector('#dbOut2').textContent + document.querySelector('#bcOut').textContent).includes('soma: 6')")?
 	// de novo, e parar no meio
 	longan.eval(p, "editor.setPosition({lineNumber: ${c.line}, column: 1}); editor.focus(); 1")?
 	longan.press(p, "Ctrl+F8")?
