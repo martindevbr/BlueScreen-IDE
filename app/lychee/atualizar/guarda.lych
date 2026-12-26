@@ -17,7 +17,15 @@ fn _say(home str, text str) { base.note(home, "atualização: ${text}") }
 fn _alive(dir str) bool { return win.exists("${work_dir(dir)}\\viva.txt") }
 
 // A página da versão em prova carregou e está falando com o núcleo.
-fn mark_alive(dir str) { win.save("${work_dir(dir)}\\viva.txt", "1") catch e { } }
+fn mark_alive(dir str, home str) {
+	at := "${work_dir(dir)}\\viva.txt"
+	if win.exists(at) { return }
+	win.save(at, "1") catch e {
+		_say(home, "a página abriu, mas não deu para avisar quem espera (${at}): ${e}")
+		return
+	}
+	_say(home, "a página abriu")
+}
 
 fn on_trial(dir str) bool {
 	p := read_plan(dir) or return false

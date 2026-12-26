@@ -1,33 +1,46 @@
-// Quase todo repositório só tem na configuração dele coisas sem perigo: o remoto, os branches, o jeito do disco. Lendo o
-// arquivo aqui, a consulta não precisa de um `git config` antes, que dobrava o tempo dela. Só vale o que se reconhece
-// linha por linha; qualquer outra coisa (uma chave que não está na lista, um include, aspas, comentários, um .git que o Git
-// poderia ignorar e seguir subindo) é "não sei", e aí quem lê é o Git, como em tame.lych.
+// O atalho das consultas ao Git. Antes de cada uma, tame.lych pergunta com `git config` que programas a configuração do
+// repositório nomeia, para tirá-los; num repositório como o `git clone` o deixa não há nenhum, e a pergunta dobrava o
+// tempo. Aqui se reconhece esse caso, e só ele: cada linha do arquivo tem de ser uma das formas de `_plain_line`, como o
+// próprio Git as escreve em clone, init, branch e config user. Qualquer outra coisa, conhecida ou não, é "não sei", e
+// então a pergunta é feita como sempre. Não há lista do que é perigoso.
+//
+// O Git que vem depois, com ou sem o atalho, é o de run.lych: `git`, `git_long`, `git_ask_remote` e `_together` (status, log,
+// diff, show, blame, rev-parse, fetch...). As proteções de lá não mudam: `-c safe.bareRepository=explicit`, core.fsmonitor=false,
+// core.hooksPath=/dev/null, log.showSignature=false, submódulos sem recursão, e nenhum protocolo (ou, ao perguntar ao
+// remoto, só file, git, http, https e ssh). O que a pessoa manda fazer (`git_write`: commit, pull...) não passa por aqui.
 
 import "std/fs"
 import "std/regex"
 import "../base"
 import "../win"
 
-const _PLAIN_KEYS = "core.repositoryformatversion core.filemode core.bare core.logallrefupdates core.symlinks core.ignorecase core.precomposeunicode core.autocrlf core.safecrlf core.eol core.longpaths remote.url remote.pushurl remote.fetch remote.tagopt remote.prune branch.remote branch.merge branch.rebase branch.vscode-merge-base user.name user.email pull.rebase pull.ff push.default push.autosetupremote init.defaultbranch lfs.repositoryformatversion commit.gpgsign"
+const _MOST = 8192
 
-// Só o que muda o que o Git lê ou roda: com uma destas no ambiente, quem responde é ele.
-fn _env_says() bool { return any(keys(win.env_all()), k => starts_with(upper(k), "GIT_DIR") || starts_with(upper(k), "GIT_CONFIG") || starts_with(upper(k), "GIT_COMMON") || starts_with(upper(k), "GIT_WORK") || starts_with(upper(k), "GIT_CEILING") || starts_with(upper(k), "GIT_DISCOVERY")) }
-
+// O arquivo inteiro, se é um arquivo comum e pequeno e não mudou enquanto era lido.
 fn _small(path str) ?str {
 	e := win.stat(path) or return none
-	if e.dir || e.size > 65536 { return none }
-	return win.read_all_of(path) or return none
+	if e.dir || e.link || e.size > _MOST { return none }
+	t := win.read_all_of(path) or return none
+	after := win.stat(path) or return none
+	if after.size != e.size || after.mtime != e.mtime || len(t) != e.size { return none }
+	return t
 }
 
-// O repositório de `dir` só tem configuração sem perigo. `false` também quer dizer "não sei".
+fn _own_folder(path str) bool {
+	e := win.stat(path) or return false
+	return e.dir && !e.link
+}
+
+// O repositório de `dir` tem só a configuração que se conhece inteira. `false` também quer dizer "não sei".
 fn _is_plain(dir str) bool {
-	if _env_says() { return false }
+	// uma variável pode mandar o Git para outro repositório ou outra configuração
+	if any(keys(win.env_all()), k => starts_with(upper(k), "GIT_")) { return false }
 	at := dir
 	for i in 0..64 {
 		git := at + "\\.git"
 		if win.exists(git) { return _plain_at(git) }
-		// uma pasta que é ela mesma um repositório, sem .git
-		if win.exists(at + "\\HEAD") { return false }
+		// uma pasta que é ela mesma um repositório, ou um atalho: o Git sobe pelo caminho verdadeiro, que é outro
+		if win.exists(at + "\\HEAD") || !_own_folder(at) { return false }
 		up := base.parent(at)
 		if up == "" || up == at { return false }
 		at = up
@@ -36,67 +49,90 @@ fn _is_plain(dir str) bool {
 }
 
 fn _plain_at(git str) bool {
-	own := git
-	common := git
-	if !win.folder(git) {
-		// um worktree: "gitdir: <pasta>", e nela o caminho da comum
-		link := trim(_small(git) or return false)
-		if !starts_with(link, "gitdir: ") { return false }
-		own = replace(link[8..], "/", "\\")
-		if !base.is_absolute(own) || base.is_unc(own) { return false }
-		if trim(_small(own + "\\commondir") or return false) != "../.." { return false }
-		common = base.parent(base.parent(own))
-	}
+	// um .git que é arquivo (worktree, submódulo) ou que aponta para outra pasta comum fica com a pergunta
+	if !_own_folder(git) || win.exists(git + "\\commondir") || win.exists(git + "\\config.worktree") { return false }
 	// o que faz o Git reconhecer a pasta; sem isso ele sobe e usa a configuração de outra
-	head := _small(own + "\\HEAD") or return false
-	if !regex_match(base.re("^(ref: refs/heads/[A-Za-z0-9._/-]+|[0-9a-f]{40})\n\$"), head) { return false }
-	if !win.folder(common + "\\objects") || !win.folder(common + "\\refs") { return false }
-	return _plain_text(_small(common + "\\config") or return false)
+	head := _small(git + "\\HEAD") or return false
+	if !ends_with(head, "\n") || contains(head[..len(head) - 1], "\n") { return false }
+	if !regex_match(base.re("^(?:ref: refs/heads/[A-Za-z0-9._/-]+|[0-9a-f]{40})\$"), head[..len(head) - 1]) { return false }
+	if !_own_folder(git + "\\objects") || !_own_folder(git + "\\refs") { return false }
+	return _plain_text(_small(git + "\\config") or return false)
+}
+
+// Um endereço: https, ssh, git@servidor:caminho ou um caminho do disco. "::" chamaria um programa.
+const _URL = "(?:https://|ssh://|git@[A-Za-z0-9.-]+:|/|[A-Za-z]:/)[A-Za-z0-9._~@:%+][A-Za-z0-9._~/@:%+-]*"
+
+const _NAME = "[A-Za-z0-9_][A-Za-z0-9._/-]*"
+
+// O que cada seção pode ter, linha por linha.
+fn _plain_line(section str, l str) bool {
+	forms := {
+		"core": "repositoryformatversion = 0|bare = false|(?:filemode|logallrefupdates|symlinks|ignorecase) = (?:true|false)",
+		"remote": "url = ${_URL}|fetch = \\+refs/heads/(?:\\*|${_NAME}):refs/remotes/${_NAME}(?:/\\*)?",
+		"branch": "remote = (?:\\.|${_NAME})|merge = refs/heads/${_NAME}",
+		"user": "name = [A-Za-z0-9][A-Za-z0-9 ._-]*|email = [A-Za-z0-9][A-Za-z0-9._@+-]*",
+	}
+	form := forms[section] or return false
+	return regex_match(base.re("^\t(?:${form})\$"), l) && !contains(l, "::")
 }
 
 fn _plain_text(text str) bool {
-	allowed := split(_PLAIN_KEYS, " ")
+	if !ends_with(text, "\n") { return false }
 	section := ""
 	version := false
-	for raw in lines(text) {
-		l := raw
-		if ends_with(l, "\r") { l = l[..len(l) - 1] }
-		if l == "" { continue }
-		if m := regex_find(base.re("^\\[([a-z]+)(?: \"[A-Za-z0-9._/+@-]+\")?\\]\$"), l) {
-			section = m.groups[0]
+	for l in split(text[..len(text) - 1], "\n") {
+		if m := regex_find(base.re("^\\[(?:(core|user)|(remote|branch) \"${_NAME}\")\\]\$"), l) {
+			section = m.groups[0] + m.groups[1]
 			continue
 		}
-		m := regex_find(base.re("^[ \t]+([A-Za-z-]+) = ([^\\\\\"#;\r\x00]*)\$"), l) or return false
-		key := "${section}.${lower(m.groups[0])}"
-		if !contains(allowed, key) { return false }
-		if key == "core.bare" && m.groups[1] != "false" { return false }
-		if key == "core.repositoryformatversion" {
-			if m.groups[1] != "0" { return false }
-			version = true
-		}
+		if !_plain_line(section, l) { return false }
+		if l == "\trepositoryformatversion = 0" { version = true }
 	}
 	return version
 }
 
 test "só a configuração que se conhece inteira" {
-	good := "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n[remote \"origin\"]\n\turl = https://exemplo.invalid/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
-	assert _plain_text(good) && _plain_text(replace(good, "\n", "\r\n"))
-	assert !_plain_text("") && !_plain_text(replace(good, "bare = false", "bare = true")) && !_plain_text(replace(good, "= 0", "= 1"))
-	for bad in ["[core]\n\tsshCommand = x", "[core]\n\tfsmonitor = x", "[core]\n\thooksPath = x", "[include]\n\tpath = x", "[includeIf \"gitdir:x\"]\n\tpath = x", "[filter \"a\"]\n\tclean = x", "[remote \"origin\"]\n\tuploadpack = x", "[credential]\n\thelper = x", "[core] sshCommand = x", "[core]sshCommand = x", "[core]\nsshCommand = x", "[Core]\n\tbare = false", "[remote.origin]\n\turl = x", "[remote \"a\"]\n\turl = x\\", "[remote \"a\"]\n\turl = \"x", "[remote \"a\"]\n\turl = x # y", "; x", "\tsshCommand = x", "[diff]\n\texternal = x", "[extensions]\n\tworktreeConfig = true", "[remote \"a\"]\n\turl = x\r y", "\tbare"] { assert !_plain_text(good + bad + "\n") }
+	core := "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n"
+	good := core + "[remote \"origin\"]\n\turl = https://exemplo.invalid/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n[user]\n\tname = Ana B\n\temail = ana@exemplo.invalid\n"
+	assert _plain_text(core) && _plain_text(good)
+	for u in ["ssh://git@a.b/c.git", "git@a.b:c/d.git", "C:/a/b.git", "/srv/a.git"] { assert _plain_text(core + "[remote \"o\"]\n\turl = ${u}\n") }
+	for u in ["ext::sh -c x", "https://a::b", "a::b", "http://a/b", "file:///a", "//pc/a", "-u", "git://a/b", "\"https://a/b\"", "https://a/b\\", "https://a/b # c", "https://a/b;c", "https://a/b ", "", "$(x)"] { assert !_plain_text(core + "[remote \"o\"]\n\turl = ${u}\n") }
+	for bad in ["", "\n", replace(good, "\n", "\r\n"), "\xEF\xBB\xBF" + good, good[..len(good) - 1], replace(good, "bare = false", "bare = true"), replace(good, "version = 0", "version = 1"), replace(good, "\trepositoryformatversion = 0\n", ""), replace(good, "ignorecase = true", "ignorecase = yes"), replace(good, "Ana B", "Ana \\"), replace(good, "Ana B", "Ana\x00B")] { assert !_plain_text(bad) }
+	for bad in ["[core]\n\tsshCommand = x", "[core]\n\tfsmonitor = true", "[core]\n\thookspath = x", "[include]\n\tpath = x", "[includeIf \"gitdir:x\"]\n\tpath = x", "[filter \"a\"]\n\tclean = x", "[remote \"o\"]\n\tuploadpack = x", "[remote \"o\"]\n\tvcs = x", "[credential]\n\thelper = x", "[core] bare = false", "[Core]\n\tbare = false", "[remote.o]\n\turl = https://a/b", "[remote \"a\\\"b\"]\n\turl = https://a/b", "[extensions]\n\tworktreeConfig = true", "[user]\n\tsigningkey = x", "[core]\n\tbare", "[core]\n bare = false", "[core]\n\tbare  = false", "; x", "# x", "[nova]", "", "\tfsmonitor = false"] { assert !_plain_text(good + bad + "\n") }
 }
 
 test "um .git que o Git não reconheceria não vale" {
 	d := win.temp_dir("plain")
-	win.make_dirs(d + "\\sub\\.git\\objects")?
-	win.make_dirs(d + "\\sub\\.git\\refs")?
+	for k in keys(win.env_all()) {
+		if starts_with(upper(k), "GIT_") { win.unset_env(k) }
+	}
+	git := d + "\\sub\\.git"
+	win.make_dirs(git + "\\objects")?
+	win.make_dirs(git + "\\refs")?
 	win.make_dirs(d + "\\sub\\src")?
-	win.save(d + "\\sub\\.git\\config", "[core]\n\trepositoryformatversion = 0\n")?
-	for h in ["ref: refs/heads/main\n", "x\n", "", "ref: refs/heads/main\nx\n"] {
-		win.save(d + "\\sub\\.git\\HEAD", h)?
+	config := "[core]\n\trepositoryformatversion = 0\n"
+	win.save(git + "\\config", config)?
+	for h in ["ref: refs/heads/main\n", "x\n", "", "ref: refs/heads/main\nx\n", "ref: refs/heads/main\n\n"] {
+		win.save(git + "\\HEAD", h)?
 		assert _is_plain(d + "\\sub\\src") == (h == "ref: refs/heads/main\n")
 	}
-	win.save(d + "\\sub\\.git\\HEAD", "ref: refs/heads/main\n")?
-	delete_tree(d + "\\sub\\.git\\refs")?
+	win.save(git + "\\HEAD", "ref: refs/heads/main\n")?
+	for extra in ["commondir", "config.worktree"] {
+		win.save(git + "\\" + extra, "x")?
+		assert !_is_plain(d + "\\sub")
+		win.erase(git + "\\" + extra)
+	}
+	win.save(git + "\\config", config + "[user]\n\tname = ${repeat("a", _MOST)}\n")?
+	assert !_is_plain(d + "\\sub")
+	win.save(git + "\\config", config)?
+	// um atalho no caminho: de dentro dele o Git sobe por outro lado
+	r := run(["cmd", "/c", "mklink", "/J", d + "\\sub\\atalho", d + "\\sub\\src"])?
+	assert r.code == 0 && _is_plain(d + "\\sub\\src") && !_is_plain(d + "\\sub\\atalho")
+	win.set_env("GIT_DIR", "x")
+	assert !_is_plain(d + "\\sub")
+	win.unset_env("GIT_DIR")
+	assert _is_plain(d + "\\sub")
+	delete_tree(git + "\\refs")?
 	assert !_is_plain(d + "\\sub\\src")
 	win.delete_all(d)
 }

@@ -96,7 +96,7 @@ try {
   Pop-Location
   $was = Update
   $c = Until 60 { $x = Api 'config'; if ($x.version -ne $last) { $x } }
-  Start-Sleep 12; Photo 'em-prova'
+  Start-Sleep 12; Photo 'em-prova'; Get-ChildItem "$dir\.bs-update", "$dir\*.*" -Force -ErrorAction SilentlyContinue | ForEach-Object { "       $($_.FullName)" }
   Check 'a versão nova abre no lugar e na porta da antiga' ($c.version -like '3.*') (Log | Out-String)
   $done = Until 40 { -not (Test-Path "$dir\.bluescreen-files") }
   Check 'e fica' ([bool]$done) (Log | Out-String)

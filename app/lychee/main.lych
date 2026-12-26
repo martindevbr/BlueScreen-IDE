@@ -353,7 +353,7 @@ fn main() {
 	// o de teste vai junto quando este programa se abre de novo
 	a := filter(args(), x => !starts_with(x, base.TEST_KEY))
 	if len(a) > 0 && a[0] == atualizar.GUARD {
-		atualizar.guard(a[1..])
+		atualizar.guard(append(a[1..][..], base.test_args()...))
 		return
 	}
 	if len(a) == 3 && a[0] == "--remover" {
@@ -369,7 +369,7 @@ fn main() {
 		return
 	}
 	if len(a) > 0 && a[0] == instalar.ARRIVE {
-		instalar.run_arrival(a[1..])
+		instalar.run_arrival(append(a[1..][..], base.test_args()...))
 		return
 	}
 	if contains(a, "--unregister") {
