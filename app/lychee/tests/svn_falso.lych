@@ -1,6 +1,8 @@
 // Um "svn" de mentira para comparar os núcleos sem um servidor: responde sempre o mesmo ao que eles perguntam.
 //   lychee build svn_falso.lych -o <pasta>/svn.exe, e a pasta na frente do PATH dos dois.
 
+import "std/fs"
+
 const LOG = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log>\n<logentry\n   revision=\"12\">\n<author>ana</author>\n<date>2026-01-05T10:20:30.123456Z</date>\n<paths>\n<path\n   text-mods=\"true\"\n   kind=\"file\"\n   action=\"M\"\n   prop-mods=\"false\">/trunk/p/README.md</path>\n<path\n   action=\"A\"\n   kind=\"file\">/trunk/p/a &amp; b.txt</path>\n<path action=\"D\" kind=\"dir\">/branches/velha</path>\n</paths>\n<msg>corrige o &lt;título&gt;\n\nsegundo parágrafo</msg>\n</logentry>\n<logentry\n   revision=\"9\">\n<author>rui</author>\n<date>2026-01-02T03:04:05.000000Z</date>\n<msg></msg>\n</logentry>\n</log>\n"
 
 // Como o SVN de verdade escreve com --xml.
