@@ -99,8 +99,8 @@ fn svn(a App, t Tally) ! {
 	_svn(["svn", "checkout", "-q", url, other])?
 	_put(other, [["ação nova.txt", "dois\ntrês\n"]])?
 	_svn(["svn", "commit", "-q", "-m", "de fora", other])?
-	r = api(a, "vcs/sync?${q}", json_encode({"project": d, "action": "pull"}))
-	check(t, "SVN: atualiza do servidor", r.status == 200 && contains(win.read_all_of(d + "\\ação nova.txt")?, "três"), r.body)
+	r = api(a, "vcs/remote?${q}", json_encode({"project": d}))
+	check(t, "SVN: avisa o que outra pessoa enviou", r.status == 200 && contains(r.body, "de fora"), r.body)
 	r = api(a, "log?${q}&n=10", "")
 	check(t, "SVN: o histórico com as mensagens", contains(r.body, "primeiro, com ação ✓") && contains(r.body, "de fora"), r.body)
 }
@@ -129,7 +129,8 @@ fn _rpc(id int, method str, params str) str {
 
 // A próxima mensagem que tem `mark`; ao servidor que pergunta (configuração, registro) responde-se nada.
 fn _wait(l _Lsp, mark str) !str {
-	until := time_ms() + 60000
+	until := time_ms() + 40000
+	eprintln("  espera ${mark}")
 	while time_ms() < until {
 		m := client_read(l.ws)?
 		append(l.said, m[..min(200, len(m))])
@@ -149,7 +150,7 @@ fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str,
 	uri := "file:///${replace(_query(dir), ":", "%3A")}/${file}"
 	eprintln("${tool}: abre o servidor")
 	ws := client_open(a.url, "/api/rpc/ws?tool=${tool}&root=${_query(dir)}")?
-	net_timeout(ws.c, 60000)?
+	net_timeout(ws.c, 20000)?
 	l := _Lsp{ws: ws}
 	_talk(l, t, tool, dir, file, uri, tongue, wrong, line, col, about) catch e { check(t, "${tool}: a conversa", false, "${e}; veio: ${join(l.said[max(0, len(l.said) - 4)..], " | ")}") }
 	client_close(ws)

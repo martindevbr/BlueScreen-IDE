@@ -66,6 +66,9 @@ fn _status_files(dir str, xml str) []Changed {
 fn _log_svn(dir str, most str, file str) []Commit {
 	args := ["-l", most]
 	if file != "" { base.add(args, ["--", _peg(file)]) }
+	// sem -r, o SVN parte da revisão da pasta, que um commit não muda: o que se acabou de enviar não apareceria
+	all_ := _commits_svn(dir, base.joined(["-r", "HEAD:1"], args))
+	if len(all_) > 0 { return all_ }
 	return _commits_svn(dir, args)
 }
 
