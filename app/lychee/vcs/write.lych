@@ -6,20 +6,21 @@ import "../hub"
 import "../win"
 import "../work"
 
-struct Pick { path str  code str }
+// `code` falta quando a página não sabe o que mudou.
+struct Pick { path str  code ?str }
 
 // Um caminho da página: a partir da pasta do projeto, sem subir e sem parecer uma opção.
 fn _safe_path(p str) bool { return p != "" && !regex_match(base.re("^[-/\\\\]|^[\\x00-\\x7f]:|\\x00|(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)"), p) }
 
 fn safe_branch(b str) bool { return len(b) <= 200 && regex_match(base.re("^[\\w./+#@\\u{80}-\\u{10ffff}-]+$"), b) && !regex_match(base.re("^[-/]|[/.]$|\\.lock$|\\.\\.|//"), b) }
 
-fn _need_git(h hub.Hub, dir str, why str) ! {
+fn _need_git(h hub.Hub, dir, why str) ! {
 	if work.vcs_of(h, dir) != "git" { fail why }
 }
 
 // Só os arquivos escolhidos entram: o que já estava preparado fora da lista fica para depois. `amend` refaz o último
 // commit; `everything` é a pasta toda, sem lista.
-fn commit(h hub.Hub, dir str, files []Pick, message str, amend bool, everything bool) !str {
+fn commit(h hub.Hub, dir str, files []Pick, message str, amend, everything bool) !str {
 	text := trim(message)
 	if text == "" && !amend { fail "escreva a mensagem do commit" }
 	if len(files) == 0 && !amend { fail "escolha pelo menos um arquivo" }
@@ -34,7 +35,7 @@ struct _Committed { vcs str  hash str  subject str  files int }
 
 const TOO_MANY = "são arquivos demais para um commit parcial: marque todos, ou faça em partes"
 
-fn _git_commit(dir str, paths []str, text str, amend bool, everything bool) !str {
+fn _git_commit(dir str, paths []str, text str, amend, everything bool) !str {
 	lots := _batches(paths)
 	if len(lots) > 1 && !everything { fail TOO_MANY }
 	for l in lots { _must(git_write(dir, base.joined(["add", "-A", "--"], l), 60000), "Git", [])? }
@@ -47,7 +48,7 @@ fn _git_commit(dir str, paths []str, text str, amend bool, everything bool) !str
 	return base.json(_Committed{vcs: "git", hash: trim(now[0].out), subject: trim(now[1].out), files: len(paths)})
 }
 
-fn _step_svn(dir str, args []str, files []str) ! {
+fn _step_svn(dir str, args, files []str) ! {
 	for l in _batches(map(files, _peg)) { _must(svn_long(dir, base.joined(args, l), 60000), "SVN", [])? }
 }
 
@@ -79,7 +80,7 @@ fn _revision_said(out str) str {
 	return base.first(map(regex_find_all(base.re("\\b\\d+\\b"), out[at..]), m => "r" + m.text))
 }
 
-fn _tracking(t str, what str) int { return parse_int(base.first(base.all_of(what + " (\\d+)", t))) or 0 }
+fn _tracking(t, what str) int { return parse_int(base.first(base.all_of(what + " (\\d+)", t))) or 0 }
 
 struct _Branch { name str  current ?bool  upstream ?str  ahead ?int  behind ?int  gone ?bool  ts int  subject str }
 
@@ -111,10 +112,10 @@ fn branches(h hub.Hub, dir str) !str {
 	return base.slim(all_)
 }
 
-fn _exists_ref(dir str, ref str) bool { return git(dir, ["show-ref", "--verify", "--quiet", ref]).code == 0 }
+fn _exists_ref(dir, ref str) bool { return git(dir, ["show-ref", "--verify", "--quiet", ref]).code == 0 }
 
 // Troca de branch, ou cria uma a partir de onde se está. Uma remota ("origin/x") vira a local "x" que a acompanha.
-fn checkout(h hub.Hub, dir str, name str, create bool) !str {
+fn checkout(h hub.Hub, dir, name str, create bool) !str {
 	_need_git(h, dir, "branches só existem em repositórios Git")?
 	b := trim(name)
 	if !safe_branch(b) { fail "nome de branch inválido: ${b}" }
@@ -144,7 +145,7 @@ fn _push(dir str) !RunResult {
 }
 
 // push, pull ou fetch. O pull só avança: se os dois lados mudaram, avisa, em vez de criar um merge sozinho.
-fn sync(h hub.Hub, dir str, action str) !str {
+fn sync(h hub.Hub, dir, action str) !str {
 	_need_git(h, dir, "só para repositórios Git (no SVN, o commit já envia)")?
 	r := RunResult{}
 	if action == "fetch" { r = git_write(dir, ["fetch", "--prune"], 120000) } else if action == "pull" { r = git_write(dir, ["pull", "--ff-only"], 180000) } else if action == "push" { r = _push(dir)? } else { fail "ação desconhecida: ${action}" }

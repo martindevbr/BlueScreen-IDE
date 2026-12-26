@@ -50,10 +50,11 @@ fn _servers(r Req) !str {
 	return plugins.servers_json(s)
 }
 
-struct _Wanted { server str  id str  version ?str }
+// Sem `server`, a loja oficial.
+struct _Wanted { server ?str  id str  version ?str }
 
 fn _put_in(r Req, b _Wanted) !str {
-	done := plugins.install(site(r.app), b.server, b.id, b.version or "")?
+	done := plugins.install(site(r.app), b.server or "", b.id, b.version or "")?
 	plugins.proc_reap(r.app.procs, plugins.active_ids(site(r.app)))
 	return done
 }
@@ -81,14 +82,14 @@ fn _data(r Req) !str {
 	return DONE
 }
 
-struct _Secret { key str  value ?str }
+struct _Secret { key ?str  value ?str }
 
 fn _secrets(r Req) !str {
 	id := _plugin_id(r)?
 	s := site(r.app)
 	if is_post(r) {
 		b := body[_Secret](r)?
-		plugins.save_secret(s, id, b.key, b.value)?
+		plugins.save_secret(s, id, b.key or "", b.value)?
 		return DONE
 	}
 	if k := r.q["key"] { return "{\"value\":${base.json(plugins.secret(s, id, k))}}" }

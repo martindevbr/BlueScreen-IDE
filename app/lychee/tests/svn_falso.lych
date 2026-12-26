@@ -3,9 +3,24 @@
 
 const LOG = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log>\n<logentry\n   revision=\"12\">\n<author>ana</author>\n<date>2026-01-05T10:20:30.123456Z</date>\n<paths>\n<path\n   text-mods=\"true\"\n   kind=\"file\"\n   action=\"M\"\n   prop-mods=\"false\">/trunk/p/README.md</path>\n<path\n   action=\"A\"\n   kind=\"file\">/trunk/p/a &amp; b.txt</path>\n<path action=\"D\" kind=\"dir\">/branches/velha</path>\n</paths>\n<msg>corrige o &lt;título&gt;\n\nsegundo parágrafo</msg>\n</logentry>\n<logentry\n   revision=\"9\">\n<author>rui</author>\n<date>2026-01-02T03:04:05.000000Z</date>\n<msg></msg>\n</logentry>\n</log>\n"
 
+// Como o SVN de verdade escreve com --xml.
+fn _xml(what str, files [][]str) str {
+	out := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+	if what == "paths" { return "${out}<diff>\n<paths>\n${join(map(files, f => "<path\n   item=\"${f[0]}\"\n   props=\"none\"\n   kind=\"file\">${f[1]}</path>\n"), "")}</paths>\n</diff>" }
+	return "${out}<status>\n<target\n   path=\".\">\n${join(map(files, f => "<entry\n   path=\"${f[1]}\">\n<wc-status\n   item=\"${f[0]}\"\n   props=\"none\">\n</wc-status>\n</entry>\n"), "")}</target>\n</status>"
+}
+
 fn main() {
 	a := filter(args(), x => x != "--non-interactive")
 	line := join(a, " ")
+	if starts_with(line, "status") && contains(line, "--xml") {
+		println(_xml("status", [["modified", "README.md"], ["unversioned", "novo ação.txt"], ["missing", "sumiu.txt"], ["added", "web\\novo.js"], ["unversioned", "target"], ["modified", "web\\index.html"]]))
+		return
+	}
+	if starts_with(line, "diff --summarize") && contains(line, "--xml") {
+		println(_xml("paths", [["modified", "README.md"], ["added", "web\\novo.js"], ["none", "so-propriedade.txt"], ["deleted", "velho.txt"]]))
+		return
+	}
 	if starts_with(line, "status") {
 		println("M       README.md\n?       novo ação.txt\n!       sumiu.txt\nA  +    web\\novo.js\n?       target\n        > moved from x.js\n\n--- Changelist 'x':\nM  C    web\\index.html\nSummary of conflicts:\n  Tree conflicts: 1")
 		return
@@ -35,7 +50,12 @@ fn main() {
 		return
 	}
 	if starts_with(line, "commit") {
-		if contains(line, "falha") {
+		// a mensagem vem num arquivo ou na linha
+		said := line
+		for i, x in a[..len(a) - 1] {
+			if x == "-F" { said = read_file(a[i + 1]) or "" }
+		}
+		if contains(said, "falha") {
 			eprintln("svn: E155011: Commit failed (details follow):\nsvn: E155011: File 'x' is out of date")
 			exit(1)
 		}

@@ -51,7 +51,7 @@ fn neutral(s Side, t str) str {
 	return replace(replace(replace(out, base.slashes(s.dir), "<P>"), top, "<T>"), short_top, "<T>")
 }
 
-fn differences(a Json, b Json, at str, skip []str, out []str) {
+fn differences(a, b Json, at str, skip, out []str) {
 	if len(out) > 12 { return }
 	match a {
 		JObj(x) {
@@ -119,7 +119,7 @@ fn _newer(j Json) Json {
 	}
 }
 
-fn compare(a Side, b Side, c Case, t Tally, all_ bool) {
+fn compare(a, b Side, c Case, t Tally, all_ bool) {
 	out := []
 	ra := ask(a, c) catch e { Response{status: 0, body: e} }
 	rb := ask(b, c) catch e { Response{status: 0, body: e} }
@@ -318,7 +318,7 @@ fn compare_talks(sides []Side, t Tally) {
 	_judge(t, "ferramenta encerrada com a página", [leaves_nothing(sides[0].url)], [leaves_nothing(sides[1].url)])
 }
 
-fn _judge(t Tally, name str, a []str, b []str) {
+fn _judge(t Tally, name str, a, b []str) {
 	if a == b {
 		t.same += 1
 		return
@@ -338,7 +338,8 @@ fn _judge(t Tally, name str, a []str, b []str) {
 }
 
 fn lang_cases() []Case {
-	c := [without(get("/api/rpc/tools?fresh=1"), ["none"]), get("/api/rpc/tools")]
+	flakes := "o pylsp instalado pela IDE vem com o pyflakes, para marcar erros"
+	c := [on(get("/api/rpc/tools?fresh=1"), flakes), on(get("/api/rpc/tools"), flakes)]
 	for x in ["rpc/install?tool=lemminx", "rpc/install?tool=nada"] { append(c, get("/api/${x}")) }
 	for x in ["nada", "lemminx", "rdbg"] { append(c, on(get("/api/rpc/ws?tool=${x}"), "o erro vai em JSON, como o das outras rotas")) }
 	for x in ["lemminx", "nada", ""] { append(c, post("/api/rpc/install?tool=${x}", "")) }
@@ -348,7 +349,7 @@ fn lang_cases() []Case {
 fn plugin_cases() []Case {
 	c := [get("/api/plugins"), get("/plugins/so-ui.js"), get("/plugins/eco-node.js"), get("/plugins/falta.js"), get("/api/eco/ola?nome=a%C3%A7%C3%A3o+b"), post("/api/eco/ola", "{}"), put("/api/eco/ola", "x"), post("/api/eco/corpo?x=1", "ação"), get("/api/eco/arquivo"), get("/api/eco/grande"), get("/api/eco/erro"), get("/api/eco/nada"), get("/api/py/ola?nome=eu"), get("/api/corrente/finita"), get("/api/eco/tudo")]
 	for x in ["data", "data?plugin=../x", "data?plugin=p1", "data?plugin=p1&key=a", "settings?plugin=eco-node", "settings?plugin=nada", "secrets?plugin=p1", "secrets?plugin=p1&key=k", "files?plugin=p1&path=a.txt", "files?plugin=p1&list=1", "files?plugin=p1&path=../x", "info?plugin=p1", "outra"] { append(c, get("/api/plugin/${x}")) }
-	for x in [["data?plugin=p1", "{\"key\":\"a\",\"value\":[1,\"é\"]}"], ["data?plugin=p1", "{\"values\":{\"b\":{\"c\":null},\"d\":null}}"], ["secrets?plugin=p1", "{\"key\":\"k\",\"value\":\"segredo-ação\"}"], ["secrets?plugin=p1", "{\"value\":1}"], ["settings?plugin=eco-node", "{\"values\":{\"cor\":\"verde\",\"senha\":\"abc\",\"outra\":1}}"], ["files?plugin=p1&path=dir/a.txt", "olá"], ["files?plugin=p1&path=", "x"], ["files?plugin=p1&path=nada.txt&delete=1", ""]] { append(c, post("/api/plugin/${x[0]}", x[1])) }
+	for x in [["data?plugin=p1", "{\"key\":\"a\",\"value\":[1,\"é\"]}"], ["data?plugin=p1", "{\"values\":{\"b\":{\"c\":null},\"d\":null}}"], ["secrets?plugin=p1", "{\"key\":\"k\",\"value\":\"segredo-ação\"}"], ["secrets?plugin=p1", "{\"value\":\"x\"}"], ["settings?plugin=eco-node", "{\"values\":{\"cor\":\"verde\",\"senha\":\"abc\",\"outra\":1}}"], ["files?plugin=p1&path=dir/a.txt", "olá"], ["files?plugin=p1&path=", "x"], ["files?plugin=p1&path=nada.txt&delete=1", ""]] { append(c, post("/api/plugin/${x[0]}", x[1])) }
 	for x in ["data?plugin=p1", "data?plugin=p1&key=b", "settings?plugin=eco-node", "secrets?plugin=p1", "secrets?plugin=p1&key=k", "files?plugin=p1&path=dir/a.txt", "info?plugin=p1"] { append(c, get("/api/plugin/${x}")) }
 	append(c, without(get("/api/plugin/files?plugin=p1&list=1&path=dir"), ["modified"]))
 	for b in ["{\"program\":\"cmd\",\"args\":[\"/c\",\"echo ação %V%& echo erro 1>&2& exit 2\"],\"env\":{\"V\":\"{{secret:k}}\"}}", "{\"program\":\"node\",\"args\":[\"-e\",\"process.stdin.pipe(process.stdout)\"],\"stdin\":\"é {{secret:k}}\",\"cwd\":\"{P}\"}", "{\"program\":\"node\",\"args\":[\"-e\",\"setTimeout(()=>{},9000)\"],\"timeout\":400}", "{\"program\":\"nao-existe\"}", "{}", "{\"program\":\"node\",\"args\":[\"{{secret:k}}\"]}", "{\"program\":\"node\",\"cwd\":\"{P}/nada\"}", "{\"program\":\"node\",\"stdinBase64\":\"!\"}"] { append(c, post("/api/plugin/exec?plugin=p1", b)) }
@@ -544,7 +545,7 @@ fn main() ! {
 }
 
 // Quantos pedidos deram diferente sem motivo escrito.
-fn _compare(old str, new str, lab str, all_ bool) !int {
+fn _compare(old, new, lab str, all_ bool) !int {
 	work := "${lab}\\comparar-${unix_time()}"
 	sides := [Side{url: old, dir: work + "\\um\\exemplo"}, Side{url: new, dir: work + "\\dois\\exemplo"}]
 	make_sample(sides[0].dir)?
