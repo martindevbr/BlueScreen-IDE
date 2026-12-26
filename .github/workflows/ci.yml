@@ -228,6 +228,7 @@ jobs:
           $l = & ./app/lychee/compilador.ps1
           ./app/lychee/montar.ps1 -Lychee $l
           Push-Location app/lychee/tests; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas dos testes' }
+          New-Item -ItemType Directory -Force target | Out-Null
           foreach ($n in 'estacao', 'depurar') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
       - name: Os depuradores que a IDE manda instalar
         shell: pwsh
