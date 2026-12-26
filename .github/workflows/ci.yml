@@ -18,7 +18,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# um ramo telas/... roda só as telas e a chegada
+# um ramo telas/... roda só as telas, o ciclo, a chegada e os programas
 jobs:
   windows:
     name: Windows (testes ${{ matrix.parte }}/3)
@@ -79,6 +79,46 @@ jobs:
             target/lab/prints
             target/lab/**/*.log
             target/janela.txt
+          retention-days: 5
+
+  # instalar, receber versões que não podem entrar ou não abrem, a boa com o foco forçado, e desinstalar
+  ciclo:
+    name: Windows (instalar e atualizar de ponta a ponta)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar duas versões e o teste
+        shell: pwsh
+        run: |
+          $l = & ./app/lychee/compilador.ps1; $t = "$PWD\target"
+          New-Item -ItemType Directory -Force "$t\lab" | Out-Null
+          $key = (& $l run app/lychee/ferramentas/assinar.lych chave "$t\prova.chave" | Select-Object -Last 1)
+          if ($LASTEXITCODE) { throw 'a chave' }
+          Set-Content -Encoding ascii "$t\fonte.json" "{`"endereco`":`"http://127.0.0.1:4850/latest`",`"chave`":`"$key`"}"
+          ./app/lychee/montar.ps1 -Lychee $l -Pacote -Fonte "$t\fonte.json" -Saida "$t\velha"
+          ./app/lychee/montar.ps1 -Lychee $l -Pacote -Fonte "$t\fonte.json" -Versao 3.1.0 -Saida "$t\nova"
+          & $l build app/lychee/tests/estacao.lych -o "$t\estacao.exe"; if ($LASTEXITCODE) { throw 'estacao' }
+          "LYCHEE_EXE=$l" >> $env:GITHUB_ENV
+      - name: O ciclo
+        shell: pwsh
+        run: |
+          $t = "$PWD\target"
+          New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' | New-ItemProperty -Name 'bluescreen.exe' -Value '--remote-debugging-port=9390 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows' | Out-Null
+          Set-Content -Encoding oem "$t\ciclo.cmd" "@cd /d `"$PWD`"", "@set LAB=$t\lab", "@target\estacao.exe --tela node app\lychee\tests\ciclo_uso.mjs target\velha\BlueScreen-Setup-3.0.0-lychee.1.exe 4830 $env:LYCHEE_EXE target\prova.chave target\nova\BlueScreen-3.1.0-windows-x64.zip 3.1.0 > target\ciclo.txt 2>&1", "@echo %errorlevel% > target\ciclo.fim"
+          runas /trustlevel:0x20000 "cmd /c $t\ciclo.cmd"
+          while (-not (Test-Path "$t\ciclo.fim")) { Start-Sleep 2 }
+          Start-Sleep 1
+          Get-Content -Encoding utf8 "$t\ciclo.txt"
+          exit [int](Get-Content "$t\ciclo.fim")
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ciclo
+          path: |
+            target/lab/ciclo.log
+            target/lab/prints
+            target/ciclo.txt
           retention-days: 5
 
   # o instalador publicado da versão em Rust, o atualizador dela e a volta: só aqui, nunca no PC de alguém
