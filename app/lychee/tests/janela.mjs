@@ -5,7 +5,7 @@ import { core as bare } from './limpo.mjs'; import { spawn, execFileSync } from 
 const LAB = (process.env.LAB || '').replaceAll('\\', '/'); if (!LAB) { console.error('defina LAB'); process.exit(2); }
 export const [,, EXE, PORT = '4830'] = process.argv;
 if (+PORT < 4800 || +PORT > 4859) { console.error('porta de testes: 4800 a 4859'); process.exit(2); }
-export const KEY=process.env.BLUESCREEN_CHAVE||'chave-de-teste-chave-de-teste-chave-de-teste';
+export const KEY='chave-de-teste-chave-de-teste-chave-de-teste';
 // a página entra por um endereço de uso único; sem a rota, abre direto
 export const enter=async(port,query='')=>{ const r=await fetch(`http://127.0.0.1:${port}/api/entrada`,{method:'POST',headers:{'x-bluescreen-token':KEY}}).then(r=>r.ok?r.json():{}).catch(()=>({})); return `http://127.0.0.1:${port}/${query}${r.entrar?(query?'&':'?')+'entrar='+r.entrar:''}`; };
 export const trust=(port,dir)=>fetch(`http://127.0.0.1:${port}/api/trust?project=${encodeURIComponent(dir)}`,{method:'POST',headers:{'x-bluescreen-token':KEY},body:'{"trust":true}'}).then(r=>r.status).catch(()=>0);
@@ -15,7 +15,7 @@ fs.mkdirSync(LAB + '/prints', { recursive: true });
 let dbg = 9400 + process.pid % 400;
 export function open(args = [], env = {}, home = HOME) {
   dbg += 1;
-  const p = spawn(EXE, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...bare(), BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_CHAVE: KEY, BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB.replaceAll('/', '\\'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
+  const p = spawn(EXE, [...args, '--chave-de-teste=' + KEY], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...bare(), BLUESCREEN_HOME: home.replaceAll('/', '\\'), BLUESCREEN_PORT: PORT, BLUESCREEN_JANELA: 'fora', BLUESCREEN_SEM_LIXEIRA: LAB.replaceAll('/', '\\'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`, ...env } });
   const o = { p, dbg, out: '', code: null, t0: Date.now() };
   opened.push(o); p.stdout.on('data', d => o.out += d); p.stderr.on('data', d => o.out += d); p.on('exit', c => o.code = c);
   return o;

@@ -42,11 +42,7 @@ O contrato (linha `BLUESCREEN-READY`, variáveis `BLUESCREEN_*`, rotas) não mud
 
 O núcleo em Rust tem 23.633 linhas em 54 arquivos: 116 rotas HTTP, 4 WebSockets, a página, os scripts dos plugins e o preview. Não há uma lista de "métodos RPC": o `rpc.rs` é uma ponte que passa mensagens de LSP e DAP sem abrir o conteúdo.
 
-| | Rotas | WebSockets |
-|---|---|---|
-| Prontas | 111 | 3 |
-| Prontas em parte (o que falta está na tabela) | 1 | 0 |
-| Faltam (respondem 501 com aviso) | 4 | 1 |
+Todas respondem no núcleo novo. O que ainda falta para trocar uma versão pela outra está em [LYCHEE-TROCA.md](LYCHEE-TROCA.md).
 
 Coluna "Precisa": o que a parte pede da linguagem. "ok" quer dizer provado neste ramo.
 
@@ -134,7 +130,7 @@ O que isso não segura: um programa que já roda como a mesma pessoa pode ler a 
 - **Memória e tempos com 10.000 arquivos:** `lychee run app/lychee/tests/medir.lych --rust <bluescreen.exe em Rust>`.
 - **Falsos avisos da conferência:** `lychee run app/lychee/tests/varrer_lint.lych <pasta de código bom>`.
 
-Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`tests/limpo.lych`), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar lhe dá o segredo em `BLUESCREEN_CHAVE` (`tests/chave.lych`).
+Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove plugins e uma loja de mentira. Nada vai à internet. O que um teste abre fecha com ele, também quando falha (`tests/limpo.lych`), um navegador de cada vez; o que ele exclui some só dentro da pasta dele (`BLUESCREEN_SEM_LIXEIRA`). Quem abre um núcleo para testar passa a chave como argumento (`tests/chave.lych`).
 
 **Nunca abra o núcleo em Rust direto.** Antes de ocupar a porta ele manda `/api/shutdown` a quem estiver nela, e sem `BLUESCREEN_PORT` a porta é a 4747: a da IDE que a pessoa está usando, com o que ainda não foi salvo. Só por `tests/nucleos.lych` (o `comparar` e o `medir`) ou pelo `rust-teste.py`, que recusam outras portas e pastas. Portas de teste: 4800 a 4829 para Git, build, linguagens e plugins; 4830 a 4859 para a janela; 4860 a 4899 para o Automator. Uma instância se encerra pelo número do processo que se abriu, nunca pelo nome nem por quem está numa porta.
 
@@ -144,7 +140,7 @@ Os dois recebem de `tests/falsos/` um servidor de linguagem, um depurador, nove 
 
 | | Rust | Lychee |
 |---|---|---|
-| Programa | 23,2 MB | 3,6 MB, com o Automator |
+| Programa | 23,2 MB | 4,7 MB, com o Automator |
 | Compilar o núcleo do zero | 3 min 50 s | 0,7 s |
 | Do início até atender | 31 a 47 ms | 28 a 46 ms |
 | Memória parado (privada) | 3 MB | 8 MB (eram 30) |

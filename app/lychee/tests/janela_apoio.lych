@@ -90,9 +90,9 @@ fn open_with(t Trial, more []str, vars map[str]str) !Program {
 	dbg := parse_int(option("--depurar", "0"))?
 	if dbg == 0 { dbg = _free_port()? }
 	if text := vars["DBG"] { dbg = parse_int(text)? }
-	cmd := [t.exe]
+	cmd := [t.exe, with_key()]
 	for m in more { append(cmd, m) }
-	full := {"BLUESCREEN_HOME": t.home, "BLUESCREEN_PORT": str(t.port), "BLUESCREEN_CHAVE": test_key(), "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": t.lab, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows"}
+	full := {"BLUESCREEN_HOME": t.home, "BLUESCREEN_PORT": str(t.port), "BLUESCREEN_JANELA": "fora", "BLUESCREEN_SEM_LIXEIRA": t.lab, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=${dbg} --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows"}
 	for k, v in vars {
 		if k != "DBG" { full[k] = v }
 	}

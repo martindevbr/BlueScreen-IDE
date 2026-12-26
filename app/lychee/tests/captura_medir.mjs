@@ -1,7 +1,7 @@
 // Compara a captura dos dois núcleos: node captura_medir.mjs <porta do Rust> <porta do Lychee> <pid do Rust> <pid do Lychee>
 // As imagens ficam só na memória deste programa: são da tela de quem está no computador.
 import { execFileSync } from 'node:child_process';
-const KEY = process.env.BLUESCREEN_CHAVE || 'chave-de-teste-chave-de-teste-chave-de-teste', H = { headers: { 'x-bluescreen-token': KEY } };
+const KEY = 'chave-de-teste-chave-de-teste-chave-de-teste', H = { headers: { 'x-bluescreen-token': KEY } };
 const [, , p1, p2, i1, i2] = process.argv; const sleep = ms => new Promise(r => setTimeout(r, ms));
 const cpu = pid => +execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds.ToString([cultureinfo]::InvariantCulture)`], { encoding: 'utf8' });
 const mem = pid => Math.round(+execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).PrivateMemorySize64`], { encoding: 'utf8' }) / 1048576);
