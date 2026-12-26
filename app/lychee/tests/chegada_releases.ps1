@@ -26,13 +26,17 @@ try {
   Set-Content "$broken\wwwroot\juntos.js" ')))'
 
   $cert = New-SelfSignedCertificate -DnsName 'api.github.com' -CertStoreLocation Cert:\LocalMachine\My
-  Export-PfxCertificate -Cert $cert -FilePath "$w\c.pfx" -Password (ConvertTo-SecureString 'prova' -AsPlainText -Force) | Out-Null
+  Export-PfxCertificate -Cert $cert -FilePath "$w\c.pfx" -Password (ConvertTo-SecureString 'prova' -AsPlainText -Force) -CryptoAlgorithmOption AES256_SHA256 | Out-Null
   Export-Certificate -Cert $cert -FilePath "$w\c.cer" | Out-Null
   Import-Certificate "$w\c.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
   $server = Start-Process node "`"$PSScriptRoot\chegada_releases.mjs`"", "`"$w`"" -NoNewWindow -PassThru
   [IO.File]::AppendAllText($hosts, "`r`n127.0.0.1 api.github.com`r`n")
 
   Publish '3.0.0' $broken
+  ipconfig /flushdns | Out-Null
+  # o curl do Windows usa a mesma conferência de certificados que o programa antigo
+  $seen = Until 20 { & "$env:SystemRoot\System32\curl.exe" -s --ssl-no-revoke https://api.github.com/repos/martindevbr/BlueScreen-IDE/releases/latest | Select-String 'v3.0.0' }
+  if (-not $seen) { "servidor vivo: $(-not $server.HasExited)"; & "$env:SystemRoot\System32\curl.exe" -sv https://api.github.com/ 2>&1 | Out-String; throw 'o servidor de mentira não responde' }
   Start-Old
   $c = Until 60 { Api 'config' }
   Check 'o antigo abre' ($c.version -eq $last) $c.version

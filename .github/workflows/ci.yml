@@ -93,6 +93,7 @@ jobs:
         run: |
           $l = & ./app/lychee/compilador.ps1; $t = "$PWD\target"
           New-Item -ItemType Directory -Force "$t\lab" | Out-Null
+          foreach ($d in 'app/lychee', 'app/lychee/tests') { Push-Location $d; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas' } }
           $key = (& $l run app/lychee/ferramentas/assinar.lych chave "$t\prova.chave" | Select-Object -Last 1)
           if ($LASTEXITCODE) { throw 'a chave' }
           Set-Content -Encoding ascii "$t\fonte.json" "{`"endereco`":`"http://127.0.0.1:4850/latest`",`"chave`":`"$key`"}"
