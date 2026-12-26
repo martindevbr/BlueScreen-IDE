@@ -100,6 +100,10 @@ fn _instance(app App) str {
 	return t
 }
 
+struct _Net { project ?str  enable ?bool  plain ?bool }
+
+struct _Revoke { revoke str }
+
 fn _network(r Req) !str {
 	app := r.app
 	if !is_post(r) {
@@ -108,21 +112,20 @@ fn _network(r Req) !str {
 		if now.on && !rede.gate_alive(now.gate) { _enable(app, now.plain)? }
 		return network_json(app, r.far)
 	}
-	b := body_json(r)?
-	if json_get(b, "project") != none {
-		name := base.text_at(b, "project")
+	b := body[_Net](r)?
+	if name := b.project {
 		rede.change(app.hub, x => {
 			x.project = name
 			return 0
 		})
-	} else if base.flag_at(b, "enable") { _enable(app, base.flag_at(b, "plain"))? } else { _disable(app) }
+	} else if b.enable or false { _enable(app, b.plain or false)? } else { _disable(app) }
 	return network_json(app, r.far)
 }
 
 fn _sessions(r Req) !str {
 	app := r.app
 	if is_post(r) {
-		id := base.text_at(body_json(r)?, "revoke")
+		id := body[_Revoke](r)?.revoke
 		if id == "" { fail base.oops(400, "revoke: id da sessão (ou \"*\")") }
 		sids := rede.revoke(app.hub, id)
 		rede.expel(app.room, sids)

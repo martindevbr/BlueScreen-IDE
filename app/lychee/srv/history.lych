@@ -1,7 +1,6 @@
 // Git e SVN, para as rotas. O que o repositório recusa volta como 400 com o motivo.
 
 import "std/http"
-import "std/json"
 import "../base"
 import "../hub"
 import "../vcs"
@@ -16,11 +15,11 @@ fn _git(quiet str, do fn(Req, str) str) fn(Req) !str {
 }
 
 // Um pedido que muda o repositório.
-fn _change(do fn(hub.Hub, str, Json) !str) fn(Req) !str {
+fn _change[T](do fn(hub.Hub, str, T) !str) fn(Req) !str {
 	return fn(r Req) !str {
 		dir := project(r)?
 		need_trust(r, dir)?
-		b := body_json(r)?
+		b := body[T](r)?
 		return do(r.app.hub, dir, b) catch e { fail base.oops(400, e) }
 	}
 }
@@ -44,7 +43,10 @@ fn _branches(r Req) !str {
 	return vcs.branches(r.app.hub, dir) catch e { fail base.oops(400, e) }
 }
 
-// { files: [{ path, code }] }
-fn _picks(b Json) []vcs.Pick {
-	return filter(map(base.items_at(b, "files"), f => vcs.Pick{path: base.text_at(f, "path"), code: base.text_or(f, "code", "M")}), p => p.path != "")
-}
+struct _Commit { message str  amend ?bool  all ?bool  files ?[]vcs.Pick }
+
+struct _Branch { name str  create ?bool }
+
+struct _Sync { action str }
+
+struct _Nothing { }

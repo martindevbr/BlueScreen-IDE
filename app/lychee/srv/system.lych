@@ -22,12 +22,13 @@ fn _config(r Req) str {
 	return base.object(["app", "\"bluescreen\"", "engine", "\"lychee\"", "version", base.quote(app.version), "pid", "${proc_id()}", "home", base.quote(app.home), "root", base.quote(app.root), "host", base.quote(env("COMPUTERNAME") or "localhost"), "network", network_json(app, r.far), "plugins", _plugins(r), "desktop", "${window_of(app, "janela") != 0}"])
 }
 
+struct _Switch { id ?str  enabled ?bool }
+
 fn _switch(r Req) !str {
 	s := site(r.app)
 	if is_post(r) {
-		b := body_json(r)?
-		id := base.text_at(b, "id")
-		if id != "" { plugins.switch(s, id, base.flag_at(b, "enabled"))? } else { plugins.load(s, true, "") }
+		b := body[_Switch](r)?
+		if id := b.id { plugins.switch(s, id, b.enabled or false)? } else { plugins.load(s, true, "") }
 		plugins.proc_reap(r.app.procs, plugins.active_ids(s))
 	}
 	return base.object(["plugins", _plugins(r), "dirs", json_encode(plugins.plugin_dirs(s)), "config", base.quote("${r.app.home}\\plugins.json"), "marks", _marks(r.app)])
@@ -103,11 +104,12 @@ fn _heavy(r Req) !str {
 	return "{\"files\":${json_encode(w.found)},\"min\":${w.least}}"
 }
 
+struct _Cut { path str  keep ?int }
+
 // Deixa só o fim do registro, a partir de uma linha inteira. Só arquivos de log, da IDE ou do projeto aberto.
-fn _trim(r Req) !str {
-	b := body_json(r)?
-	path := base.absolute(base.text_at(b, "path"), r.app.root)
-	keep := min(67108864, max(0, int(base.number_at(b, "keep") or 262144.0)))
+fn _trim(r Req, b _Cut) !str {
+	path := base.absolute(b.path, r.app.root)
+	keep := min(67108864, max(0, b.keep or 262144))
 	inside := base.within(r.app.home, path)
 	if arg(r, "project") != "" { inside = inside || base.within(project(r)?, path) }
 	if !_is_log(base.file_name(path)) { fail base.oops(400, "só arquivos de log") }

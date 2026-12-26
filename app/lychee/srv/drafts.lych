@@ -40,11 +40,13 @@ fn _drafts(r Req) rascunho.Drafts { return rascunho.drafts(r.app.home, r.app.hub
 
 fn _draft_of(r Req, p Place, text str) rascunho.Draft { return rascunho.Draft{project: p.project, file: p.rel, enc: arg(r, "enc"), bom: flag(r, "bom"), stamp: arg(r, "stamp"), line: number(r, "line", 1), col: number(r, "col", 1), top: number(r, "top", 0), big: flag(r, "big"), text: text} }
 
-// Sem corpo, só responde.
+struct _Rules { off ?bool  secret ?[]str }
+
+// Sem regras, só responde.
 fn _draft_rules(r Req) !str {
-	b := body_json(r)?
-	if json_get(b, "secret") != none {
-		rascunho.set_rules(r.app.home, rascunho.Rules{off: base.flag_at(b, "off"), secret: base.texts_at(b, "secret")})?
+	b := body[_Rules](r)?
+	if secret := b.secret {
+		rascunho.set_rules(r.app.home, rascunho.Rules{off: b.off or false, secret: secret})?
 		rascunho.apply_rules(_drafts(r))?
 	}
 	x := rascunho.rules(r.app.home)

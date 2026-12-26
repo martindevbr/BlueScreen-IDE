@@ -9,6 +9,8 @@ import "../janela"
 
 struct _PlaceNow { here bool  old str  why str  changes []str }
 
+struct _Take { take bool }
+
 fn _place(r Req) !str {
 	if has(r.http.headers, H_PLUGIN) { fail base.oops(403, "só a janela da IDE troca de lugar") }
 	exe := base.absolute(exe_path(), "C:\\")
@@ -18,7 +20,7 @@ fn _place(r Req) !str {
 		if !x.here { x.changes = instalar.changes(exe) }
 		return base.json(x)
 	}
-	take := base.flag_at(body_json(r)?, "take")
+	take := body[_Take](r)?.take
 	if take && x.why != "" { fail base.oops(409, x.why) }
 	if take == x.here { fail base.oops(409, "já está assim") }
 	if hub.get(r.app.hub, "estudio-sujo") != none { fail base.oops(409, "O Estúdio tem alterações não salvas: salve ou feche antes.") }

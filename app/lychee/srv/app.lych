@@ -59,6 +59,11 @@ fn body_json(r Req) !Json {
 	return json_parse(t) catch e { fail base.oops(400, "JSON inválido: ${e}") }
 }
 
+// O corpo como uma struct: falta ou tipo errado é 400, com o nome do campo.
+fn body[T](r Req) !T { return http_body[T](r.http) catch e { fail base.oops(400, e) } }
+
+fn _with[T](do fn(Req, T) !str) fn(Req) !str { return r => do(r, body[T](r)?)? }
+
 fn project(r Req) !str {
 	p := arg(r, "project")
 	if p == "" { fail base.oops(400, "project obrigatório") }

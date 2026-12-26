@@ -21,12 +21,12 @@ fn need_trust(r Req, dir str) ! {
 }
 
 // GET ?project=: a resposta já dada e, sem ela, o que rodaria. POST { trust: true | false }.
+struct _Trust { trust bool }
+
 fn _question(r Req) !str {
 	dir := project(r)?
 	if is_post(r) {
-		b := body_json(r)?
-		if json_get(b, "trust") == none { fail base.oops(400, "trust obrigatório") }
-		trust.set_answer(r.app.hub, r.app.home, dir, base.flag_at(b, "trust"))?
+		trust.set_answer(r.app.hub, r.app.home, dir, body[_Trust](r)?.trust)?
 		base.note(r.app.home, "pasta ${trust.folder_of(dir)}: ${trust.answer(r.app.home, dir)}")
 	}
 	a := trust.answer(r.app.home, dir)

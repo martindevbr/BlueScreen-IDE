@@ -50,16 +50,18 @@ fn _servers(r Req) !str {
 	return plugins.servers_json(s)
 }
 
-fn _put_in(r Req) !str {
-	b := body_json(r)?
-	done := plugins.install(site(r.app), base.text_at(b, "server"), base.text_at(b, "id"), base.text_at(b, "version"))?
+struct _Wanted { server str  id str  version ?str }
+
+fn _put_in(r Req, b _Wanted) !str {
+	done := plugins.install(site(r.app), b.server, b.id, b.version or "")?
 	plugins.proc_reap(r.app.procs, plugins.active_ids(site(r.app)))
 	return done
 }
 
-fn _take_out(r Req) !str {
-	b := body_json(r)?
-	plugins.uninstall(site(r.app), base.text_at(b, "id"), base.flag_at(b, "data"))?
+struct _Unwanted { id str  data ?bool }
+
+fn _take_out(r Req, b _Unwanted) !str {
+	plugins.uninstall(site(r.app), b.id, b.data or false)?
 	plugins.proc_reap(r.app.procs, plugins.active_ids(site(r.app)))
 	return "{\"removed\":true}"
 }
@@ -79,12 +81,14 @@ fn _data(r Req) !str {
 	return DONE
 }
 
+struct _Secret { key str  value ?str }
+
 fn _secrets(r Req) !str {
 	id := _plugin_id(r)?
 	s := site(r.app)
 	if is_post(r) {
-		b := body_json(r)?
-		plugins.save_secret(s, id, base.text_at(b, "key"), none_text(b, "value"))?
+		b := body[_Secret](r)?
+		plugins.save_secret(s, id, b.key, b.value)?
 		return DONE
 	}
 	if k := r.q["key"] { return "{\"value\":${base.json(plugins.secret(s, id, k))}}" }
@@ -101,13 +105,6 @@ fn _info(r Req) !str {
 	id := _plugin_id(r)?
 	if is_post(r) && base.flag_at(body_json(r)?, "wipe") { plugins.wipe_data(site(r.app), id)? }
 	return plugins.info_json(site(r.app), id)
-}
-
-fn none_text(j Json, key str) ?str {
-	match json_get(j, key) or JNull {
-		JStr(t) { return t }
-		else { return none }
-	}
 }
 
 fn _files(r Req) !Response {

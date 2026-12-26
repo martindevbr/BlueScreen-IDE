@@ -132,21 +132,21 @@ fn _start_self(app App, args []str) !Proc {
 }
 
 // Mais uma janela da IDE, já com este projeto.
-fn _other_window(r Req) !str {
-	path := _folder_asked(body_json(r)?)?
+fn _other_window(r Req, b _Open) !str {
+	path := _folder_asked(b)?
 	if path == "" || window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela") }
 	_start_self(r.app, [path, "--outra"])?
 	return DONE
 }
 
-fn _folder_asked(b Json) !str {
-	path := trim(base.text_at(b, "path"))
+fn _folder_asked(b _Open) !str {
+	path := trim(b.path or "")
 	if base.is_unc(path) { fail base.oops(403, "caminho de rede (\\\\servidor) não é aceito") }
 	if path != "" && !(base.is_absolute(path) && win.folder(path)) { fail base.oops(404, "A pasta não existe mais: ${path}") }
 	return path
 }
 
-struct _Open { path str  pick bool  other ?bool }
+struct _Open { path ?str  pick ?bool  other ?bool }
 
 // O Estúdio, ou um segundo início com uma pasta (`other`), pede para a página da IDE abrir um projeto; o pedido some ao
 // ser lido, e a janela da IDE vem para a frente.
@@ -156,9 +156,9 @@ fn _open_request(r Req) !str {
 		hub.drop(r.app.hub, "abrir")
 		return v
 	}
-	b := body_json(r)?
-	x := _Open{path: _folder_asked(b)?, pick: base.flag_at(b, "pick")}
-	if base.flag_at(b, "other") { x.other = true }
+	x := body[_Open](r)?
+	x.path = _folder_asked(x)?
+	x.pick = x.pick or false
 	hub.put(r.app.hub, "abrir", base.slim(x), 600000)
 	if x.other != none { _to_front(r.app)? } else { _tell(r.app, janela.ASK_FRONT) }
 	return DONE

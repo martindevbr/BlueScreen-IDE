@@ -71,11 +71,12 @@ fn _save_checked(r Req, p Place, data str) !Response {
 struct _Seen { mtime float  size int }
 
 // { files: [caminhos] }: data e tamanho de cada um, `null` para o que não existe mais.
-fn _stat(r Req) !str {
+struct _Files { files []str }
+
+fn _stat(r Req, b _Files) !str {
 	root := project(r)?
 	out := make(map[str]?_Seen)
-	names := base.texts_at(body_json(r)?, "files")
-	for f in names[..min(500, len(names))] {
+	for f in b.files[..min(500, len(b.files))] {
 		p := place(root, f) or continue
 		out[f] = none
 		if e := win.stat(p.path) {
@@ -94,20 +95,21 @@ fn _clean(rel str) str {
 
 struct _Path { path ?str }
 
-// { path, dir, content }: cria o arquivo (ou a pasta) e as pastas do caminho; nunca grava por cima.
-fn _new(r Req) !str {
-	b := body_json(r)?
-	rel := _clean(base.text_at(b, "path"))
+struct _New { path str  dir ?bool  content ?str }
+
+// Cria o arquivo (ou a pasta) e as pastas do caminho; nunca grava por cima.
+fn _new(r Req, b _New) !str {
+	rel := _clean(b.path)
 	base.check_new(rel)?
 	p := place(project(r)?, rel)?
 	if win.exists(p.path) { fail base.oops(409, "Já existe ${rel}") }
-	if base.flag_at(b, "dir") {
+	if b.dir or false {
 		win.make_dirs(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
 		return base.json(_Path{path: rel})
 	}
 	win.make_dirs(base.parent(p.path)) catch e { fail "Não deu para criar a pasta: ${e}" }
 	h := win.create_new(p.path) catch e { fail "Não deu para criar ${rel}: ${e}" }
-	win.write_all(h, base.text_at(b, "content")) catch e {
+	win.write_all(h, b.content or "") catch e {
 		win.close_handle(h)
 		fail "Não deu para gravar ${rel}: ${e}"
 	}
@@ -115,11 +117,12 @@ fn _new(r Req) !str {
 	return base.json(_Path{path: rel})
 }
 
-fn _move(r Req) !str {
+struct _Moved { from str  to str }
+
+fn _move(r Req, b _Moved) !str {
 	root := project(r)?
-	b := body_json(r)?
-	from := base.text_at(b, "from")
-	to := _clean(base.text_at(b, "to"))
+	from := b.from
+	to := _clean(b.to)
 	base.check_new(to)?
 	src := place(root, from)?
 	dst := place(root, to)?
@@ -133,10 +136,12 @@ fn _move(r Req) !str {
 	return base.json(_Path{path: to})
 }
 
-fn _delete(r Req) !str {
+struct _Gone { paths []str }
+
+fn _delete(r Req, b _Gone) !str {
 	root := project(r)?
 	list := []
-	for rel in base.texts_at(body_json(r)?, "paths") {
+	for rel in b.paths {
 		p := place(root, _clean(rel)) catch e { fail base.oops(400, "fora do projeto: ${rel}") }
 		if base.same(p.path, root) { fail base.oops(400, "fora do projeto: ${rel}") }
 		if !win.exists(p.path) { fail base.oops(404, "${rel} não existe") }

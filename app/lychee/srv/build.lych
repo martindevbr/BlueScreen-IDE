@@ -9,11 +9,11 @@ import "../tasks"
 import "../trust"
 import "../win"
 
-fn _exist(r Req) !str {
-	b := body_json(r)?
-	root := base.absolute(base.text_at(b, "root"), r.app.root)
-	list := base.texts_at(b, "paths")
-	return json_encode(filter(list[..min(2000, len(list))], p => _there(root, p)))
+struct _Paths { root str  paths []str }
+
+fn _exist(r Req, b _Paths) !str {
+	root := base.absolute(b.root, r.app.root)
+	return json_encode(filter(b.paths[..min(2000, len(b.paths))], p => _there(root, p)))
 }
 
 fn _runs_of(r Req) !str {

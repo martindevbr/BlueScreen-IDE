@@ -157,10 +157,11 @@ fn _index(r Req) !Response {
 
 struct _Made { path str  warning ?str }
 
-fn _new_project(r Req) !str {
-	b := body_json(r)?
-	parent := base.absolute(trim(base.text_at(b, "parent")), r.app.root)
-	name := trim(base.text_at(b, "name"))
+struct _Project { parent str  name str  readme ?bool  git ?bool }
+
+fn _new_project(r Req, b _Project) !str {
+	parent := base.absolute(trim(b.parent), r.app.root)
+	name := trim(b.name)
 	if contains(name, "/") || error_of(base.check_new(name)) != none { fail base.oops(400, "Nome de projeto inválido (não use \\ / : * ? \" < > |)") }
 	// a pasta de projetos nasce no primeiro projeto; várias pastas faltando é erro de digitação
 	if !win.folder(parent) && win.folder(base.parent(parent)) { win.make_one_dir(parent) catch e { fail "Não deu para criar ${parent}: ${e}" } }
@@ -168,9 +169,9 @@ fn _new_project(r Req) !str {
 	dir := base.join(parent, name)
 	if win.exists(dir) { fail base.oops(400, "Já existe ${dir}") }
 	win.make_one_dir(dir) catch e { fail "Não deu para criar ${dir}: ${e}" }
-	if base.flag_at(b, "readme") { win.save(dir + "\\README.md", "# ${name}\n")? }
+	if b.readme or false { win.save(dir + "\\README.md", "# ${name}\n")? }
 	x := _Made{path: dir}
-	if base.flag_at(b, "git") && vcs.git(dir, ["init"]).code != 0 { x.warning = "Projeto criado, mas o git init falhou (o Git está instalado?)" }
+	if (b.git or false) && vcs.git(dir, ["init"]).code != 0 { x.warning = "Projeto criado, mas o git init falhou (o Git está instalado?)" }
 	trust_new(r, dir)
 	return base.json(x)
 }
