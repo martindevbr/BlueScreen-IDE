@@ -2,7 +2,7 @@
 
 Situação em 25/12/2026. Os detalhes estão em [LYCHEE.md](LYCHEE.md) e [LYCHEE-JANELA.md](LYCHEE-JANELA.md).
 
-**Ainda não junte este ramo ao `main`.** Um push lá publica uma versão, e o BlueScreen em Rust de cada usuário a instala sozinho, por cima de si mesmo. Falta o item 1 da lista abaixo.
+**Ainda não junte este ramo ao `main`.** Um push lá publica uma versão, e o BlueScreen em Rust de cada usuário a oferece: um clique a instala por cima dele. O dia é o Martin quem marca.
 
 ## O que faz igual
 

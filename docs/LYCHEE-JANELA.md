@@ -12,6 +12,7 @@ Como estas partes funcionam, o que um atacante tentaria e onde isso é testado. 
 | `janela/` | o que a janela da IDE, a do Estúdio e a de um documento fazem; sem WebView2, o navegador com o ícone na bandeja |
 | `cofre/` | formato, valor, caixas e ações do cofre |
 | `captura/` | telas, janelas e som por WebSocket |
+| `origem/` | atualizar pelo repositório de que a instalação foi compilada |
 | `atualizar/` | procurar, conferir, trocar e desfazer |
 | `instalar/` | atalhos, "Abrir com", Configurações > Aplicativos, desinstalar |
 | `ferramentas/` | programas de quem monta e publica: instalador, ícone e versão, assinatura |
@@ -100,6 +101,23 @@ Antes de mudar, o que havia vai para `lugar.json` e `lugar\`. **A volta** está 
 O navegador guarda a memória da página por endereço; a primeira janela no endereço novo (`?lembrar=1`) usa a cópia de `pagina.json`.
 
 Se o antigo for aberto, ele retoma o "Abrir com" para si; este o toma de novo no início seguinte. Com este aberto na 4747, o antigo diz que a porta está ocupada.
+
+## Chegar pela atualização do antigo (`instalar/chegada.lych`)
+
+O atualizador da versão em Rust troca os arquivos da pasta dele pelos nossos e abre o nosso programa. A lista dele (`.bluescreen-files`) ao lado da nossa diz que a chegada não acabou:
+
+1. Uma cópia à parte (`.bs-update\guarda`) pede ao antigo que saia e espera por ele.
+2. Este programa herda a pasta, a porta, os atalhos e a entrada em Aplicativos, e abre em prova.
+3. A página dá sinal de vida no primeiro pedido da sessão ou de `update/check`, o que chegar antes: a janela que ganha o foco ao abrir pergunta pela atualização antes de a página começar. Até 25/12 esse caso apagava a marca sem dar o sinal, e uma versão boa era desfeita.
+4. Com o sinal, a versão fica. Sem ele em 90 s, a 2.6.3 é baixada, conferida pela soma que está no programa e posta de volta.
+
+Os dados do antigo só são lidos. `tests/chegada.ps1` faz tudo isso no GitHub com o instalador publicado da 2.6.3; nunca rode numa máquina com dados de alguém.
+
+**Limites.** A volta precisa da rede, porque o antigo apaga os arquivos dele antes de nos abrir. Se o nosso programa nem começa, ninguém desfaz: é o Setup da 2.6.3.
+
+## Atualizar pelo repositório (`origem/`)
+
+Quem instalou compilando do código tem `source.txt` e `local-build.txt` na pasta. A IDE compara `compilado.txt` com o ramo que o repositório segue, faz `git pull --ff-only --autostash`, compila com `montar.ps1 -Pacote -SoPasta` e passa a pasta à troca de sempre, com prova e volta. Se não compila, diz o motivo e nada muda. Este caminho não tem assinatura: roda o que está no repositório que a própria pessoa escolheu.
 
 ## Os arquivos da própria IDE
 

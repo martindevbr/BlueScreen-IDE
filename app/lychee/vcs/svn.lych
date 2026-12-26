@@ -44,15 +44,21 @@ fn _state_svn(dir str) State {
 	return s
 }
 
-// Uma linha de arquivo de `svn status`: sete colunas de estado, um espaço e o caminho. As outras são avisos.
-fn _status_files(dir str, out str) []Changed {
+// Os arquivos de `svn status --xml` ou de `svn diff --summarize --xml`. Sem --xml, o SVN escreve os nomes na página de
+// código do Windows, e os acentos chegariam quebrados.
+fn _status_files(dir str, xml str) []Changed {
+	letters := {"added": "A", "conflicted": "C", "deleted": "D", "ignored": "I", "modified": "M", "replaced": "R", "external": "X", "unversioned": "?", "incomplete": "!", "missing": "!", "obstructed": "~"}
 	files := []
-	file := base.re("^[ACDIMRX?!~ ][\\x00-\\x7f]{6} .*\\S")
-	for l in lines(out) {
-		if starts_with(l, "Status against") || !regex_match(file, l) { continue }
-		p := base.slashes(trim(l[8..]))
+	summary := contains(xml, "<paths>")
+	mark := "<entry"
+	if summary { mark = "<path\n" }
+	for e in split(replace(xml, "\r\n", "\n"), mark)[1..] {
+		p := ""
+		if summary { p = _unescape(split(e[(find(e, ">") + 1)..], "</path>")[0]) } else { p = _attribute(split(e, ">")[0], "path") }
+		if p == "" { continue }
+		p = base.slashes(p)
 		if base.is_absolute(p) { p = base.relative(dir, base.absolute(p, dir)) }
-		append(files, Changed{path: p, code: chr(l[0])})
+		append(files, Changed{path: p, code: letters[_attribute(e, "item")] or " "})
 	}
 	return files
 }
@@ -86,6 +92,8 @@ test "respostas do SVN" {
 	c := _commit_svn(e[0])
 	assert c.hash == "r42" && c.author == "ana" && c.subject == "corrige <b> &amp; ação" && (c.ts or 0) == 1767323045
 	assert _commit_svn(e[1]) == Commit{id: "41", hash: "r41"}
-	f := _status_files("C:\\p", "M       src\\a.txt\n?       novo ação.txt\nA  +    b.txt\n        > moved from x\nSummary of conflicts:\nM       C:\\P\\c.txt\n")
-	assert map(f, x => "${x.code}:${x.path}") == ["M:src/a.txt", "?:novo ação.txt", "A:b.txt", " :> moved from x", "M:c.txt"]
+	f := _status_files("C:\\p", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<status>\n<target\n   path=\".\">\n<entry\n   path=\"src\\a.txt\">\n<wc-status\n   props=\"none\"\n   item=\"modified\"\n   revision=\"1\">\n<commit\n   revision=\"1\">\n</commit>\n</wc-status>\n</entry>\n<entry\n   path=\"novo ação &amp; b.txt\">\n<wc-status\n   props=\"none\"\n   item=\"unversioned\">\n</wc-status>\n</entry>\n<entry\n   path=\"C:\\P\\c.txt\">\n<wc-status\n   item=\"normal\"\n   props=\"modified\">\n</wc-status>\n</entry>\n</target>\n</status>\n")
+	assert map(f, x => "${x.code}:${x.path}") == ["M:src/a.txt", "?:novo ação & b.txt", " :c.txt"]
+	f = _status_files("C:\\p", "<diff>\n<paths>\n<path\n   item=\"added\"\n   props=\"none\"\n   kind=\"file\">um &lt;x&gt;.txt</path>\n<path\n   props=\"none\"\n   kind=\"file\"\n   item=\"deleted\">src\\b.txt</path>\n</paths>\n</diff>\n")
+	assert map(f, x => "${x.code}:${x.path}") == ["A:um <x>.txt", "D:src/b.txt"]
 }

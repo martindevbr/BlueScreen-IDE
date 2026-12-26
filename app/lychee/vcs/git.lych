@@ -154,7 +154,7 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 	prefix := ""
 	if kind == "git" { prefix = _prefix(h, dir) }
 	if mode == "working" {
-		if kind == "git" { all_.files = _working(dir, prefix) } else { all_.files = _status_files(dir, svn(dir, ["status"]).out) }
+		if kind == "git" { all_.files = _working(dir, prefix) } else { all_.files = _status_files(dir, svn(dir, ["status", "--xml"]).out) }
 		all_.files = filter(all_.files, f => !_noise(f))
 		return base.slim(all_)
 	}
@@ -166,7 +166,7 @@ fn changes(h hub.Hub, dir str, mode str, rev str, from str) str {
 		if kind == "svn" {
 			which := ["-c", s.b]
 			if range { which = ["-r", join(_said("${s.a}\n${s.b}"), ":")] }
-			r := svn(dir, base.joined(["diff", "--summarize"], which))
+			r := svn(dir, base.joined(["diff", "--summarize", "--xml"], which))
 			all_.files = _status_files(dir, r.out)
 			return _Answer{text: base.slim(all_), good: r.code == 0}
 		}
