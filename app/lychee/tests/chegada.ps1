@@ -95,7 +95,8 @@ try {
   Git commit -qm 'a versao boa'; Git push -q origin HEAD:main
   Pop-Location
   $was = Update
-  $c = Until 120 { $x = Api 'config'; if ($x.version -ne $last) { $x } }
+  $c = Until 60 { $x = Api 'config'; if ($x.version -ne $last) { $x } }
+  Start-Sleep 12; Photo 'em-prova'
   Check 'a versão nova abre no lugar e na porta da antiga' ($c.version -like '3.*') (Log | Out-String)
   $done = Until 40 { -not (Test-Path "$dir\.bluescreen-files") }
   Check 'e fica' ([bool]$done) (Log | Out-String)

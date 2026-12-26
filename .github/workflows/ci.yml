@@ -136,6 +136,24 @@ jobs:
           path: mobile/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 7
 
+  programas:
+    name: Windows (Maven, Gradle, SVN, Python e Go de verdade)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar e rodar
+        shell: pwsh
+        run: |
+          choco install sliksvn -y --no-progress | Select-Object -Last 3
+          $env:PATH += ";$env:ProgramFiles\SlikSvn\bin"
+          & svn --version --quiet; if ($LASTEXITCODE) { throw 'sem svn' }
+          $l = & ./app/lychee/compilador.ps1
+          ./app/lychee/montar.ps1 -Lychee $l
+          Push-Location app/lychee/tests; & $l get; Pop-Location
+          & $l run app/lychee/tests/programas.lych app/target/lychee/bluescreen.exe "$env:RUNNER_TEMP\programas"
+          exit $LASTEXITCODE
+
   android-tela:
     name: Android (o app no emulador)
     runs-on: ubuntu-latest
