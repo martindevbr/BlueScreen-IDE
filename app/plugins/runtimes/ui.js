@@ -249,7 +249,7 @@ async function debug(t, en) {
       const st = { ...last, program: 'rdbg', args: ['--open', `--port=${port}`, '--host=127.0.0.1', '--command', '--', last.program, ...last.args], label: `rdbg ${last.label}` };
       const id = await runInConsole([...steps.slice(0, -1), st], title); if (!id) return;
       if (!await waitRun(id, /Debugger can attach via TCP\/IP|wait for debugger connection/i)) { toast('O rdbg não abriu a porta (veja o console do Build)'); return; }
-      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title } });
+      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title, nonstop: true } });
     }
     case 'c': case 'cpp': case 'rust': {
       const tool = await bs.debug.need(t.lang); if (!tool) return;

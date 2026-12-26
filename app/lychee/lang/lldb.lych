@@ -1,0 +1,45 @@
+// O LLDB que vem com o LLVM só abre com a DLL de uma versão certa do Python (python310.dll nos pacotes do LLVM). Sem ela
+// o programa existe e não sobe, e o Windows ainda mostra uma janela de erro: por isso o nome é lido, sem abrir nada.
+
+import "std/regex"
+import "../base"
+import "../win"
+
+const _PART = 8388608
+
+// A DLL do Python que falta para este lldb-dap, ou "".
+fn _lldb_lacks(prog str) str {
+	dir := base.parent(prog)
+	need := _python_of(dir + "\\liblldb.dll")
+	if need == "" { return "" }
+	for d in _joined([dir], split(env("PATH") or "", ";")) {
+		if len(d) > 2 && win.regular("${d}\\${need}") { return "" }
+	}
+	return need
+}
+
+fn _python_of(lib str) str {
+	h := win.open_read(lib) or return ""
+	at := 0
+	name := ""
+	while name == "" {
+		part := win.read_at(h, at, _PART)
+		if part == "" { break }
+		if m := regex_find(base.re("(?i)python3\\d+\\.dll"), part) { name = m.text }
+		// o nome pode estar partido entre dois pedaços
+		at += _PART - 32
+		if len(part) < _PART { break }
+	}
+	win.close_handle(h)
+	return name
+}
+
+test "o Python que o LLDB pede" {
+	dir := win.temp_dir("lldb")
+	win.save(dir + "\\liblldb.dll", repeat("\x00", _PART - 6) + "python399.dll\x00resto")?
+	assert _lldb_lacks(dir + "\\lldb-dap.exe") == "python399.dll"
+	win.save(dir + "\\python399.dll", "x")?
+	assert _lldb_lacks(dir + "\\lldb-dap.exe") == ""
+	assert _lldb_lacks(dir + "\\outra\\lldb-dap.exe") == ""
+	win.delete_all(dir)
+}

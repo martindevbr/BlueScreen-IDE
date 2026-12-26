@@ -251,8 +251,13 @@ jobs:
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
           # o LLDB do instalador do LLVM pede a python310.dll
           $py = Split-Path '${{ steps.py310.outputs.python-path }}'
-          $py >> $env:GITHUB_PATH; $env:PATH += ";$py"
+          # o último entra primeiro no PATH: o Python de sempre continua valendo
+          $py >> $env:GITHUB_PATH; Split-Path (Get-Command python).Source >> $env:GITHUB_PATH; $env:PATH += ";$py"
           & "$env:ProgramFiles\LLVM\bin\lldb-dap.exe" --help | Select-Object -First 2; "lldb-dap: $LASTEXITCODE"
+          New-Item -ItemType Directory target/exp | Out-Null
+          Set-Content target/exp/app.c "int soma(int n) {`n  int total = 0;`n  total += n;`n  return total;`n}`nint main(void) { return soma(3); }"
+          foreach ($g in '-g', '-gdwarf-4', '-gdwarf-4 -gno-column-info', '-gdwarf-5 -Wl,--disable-dynamicbase') { "== gcc $g"; & gcc "$pwd\target\exp\app.c" @($g -split ' ') -o target/exp/a.exe; & "$env:ProgramFiles\LLVM\bin\lldb.exe" -b -o 'breakpoint set -f app.c -l 3' -o 'image lookup -vn soma' -o 'run' -o 'frame variable' target/exp/a.exe }
+          "== clang"; & clang -g "$pwd\target\exp\app.c" -o target/exp/b.exe; & "$env:ProgramFiles\LLVM\bin\lldb.exe" -b -o 'breakpoint set -f app.c -l 3' -o 'run' -o 'frame variable' target/exp/b.exe
           $vars = @{ JAVA_HOME = $env:JAVA_HOME_25_X64 ?? $env:JAVA_HOME_21_X64 }
           foreach ($n in 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'ComSpec', 'CommonProgramFiles') { $vars[$n] = [Environment]::GetEnvironmentVariable($n) }
           "DEPURAR=$($vars | ConvertTo-Json -Compress)" >> $env:GITHUB_ENV

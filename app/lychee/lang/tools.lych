@@ -51,7 +51,13 @@ fn _find_tools(home str) []Tool {
 				}
 			}
 			t.installed = t.command != ""
-			if !t.installed { t.sdk = needs_sdk(t.id) }
+			if !t.installed { t.sdk = needs_sdk(t.id) } else if t.id == "lldb-dap" {
+				lacks := _lldb_lacks(t.command)
+				if lacks != "" {
+					t.installed = false
+					t.needs = "o LLVM está instalado, mas o depurador dele só abre com o Python que tem a ${lacks} no PATH"
+				}
+			}
 		}
 		if !t.installed && t.needs == "" && !(t.id == "js-debug" && len(t.args) > 0) {
 			t.auto = how(t.id)

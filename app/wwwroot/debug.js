@@ -339,7 +339,7 @@ async function renderVars() {
   // expressões vigiadas: no topo, avaliadas no frame escolhido
   for (let i = 0; i < DB.watches.length; i++) {
     const w = DB.watches[i]; let r;
-    try { r = await DB.s.req('evaluate', { expression: w, frameId: DB.frameId || undefined, context: 'watch' }, 5000); } catch (e) { r = { result: e.message, err: true }; }
+    try { r = await DB.s.req('evaluate', { expression: w, frameId: DB.frameId ?? undefined, context: 'watch' }, 5000); } catch (e) { r = { result: e.message, err: true }; }
     const v = { name: w, value: r.result, type: r.type, variablesReference: r.variablesReference || 0 };
     const key = 'w:' + w, open = v.variablesReference && DB.open.has(key);
     rows.push(varRow(v, 0, key, open, 'watch' + (r.err ? ' err' : ''), i)); now.set(key, String(v.value));
@@ -451,6 +451,8 @@ function out(text, cat) {
 }
 $('#dbClear').onclick = clearOut;
 $('#dbEval').addEventListener('keydown', async (e) => {
+  // continuar, passar e parar valem também daqui
+  if (/^F\d+$/.test(e.key)) return;
   e.stopPropagation();
   const inp = $('#dbEval');
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const h = DB.hist; if (!h.length) return; DB.hi = Math.max(-1, Math.min(h.length - 1, DB.hi + (e.key === 'ArrowUp' ? 1 : -1))); inp.value = DB.hi < 0 ? '' : h[h.length - 1 - DB.hi]; return; }
@@ -459,7 +461,7 @@ $('#dbEval').addEventListener('keydown', async (e) => {
   DB.hist = [...DB.hist.filter(x => x !== expr), expr].slice(-100); store.set('dbHist', DB.hist);
   out('› ' + expr, 'in');
   if (!DB.s) { out('Nenhuma sessão de depuração aberta.', 'stderr'); return; }
-  try { const r = await DB.s.req('evaluate', { expression: expr, frameId: DB.frameId || undefined, context: 'repl' }); out(r.result + (r.type ? '   (' + r.type + ')' : ''), 'res'); if (DB.cur) renderVars(); }
+  try { const r = await DB.s.req('evaluate', { expression: expr, frameId: DB.frameId ?? undefined, context: 'repl' }); out(r.result + (r.type ? '   (' + r.type + ')' : ''), 'res'); if (DB.cur) renderVars(); }
   catch (err) { out(err.message, 'stderr'); }
 });
 
@@ -538,7 +540,7 @@ bs.hooks.on('editor:ready', (ed) => {
     const line = model.getLineContent(pos.lineNumber); let a = w.startColumn - 1; while (a > 0 && /[\w.$]/.test(line[a - 1])) a--;
     const expr = line.slice(a, w.endColumn - 1);
     try {
-      const r = await DB.s.req('evaluate', { expression: expr, frameId: DB.frameId || undefined, context: 'hover' }, 3000);
+      const r = await DB.s.req('evaluate', { expression: expr, frameId: DB.frameId ?? undefined, context: 'hover' }, 3000);
       let md = '**' + expr + '**' + (r.type ? '  ·  _' + r.type + '_' : '') + '\n```\n' + String(r.result).slice(0, 500) + '\n```';
       if (r.variablesReference) { const kids = (await children(r.variablesReference)).slice(0, 12); if (kids.length) md += '\n' + kids.map(k => '- `' + k.name + '` = `' + String(k.value).replace(/`/g, "'").slice(0, 80) + '`').join('\n'); }
       return { range: new monaco.Range(pos.lineNumber, a + 1, pos.lineNumber, w.endColumn), contents: [{ value: md }] };
