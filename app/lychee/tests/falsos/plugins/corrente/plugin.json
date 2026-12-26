@@ -1,1 +1,1 @@
-{ "id": "corrente", "name": "Corrente", "order": 30, "server": { "command": "node", "args": ["serve.mjs"] } }
+{ "id": "corrente", "name": "Corrente", "order": 30, "lan": true, "server": { "command": "node", "args": ["serve.mjs"] } }

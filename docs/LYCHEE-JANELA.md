@@ -124,6 +124,7 @@ Feito em `entry/`, `srv/gate.lych` e `wwwroot/door.js`: veja Segurança em [LYCH
 | Tentativa | O que acontece |
 |---|---|
 | Pedir ao cofre, à captura, à atualização ou mandar sair | o porteiro recusa pela origem; os WebSockets exigem origem |
+| Ouvir pela rede os eventos de um plugin | o endereço tem uma chave de 160 bits que só serve à sessão e ao IP que a pediram; a cada 2 s o núcleo confere de novo a sessão e se o plugin ainda atende pela rede, e corta a corrente |
 | Deixar `dwmapi.dll` em Downloads à espera do instalador | não é carregada: o manifesto manda buscar as do Windows na pasta dele. **Era um furo real**, com 4 DLLs carregadas antes da correção |
 
 ### Um projeto hostil

@@ -5,6 +5,7 @@
 import "std/http"
 import "../base"
 import "../entry"
+import "../plugins"
 import "../win"
 
 const H_TOKEN = "x-bluescreen-token"
@@ -34,7 +35,7 @@ fn same_site(headers map[str]str, way str, host str) bool {
 	return site != "cross-site" && site != "same-site"
 }
 
-// Portas que têm fechadura própria: a rota confere quem chama.
+// Portas que têm fechadura própria: a rota confere quem chama. As correntes de um plugin têm a chave no endereço.
 const _OWN_LOCK = ["/api/automator/hook"]
 
 // O que a chave dos arquivos lê.
@@ -66,7 +67,7 @@ fn admit(l Lock, req Request) No {
 	if !starts_with(req.path, "/api/") && !starts_with(req.path, "/plugins/") { return No{} }
 	if entry.same_secret(req.headers[H_TOKEN] or "", l.token) { return No{} }
 	if !origin_ok(req.headers, host) { return No{status: 403, why: "origem não permitida"} }
-	if l.marked || _key_ok(l, req) || contains(_OWN_LOCK, req.path) || starts_with(req.path, "/api/automator/inner/") { return No{} }
+	if l.marked || _key_ok(l, req) || contains(_OWN_LOCK, req.path) || starts_with(req.path, plugins.STREAM) || starts_with(req.path, "/api/automator/inner/") { return No{} }
 	return No{status: 401, why: _LOCKED}
 }
 

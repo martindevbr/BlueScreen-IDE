@@ -321,7 +321,7 @@ bs.hooks.filter('menu:file', (items, ctx) => {
 bs.hooks.on('codefont', tmRefont);
 // ao recarregar, a página solta os terminais sem encerrá-los
 window.addEventListener('pagehide', () => { tmRemember(); TM.leaving = true; TM.list.forEach(t => { try { t.ws.close(); } catch {} }); });
-setTimeout(tmRestore);
+bs.hooks.on('app:started', () => { if (!S.remote && !DOC) tmRestore(); }); // de longe não há terminal
 bs.terminal = { prefs: { shell: () => (tmDefault() || {}).id || TM.def, setShell(id) { TM.def = id; store.set('termShell', id); }, font: () => tmFont(), zoom: (step) => tmZoom(step) },
   open: (cwd, shell) => tmOpen(cwd, shell), run: async (text, cwd) => { const t = (cwd ? null : TM.active) || await tmOpen(cwd); if (!t) return; if (t.alive) tmSend(t, { i: text + '\r' }); else t.pending = text + '\r'; }, shells: () => tmShells(),
   // o que está escrito no terminal da vez

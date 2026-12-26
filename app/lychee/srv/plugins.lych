@@ -6,6 +6,7 @@ import "std/json"
 import "../base"
 import "../entry"
 import "../plugins"
+import "../rede"
 import "../win"
 
 fn plugin_bundle(app App, id str) ?str {
@@ -39,8 +40,8 @@ fn _pass(r Req, o plugins.Owner) !Response {
 		if held(r, arg(r, k)) { fail base.oops(403, WHY) }
 	}
 	h := r.http.headers
-	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: !r.far && has_token(r.app, r.http), far: r.far}
-	return plugins.pass(site(r.app), o, a, "http://${h["host"] or ""}")?
+	a := plugins.Ask{method: r.http.method, route: r.name, query: r.http.query, body: body_of(r)?, type: h["content-type"] or "", internal: !r.far && has_token(r.app, r.http), far: r.far, guest: plugins.Guest{sid: r.sid, ip: r.ip, known: rede.known}}
+	return plugins.pass(site(r.app), o, a)?
 }
 
 fn _servers(r Req) !str {

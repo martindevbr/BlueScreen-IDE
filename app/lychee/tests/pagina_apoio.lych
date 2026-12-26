@@ -54,7 +54,7 @@ fn _with_core(p longan.Page, do fn(Ide) !, entered bool) ! {
 	if e := why { fail e }
 }
 
-fn _uses_plugins(name str) bool { return contains(name, "plugin") }
+fn _uses_plugins(name str) bool { return contains(name, "plugin") || name == "rede" }
 
 fn _with(x Ide, do fn(Ide) !, entered bool) !bool {
 	delete_tree(x.lab)?

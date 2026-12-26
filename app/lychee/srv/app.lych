@@ -16,8 +16,8 @@ struct App { version str  root str  port int  token str  home str  dir str  www 
 
 fn site(app App) plugins.Site { return plugins.Site{version: app.version, dir: app.dir, home: app.home, port: app.port, token: app.token, hub: app.hub, light: app.light} }
 
-// `far`: veio de um aparelho da rede, de `ip`. Fica no pedido, e não em `app`, que é um só para todas as threads.
-struct Req { app App  http Request  name str  q map[str]str  far bool  ip str }
+// `far`: veio de um aparelho da rede, de `ip`, na sessão `sid`. Fica no pedido, e não em `app`, que é um só para todas as threads.
+struct Req { app App  http Request  name str  q map[str]str  far bool  ip str  sid str }
 
 fn reply(status int, json str) Response { return Response{status: status, type: "application/json; charset=utf-8", body: json, headers: {"Cache-Control": "no-store, no-transform"}} }
 
