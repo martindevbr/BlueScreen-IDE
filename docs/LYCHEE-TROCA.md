@@ -49,7 +49,7 @@ P: uma mudança pequena. M: um pacote ou tela. G: várias partes.
 | 3 | **App do Android.** Feito: HTTPS, com a impressão do certificado conferida pela pessoa; passa no emulador. Falta um celular de verdade e um segundo olhar no tratamento do certificado ([o que falta para sair do Java](CELULAR.md)) | quem usa pelo celular | P |
 | 4 | **Atualização publicada.** A esteira não assina o zip nem põe `atualizacao.json` no pacote; sem isso a IDE diz que não tem de onde se atualizar | todos, a partir da segunda versão | P, depois da chave |
 | 5 | 5 MB a mais de memória parado, 2 a 5 ms a mais em algumas buscas, 60 ms no resumo de 30 arquivos de uma vez e 55 ms ao abrir um worktree | ninguém nota | M |
-| 6 | **Nunca rodou com o programa de verdade:** SVN, Maven, Gradle, os depuradores, e servidores de linguagem além do de TypeScript | quem usa esses | M |
+| 6 | **Nunca rodaram com o programa de verdade:** os depuradores. SVN (com acentos), Maven, Gradle e os servidores de linguagem de TypeScript, Python (basedpyright e pylsp) e Go já passam na esteira, tarefa `programas`; os outros servidores, não | quem usa esses | P |
 | 7 | **Nunca visto num aparelho:** celular e segundo PC, dois monitores com escalas diferentes, gravação com som tocando | quem usa esses | P, com o aparelho |
 | 8 | Nós do Automator que mexem na tela ou pedem contas ([lista](TESTAR-COM-O-MARTIN.md)) | quem usa fluxos | P cada |
 | 9 | Dos 24 plugins da loja, só 8 foram instalados aqui | quem usa os outros | P |
