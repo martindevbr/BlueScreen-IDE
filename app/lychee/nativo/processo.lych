@@ -7,6 +7,7 @@ import "../win"
 extern "kernel32.dll" fn SetDefaultDllDirectories(where int) i32
 extern "kernel32.dll" fn OpenProcess(access int, inherit int, pid int) int
 extern "kernel32.dll" fn QueryFullProcessImageNameW(h int, how int, b ptr, n ptr) i32
+extern "kernel32.dll" fn GetSystemTimes(idle ptr, kernel ptr, user ptr) i32
 extern "user32.dll" fn MessageBoxW(h int, text ptr, title ptr, kind int) i32
 extern "user32.dll" fn AllowSetForegroundWindow(pid int) i32
 
@@ -24,4 +25,25 @@ fn program_of(pid int) str {
 	win.close_handle(p)
 	if ok == 0 { return "" }
 	return win.narrow_at(b, 0, 32000)
+}
+
+// Quanto os processadores todos ficaram parados e quanto tempo passou neles, desde que o Windows abriu.
+struct CpuTimes { idle int  all int }
+
+fn cpu_times() CpuTimes {
+	idle := make([]byte, 8, 0)
+	kernel := make([]byte, 8, 0)
+	user := make([]byte, 8, 0)
+	if GetSystemTimes(idle, kernel, user) == 0 { return CpuTimes{} }
+	full := fn(b []byte) int { return sys.get32(b, 0) | sys.get32(b, 4) << 32 }
+	// o tempo do núcleo do Windows já inclui o parado
+	return CpuTimes{idle: full(idle), all: full(kernel) + full(user)}
+}
+
+// Entre as duas medidas sobrou menos de um sétimo dos processadores.
+fn busy_between(a CpuTimes, b CpuTimes) bool { return b.all > a.all && (b.idle - a.idle) * 7 < b.all - a.all }
+
+test "o PC ocupado" {
+	assert busy_between(CpuTimes{idle: 100, all: 1000}, CpuTimes{idle: 110, all: 1100}) && !busy_between(CpuTimes{idle: 100, all: 1000}, CpuTimes{idle: 150, all: 1100})
+	assert !busy_between(CpuTimes{}, CpuTimes{}) && cpu_times().all > cpu_times().idle
 }

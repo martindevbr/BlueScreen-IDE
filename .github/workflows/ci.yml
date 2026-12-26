@@ -83,21 +83,26 @@ jobs:
 
   # o instalador publicado da versão em Rust, o atualizador dela e a volta: só aqui, nunca no PC de alguém
   chegada:
-    name: Windows (chegar pela atualização da versão em Rust)
+    name: Windows (chegar pela atualização da versão em Rust, ${{ matrix.caminho }})
+    strategy:
+      fail-fast: false
+      matrix:
+        caminho: [repositorio, releases]
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: ./app/lychee/tests/chegada.ps1
+      - run: |
+          if ('${{ matrix.caminho }}' -eq 'repositorio') { ./app/lychee/tests/chegada.ps1 } else { ./app/lychee/tests/chegada_releases.ps1 (./app/lychee/compilador.ps1) }
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chegada
+          name: chegada-${{ matrix.caminho }}
           path: ${{ runner.temp }}/chegada/*.png
           retention-days: 5
 
