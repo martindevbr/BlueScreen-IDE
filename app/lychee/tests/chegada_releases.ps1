@@ -26,8 +26,8 @@ try {
   Set-Content "$broken\wwwroot\juntos.js" ')))'
 
   $cert = New-SelfSignedCertificate -DnsName 'api.github.com' -CertStoreLocation Cert:\LocalMachine\My
-  Export-PfxCertificate $cert -FilePath "$w\c.pfx" -Password (ConvertTo-SecureString 'prova' -AsPlainText -Force) | Out-Null
-  Export-Certificate $cert -FilePath "$w\c.cer" | Out-Null
+  Export-PfxCertificate -Cert $cert -FilePath "$w\c.pfx" -Password (ConvertTo-SecureString 'prova' -AsPlainText -Force) | Out-Null
+  Export-Certificate -Cert $cert -FilePath "$w\c.cer" | Out-Null
   Import-Certificate "$w\c.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
   $server = Start-Process node "`"$PSScriptRoot\chegada_releases.mjs`"", "`"$w`"" -NoNewWindow -PassThru
   [IO.File]::AppendAllText($hosts, "`r`n127.0.0.1 api.github.com`r`n")
