@@ -212,6 +212,35 @@ jobs:
           }
           exit $bad
 
+  loja:
+    name: Windows (os plugins da loja, um por um)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: martindevbr/BlueScreen-Plugins
+          path: target/loja24
+      - name: Compilar o programa e o teste
+        shell: pwsh
+        run: |
+          $l = & ./app/lychee/compilador.ps1
+          ./app/lychee/montar.ps1 -Lychee $l
+          Push-Location app/lychee/tests; & $l get; $bad = $LASTEXITCODE; Pop-Location; if ($bad) { throw 'bibliotecas dos testes' }
+          foreach ($n in 'estacao', 'loja') { & $l build "app/lychee/tests/$n.lych" -o "target/$n.exe"; if ($LASTEXITCODE) { throw $n } }
+      - name: Instalar, abrir, configurar e remover
+        run: target\estacao.exe target\loja.exe
+        shell: cmd
+        env:
+          LOJA: ${{ github.workspace }}\target\loja24
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loja
+          path: target/shots
+          retention-days: 5
+
   android-tela:
     name: Android (o app no emulador)
     runs-on: ubuntu-latest
