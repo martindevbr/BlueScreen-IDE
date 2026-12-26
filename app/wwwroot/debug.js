@@ -204,6 +204,8 @@ function wire(s) {
   s.events.terminated = () => { if (DB.s === s || DB.all[0] === s) end(); };
   s.events.exited = (b) => out(`Processo terminou com código ${b.exitCode}`, b.exitCode ? 'stderr' : 'bs');
   s.events.breakpoint = (b) => { const bp = b.breakpoint; if (!bp || !bp.source || !bp.source.path) return; const rel = relOf(bp.source.path); if (rel == null) return; const m = bpsOf(rel); const x = m.get(bp.line); if (x) { x.verified = bp.verified; const t = editorAt(bp.source.path); if (t) bpPaint(t); renderBps(); } };
+  // no CodeLLDB o programa escreve na saída do próprio depurador
+  if (s.tool.id === 'codelldb') s.onprinted = (text) => out(text.replace(/\r/g, ''), 'stdout');
   s.onexit = (code) => { if (code && DB.s === s) out(`${s.tool.name} fechou sozinho (código ${code})`, 'stderr'); };
   s.onclose = () => { for (const w of [...s.waiters.values()]) w.fail(new Error('o depurador fechou')); s.waiters.clear(); if (DB.s === s || DB.all[0] === s) end(); };
 }

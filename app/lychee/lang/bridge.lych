@@ -1,6 +1,7 @@
 // Liga uma ferramenta à página por WebSocket: cada mensagem dela vira um quadro de texto, e o contrário. Para a página
-// vão também {"bs":"ready"}, {"bs":"error"} e {"bs":"exit"}. Uma sessão é dona da ferramenta que abriu: quando acaba, a
-// ferramenta e tudo que ela abriu são encerrados.
+// vão também {"bs":"ready"}, {"bs":"error"}, {"bs":"exit"} e, de um depurador por TCP, {"bs":"output"}: o que ele
+// escreve na própria saída. Uma sessão é dona da ferramenta que abriu: quando acaba, a ferramenta e tudo que ela abriu
+// são encerrados.
 
 import "std/json"
 import "std/net"
@@ -134,9 +135,12 @@ fn _writer_now(way _Way, texts chan str) {
 fn _run(ws Ws, x Link, way _Way, notes chan str) {
 	out := make(chan str, 64)
 	texts := make(chan str, 1024)
+	// sem ninguém lendo, o depurador (e o programa que herda a saída dele) para quando o cano enche
+	printed := make(chan str, 64)
+	if way.socket != 0 && way.child.process != 0 { spawn(win.child_pump, way.child.output, printed) } else { close(printed) }
 	if way.socket != 0 { spawn(win.socket_pump, way.socket, out) } else { spawn(win.child_pump, way.child.output, out) }
 	writer := spawn(_writer, way, texts)
-	_talk(ws, x, way, out, texts, notes) catch e { }
+	_talk(ws, x, way, out, texts, notes, printed) catch e { }
 	close(texts)
 	// o fim da conversa: um instante para a ferramenta sair sozinha, depois sai com tudo que abriu
 	if way.child.process != 0 { _end_child(way.child, 1500) }
@@ -144,7 +148,7 @@ fn _run(ws Ws, x Link, way _Way, notes chan str) {
 	_drain(out)
 	if way.child.process != 0 {
 		_drain(notes)
-		if way.socket != 0 { win.child_cut(way.child.output) }
+		_drain(printed)
 	}
 	wait(writer)
 	// a entrada quem fechou foi ela
@@ -158,14 +162,14 @@ fn _end_child(c win.Child, patience int) {
 	win.child_stop(c)
 }
 
-fn _talk(ws Ws, x Link, way _Way, out chan str, texts chan str, notes chan str) ! {
+fn _talk(ws Ws, x Link, way _Way, out chan str, texts chan str, notes chan str, printed chan str) ! {
 	msgs := ws_messages(ws)
 	f := frames_new()
 	said := win.Lines{}
 	errors := notes
 	if way.child.process == 0 { errors = make(chan str) }
 	while true {
-		i := select(msgs, out, errors)
+		i := select(msgs, out, errors, printed)
 		if i == 0 { send(texts, frame(recv(msgs)?)) }
 		if i == 1 {
 			part := recv(out) catch e {
@@ -189,6 +193,13 @@ fn _talk(ws Ws, x Link, way _Way, out chan str, texts chan str, notes chan str) 
 				continue
 			}
 			for l in win.lines_of(said, part) { base.note(x.home, "[${x.tool.id}] ${l}") }
+		}
+		if i == 3 {
+			part := recv(printed) catch e {
+				printed = make(chan str)
+				continue
+			}
+			ws_send(ws, "{\"bs\":\"output\",\"text\":${base.quote(base.lossy(part))}}")?
 		}
 	}
 }

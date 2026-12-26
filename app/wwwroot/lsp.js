@@ -49,7 +49,7 @@ class RpcClient {
       const ws = this.ws = new WebSocket(u); let opened = false;
       ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.bs) { if (m.bs === 'ready') { opened = true; this.alive = true; ok(m); } else if (m.bs === 'error') { fail(new Error(m.message)); } else if (m.bs === 'exit') { this.alive = false; this.onexit?.(m.code); } return; }
+        if (m.bs) { if (m.bs === 'ready') { opened = true; this.alive = true; ok(m); } else if (m.bs === 'error') { fail(new Error(m.message)); } else if (m.bs === 'output') { this.onprinted?.(m.text); } else if (m.bs === 'exit') { this.alive = false; this.onexit?.(m.code); } return; }
         this.receive(m);
       };
       ws.onclose = () => { this.alive = false; for (const p of this.pending.values()) p.fail(new Error('conexão fechada')); this.pending.clear(); if (!opened) fail(new Error('não foi possível iniciar ' + this.tool.name)); this.onclose?.(); };

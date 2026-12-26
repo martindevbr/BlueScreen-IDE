@@ -262,8 +262,6 @@ async function debug(t, en) {
         const bin = sel[sel.indexOf('--bin') + 1], ex = sel[sel.indexOf('--example') + 1];
         program = sel.includes('--bin') ? `${cwd}/target/debug/${bin}.exe` : sel.includes('--example') ? `${cwd}/target/debug/examples/${ex}.exe` : null;
       } else if (isProg(build[0] && build[0].program, 'rustc')) build[0].args.push('-g');
-      // o LLDB no Windows não lê os nomes de arquivo do DWARF 5, que é o padrão do gcc
-      else if (build[0] && (isProg(build[0].program, 'gcc') || isProg(build[0].program, 'g++'))) build[0].args.push('-gdwarf-4');
       if (build.length) {
         const id = await runInConsole(build, 'Compilar para depurar'); if (!id) return;
         if (await waitRun(id, null) !== 'ok') { toast('A compilação falhou (veja o console do Build)'); return; }
@@ -1184,7 +1182,8 @@ allprojects {
         const texts = await Promise.all(sib.map(n => fs.read(jn(dir, n))));
         const srcs = [f].concat(sib.filter((n, i) => !find(lang, n, texts[i]).length).map(n => fs.abs(jn(dir, n))));
         const out = env.work + SEP + exe(`${fname.replace(/\.[^.]*$/, '')}-${hash(f)}`);
-        const a = pre.concat(srcs, ['-g', '-I', D], cpp ? ['-std=c++20'] : [], ['-o', out]);
+        // o LLDB do LLVM no Windows não lê os nomes de arquivo do DWARF 5, que é o padrão do gcc
+        const a = pre.concat(srcs, [/^g/.test(cc) ? '-gdwarf-4' : '-g', '-I', D], cpp ? ['-std=c++20'] : [], ['-o', out]);
         return done(`${cc} + executar`, [step(cc, a, D), step(out, argv.slice(), D)]);
       }
       case 'zig': {
