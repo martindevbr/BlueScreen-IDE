@@ -159,7 +159,7 @@ jobs:
           & $l build app/lychee/tests/programas.lych -o app/target/lychee/programas.exe; if ($LASTEXITCODE) { throw 'não compilou' }
           # cada um no seu processo, na sua pasta e com o seu prazo: um que trava não leva os outros
           $bad = 0
-          foreach ($x in @('maven', 150), @('gradle', 150), @('svn', 60), @('python', 180), @('go', 150)) {
+          foreach ($x in @('maven', 100), @('gradle', 120), @('svn', 60), @('python', 240), @('go', 120)) {
             $out = "$env:RUNNER_TEMP\saida-$($x[0]).txt"
             $p = Start-Process app/target/lychee/programas.exe 'app/target/lychee/bluescreen.exe', "$env:RUNNER_TEMP\programas-$($x[0])", $x[0] -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.erro"
             $null = $p.Handle

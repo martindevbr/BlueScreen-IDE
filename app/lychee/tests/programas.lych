@@ -107,9 +107,13 @@ fn svn(a App, t Tally) ! {
 
 fn _install(a App, t Tally, tool str) bool {
 	r := api(a, "rpc/install?tool=${tool}", "{}")
-	until := time_ms() + 150000
+	until := time_ms() + 100000
+	n := 0
 	while field(r, "state") == "running" && time_ms() < until {
 		sleep(1000)
+		n += 1
+		// no fluxo de erros, que sai na hora: o prazo de fora mata este programa sem despedida
+		if n % 15 == 0 { eprintln("${tool}, ${n} s: ${r.body[max(0, len(r.body) - 500)..]}") }
 		r = api(a, "rpc/install?tool=${tool}", "")
 	}
 	check(t, "a IDE instala o ${tool}", field(r, "state") == "done", r.body[max(0, len(r.body) - 400)..])
@@ -143,6 +147,7 @@ fn _wait(l _Lsp, mark str) !str {
 // Abre o arquivo, espera o erro que ele tem e pergunta o que há no ponto dado.
 fn _language(a App, t Tally, tool str, dir str, file str, tongue str, wrong str, line int, col int, about str) ! {
 	uri := "file:///${replace(_query(dir), ":", "%3A")}/${file}"
+	eprintln("${tool}: abre o servidor")
 	ws := client_open(a.url, "/api/rpc/ws?tool=${tool}&root=${_query(dir)}")?
 	net_timeout(ws.c, 60000)?
 	l := _Lsp{ws: ws}
