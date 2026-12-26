@@ -1,0 +1,44 @@
+// A árvore até um caminho, as abas de diff que editam outra aba, renomear uma pasta aberta, a lista de instalados e o Cofre.
+
+import "github.com/martindevbr/longan"
+import "pagina_apoio.lych"
+
+fn tree_and_tabs(p longan.Page) ! { with_ide(p, _tree_and_tabs)? }
+
+fn _tree_and_tabs(x Ide) ! {
+	p := x.p
+	put(x, "fundo/meio/perto/a.txt", "um\ndois\n")?
+	put(x, "solto.txt", "solto\n")?
+	new_repo(x)?
+	trust_it(x)?
+	open_project(x)?
+	// o Monaco recusa com "Canceled" o que ainda contava quando a aba fecha: não é erro da página
+	longan.eval(p, "addEventListener('unhandledrejection', e => { if (e.reason?.name === 'Canceled') e.preventDefault(); }); 1")?
+
+	longan.eval(p, "openFile('fundo/meio/perto/a.txt', 'editor').then(() => treeLocate()).then(() => 1)")?
+	longan.until(p, "o arquivo da aba na árvore", "S.treeSel === 'fundo/meio/perto/a.txt'")?
+	longan.eval(p, "S.treeOpen.clear(); treeReveal('fundo/meio').then(() => 1)")?
+	longan.until(p, "a pasta do meio, na linha agrupada", "S.treeSel.startsWith('fundo/meio') && S.treeOpen.has(S.treeSel)")?
+
+	// o diff com outro texto edita a própria aba, e o "alterado" é o dela
+	longan.eval(p, "compareWith('solto.txt', 'outro\\n', 'colado', 'teste').then(() => 1)")?
+	longan.until(p, "a aba de comparar", "S.active.changeMode === 'cmp' && !S.active.dirty")?
+	assert longan.get[bool](p, "S.active.owner.model === S.active.model && S.tabs.indexOf(S.active) === S.tabs.indexOf(S.active.owner) + 1")?
+	longan.eval(p, "S.autoSave = false; S.active.model.setValue('mudou\\n'); 1")?
+	longan.until(p, "o alterado das duas", "S.active.dirty && S.active.owner.dirty")?
+	longan.eval(p, "saveTab(S.active.owner).then(() => 1)")?
+	longan.until(p, "as duas salvas", "!S.active.dirty")?
+
+	// renomear a pasta de cima: a aba e a árvore vão junto
+	longan.eval(p, "renamePath('fundo', true); 1")?
+	longan.wait_for(p, "#renOk")?
+	longan.eval(p, "{ const i = $('#renOk').closest('.dlg-box').querySelector('input'); i.value = 'novo'; i.oninput(); $('#renOk').click(); } 1")?
+	longan.until(p, "a aba no caminho novo", "S.tabs.some(t => t.path === 'novo/meio/perto/a.txt') && !S.tabs.some(t => t.path.startsWith('fundo'))")?
+
+	longan.eval(p, "BS.pluginStore.installed('automator'); 1")?
+	longan.wait_for(p, ".ps-irow[data-pid=\"automator\"]")?
+	longan.shot(p, "instalados")?
+	longan.click(p, "[data-tool=\"vault\"]")?
+	longan.wait_for(p, ".vt-req, .vt-ent, .vt-none")?
+	longan.shot(p, "cofre")?
+}

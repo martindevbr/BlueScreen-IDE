@@ -62,41 +62,9 @@ BS.tools.register({ id: 'project', title: 'Projeto', icon: I.open, key: 'Alt+1',
 // Alterações junta o que não foi commitado, o histórico e o comparar (vcs.js); a tela grande dele é a aba fixa de changes.js
 BS.tools.register({ id: 'changes', title: 'Alterações', icon: I.changes, key: 'Alt+2', order: 20, render: () => renderChanges() });
 BS.tools.register({ id: 'problems', title: 'Problemas', icon: I.problems, key: 'Alt+4', order: 80, bottom: true, render() {}, toggle(open) { $('#problems').hidden = open === true ? false : !$('#problems').hidden; } });
-BS.tools.register({ id: 'plugins', title: 'Plugins', icon: I.plug, key: 'Alt+7', order: 1000, bottom: true, render: renderPlugins });
+BS.tools.register({ id: 'plugins', title: 'Plugins', icon: I.plug, key: 'Alt+7', order: 1000, bottom: true, page: 'plugins' }); // só a loja (plugstore.js)
 
-// ----- aba Plugins (Alt+7): ligar/desligar, erros, pastas -----
-function renderPlugins() {
-  const body = $('#toolBody'); const list = BS.plugins.list;
-  $('#toolSub').textContent = `${list.filter(p => p.enabled && !p.error).length} de ${list.length}`;
-  $('#toolActions').innerHTML = `<button class="icon-btn" id="plDir" title="Abrir a pasta dos seus plugins">${I.explorer}</button><button class="icon-btn" id="plReload" title="Recarregar plugins">${I.refresh}</button>`;
-  $('#plReload').onclick = () => pluginsPost({ reload: true });
-  $('#plDir').onclick = () => reveal(BS.plugins.dirs[1] || BS.plugins.dirs[0]);
-  // no topo, a faixa do cofre de credenciais (vault.js); depois um cartão por plugin: ícone, nome, descrição (duas
-  // linhas; "mais" abre o resto) e o interruptor à direita
-  const vault = BS.vault ? BS.vault.banner() : '';
-  body.innerHTML = vault + (list.length ? `<div class="plugs">${list.map(p => `<div class="plug ${p.enabled ? '' : 'off'} ${p.error ? 'bad' : ''}" data-id="${esc(p.id)}">
-      ${plugIcon(p)}
-      <div class="tx"><div class="nm" style="--side:${pluginButtons(p).length + (p.settingsSchema?.length ? 1 : 0) + (p.user ? 1 : 0)}"><span class="pl-name">${esc(p.name)}</span></div>
-        ${p.description ? `<div class="ds">${esc(p.description)}</div><button class="pl-more" hidden>mais</button>` : ''}
-        ${p.requires?.length ? `<div class="pl-req">Precisa de: ${p.requires.map(esc).join(', ')}</div>` : ''}
-        ${p.error ? `<div class="er">${esc(p.error)}</div>` : ''}</div>
-      <div class="pl-side">${pluginButtons(p).map((b, i) => `<button class="icon-btn pl-btn" data-b="${i}" title="${esc(b.label)}">${b.icon || I.plug}</button>`).join('')}${p.settingsSchema?.length ? `<button class="icon-btn pl-cfg" title="Configurações de ${esc(p.name)}">${I.gear}</button>` : ''}${p.user ? `<button class="icon-btn pl-del" title="Remover ${esc(p.name)}">${TRASH_ICON}</button>` : ''}<button class="sw2 ${p.enabled ? 'on' : ''}" role="switch" aria-checked="${p.enabled}" title="${p.enabled ? 'Desligar' : 'Ligar'} ${esc(p.name)}"><span class="kn"></span></button></div></div>`).join('')}</div>` : '<div class="empty">Nenhum plugin instalado.</div>');
-  if (BS.vault) { BS.vault.bindBanner(body); BS.vault.refresh().catch(() => {}); }
-  body.querySelectorAll('.plug').forEach(el => {
-    const p = list.find(x => x.id === el.dataset.id), sw = el.querySelector('.sw2');
-    sw.onclick = () => { if (sw.disabled) return; sw.disabled = true; sw.classList.toggle('on'); sw.classList.add('busy'); sw.setAttribute('aria-checked', String(!p.enabled)); setTimeout(() => pluginsPost({ id: p.id, enabled: !p.enabled }), 180); };
-    const cfg = el.querySelector('.pl-cfg'); if (cfg) cfg.onclick = () => pluginSettings(p.id);
-    const del = el.querySelector('.pl-del'); if (del) del.onclick = () => pluginRemove(p);
-    const btns = pluginButtons(p); onClick(el, '.pl-btn', (b) => btns[+b.dataset.b].action());
-    const more = el.querySelector('.pl-more');
-    if (more) more.onclick = () => { const open = el.classList.toggle('open'); more.textContent = open ? 'menos' : 'mais'; };
-    el.oncontextmenu = (e) => pluginMenu(e, p);
-  });
-  plugClamp(body);
-  // a loja (plugstore.js): versão e "Atualizar" nos instalados; o catálogo fica na aba fixa do painel
-  if (BS.pluginStore) BS.pluginStore.decorate(body);
-}
-// menu do botão direito de um plugin instalado (painel Plugins e lista de instalados da loja)
+// menu do botão direito de um plugin instalado (lista de instalados da loja)
 function pluginMenu(e, p) {
   showMenu(e, [{ label: p.enabled ? 'Desligar' : 'Ligar', action: () => pluginsPost({ id: p.id, enabled: !p.enabled }) }, '-', { label: 'Mostrar pasta', icon: I.explorer, action: () => reveal(p.path) },
       ...(p.settingsSchema?.length ? [{ label: 'Configurações…', icon: I.gear, action: () => pluginSettings(p.id) }] : []),
@@ -113,15 +81,6 @@ function plugIcon(p, cls = '') {
   const words = String(p.name || p.id || '').replace(/\(.*?\)/g, ' ').split(/[\s_-]+/).filter(w => /^[\p{L}\p{N}]/u.test(w));
   const ini = (words.length > 1 ? [...words[0]][0] + [...words[1]][0] : [...(words[0] || '?')][0]).toUpperCase();
   return `<span class="pl-icon def ${cls}" style="--h:${h % 360}">${esc(ini)}</span>`;
-}
-// descrição em duas linhas: o "mais" só aparece quando o texto não cabe (e é refeito quando o painel muda de largura)
-function plugClamp(body) {
-  const fit = () => body.querySelectorAll('.plug').forEach(el => {
-    const ds = el.querySelector('.ds'), more = el.querySelector('.pl-more'); if (!ds || !more || el.classList.contains('open')) return;
-    more.hidden = ds.scrollHeight <= ds.clientHeight + 1;
-  });
-  fit();
-  if (!body._plugRO && window.ResizeObserver) { body._plugRO = new ResizeObserver(() => { if (S.tool === 'plugins') fit(); }); body._plugRO.observe(body); }
 }
 BS.plugIcon = plugIcon;
 const VAULT_ICON = svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 21 2M16 7l3 3M14 9l2 2"/>');

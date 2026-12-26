@@ -4,6 +4,7 @@
 // BLUESCREEN_EXE: outro programa que não app/target/lychee/bluescreen.exe. Os prints ficam em target/shots.
 
 import "github.com/martindevbr/longan"
+import "pagina_arvore.lych"
 import "pagina_automator.lych"
 import "pagina_conferencia.lych"
 import "pagina_confianca.lych"
@@ -33,6 +34,7 @@ fn main() ! {
 		longan.Test{name: "confiança", do: trust_question},
 		longan.Test{name: "mudança", do: moving_house},
 		longan.Test{name: "plugins", do: plugins_page},
+		longan.Test{name: "árvore", do: tree_and_tabs},
 	]
 	exit(longan.run(tests, longan.Options{at_once: 4, wait_ms: 20000})?)
 }

@@ -1,32 +1,12 @@
-/* ===== Plugins (Alt+7): um cartão por plugin ===== */
-.plugs { display: flex; flex-direction: column; gap: 6px; padding: 8px; container-type: inline-size; }
-.plug { position: relative; align-items: start;
-  border: var(--edge); background: color-mix(in srgb, var(--panel-2) 55%, transparent); transition: border-color .15s, background .15s; }
-.plug:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--panel-2) 85%, transparent); }
-.plug.off .pl-icon { filter: grayscale(1); opacity: .55; }
-.plug.off .pl-name, .plug.off .ds { opacity: .7; }
-.plug.bad { border-color: color-mix(in srgb, var(--del) 45%, transparent); }
-.plug.flash { animation: plug-flash 1.6s ease; }
+/* ===== Plugins: ícone, formulário de configurações e interruptor ===== */
 @keyframes plug-flash { 0%, 60% { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); } }
 .pl-icon { width: 36px; height: 36px; border-radius: 9px; overflow: hidden; transition: filter .2s, opacity .2s; }
 .pl-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .pl-icon.def { font: 700 14px/1 var(--sans, inherit); letter-spacing: .02em; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .25);
   background: linear-gradient(135deg, hsl(var(--h) 62% 58%), hsl(calc(var(--h) + 28) 58% 40%)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-.plug .tx { min-width: 0; }
-.plug .nm { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; line-height: 1.35; }
-.plug .pl-name { overflow-wrap: anywhere; }
-.plug .ds { margin-top: 3px; line-height: 1.5; overflow-wrap: anywhere; }
-.plug.open .ds { -webkit-line-clamp: unset; display: block; }
-.pl-more { margin-top: 2px; font: 600 11.5px var(--sans, inherit); color: var(--accent-2); }
-.pl-more:hover { text-decoration: underline; }
-.plug .pl-req { margin-top: 4px; }
-.plug .er { font-size: 11.5px; color: var(--del); margin-top: 4px; white-space: normal; }
-.plug .pl-side { display: flex; align-items: flex-start; gap: 4px; }
-.plug .pl-del:hover { color: var(--del); }
 .pl-delopt { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 6px; padding: 10px 12px; border-radius: 8px; border: var(--edge); cursor: pointer; }
 .pl-delopt input { margin: 2px 0 0; flex: none; accent-color: var(--del); }
 .pl-delopt span { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-.plug .pl-cfg { margin-top: 3px; opacity: .7; } .plug .pl-cfg:hover { opacity: 1; }
 
 /* configurações de um plugin (plugin.json › settings) */
 .dlg .pl-form {
@@ -51,22 +31,7 @@
 .sw2.on .kn::after { transform: rotate(-45deg) scale(1); }
 .sw2:active .kn { width: 19px; } .sw2.on:active .kn { transform: translateX(13px); }
 .sw2.busy { cursor: progress; opacity: .8; }
-/* painel estreito: o interruptor sobe para a linha do nome e o ícone diminui */
-@container (max-width: 300px) {
-  .plug { grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 10px; }
-  .pl-icon { width: 28px; height: 28px; border-radius: 7px; } .pl-icon.def { font-size: 12px; }
-  .plug .pl-side { position: absolute; top: 10px; right: 10px; align-items: center; }
-  .plug .sw2, .plug .pl-cfg { margin: 0; }
-  .plug .nm { padding-right: calc(46px + var(--side, 0) * 30px); }
-}
-.plug .pl-upd { display: inline-flex; margin-top: 6px; gap: 5px; height: 24px; font-size: 11.5px; border: var(--edge-2); }
-.plug.has-upd .pl-upd { border-color: var(--accent); }
-.plug.has-upd .pl-upd:hover { background: var(--accent-2); }
-.plug .pl-upd .i { stroke-width: 2.4; }
-.pl-banner { display: flex; align-items: center; gap: 8px; margin: 6px 8px; padding: 6px 8px 6px 12px; border-radius: 8px; font-size: 12px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
-.pl-banner span { flex: 1; } .pl-banner .i { color: var(--accent-2); }
-.pl-banner .chip { height: 24px; font-size: 11.5px; }
+
 #plugPill { color: var(--on-accent) !important; background: var(--accent); }
 #plugPill:hover { background: var(--accent-2); }
 #plugPill .i { stroke-width: 2.4; }

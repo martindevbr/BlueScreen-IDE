@@ -48,7 +48,7 @@ function renamePath(rel, isDir) {
       if (!check()) return;
       const newName = inp.value.trim(); if (newName === name) { el.hidden = true; return; }
       const to = parent ? parent + '/' + newName : newName;
-      const inside = (t) => t.project === S.project.path && (t.path === rel || (isDir && t.path.startsWith(rel + '/')));
+      const inside = tabsIn(rel);
       const moved = (p) => p === rel ? to : to + p.slice(rel.length);
       ok.disabled = true; err.textContent = '';
       // o que está aberto e alterado lá dentro vai para o disco antes (senão salvar depois recriaria o caminho velho)
@@ -74,7 +74,7 @@ function renamePath(rel, isDir) {
       const out = (p) => p === rel || p.startsWith(rel + '/');
       for (const p of [...S.treeOpen]) if (out(p)) { S.treeOpen.delete(p); S.treeOpen.add(moved(p)); }
       saveTreeOpen();
-      for (const k of Object.keys(S.tree)) if (k === parent || out(k) || !k || parent.startsWith(k + '/')) delete S.tree[k];
+      treeForget(rel);
       S.treeSel = to;
       await refreshProject();
       for (const o of [...open.filter(o => !o.active), ...open.filter(o => o.active)]) await openFile(o.path, o.mode);
@@ -89,7 +89,7 @@ function renamePath(rel, isDir) {
 // As abas do que foi excluído fecham sem salvar (salvar recriaria o arquivo).
 function deletePath(rel, isDir) {
   if (!S.project || !rel) return;
-  const inside = (t) => t.project === S.project.path && (t.path === rel || (isDir && t.path.startsWith(rel + '/')));
+  const inside = tabsIn(rel);
   const dirty = S.tabs.filter(t => inside(t) && t.dirty);
   const name = fileName(rel);
   dialog('delDlg', `${dlgHead(I.x, `Excluir ${isDir ? 'a pasta' : 'o arquivo'} "${esc(name)}"?`, esc(rel), 'del')}
@@ -109,8 +109,7 @@ function deletePath(rel, isDir) {
       catch (e) { $('#delErr').textContent = e.message; ok.disabled = false; return; }
       el.hidden = true;
       S.tabs.filter(inside).forEach(t => { t.gone = true; t.dirty = false; closeTab(t); });
-      const parent = dirName(rel);
-      for (const k of Object.keys(S.tree)) if (k === parent || out(k) || !k || parent.startsWith(k + '/')) delete S.tree[k];
+      treeForget(rel);
       for (const p of [...S.treeOpen]) if (out(p)) S.treeOpen.delete(p);
       if (S.treeSel && out(S.treeSel)) S.treeSel = next ? next.p : null;
       await refreshProject();
@@ -120,19 +119,24 @@ function deletePath(rel, isDir) {
     };
   });
 }
+// as abas de um arquivo, ou de tudo o que está dentro de uma pasta
+const tabsIn = (rel) => (t) => t.project === S.project.path && (t.path === rel || t.path.startsWith(rel + '/'));
+// esquece o que a árvore leu do caminho e das pastas acima dele: é lido de novo
+function treeForget(rel) {
+  for (const k of Object.keys(S.tree)) if (!k || k === rel || k.startsWith(rel + '/') || rel.startsWith(k + '/')) delete S.tree[k];
+}
 function tabMenu(e, t) {
   if (t.pinned) return showMenu(e, [{ label: 'Fechar as outras abas', icon: I.x, action: () => askClose(S.tabs.filter(x => x !== t)) }], t.title + ' · aba fixa do painel');
-  if (t.page) return showMenu(e, [{ label: 'Fechar', icon: I.x, k: 'Ctrl+W', action: () => askClose(t) }, { label: 'Fechar outras', action: () => askClose(S.tabs.filter(x => x !== t)) }, { label: 'Fechar todas', action: () => askClose(S.tabs.slice()) }], t.title);
+  const closers = [{ label: 'Fechar', icon: I.x, k: 'Ctrl+W', action: () => askClose(t) }, { label: 'Fechar outras', action: () => askClose(S.tabs.filter(x => x !== t)) }, { label: 'Fechar todas', action: () => askClose(S.tabs.slice()) }];
+  if (t.page) return showMenu(e, closers, t.title);
   showMenu(e, BS.hooks.apply('menu:tab', [
     { label: t.mode === 'diff' ? 'Abrir como editor' : 'Ver diff', icon: t.mode === 'diff' ? I.edit : I.diff, action: () => openFile(t.path, t.mode === 'diff' ? 'editor' : 'diff', undefined, undefined, t.project) },
     { label: 'Apresentar', icon: I.present, k: 'F11', action: () => { activate(t); present(true); } },
     '-',
-    { label: 'Fechar', icon: I.x, k: 'Ctrl+W', action: () => askClose(t) },
-    { label: 'Fechar outras', action: () => askClose(S.tabs.filter(x => x !== t)) },
-    { label: 'Fechar todas', action: () => askClose(S.tabs.slice()) },
+    ...closers,
     '-',
-    { label: 'Mostrar no Explorer', icon: I.explorer, action: () => reveal(t.project + '\\' + t.path.replace(/\//g, '\\')) },
-    { label: 'Copiar caminho', icon: I.copy, action: () => copyText(t.project + '\\' + t.path.replace(/\//g, '\\')) },
+    { label: 'Mostrar no Explorer', icon: I.explorer, action: () => reveal(tabPath(t)) },
+    { label: 'Copiar caminho', icon: I.copy, action: () => copyText(tabPath(t)) },
     ...(S.remote || t.project !== S.project?.path ? [] : ['-', { label: 'Renomear arquivo…', icon: I.edit, action: () => renamePath(t.path, false) }, { label: 'Excluir arquivo…', icon: I.x, action: () => deletePath(t.path, false) }]),
   ], t), t.path);
 }

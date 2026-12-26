@@ -20,10 +20,6 @@ const ext = (lang) => LSP_ID[lang] || lang;
 // o Monaco usa bs:/<aba> para os modelos das abas; o servidor fala em file:///C:/...; aqui se converte entre os dois
 function pathToUri(abs) { const p = abs.replace(/\\/g, '/'); return 'file:///' + p.split('/').map((s, i) => i === 0 && /^[A-Za-z]:$/.test(s) ? s : encodeURIComponent(s)).join('/'); }
 function uriToPath(u) { let p = decodeURIComponent(String(u).replace(/^file:\/\/\/?/, '')); if (/^[A-Za-z]:/.test(p)) p = p[0].toUpperCase() + p.slice(1); return p.replace(/\//g, '\\'); }
-const keyOf = (abs) => abs.replace(/\//g, '\\').toLowerCase();
-const absOf = (tab) => tab.project.replace(/[\\/]+$/, '') + '\\' + tab.path.replace(/\//g, '\\');
-function relOf(abs, root) { const r = root.replace(/[\\/]+$/, '') + '\\'; return keyOf(abs).startsWith(keyOf(r)) ? abs.slice(r.length).replace(/\\/g, '/') : null; }
-const editorTabFor = (abs) => S.tabs.find(t => t.mode === 'editor' && keyOf(absOf(t)) === keyOf(abs));
 
 // ----- ferramentas instaladas -----
 async function lsTools(fresh) {
@@ -44,7 +40,7 @@ const knownFor = (lang) => (LS.tools || []).filter(t => t.kind === 'lsp' && t.la
 
 // ----- cliente JSON-RPC (o mesmo transporte serve ao depurador) -----
 class RpcClient {
-  constructor(tool, root) { this.tool = tool; this.root = root; this.id = 0; this.pending = new Map(); this.handlers = {}; this.alive = false; }
+  constructor(tool, root) { this.tool = tool; this.root = root; this.id = 0; this.pending = new Map(); this.alive = false; }
   connect() {
     return new Promise((ok, fail) => {
       const u = new URL('/api/rpc/ws', location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -132,7 +128,7 @@ const SEM_MODS = ['declaration', 'definition', 'readonly', 'static', 'deprecated
 
 // um servidor por (ferramenta, projeto); sobe no primeiro arquivo
 async function clientFor(tool, root) {
-  const key = tool.id + '|' + keyOf(root);
+  const key = tool.id + '|' + pathKey(root);
   // já falhou ao iniciar neste projeto: não tenta de novo a cada aba (só ao reiniciar ou procurar de novo)
   if (LS.failed.has(key)) throw LS.failed.get(key);
   let c = LS.clients.get(key);
@@ -209,7 +205,7 @@ async function openDoc(tab) {
   const tool = serverFor(tab.lang); if (!tool) { lsStatus(); return; }
   let c; try { c = await clientFor(tool, tab.project); } catch { return; }
   if (tab.model.isDisposed() || LS.docs.has(tab.model.id)) return;
-  const uri = pathToUri(absOf(tab));
+  const uri = pathToUri(tabPath(tab));
   // como o servidor quer as mudanças: 0 nenhuma, 1 o texto inteiro, 2 só os trechos (incremental)
   const sync = c.caps.textDocumentSync, kind = typeof sync === 'number' ? sync : sync && sync.change != null ? sync.change : 1;
   const d = { client: c, uri, version: 1, tab, timer: null, kind, changes: [], full: false };
@@ -255,13 +251,16 @@ const docText = (d) => d == null ? undefined : typeof d === 'string' ? d : { val
 // fora do projeto, o código da biblioteca (client: o servidor que apontou para ela)
 async function modelFor(uri, client) {
   if (!/^file:/i.test(uri)) return libModel(uri, client);
-  const abs = uriToPath(uri); const tab = editorTabFor(abs);
+  const abs = uriToPath(uri); const tab = editorAt(abs, true);
   if (tab) return tab.model;
-  const rel = S.project ? relOf(abs, S.project.path) : null;
-  if (rel == null) return libModel(uri, client, abs);
-  const mu = monaco.Uri.parse(pathToUri(abs));
-  let m = monaco.editor.getModel(mu);
-  if (!m) try { const f = await api('file', { project: S.project.path, file: rel }); if (!f.binary && !f.tooBig) m = monaco.editor.createModel(f.content, langOf(abs), mu); } catch {}
+  const rel = S.project ? relIn(S.project.path, abs) : null;
+  return rel == null ? libModel(uri, client, abs) : fileModel(S.project.path, rel, abs);
+}
+// modelo de um arquivo do projeto que não está numa aba: um file:/// só para ler (null: binário, grande ou sumiu)
+async function fileModel(project, rel, abs = joinPath(project, rel)) {
+  const uri = monaco.Uri.parse(pathToUri(abs));
+  let m = monaco.editor.getModel(uri);
+  if (!m) try { const f = await api('file', { project, file: rel }); if (!f.binary && !f.tooBig) m = monaco.editor.createModel(f.content, langOf(rel), uri); } catch {}
   return m;
 }
 async function locations(res, client) {
@@ -418,7 +417,7 @@ function registerProviders(lang) {
       let we; try { we = await d.client.request('textDocument/rename', { textDocument: { uri: d.uri }, position: P(pos), newName }); } catch (e) { return { edits: [], rejectReason: e.message }; }
       if (!we) return { edits: [], rejectReason: 'O servidor não encontrou o que renomear' };
       const n = await applyWorkspaceEdit(we, d.client, model);
-      const own = editsFor(we).find(x => keyOf(uriToPath(x.uri)) === keyOf(absOf(d.tab)));
+      const own = editsFor(we).find(x => pathKey(uriToPath(x.uri)) === pathKey(tabPath(d.tab)));
       if (n > 0) toast(`Renomeado para ${newName} em ${n + (own ? 1 : 0)} arquivos`, 'ok');
       return { edits: (own ? own.edits : []).map(e => ({ resource: model.uri, versionId: undefined, textEdit: { range: R(e.range), text: e.newText } })) };
     },
@@ -485,10 +484,10 @@ async function applyWorkspaceEdit(we, client, skipModel) {
   let n = 0; const disk = [];
   for (const x of editsFor(we)) {
     if (x.op) { toast('Operação de arquivo do servidor ignorada: ' + x.op.kind); continue; }
-    const abs = uriToPath(x.uri); const tab = editorTabFor(abs);
+    const abs = uriToPath(x.uri); const tab = editorAt(abs, true);
     const edits = x.edits.map(e => ({ range: R(e.range), text: e.newText, forceMoveMarkers: true }));
     if (tab) { if (skipModel && tab.model === skipModel) continue; tab.model.pushEditOperations([], edits, () => null); n++; continue; }
-    const rel = S.project && relOf(abs, S.project.path); if (rel == null) continue;
+    const rel = S.project && relIn(S.project.path, abs); if (rel == null) continue;
     try {
       const f = await api('file', { project: S.project.path, file: rel }); if (f.binary || f.tooBig) continue;
       const tmp = monaco.editor.createModel(f.content); tmp.applyEdits(edits); const text = tmp.getValue(); tmp.dispose();
@@ -503,7 +502,7 @@ async function applyWorkspaceEdit(we, client, skipModel) {
 
 // ----- erros e avisos do servidor -----
 function diagnostics(c, p) {
-  const abs = uriToPath(p.uri); const tab = editorTabFor(abs);
+  const abs = uriToPath(p.uri); const tab = editorAt(abs, true);
   const d = tab && LS.docs.get(tab.model.id); if (d) d.diags = p.diagnostics;
   const model = tab ? tab.model : monaco.editor.getModel(monaco.Uri.parse(pathToUri(abs))); if (!model) return;
   const sev = monaco.MarkerSeverity; const SV = [sev.Error, sev.Error, sev.Warning, sev.Info, sev.Hint];
@@ -516,7 +515,7 @@ function diagnostics(c, p) {
 async function goTo(uri, range, client) {
   const line = range ? (range.startLineNumber || (range.start && range.start.line + 1) || 1) : 1;
   const col = range ? (range.startColumn || (range.start && range.start.character + 1) || 1) : 1;
-  const rel = /^file:/i.test(uri) && S.project ? relOf(uriToPath(uri), S.project.path) : null;
+  const rel = /^file:/i.test(uri) && S.project ? relIn(S.project.path, uriToPath(uri)) : null;
   if (rel != null) return openFile(rel, 'editor', line);
   const m = await modelFor(uri, client);
   if (m?._lib) openLibrary(m, line, col); else toast('Não foi possível abrir ' + decodeURIComponent(uri));
@@ -544,10 +543,10 @@ function lsStatus() {
     }
     stEl.innerHTML = '<span class="lsp-dot off"></span>sem análise'; stEl.title = `Nenhum servidor de linguagem para ${lang}. Clique para instalar.`; return;
   }
-  const c = LS.clients.get(tool.id + '|' + keyOf(t.project));
+  const c = LS.clients.get(tool.id + '|' + pathKey(t.project));
   const busy = [...LS.progress.keys()].some(k => k.startsWith(tool.id));
   const errs = t.model ? monaco.editor.getModelMarkers({ resource: t.model.uri }).filter(m => m.owner.startsWith('lsp:') && m.severity === monaco.MarkerSeverity.Error).length : 0;
-  const failed = LS.failed.get(tool.id + '|' + keyOf(t.project));
+  const failed = LS.failed.get(tool.id + '|' + pathKey(t.project));
   const state = failed ? 'não iniciou' : !c ? 'parado' : !c.alive ? 'iniciando' : busy ? 'analisando' : 'pronto';
   stEl.innerHTML = `<span class="lsp-dot ${failed ? 'off' : state === 'pronto' ? (errs ? 'err' : 'ok') : 'busy'}"></span>${esc(tool.name.replace(/ \(.*\)$/, ''))}`;
   stEl.title = `${tool.name}: ${state}${failed ? ' (' + failed.message + ')' : ''}${busy ? ' (' + [...LS.progress.values()].filter(Boolean).join(', ') + ')' : ''}${errs ? `\n${errs} erro(s) neste arquivo` : ''}\nClique para opções`;
@@ -674,13 +673,12 @@ function lsHow(tool) {
 async function lsInstallRow(tool, row, after, onTool) {
   if (row.dataset.st === 'running' || row.dataset.st === 'done') return;
   row.dataset.st = 'running';
-  const btn = row.querySelector('[data-a="go"]'), prog = row.querySelector('.nt-prog'), bar = row.querySelector('.nt-bar'), fill = bar.querySelector('i'), step = row.querySelector('.nt-step'), log = row.querySelector('.nt-log');
+  const btn = row.querySelector('[data-a="go"]'), prog = row.querySelector('.nt-prog'), steps = stepsIn(row), { bar, fill, step, log } = steps;
   if (btn) btn.hidden = true; prog.hidden = false; row.classList.remove('err');
   const sdk = lsSdk(tool);
   if (sdk) {
-    const show = (j) => { setBar(bar, j.progress); if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); };
-    try { await bs.sdk.quick(sdk, { min: tool.sdk_min, onStep: show }); }
-    catch (e) { row.dataset.st = ''; row.classList.add('err'); bar.classList.remove('indet'); step.textContent = e.message; if (e.log) log.textContent = e.log.join('\n'); if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; } after?.(); return; }
+    try { await bs.sdk.quick(sdk, { min: tool.sdk_min, onStep: steps.show }); }
+    catch (e) { steps.fail(e); if (btn) { btn.hidden = false; btn.textContent = 'Tentar de novo'; } after?.(); return; }
     step.textContent = bs.sdk.name(sdk) + ' instalado. Procurando de novo…';
     await lsTools(true);
     const t = LS.tools.find(x => x.id === tool.id) || tool; onTool?.(t); tool = t;
@@ -741,13 +739,13 @@ async function workspaceSymbols(q) {
   if (symAbort) symAbort.cancel();
   const proj = S.project?.path; if (!proj || !q.trim() || !monaco) return [];
   const src = new monaco.CancellationTokenSource(); symAbort = src;
-  const clients = [...LS.clients.values()].filter(c => c.alive && c.caps?.workspaceSymbolProvider && keyOf(c.root) === keyOf(proj));
+  const clients = [...LS.clients.values()].filter(c => c.alive && c.caps?.workspaceSymbolProvider && pathKey(c.root) === pathKey(proj));
   const res = await Promise.all(clients.map(c => c.request('workspace/symbol', { query: q }, 8000, src.token).catch(() => null)));
   if (src.token.isCancellationRequested) return null;
   const out = [], ext = [], seen = new Set();
   res.forEach((list, i) => { for (const s of list || []) {
     const loc = s.location; if (!loc || !loc.uri) continue;
-    const rel = /^file:/i.test(loc.uri) ? relOf(uriToPath(loc.uri), proj) : null;
+    const rel = /^file:/i.test(loc.uri) ? relIn(proj, uriToPath(loc.uri)) : null;
     if (rel != null) { if (loc.range && out.length < 200) out.push({ name: s.name, kind: s.kind, container: s.containerName || '', p: rel, line: loc.range.start.line + 1, col: loc.range.start.character + 1 }); continue; }
     if (!EXT_KINDS.has(s.kind) || ext.length >= 200) continue;
     const k = s.name + '|' + loc.uri; if (seen.has(k)) continue; seen.add(k);
@@ -758,13 +756,13 @@ async function workspaceSymbols(q) {
 
 // arquivos mudados fora do editor (git checkout, Cargo.toml, gerado pelo build): o servidor relê sem reiniciar
 function watchedFiles(proj, r) {
-  const clients = [...LS.clients.values()].filter(c => c.alive && keyOf(c.root) === keyOf(proj)); if (!clients.length) return;
+  const clients = [...LS.clients.values()].filter(c => c.alive && pathKey(c.root) === pathKey(proj)); if (!clients.length) return;
   const type = { add: 1, change: 2, remove: 3 };
-  const changes = (r.files || []).slice(0, 2000).map(f => ({ uri: pathToUri(proj.replace(/[\\/]+$/, '') + '\\' + f.p.replace(/\//g, '\\')), type: type[f.k] || 2 }));
+  const changes = (r.files || []).slice(0, 2000).map(f => ({ uri: pathToUri(joinPath(proj, f.p)), type: type[f.k] || 2 }));
   if (changes.length) clients.forEach(c => c.notify('workspace/didChangeWatchedFiles', { changes }));
 }
 async function restart(tool, root) {
-  const key = tool.id + '|' + keyOf(root); const c = LS.clients.get(key);
+  const key = tool.id + '|' + pathKey(root); const c = LS.clients.get(key);
   LS.failed.delete(key);
   if (c) { try { await c.request('shutdown', null, 3000); c.notify('exit', null); } catch {} c.close(); LS.clients.delete(key); }
   for (const [id, d] of [...LS.docs]) if (d.client === c) { d.sub?.dispose(); LS.docs.delete(id); }
@@ -823,5 +821,5 @@ bs.actions.add([
 window.addEventListener('beforeunload', () => LS.clients.forEach(c => c.close()));
 // procura de novo e liga a análise nas abas abertas (depois de instalar um servidor ou um SDK)
 async function lsRefresh() { await lsTools(true); S.tabs.filter(t => t.mode === 'editor').forEach(openDoc); lsStatus(); }
-bs.lsp = { tools: lsTools, refresh: lsRefresh, clientFor: (tab) => { const t = serverFor(tab.lang); return t ? clientFor(t, tab.project) : null; }, restart, pathToUri, uriToPath, RpcClient, workspaceSymbols, openSymbol, install, checkProject: lsCheckProject };
+bs.lsp = { tools: lsTools, refresh: lsRefresh, clientFor: (tab) => { const t = serverFor(tab.lang); return t ? clientFor(t, tab.project) : null; }, restart, pathToUri, fileModel, RpcClient, workspaceSymbols, openSymbol, install };
 })(window.BS);

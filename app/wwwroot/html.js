@@ -58,10 +58,7 @@ function attrAt(model, pos) {
 // modelo do arquivo destino: a aba aberta ou um file:/// (o "opener" de lsp.js transforma em aba ao navegar)
 async function modelOf(tab, rel) {
   const open = S.tabs.find(t => t.mode === 'editor' && t.model && t.project === tab.project && t.path === rel); if (open) return open.model;
-  const uri = monaco.Uri.parse(bs.lsp.pathToUri(tab.project.replace(/[\\/]+$/, '') + '\\' + rel.replace(/\//g, '\\')));
-  let m = monaco.editor.getModel(uri);
-  if (!m) { try { const f = await bs.api('file', { project: tab.project, file: rel }); if (!f.binary && !f.tooBig) m = monaco.editor.createModel(f.content, langOf(rel), uri); } catch {} }
-  return m;
+  return bs.lsp.fileModel(tab.project, rel);
 }
 function register() {
   const L = monaco.languages;

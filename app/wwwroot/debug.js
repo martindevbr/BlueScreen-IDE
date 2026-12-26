@@ -52,11 +52,8 @@ bs.ui.panel(`<div id="dbgCon" hidden>
 document.getElementById('mon').insertAdjacentHTML('beforeend', `<div id="dbBar" hidden><span class="db-grip" title="Arraste para mover">${IC.grip}</span><span class="db-badge" id="dbBarBadge"><i></i><span id="dbBarState"></span></span>${ctrls(['go', 'pause', 'over', 'into', 'out', 'cursor', 'again', 'stop'])}</div>`);
 
 // ----- caminhos -----
-const absOf = (t) => t.project.replace(/[\\/]+$/, '') + '\\' + t.path.replace(/\//g, '\\');
-const keyOf = (abs) => abs.replace(/\//g, '\\').toLowerCase();
 const isDisk = (p) => /^([A-Za-z]:[\\/]|\\\\|\/)/.test(p || '');
-const relOf = (abs) => { if (!S.project || !isDisk(abs)) return null; const r = S.project.path.replace(/[\\/]+$/, '') + '\\'; return keyOf(abs).startsWith(keyOf(r)) ? abs.slice(r.length).replace(/\\/g, '/') : null; };
-const tabFor = (abs) => S.tabs.find(t => t.mode === 'editor' && !t.virtual && keyOf(absOf(t)) === keyOf(abs));
+const relOf = (abs) => S.project && isDisk(abs) ? relIn(S.project.path, abs) : null;
 const inProject = (f) => !!(f?.source?.path && relOf(f.source.path) != null);
 
 // ----- breakpoints: guardados por projeto, desenhados na margem e levados junto quando o código muda de linha -----
@@ -93,7 +90,7 @@ function bpCondition(tab, line) {
     $('#bpOk').onclick = go; onEnter($('#bpIn'), go); $('#bpIn').focus();
   });
 }
-const absIn = (rel) => S.project.path.replace(/[\\/]+$/, '') + '\\' + rel.replace(/\//g, '\\');
+const absIn = (rel) => joinPath(S.project.path, rel);
 // com a sessão aberta, breakpoint novo vale na hora (desativados ficam de fora; "rodar até o cursor" entra junto)
 async function bpSync(rel) {
   const s = DB.s; if (!s || !s.ready || !S.project) return;
@@ -104,7 +101,7 @@ async function bpSync(rel) {
   try {
     const r = await s.req('setBreakpoints', { source: { path: abs, name: fileName(rel) }, breakpoints: send, sourceModified: false });
     (r.breakpoints || []).forEach((v, i) => { if (list[i]) list[i].verified = v.verified; });
-    const t = tabFor(abs); if (t) bpPaint(t); renderBps();
+    const t = editorAt(abs); if (t) bpPaint(t); renderBps();
   } catch {}
 }
 function renderBps() {
@@ -115,8 +112,8 @@ function renderBps() {
     || '<div class="db-empty">Clique na margem do editor (ou Ctrl+F8) para marcar.</div>';
   el.querySelectorAll('.bp').forEach(r => { const { rel, b } = all[+r.dataset.i];
     r.onclick = (e) => { if (e.target.closest('input,.db-x')) return; openFile(rel, 'editor', b.line); };
-    r.querySelector('input').onchange = (e) => { b.enabled = e.target.checked ? undefined : false; bpSave(); const t = tabFor(absIn(rel)); if (t) bpPaint(t); bpSync(rel); };
-    r.querySelector('.db-x').onclick = () => { bpsOf(rel).delete(b.line); bpSave(); const t = tabFor(absIn(rel)); if (t) bpPaint(t); bpSync(rel); };
+    r.querySelector('input').onchange = (e) => { b.enabled = e.target.checked ? undefined : false; bpSave(); const t = editorAt(absIn(rel)); if (t) bpPaint(t); bpSync(rel); };
+    r.querySelector('.db-x').onclick = () => { bpsOf(rel).delete(b.line); bpSave(); const t = editorAt(absIn(rel)); if (t) bpPaint(t); bpSync(rel); };
   });
 }
 
@@ -139,7 +136,7 @@ class DapSession extends bs.lsp.RpcClient {
 
 // configuração de "depurar este arquivo" para cada adaptador
 async function launchArgs(tool, tab) {
-  const abs = absOf(tab); const root = tab.project; const dir = abs.replace(/[\\/][^\\/]*$/, '');
+  const abs = tabPath(tab); const root = tab.project; const dir = abs.replace(/[\\/][^\\/]*$/, '');
   switch (tool.id) {
     case 'debugpy': return { type: 'python', request: 'launch', name: tab.path, program: abs, cwd: root, console: 'internalConsole', justMyCode: true, redirectOutput: true };
     case 'delve': return { request: 'launch', mode: 'debug', program: dir, cwd: root };
@@ -206,7 +203,7 @@ function wire(s) {
   s.events.continued = () => { if (DB.s === s) onContinued(); };
   s.events.terminated = () => { if (DB.s === s || DB.all[0] === s) end(); };
   s.events.exited = (b) => out(`Processo terminou com código ${b.exitCode}`, b.exitCode ? 'stderr' : 'bs');
-  s.events.breakpoint = (b) => { const bp = b.breakpoint; if (!bp || !bp.source || !bp.source.path) return; const rel = relOf(bp.source.path); if (rel == null) return; const m = bpsOf(rel); const x = m.get(bp.line); if (x) { x.verified = bp.verified; const t = tabFor(bp.source.path); if (t) bpPaint(t); renderBps(); } };
+  s.events.breakpoint = (b) => { const bp = b.breakpoint; if (!bp || !bp.source || !bp.source.path) return; const rel = relOf(bp.source.path); if (rel == null) return; const m = bpsOf(rel); const x = m.get(bp.line); if (x) { x.verified = bp.verified; const t = editorAt(bp.source.path); if (t) bpPaint(t); renderBps(); } };
   s.onclose = () => { if (DB.s === s || DB.all[0] === s) end(); };
 }
 // exceções: os filtros que o depurador oferece ("todas", "não tratadas"...), escolhidos por depurador

@@ -51,7 +51,7 @@ function docMode(file) {
   welcomeMode(false); syncUnsaved();
   // sem nada a perder, a janela fecha direto (até no meio da leitura do arquivo, quando a aba ainda nem terminou de abrir)
   if (BS.trust) BS.trust.check(dir, true); // só edição, sem perguntar, até a pasta ser aberta na IDE
-  window.BS_DOC_CLOSE = () => S.tabs.some(losesWork) ? askClose(S.tabs.slice()) : desktop({ type: 'close' });
+  window.BS_DOC_CLOSE = closeWindow;
   return openFile(name, 'editor');
 }
 // neste PC não há PIN: um 401 quer dizer que o BlueScreen foi aberto de novo e esta aba é a de antes

@@ -181,37 +181,29 @@ function treeShow(target) {
   if (!showTool('project')) renderTree();
   treeSelect(target, 'center'); $('#treeRoot')?.focus({ preventScroll: true });
 }
+// abre as pastas da árvore até o caminho e devolve a linha dele: no meio de uma cadeia compactada (a/b/c), a agrupada
+async function treeOpenTo(target, isDir) {
+  treeState(); S.showProjects = false;
+  let rel = '';
+  for (let i = 0; target && i < 60; i++) {
+    const items = await loadDir(rel);
+    const hit = items.find(it => { const p = childPath(rel, it); return p === target || (it.dir && (target.startsWith(p + '/') || (isDir && p.startsWith(target + '/')))); });
+    if (!hit) break;
+    const p = childPath(rel, hit); if (isDir || p !== target) S.treeOpen.add(p);
+    if (p === target || p.startsWith(target + '/')) return p;
+    rel = p;
+  }
+  return target;
+}
 // abre a árvore até uma pasta (trilha do editor)
 async function treeReveal(target) {
-  if (!S.project) return; treeState(); S.showProjects = false;
-  if (target) {
-    let rel = '';
-    for (let i = 0; i < 60; i++) {
-      const items = await loadDir(rel);
-      const hit = items.find(it => { const p = childPath(rel, it); return p === target || (it.dir && (target.startsWith(p + '/') || p.startsWith(target + '/'))); });
-      if (!hit) break;
-      const p = childPath(rel, hit); S.treeOpen.add(p);
-      // pasta no meio de uma cadeia compactada (a/b/c): seleciona a linha agrupada
-      if (p !== target && p.startsWith(target + '/')) { target = p; break; }
-      if (p === target) break; rel = p;
-    }
-  }
-  treeShow(target);
+  if (S.project) treeShow(await treeOpenTo(target, true));
 }
 // "Select Opened File" do IntelliJ: abre as pastas até o arquivo da aba ativa e seleciona
 async function treeLocate() {
   if (!S.project) return;
   if (!S.active || S.active.project !== S.project.path) return toast('Nenhum arquivo deste projeto aberto');
-  const target = S.active.path; treeState(); S.showProjects = false;
-  let rel = '';
-  for (let i = 0; i < 60; i++) {
-    const items = await loadDir(rel);
-    const hit = items.find(it => { const p = childPath(rel, it); return p === target || (it.dir && target.startsWith(p + '/')); });
-    if (!hit) break;
-    const p = childPath(rel, hit); if (p === target) break;
-    S.treeOpen.add(p); rel = p;
-  }
-  treeShow(target);
+  treeShow(await treeOpenTo(S.active.path, false));
 }
 
 // ===== Ícones da árvore (traço fino, cores do IntelliJ New UI) =====

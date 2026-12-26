@@ -13,7 +13,7 @@ function studioMode() {
   renderStrip();
   $('#app').classList.add('no-tool');
   welcomeMode(false); btnState(); renderTool(); renderDashboard(); syncUnsaved();
-  window.BS_DOC_CLOSE = () => S.tabs.some(losesWork) ? askClose(S.tabs.slice()) : desktop({ type: 'close' });
+  window.BS_DOC_CLOSE = closeWindow;
   // a IDE pediu o Estúdio de novo com esta janela já aberta: ela vem para a frente
   let seen = null;
   let lost = 0;

@@ -25,7 +25,6 @@ const IC = {
   bug: svg('<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M9 4.5l1.5 2.5M15 4.5L13.5 7M3.5 12H7M17 12h3.5M4.5 18l3-1.5M19.5 18l-3-1.5M4.5 6.5l3 2M19.5 6.5l-3 2"/>'),
   idea: svg('M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.9.7-1.5 1.6-1.5 2.5h-4c0-.9-.6-1.8-1.5-2.5z'),
 };
-const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
 // quem fez: o autor do primeiro commit da pasta do plugin (quem publicou) e, menor, quem editou por último
 const when = (iso) => { const t = Date.parse(iso || ''); if (!t) return ''; const d = Math.floor((Date.now() - t) / 864e5); return d < 1 ? 'hoje' : d === 1 ? 'ontem' : d < 30 ? `há ${d} dias` : d < 60 ? 'há 1 mês' : d < 365 ? `há ${Math.floor(d / 30)} meses` : new Date(t).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }); };
 const day = (iso) => { const t = Date.parse(iso || ''); return t ? new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };
@@ -110,33 +109,10 @@ async function install(list, agreed) {
     } catch (e) { toast(`${p.name}: ${e.message}`, 'err'); }
     P.busy.delete(p.id);
   }
-  if (done) toast(done > 1 ? `${done} plugins instalados` : `${list[0].name} ${list[0].installed ? 'atualizado' : 'instalado'}${list[0].disk ? ` · ocupa ${size(list[0].disk)} no disco` : ''}`, 'ok');
+  if (done) toast(done > 1 ? `${done} plugins instalados` : `${list[0].name} ${list[0].installed ? 'atualizado' : 'instalado'}${list[0].disk ? ` · ocupa ${sizeText(list[0].disk)} no disco` : ''}`, 'ok');
   await check(true);
 }
 
-// ----- painel Plugins (esquerda): versão, origem e "Atualizar" nos instalados -----
-function decorate(body) {
-  const rp = new Map(catalog().map(p => [p.id, p]));
-  body.querySelectorAll('.plug[data-id]').forEach(el => {
-    const p = bs.plugins.list.find(x => x.id === el.dataset.id), o = rp.get(el.dataset.id); if (!p) return;
-    el.querySelector('.nm').insertAdjacentHTML('beforeend', `<span class="pl-ver">v${esc(p.version)}</span>`);
-    if (o) { const nm = el.querySelector('.pl-name'); nm.classList.add('pl-link'); nm.title = 'Ver na loja'; nm.onclick = () => open(o.id); }
-    if (o?.update) {
-      const b = document.createElement('button'); b.className = 'chip pl-upd'; b.disabled = P.busy.has(p.id);
-      b.innerHTML = `${IC.up}${P.busy.has(p.id) ? 'Atualizando…' : 'Atualizar para v' + esc(o.version)}`;
-      b.title = `v${p.version} → v${o.version}`;
-      b.onclick = (e) => { e.stopPropagation(); install([o]); };
-      el.querySelector('.tx').appendChild(b); el.classList.add('has-upd');
-    }
-  });
-  const ups = updates();
-  if (ups.length > 1) {
-    body.insertAdjacentHTML('afterbegin', `<div class="pl-banner">${IC.up}<span>${ups.length} plugins têm versão nova</span><button class="chip" data-all>Atualizar todos</button></div>`);
-    body.querySelector('[data-all]').onclick = () => install(ups);
-  }
-  // o painel abriu e a última consulta é velha: pergunta de novo
-  if (!P.loading && (!P.remote || Date.now() - P.at > 120000)) { P.at = Date.now(); check(false); }
-}
 // itens extras no botão direito de um plugin instalado
 function menu(p) {
   const o = catalog().find(x => x.id === p.id), items = [];
@@ -319,8 +295,8 @@ function facts(p) {
     p.made?.last?.date && ['Atualizado', esc(day(p.made.last.date))],
     p.category && ['Categoria', esc(catName(p.category))],
     p.license && ['Licença', p.license === 'NOASSERTION' ? '<span title="O autor ainda não escolheu a licença: até lá, o código não pode ser reaproveitado">a definir</span>' : esc(p.license)],
-    ['Tamanho', `${size(p.size || 0)} <small>${plural(p.files || 0, 'arquivo')}</small>`],
-    p.installed && p.disk && ['No disco', size(p.disk)],
+    ['Tamanho', `${sizeText(p.size || 0)} <small>${plural(p.files || 0, 'arquivo')}</small>`],
+    p.installed && p.disk && ['No disco', sizeText(p.disk)],
     p.runtime && ['Roda com', esc(p.runtime)],
     p.minBlueScreen && ['BlueScreen', `${esc(p.minBlueScreen)} ou mais novo`],
     p.requires?.length && ['Precisa de', p.requires.map(esc).join(', ')],
@@ -482,11 +458,8 @@ function mount(el) {
   paint();
 }
 
-bs.pluginStore = { check, decorate, menu, install, open, installed, get state() { return P.remote; } };
+bs.pluginStore = { check, menu, install, open, installed, get state() { return P.remote; } };
 if (!bs.doc) {
-  // a loja é a aba fixa do painel Plugins: o painel (plugins.js) ganha a tela
-  // sem o painel da esquerda: o ícone Plugins abre só a loja, e os instalados (com o interruptor) ficam na aba Instalados
-  const tool = bs.tools.get('plugins'); if (tool) { tool.page = 'plugins'; tool.render = null; }
   // largura toda com ela na frente e saída ao escolher outro painel: regra de toda tela inteira (viewer.js, fullPage)
   // voltou de um recarregar pedido daqui (ligar, desligar, recarregar): abre de novo nos Instalados
   if (bs.store.get('psTab', null)) { P.tab = bs.store.get('psTab', 'all'); bs.store.set('psTab', null); }

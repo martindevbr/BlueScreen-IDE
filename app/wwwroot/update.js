@@ -47,13 +47,12 @@ function close() { box.classList.add('out'); setTimeout(() => { back.hidden = tr
 function openDialog() {
   const i = U.info; if (!i || !i.available) return;
   const src = i.mode === 'source';
-  const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
   const ver = i.remoteVersion && i.remoteVersion !== i.version ? `<span class="v-old">v${esc(i.version)}</span><span class="v-arrow">→</span><span class="v-new">v${esc(i.remoteVersion)}</span>` : `<span class="v-new">${i.behind} ${i.behind > 1 ? 'alterações novas' : 'alteração nova'}</span>`;
   box.innerHTML = `
     <header class="up-hero"><div class="up-glow"></div><span class="up-mark">;)</span>
       <div class="up-badge">${IC.up}</div>
       <div class="up-h"><small>Nova versão do BlueScreen</small><div class="up-ver">${ver}</div>
-      <div class="up-meta">${esc(i.upstream)}${i.size ? ' · ' + mb(i.size) : ''}${src ? ` · ${i.files} arquivo${i.files === 1 ? '' : 's'}` : ''}</div></div>
+      <div class="up-meta">${esc(i.upstream)}${i.size ? ' · ' + sizeText(i.size) : ''}${src ? ` · ${i.files} arquivo${i.files === 1 ? '' : 's'}` : ''}</div></div>
       <button class="icon-btn up-x" title="Fechar">${IC.x}</button></header>
     <div class="up-kind quick">${IC.bolt}<div><b>${src ? 'Compila e reinicia' : 'Baixa e reinicia'}</b>
       <span>${src ? 'O repositório avança (git pull) e o BlueScreen é compilado neste PC.' : 'A assinatura do pacote é conferida antes de trocar os arquivos.'} Seus arquivos abertos são salvos antes de reiniciar.</span></div></div>

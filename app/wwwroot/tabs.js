@@ -133,6 +133,15 @@ async function closeSave(t, body) {
 }
 // fechar pelo usuário (X, Ctrl+W, menu): se alguma aba perderia alterações, pergunta antes.
 // Com o salvamento automático, fechar já salva; só pergunta quando ele não pode gravar (conflito, arquivo apagado).
+const closeWindow = () => S.tabs.some(losesWork) ? askClose(S.tabs.slice()) : desktop({ type: 'close' });
+// aba de diff que edita o arquivo de outra aba (o mesmo modelo): os problemas e o "alterado" são os dela
+function sideTab(tab, about, left) {
+  const x = { path: tab.path, mode: 'diff', owner: tab, project: tab.project, lang: tab.lang, editable: true, model: tab.model, original: monaco.editor.createModel(left, tab.lang), ...about };
+  Object.defineProperty(x, 'problems', { get: () => tab.problems });
+  Object.defineProperty(x, 'dirty', { get: () => tab.dirty, set() {} });
+  S.tabs.splice(S.tabs.indexOf(tab) + 1, 0, x);
+  return x;
+}
 const losesWork = (t) => t.dirty && !t.owner && (!!t.page || !(S.autoSave && !t.conflict && !t.gone)); // tela de plugin: o salvamento automático não grava, então sempre pergunta
 window.BS_APP_QUIT = async () => {
   // plugins com trabalho não salvo (um fluxo aberto no Automator) podem segurar a saída; o gancho pode ser assíncrono

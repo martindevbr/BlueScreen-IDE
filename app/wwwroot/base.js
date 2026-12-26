@@ -27,6 +27,18 @@ const toastError = (e) => toast(e.message);
 // ícone de traço: o desenho de um <path>, ou o SVG de dentro (quando começa com "<")
 const svg = (d) => `<svg class="i" viewBox="0 0 24 24">${d[0] === '<' ? d : `<path d="${d}"/>`}</svg>`;
 // "1 arquivo", "3 arquivos"; many: o plural que não é só um s
+// caminhos do disco: a pasta do projeto pode vir com barra no fim, e o Windows não distingue maiúsculas
+const joinPath = (root, rel) => root.replace(/[\\/]+$/, '') + '\\' + rel.replace(/\//g, '\\');
+const tabPath = (t) => joinPath(t.project, t.path);
+const pathKey = (abs) => abs.replace(/\//g, '\\').toLowerCase();
+const relIn = (root, abs) => { const r = joinPath(root, ''); return pathKey(abs).startsWith(pathKey(r)) ? abs.slice(r.length).replace(/\\/g, '/') : null; };
+const editorAt = (abs, virtual) => S.tabs.find(t => t.mode === 'editor' && (virtual || !t.virtual) && pathKey(tabPath(t)) === pathKey(abs));
+// tamanho de arquivo por extenso: 512 B, 40 KB, 1,5 MB
+const sizeText = (n) => {
+  if (n == null) return '';
+  const [v, u, d] = n < 1024 ? [n, 'B', 0] : n < 1048576 ? [n / 1024, 'KB', 0] : n < 1073741824 ? [n / 1048576, 'MB', 1] : [n / 1073741824, 'GB', 2];
+  return v.toFixed(d).replace('.', ',') + ' ' + u;
+};
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const fileName = (path) => path.split(/[\\/]/).pop();
 const dirName = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -34,6 +46,15 @@ const dirName = (path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/
 const onClick = (box, selector, fn) => box.querySelectorAll(selector).forEach(el => { el.onclick = (e) => fn(el, e); });
 // barra de progresso (.nt-bar): 0 a 1, ou null enquanto não se sabe quanto falta
 const setBar = (bar, p) => { bar.classList.toggle('indet', p == null); bar.querySelector('i').style.width = p == null ? '' : Math.round(p * 100) + '%'; };
+// andamento de uma instalação numa linha com barra, passo e registro: show pinta um passo, fail o erro
+const stepsIn = (row) => {
+  const bar = row.querySelector('.nt-bar'), step = row.querySelector('.nt-step'), log = row.querySelector('.nt-log');
+  return {
+    bar, step, log, fill: bar.querySelector('i'),
+    show(j) { setBar(bar, j.progress); if (j.step) step.textContent = j.step; if (j.log) log.textContent = j.log.join('\n'); },
+    fail(e) { row.dataset.st = ''; row.classList.add('err'); bar.classList.remove('indet'); step.textContent = e.message; if (e.log) log.textContent = e.log.join('\n'); },
+  };
+};
 const byOrder = (a, b) => (a.order ?? 100) - (b.order ?? 100);
 const onEnter = (el, fn) => { el.onkeydown = (e) => { if (e.key === 'Enter') fn(); }; };
 // avisos empilhados; kind: 'ok' | 'err' (sem kind: neutro). Erros ficam mais tempo na tela.
@@ -62,8 +83,6 @@ const S = {
   net: null, tree: {}, lintTool: '', sortRecent: store.get('sortRecent', true),
   compact: store.get('compact', true), singleClick: store.get('singleClick', false), showProjects: false, treeOpen: null, treeSel: null, walk: {}, workFiles: [], lastFiles: [],
 };
-const fmtDate = (ms) => ms ? new Date(ms).toLocaleDateString('pt-BR') : '';
-const daysAgo = (ms) => Math.round((Date.now() - ms) / 86400000);
 function ago(ms) { if (!ms) return ''; const s = (Date.now() - ms) / 1000; if (s < 60) return 'agora'; if (s < 3600) return Math.round(s / 60) + ' min'; if (s < 86400) return Math.round(s / 3600) + ' h'; if (s < 86400 * 30) return Math.round(s / 86400) + ' d'; return new Date(ms).toLocaleDateString('pt-BR'); }
 function sorted(items, dirsFirst) { const a = items.slice(); return a.sort((x, y) => (dirsFirst ? ((y.dir ? 1 : 0) - (x.dir ? 1 : 0)) : 0) || (S.sortRecent ? (y.mtime || 0) - (x.mtime || 0) : x.name.localeCompare(y.name, 'pt-BR'))); }
 let monaco, editor, diffEditor, viewer = null; // viewer: 'editor' | 'diff'
@@ -121,4 +140,4 @@ const I = {
 const SEARCH_ICO = I.search;
 const copyText = (t) => navigator.clipboard.writeText(t).then(() => toast('Copiado')).catch(() => toast('Não foi possível copiar'));
 const reveal = (p) => api('reveal', { path: p }).catch(toastError);
-const absPath = (rel) => S.project.path + '\\' + rel.replace(/\//g, '\\');
+const absPath = (rel) => joinPath(S.project.path, rel);

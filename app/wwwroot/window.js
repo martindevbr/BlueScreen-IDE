@@ -1,7 +1,7 @@
 'use strict';
 // ===== A barra de cima, a janela do aplicativo, o zoom, a apresentação, a rede no rodapé, o toque e a largura do painel. =====
 $('#btnSave').onclick = save; $('#btnSaveMenu').onclick = saveMenu; renderSaveBtn();
-function refreshAll() { S.overview = null; S.tree = {}; S.walk = {}; S.treeFresh = true; SE.index = null; SE.indexFor = null; if (S.project) seIndex(true); refreshProject(); loadProjects(); BS.hooks.run('refresh'); }
+function refreshAll() { S.overview = null; S.tree = {}; S.treeFresh = true; SE.index = null; SE.indexFor = null; if (S.project) seIndex(true); refreshProject(); loadProjects(); BS.hooks.run('refresh'); }
 $('#btnView').onclick = () => { if (!S.active) return; const t = S.active; openFile(t.path, t.mode === 'diff' ? 'editor' : 'diff', undefined, undefined, t.project); };
 $('#btnInline').onclick = () => { S.inline = !S.inline; store.set('inline', S.inline); $('#btnInline').classList.toggle('on', S.inline); diffEditor?.updateOptions({ renderSideBySide: !S.inline }); };
 $('#btnWrap').onclick = () => { S.wrap = !S.wrap; store.set('wrap', S.wrap); $('#btnWrap').classList.toggle('on', S.wrap); editor?.updateOptions({ wordWrap: S.wrap ? 'on' : 'off' }); diffEditor?.updateOptions({ diffWordWrap: S.wrap ? 'on' : 'off', wordWrap: S.wrap ? 'on' : 'off' }); };

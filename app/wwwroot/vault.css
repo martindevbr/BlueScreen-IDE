@@ -1,11 +1,4 @@
 /* Cofre (vault.js) */
-/* faixa no topo da aba Plugins */
-.vt-banner { align-items: center; margin: 8px 8px 2px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel-2)); }
-.vt-banner.ask { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
-.vt-banner .vt-key { width: 36px; height: 36px; border-radius: 9px; }
-.vt-bs { margin-top: 2px; }
-.vt-bs b { color: var(--accent-2); font-weight: 600; }
-.vt-wrap { container-type: inline-size; }
 /* pedidos agrupados (mesmo site) e botões dos pedidos */
 .vt-gbtns { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .vt-mut { font-style: normal; }
@@ -29,7 +22,6 @@
 .vg-st.done b { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg) 30%, transparent); }
 .vg-go { width: 100%; justify-content: center; height: 34px; }
 .vg-go .i { margin-right: 6px; }
-@container (max-width: 360px) { .vt-banner { grid-template-columns: auto minmax(0, 1fr); } .vt-banner .chip { grid-column: 1 / -1; justify-content: center; } }
 .vt-body { margin-top: 4px; padding-bottom: 4px; }
 .vt-sub { margin: 16px 0 8px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
 .vt-n { font: 600 10.5px var(--mono); color: var(--fg-2); background: color-mix(in srgb, var(--fg) 10%, transparent); padding: 1px 6px; border-radius: 8px; letter-spacing: 0; }

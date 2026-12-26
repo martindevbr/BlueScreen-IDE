@@ -180,4 +180,3 @@ BS.hooks.on('editor:ready', (ed, dd) => {
 });
 BS.actions.add([{ label: 'Desminificar o arquivo aberto (ou voltar ao original)', k: 'Ctrl+Alt+U', run: umToggle }]);
 { const el = $('#stMin'); if (el) { el.onclick = umToggle; el.oncontextmenu = umMenu; } }
-BS.unminify = { run: umRun, isMinified: umIsMinified, open: umOpen, toggle: umToggle };

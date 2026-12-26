@@ -662,11 +662,8 @@ async function compareWith(rightPath, leftText, leftName, key) {
   if (!tab || !tab.model) return;
   const k = rightPath + '::cmp:' + key;
   const old = S.tabs.find(t => t.key === k); if (old) closeTab(old);
-  const x = { key: k, path: rightPath, mode: 'diff', owner: tab, project: tab.project, lang: tab.lang, changeMode: 'cmp', cmpLabel: 'COMPARAR', editable: true, model: tab.model, original: monaco.editor.createModel(leftText, tab.lang),
-    cmpNote: `Esquerda: <b>${esc(leftName)}</b> (só leitura) · direita: <b>${esc(fileName(rightPath))}</b>, editável. As setas do meio trazem cada trecho da esquerda.` };
-  Object.defineProperty(x, 'problems', { get: () => tab.problems });
-  Object.defineProperty(x, 'dirty', { get: () => tab.dirty, set() {} });
-  S.tabs.splice(S.tabs.indexOf(tab) + 1, 0, x);
+  const x = sideTab(tab, { key: k, changeMode: 'cmp', cmpLabel: 'COMPARAR',
+    cmpNote: `Esquerda: <b>${esc(leftName)}</b> (só leitura) · direita: <b>${esc(fileName(rightPath))}</b>, editável. As setas do meio trazem cada trecho da esquerda.` }, leftText);
   activate(x);
 }
 async function compareFiles(leftPath, rightPath) {
@@ -710,4 +707,4 @@ BS.actions.add([
   { label: (VC.blame.on ? 'Desligar' : 'Ligar') + ' o autor da linha no fim da linha (Git)', k: '', run: () => { VC.blame.on = !VC.blame.on; store.set('blameInline', VC.blame.on); blameInline(); toast(VC.blame.on ? 'Autor da linha ligado' : 'Autor da linha desligado'); } },
   { label: 'Comparar com o local a partir de um commit…', k: '', run: () => showHistory(), icon: I.diff },
 ]);
-BS.vcs = { files: vcFiles, diff: vcDiff, goCommit, openAtCommit, compare, fileHistory, showHistory, blame: blameMenu, compareFiles, compareClipboard, repos: reposLoad, repoDiff, repoMenu, remoteCheck, remoteAll, midName, repoGroups, syncHtml, repoFileMenu, repoRel, dayLabel, avatar, statBar, chgRow };
+BS.vcs = { files: vcFiles, diff: vcDiff, goCommit, openAtCommit, compare, fileHistory, showHistory, blame: blameMenu, repos: reposLoad, repoDiff, repoMenu, remoteCheck, remoteAll, midName, repoGroups, syncHtml, repoFileMenu, dayLabel, avatar, statBar, chgRow };
