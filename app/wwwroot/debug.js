@@ -102,7 +102,7 @@ async function bpSync(rel) {
     const r = await s.req('setBreakpoints', { source: { path: abs, name: fileName(rel) }, breakpoints: send, sourceModified: false });
     (r.breakpoints || []).forEach((v, i) => { if (list[i]) list[i].verified = v.verified; });
     const t = editorAt(abs); if (t) bpPaint(t); renderBps();
-  } catch {}
+  } catch (e) { if (DB.s === s) out(`Os breakpoints de ${rel} não foram aceitos: ${e.message}`, 'stderr'); }
 }
 function renderBps() {
   const el = $('#dbBps'); if (!el) return;
@@ -155,7 +155,7 @@ async function launchArgs(tool, tab) {
       }));
       if (!program) return null;
       const args = (store.get(k + ':args', '') || '').match(/"[^"]*"|\S+/g) || [];
-      return tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd: root, terminal: 'console', consoleMode: 'evaluate' } : { request: 'launch', program, args, cwd: root, stopAtEntry: false };
+      return tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd: root, terminal: 'console', _adapterSettings: { consoleMode: 'evaluate' } } : { request: 'launch', program, args, cwd: root, stopAtEntry: false };
     }
   }
 }
@@ -324,7 +324,7 @@ async function selectFrame(f) {
     const sc = await s.req('scopes', { frameId: f.id });
     DB.scopes = sc.scopes || [];
     // escopos locais já abertos, os globais fechados (como no IntelliJ)
-    for (const x of DB.scopes) if (!x.expensive && !/global/i.test(x.name)) DB.open.add(x.variablesReference);
+    for (const x of DB.scopes) if (!x.expensive && !/global|static|regist/i.test(x.name)) DB.open.add(x.variablesReference);
     await renderVars();
     inlineValues(f);
   } catch (e) { $('#dbVars').innerHTML = `<div class="db-empty">${esc(e.message)}</div>`; }

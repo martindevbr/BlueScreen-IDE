@@ -249,7 +249,7 @@ async function debug(t, en) {
       const st = { ...last, program: 'rdbg', args: ['--open', `--port=${port}`, '--host=127.0.0.1', '--command', '--', last.program, ...last.args], label: `rdbg ${last.label}` };
       const id = await runInConsole([...steps.slice(0, -1), st], title); if (!id) return;
       if (!await waitRun(id, /Debugger can attach via TCP\/IP|wait for debugger connection/i)) { toast('O rdbg não abriu a porta (veja o console do Build)'); return; }
-      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title } });
+      return bs.debug.start(t, { tool: 'rdbg', params: { port }, request: 'attach', title, args: { type: 'rdbg', request: 'attach', name: title, localfs: true } });
     }
     case 'c': case 'cpp': case 'rust': {
       const tool = await bs.debug.need(t.lang); if (!tool) return;
@@ -269,7 +269,7 @@ async function debug(t, en) {
         if (await waitRun(id, null) !== 'ok') { toast('A compilação falhou (veja o console do Build)'); return; }
       }
       if (!program) return plain(); // cargo sem --bin: pergunta o executável (debug.js)
-      const cfg = tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd, terminal: 'console', consoleMode: 'evaluate' } : { request: 'launch', program, args, cwd, stopOnEntry: false };
+      const cfg = tool.id === 'codelldb' ? { type: 'lldb', request: 'launch', program, args, cwd, terminal: 'console', _adapterSettings: { consoleMode: 'evaluate' } } : { request: 'launch', program, args, cwd, stopOnEntry: false };
       return bs.debug.start(t, { tool: tool.id, title, args: cfg });
     }
     case 'python': {
