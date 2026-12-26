@@ -60,16 +60,14 @@ fn socket_free(s int) { _sock_close(s) }
 
 // Lê até o fim e põe num canal, numa thread própria.
 fn socket_pump(s int, out chan str) {
-	if !guard.safe("uma conexão", () => _socket_pump_now(s, out)) {
+	if !guard.safe("uma conexão", () => {
+		while true {
+			t := socket_read(s)
+			if t == "" { break }
+			send(out, t)
+		}
+		close(out)
+	}) {
 		close(out)
 	}
-}
-
-fn _socket_pump_now(s int, out chan str) {
-	while true {
-		t := socket_read(s)
-		if t == "" { break }
-		send(out, t)
-	}
-	close(out)
 }

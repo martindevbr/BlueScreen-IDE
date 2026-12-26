@@ -69,35 +69,31 @@ fn _record_start(d Desk, v Val, x Specs) !str {
 // O programa de um plugin manda um JSON por linha. Fechar a entrada dele é o aviso para sair; se não sair em 4 segundos,
 // é encerrado.
 fn _record_program(c ProcOpen, r Recording, first str) {
-	if !guard.safe("a gravação", () => _record_program_now(c, r, first)) {
+	if !guard.safe("a gravação", () => {
+		send(c.input, first)
+		leave := [0]
+		read_lines(c, fn() {
+			if leave[0] == 0 && _record_halted(r) {
+				close(c.input)
+				leave[0] = time_ms() + 4000
+			}
+			if leave[0] != 0 && time_ms() > leave[0] { proc_stop(c.proc, 0) }
+		}, l => _record_line(r, val_parse(l) or return))
+		why := clean(win.console_text(win.all_of(c.err)))
+		_record_over(r, why)
+	}) {
 		proc_stop(c.proc, 0)
 		_record_over(r, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
 }
 
-fn _record_program_now(c ProcOpen, r Recording, first str) {
-	send(c.input, first)
-	leave := [0]
-	read_lines(c, fn() {
-		if leave[0] == 0 && _record_halted(r) {
-			close(c.input)
-			leave[0] = time_ms() + 4000
-		}
-		if leave[0] != 0 && time_ms() > leave[0] { proc_stop(c.proc, 0) }
-	}, l => _record_line(r, val_parse(l) or return))
-	why := clean(win.console_text(win.all_of(c.err)))
-	_record_over(r, why)
-}
-
 // ---------- o do nó Navegador ----------
 
 fn _record_site(file str, r Recording, url str) {
-	if !guard.safe("a gravação", () => _record_site_now(file, r, url)) {
+	if !guard.safe("a gravação", () => { _record_over(r, reason(error_of(_follow(file, r, url)) or "")) }) {
 		_record_over(r, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
 }
-
-fn _record_site_now(file str, r Recording, url str) { _record_over(r, reason(error_of(_follow(file, r, url)) or "")) }
 
 fn _follow(file str, r Recording, url str) ! {
 	port := open_profile(browser_dir(file) + "\\perfil", false, device(""), v => open_browser(file, v)?)?

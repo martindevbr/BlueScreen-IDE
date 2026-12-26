@@ -40,12 +40,10 @@ fn _beat(d Desk, first str) {
 
 // Numa thread que acaba: a memória de um pedido não fica com a que vive para sempre.
 fn _tell_to(port int, secret, what str, done chan bool) {
-	if !guard.safe("o relógio dos fluxos", () => _tell_to_now(port, secret, what, done)) {
+	if !guard.safe("o relógio dos fluxos", () => { send(done, _tell(port, secret, what)) }) {
 		close(done)
 	}
 }
-
-fn _tell_to_now(port int, secret, what str, done chan bool) { send(done, _tell(port, secret, what)) }
 
 fn _tell_apart(port int, secret, what str) bool {
 	done := make(chan bool, 1)

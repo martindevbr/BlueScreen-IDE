@@ -123,18 +123,16 @@ fn install_sdk(h hub.Hub, home, kind, id str) !str {
 }
 
 fn _install_sdk(w Work, home str, k Kind, id str) {
-	if !guard.safe("a instalação de um SDK", () => _install_sdk_now(w, home, k, id)) {
+	if !guard.safe("a instalação de um SDK", () => {
+		failed := ""
+		_bring(w, home, k, id) catch e { failed = base.oops_of(e).text }
+		apply_path(w.h, home, true)
+		// um runtime novo pode liberar servidores de linguagem
+		hub.drop(w.h, "ferramentas")
+		job_end(w, failed)
+	}) {
 		job_end(w, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
-}
-
-fn _install_sdk_now(w Work, home str, k Kind, id str) {
-	failed := ""
-	_bring(w, home, k, id) catch e { failed = base.oops_of(e).text }
-	apply_path(w.h, home, true)
-	// um runtime novo pode liberar servidores de linguagem
-	hub.drop(w.h, "ferramentas")
-	job_end(w, failed)
 }
 
 fn _bring(w Work, home str, k Kind, id str) ! {

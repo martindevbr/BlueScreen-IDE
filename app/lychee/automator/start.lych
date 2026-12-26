@@ -62,14 +62,12 @@ fn _launch(d Desk, l Live) ! {
 
 // Numa thread solta, então só espera e avisa: a conta é do pedido.
 fn _watch(p Proc, run str, port int, secret str) {
-	if !guard.safe("a espera de um fluxo", () => _watch_now(p, run, port, secret)) {
+	if !guard.safe("a espera de um fluxo", () => {
+		code := proc_wait(p, -1) or -1
+		_tell(port, secret, "gone?run=${run}&code=${code}")
+	}) {
 		_tell(port, secret, "gone?run=${run}&code=-1")
 	}
-}
-
-fn _watch_now(p Proc, run str, port int, secret str) {
-	code := proc_wait(p, -1) or -1
-	_tell(port, secret, "gone?run=${run}&code=${code}")
 }
 
 // Sem deixar a conexão aberta: ela prenderia uma thread do servidor até a próxima vez.

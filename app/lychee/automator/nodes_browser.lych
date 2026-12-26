@@ -66,14 +66,12 @@ fn once_only(profile str) str { return pick(starts_with(base.file_name(profile),
 
 // Apaga o perfil que só valia daquela vez, assim que o navegador o solta. Numa thread, para ninguém esperar.
 fn sweep_profile(dir str) {
-	guard.safe("a limpeza de um navegador", () => _sweep_profile_now(dir))
-}
-
-fn _sweep_profile_now(dir str) {
-	for i in 0..20 * int(once_only(dir) != "") {
-		sleep(700)
-		if erase_tree(dir) { return }
-	}
+	guard.safe("a limpeza de um navegador", () => {
+		for i in 0..20 * int(once_only(dir) != "") {
+			sleep(700)
+			if erase_tree(dir) { return }
+		}
+	})
 }
 
 // Perfis de uma vez que ficaram para trás porque a IDE caiu no meio: de mais de uma hora e sem navegador neles.
@@ -85,13 +83,11 @@ fn sweep_old_profiles(dir str) {
 
 // O fluxo parou enquanto o navegador ainda abria: espera ele responder e o fecha.
 fn close_newborn(profile str) {
-	guard.safe("o fechamento de um navegador", () => _close_newborn_now(profile))
-}
-
-fn _close_newborn_now(profile str) {
-	port := _wait_port(profile, 20000)
-	if port > 0 { close_browser(port, "", once_only(profile)) }
-	sweep_profile(once_only(profile))
+	guard.safe("o fechamento de um navegador", () => {
+		port := _wait_port(profile, 20000)
+		if port > 0 { close_browser(port, "", once_only(profile)) }
+		sweep_profile(once_only(profile))
+	})
 }
 
 // A execução `run` terminou.

@@ -100,24 +100,22 @@ fn _start(port int, app srv.App) str {
 
 // Numa thread que acaba: o que um pedido ocupa de memória não fica com a principal, que vive até o fim.
 fn _until_up(port int, token str, out, said chan str) {
-	if !guard.safe("o início", () => _until_up_now(port, token, out, said)) {
-		close(said)
-	}
-}
-
-fn _until_up_now(port int, token str, out, said chan str) {
-	for i in 0..400 {
-		e := recv(out, 5) or ""
-		if e != "" {
-			send(said, e)
-			return
-		}
-		if c := _running(port, token) {
-			if c.pid == proc_id() {
-				send(said, "")
+	if !guard.safe("o início", () => {
+		for i in 0..400 {
+			e := recv(out, 5) or ""
+			if e != "" {
+				send(said, e)
 				return
 			}
+			if c := _running(port, token) {
+				if c.pid == proc_id() {
+					send(said, "")
+					return
+				}
+			}
 		}
+	}) {
+		close(said)
 	}
 }
 
@@ -213,20 +211,16 @@ fn _join(x Start, t entry.Twin, dir str, window, web bool) bool {
 
 // Quem carrega os plugins é um pedido como outro qualquer: a página abre sem esperar por eles.
 fn _wake_plugins(port int, token str) {
-	guard.safe("o início dos plugins", () => _wake_plugins_now(port, token))
-}
-
-fn _wake_plugins_now(port int, token str) {
-	http_timeout(120000)
-	http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token, "connection": "close"}, "") catch e { }
+	guard.safe("o início dos plugins", () => {
+		http_timeout(120000)
+		http_fetch("GET", "http://127.0.0.1:${port}/api/plugins", {srv.H_TOKEN: token, "connection": "close"}, "") catch e { }
+	})
 }
 
 // --lan: a rede ligada desde o começo.
 fn _open_lan(port int, token str) {
-	guard.safe("a rede", () => _open_lan_now(port, token))
+	guard.safe("a rede", () => { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } })
 }
-
-fn _open_lan_now(port int, token str) { http_fetch("POST", "http://127.0.0.1:${port}/api/network", {srv.H_TOKEN: token, "connection": "close"}, "{\"enable\":true}") catch e { } }
 
 fn _ide(x Start, window, web bool) {
 	started := time_ms()

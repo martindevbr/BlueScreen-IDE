@@ -90,41 +90,39 @@ fn _tail_same(path str, m Marks) bool {
 }
 
 fn _build(h hub.Hub, path str, m Marks) {
-	if !guard.safe("a leitura do arquivo grande", () => _build_now(h, path, m)) {
+	if !guard.safe("a leitura do arquivo grande", () => {
+		key := _key(path)
+		f := win.open_read(path) catch e {
+			m.failed = e
+			m.building = false
+			hub.put(h, key, _pack(m), KEEP_MS)
+			return
+		}
+		buf := make([]byte, CHUNK, 0)
+		told := time_ms()
+		while m.scanned < m.size {
+			n := min(win.read_into(f, m.scanned, buf), m.size - m.scanned)
+			if n <= 0 { break }
+			_count(m, buf, n)
+			m.scanned += n
+			m.ends_nl = buf[n - 1] == '\n'
+			m.tail = hex_encode(buf[max(0, n - 64)..n])
+			if time_ms() - told > 100 {
+				told = time_ms()
+				m.beat = told
+				hub.put(h, key, _pack(m), KEEP_MS)
+			}
+		}
+		win.close_handle(f)
+		// se o arquivo encolheu enquanto era lido, o tamanho é o que se leu, e a próxima olhada recomeça
+		m.size = m.scanned
+		m.building = false
+		hub.put(h, key, _pack(m), KEEP_MS)
+	}) {
 		m.failed = "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log"
 		m.building = false
 		hub.put(h, _key(path), _pack(m), KEEP_MS)
 	}
-}
-
-fn _build_now(h hub.Hub, path str, m Marks) {
-	key := _key(path)
-	f := win.open_read(path) catch e {
-		m.failed = e
-		m.building = false
-		hub.put(h, key, _pack(m), KEEP_MS)
-		return
-	}
-	buf := make([]byte, CHUNK, 0)
-	told := time_ms()
-	while m.scanned < m.size {
-		n := min(win.read_into(f, m.scanned, buf), m.size - m.scanned)
-		if n <= 0 { break }
-		_count(m, buf, n)
-		m.scanned += n
-		m.ends_nl = buf[n - 1] == '\n'
-		m.tail = hex_encode(buf[max(0, n - 64)..n])
-		if time_ms() - told > 100 {
-			told = time_ms()
-			m.beat = told
-			hub.put(h, key, _pack(m), KEEP_MS)
-		}
-	}
-	win.close_handle(f)
-	// se o arquivo encolheu enquanto era lido, o tamanho é o que se leu, e a próxima olhada recomeça
-	m.size = m.scanned
-	m.building = false
-	hub.put(h, key, _pack(m), KEEP_MS)
 }
 
 fn _newlines(b []byte, from, to int) int {

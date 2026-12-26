@@ -71,25 +71,23 @@ fn install_tool(h hub.Hub, home, id str) !str {
 }
 
 fn _install(w kits.Work, home, id str, p []str) {
-	if !guard.safe("a instalação de uma ferramenta", () => _install_now(w, home, id, p)) {
+	if !guard.safe("a instalação de uma ferramenta", () => {
+		failed := ""
+		_bring(w, home, id, p) catch e { failed = e }
+		if failed == "" {
+			// instalar um gerenciador ou um programa muda o PATH do Windows, não o deste processo
+			kits.apply_path(w.h, home, true)
+			found := filter(tools(w.h, home, true), t => t.id == id)
+			if len(found) == 0 || !found[0].installed {
+				failed = "a instalação terminou, mas o programa não foi encontrado; veja o log"
+				if len(found) > 0 && found[0].needs != "" { failed = "instalado, mas ainda ${found[0].needs}" }
+			}
+		}
+		if failed != "" { base.note(home, "[install ${id}] ${failed}") }
+		kits.job_end(w, failed)
+	}) {
 		kits.job_end(w, "um erro da própria IDE parou isto no meio; o detalhe está em bluescreen.log")
 	}
-}
-
-fn _install_now(w kits.Work, home, id str, p []str) {
-	failed := ""
-	_bring(w, home, id, p) catch e { failed = e }
-	if failed == "" {
-		// instalar um gerenciador ou um programa muda o PATH do Windows, não o deste processo
-		kits.apply_path(w.h, home, true)
-		found := filter(tools(w.h, home, true), t => t.id == id)
-		if len(found) == 0 || !found[0].installed {
-			failed = "a instalação terminou, mas o programa não foi encontrado; veja o log"
-			if len(found) > 0 && found[0].needs != "" { failed = "instalado, mas ainda ${found[0].needs}" }
-		}
-	}
-	if failed != "" { base.note(home, "[install ${id}] ${failed}") }
-	kits.job_end(w, failed)
 }
 
 fn _bring(w kits.Work, home, id str, p []str) ! {

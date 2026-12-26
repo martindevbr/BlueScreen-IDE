@@ -162,20 +162,18 @@ fn _beat_once(s Setup, out int, missed []int) {
 
 // O núcleo espera uma linha: "pronto", ou o motivo de não ter dado.
 fn _tell_ready(port int) {
-	guard.safe("o porteiro da rede", () => _tell_ready_now(port))
-}
-
-fn _tell_ready_now(port int) {
-	for i in 0..100 {
-		s := win.local_connect(port)
-		if s != 0 {
-			win.socket_free(s)
-			println("pronto")
-			flush()
-			return
+	guard.safe("o porteiro da rede", () => {
+		for i in 0..100 {
+			s := win.local_connect(port)
+			if s != 0 {
+				win.socket_free(s)
+				println("pronto")
+				flush()
+				return
+			}
+			sleep(20)
 		}
-		sleep(20)
-	}
+	})
 }
 
 fn _serve(s Setup, w Way) ! { http_serve(s.port, _answer, w)? }

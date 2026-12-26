@@ -171,25 +171,23 @@ fn _tidy(a _All) {
 
 // Leva uma saída para a guarda, sem cortar letra no meio e, havendo segredos, sem deixar passar metade de um.
 fn _carry(inbox chan _Msg, id int, stream str, from chan str, hide []str, done chan int) {
-	guard.safe("a saída de um programa", () => _carry_now(inbox, id, stream, from, hide))
+	guard.safe("a saída de um programa", () => {
+		tail := 0
+		if len(hide) > 0 { tail = cofre.scrub_tail(hide) }
+		rest := ""
+		for part in from {
+			rest += part
+			if tail > 0 { rest = cofre.scrub(rest, hide) }
+			cut := max(0, len(rest) - tail)
+			while cut > 0 && cut < len(rest) && int(rest[cut]) & 0xC0 == 0x80 { cut -= 1 }
+			ready := win.whole_letters(rest[..cut])
+			if ready == "" { continue }
+			rest = rest[len(ready)..]
+			send(inbox, Said(id, stream, win.console_text(ready)))
+		}
+		if rest != "" { send(inbox, Said(id, stream, win.console_text(rest))) }
+	})
 	close(done)
-}
-
-fn _carry_now(inbox chan _Msg, id int, stream str, from chan str, hide []str) {
-	tail := 0
-	if len(hide) > 0 { tail = cofre.scrub_tail(hide) }
-	rest := ""
-	for part in from {
-		rest += part
-		if tail > 0 { rest = cofre.scrub(rest, hide) }
-		cut := max(0, len(rest) - tail)
-		while cut > 0 && cut < len(rest) && int(rest[cut]) & 0xC0 == 0x80 { cut -= 1 }
-		ready := win.whole_letters(rest[..cut])
-		if ready == "" { continue }
-		rest = rest[len(ready)..]
-		send(inbox, Said(id, stream, win.console_text(ready)))
-	}
-	if rest != "" { send(inbox, Said(id, stream, win.console_text(rest))) }
 }
 
 fn _await(inbox chan _Msg, id int, p Proc, out, err chan int) {
