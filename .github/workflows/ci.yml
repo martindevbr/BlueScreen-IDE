@@ -103,7 +103,6 @@ jobs:
           ./app/lychee/montar.ps1 -Lychee $l -Pacote -Fonte "$t\fonte.json" -Versao 3.1.0 -Saida "$t\nova"
           & $l build app/lychee/tests/estacao.lych -o "$t\estacao.exe"; if ($LASTEXITCODE) { throw 'estacao' }
           "LYCHEE_EXE=$l" >> $env:GITHUB_ENV
-          exit 0
       - name: O ciclo
         shell: pwsh
         run: |
@@ -239,16 +238,22 @@ jobs:
           # os mesmos comandos de app/lychee/lang/tools.txt
           pip install -q debugpy
           go install github.com/go-delve/delve/cmd/dlv@latest
-          ridk exec gem install debug --no-document; "gem: $LASTEXITCODE"
+          rdbg --version  # vem com o Ruby
           New-Item -ItemType Directory target/ncd | Out-Null
           gh release download -R Samsung/netcoredbg -p 'netcoredbg-win64.zip' -D target/ncd
           Expand-Archive target/ncd/netcoredbg-win64.zip target/ncd
           "$pwd\target\ncd\netcoredbg" >> $env:GITHUB_PATH
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
-          & "$env:ProgramFiles\LLVM\bin\lldb-dap.exe" --help | Select-Object -First 3; "lldb-dap: $LASTEXITCODE"
+          # o LLDB do instalador do LLVM pede a DLL de uma versão certa do Python
+          $dll = [regex]::Match([Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$env:ProgramFiles\LLVM\bin\liblldb.dll")), 'python3\d+\.dll').Value
+          $py = Get-ChildItem C:\hostedtoolcache\windows\Python -Recurse -Filter $dll -ErrorAction SilentlyContinue | Where-Object FullName -like '*x64*' | Select-Object -First 1
+          "o LLDB pede $dll, em $($py.DirectoryName)"
+          $py.DirectoryName >> $env:GITHUB_PATH; $env:PATH += ";$($py.DirectoryName)"
+          & "$env:ProgramFiles\LLVM\bin\lldb-dap.exe" --help | Select-Object -First 2; "lldb-dap: $LASTEXITCODE"
           $vars = @{ JAVA_HOME = $env:JAVA_HOME_25_X64 ?? $env:JAVA_HOME_21_X64 }
           foreach ($n in 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'PATHEXT', 'ComSpec', 'CommonProgramFiles') { $vars[$n] = [Environment]::GetEnvironmentVariable($n) }
           "DEPURAR=$($vars | ConvertTo-Json -Compress)" >> $env:GITHUB_ENV
+          exit 0
       - name: Parar, olhar, passar e continuar em cada linguagem
         run: target\estacao.exe target\depurar.exe
         shell: cmd
