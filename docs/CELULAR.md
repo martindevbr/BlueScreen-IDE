@@ -8,7 +8,7 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 | Android | **APK** baixado do próprio PC (ou do Release) | um app leve (155 KB) que acha o PC na rede, guarda o endereço e abre a IDE em tela cheia |
 | Qualquer um | só abrir o endereço no navegador | o mesmo de sempre |
 
-> A rede usa **HTTPS** com um certificado do próprio PC: na primeira vez o navegador avisa, e a pessoa compara a impressão com a das Configurações. O app do Android ainda só fala HTTP; para ele, ligue **Sem criptografia, para o app do Android**. No iPhone, o app da Tela de Início ainda não foi testado com esse certificado.
+> A rede usa **HTTPS** com um certificado do próprio PC: na primeira vez o navegador avisa, e a pessoa compara a impressão com a das Configurações. O app do Android mostra a mesma impressão, guarda a que a pessoa aceitou e avisa se um dia ela mudar; o app da versão anterior só fala sem criptografia, e para ele existe **Sem criptografia, para o app antigo do Android**. No iPhone, o app da Tela de Início ainda não foi testado com esse certificado.
 
 ## Instalar
 
@@ -20,11 +20,11 @@ A IDE continua rodando no PC: o celular abre a interface dela pela rede local (`
 
 ### App Android
 
-- **Escolher o PC:** os PCs já usados ficam no topo. **Na rede** lista quem está com a Rede local ligada: o anúncio UDP do BlueScreen (porta 4749) traz o nome do PC e o projeto aberto, e uma varredura da sub-rede do Wi-Fi cobre as redes que bloqueiam broadcast. A varredura ainda procura na porta 4748, a da versão anterior: nessas redes, digite o IP com `:4791`.
+- **Escolher o PC:** os PCs já usados ficam no topo. **Na rede** lista quem está com a Rede local ligada: o anúncio UDP do BlueScreen (porta 4749) traz o nome do PC e o projeto aberto, e uma varredura da sub-rede do Wi-Fi cobre as redes que bloqueiam broadcast. A varredura procura na porta 4791 e na 4748, a da versão anterior, que continua valendo em quem se atualizou por cima dela.
 - **Ao abrir pelo ícone**, ele volta direto para o último PC. Se o PC não responder, a tela de escolha aparece com o motivo.
 - **Voltar:** o primeiro toque fecha o que estiver aberto na IDE (como `Esc`); o segundo, em até 2 s, volta à escolha do PC.
 - **Arquivos:** enviar (seletor do Android) e baixar (vão para Downloads) funcionam, inclusive os relatórios gerados na hora pela página.
-- Só aceita IP (o servidor recusa nomes como `meupc.local`) e só HTTP da rede local; links para fora abrem no navegador do celular.
+- Só aceita IP (o servidor recusa nomes como `meupc.local`). Procura primeiro com criptografia e pergunta antes de abrir um PC que fala sem ela; quem já falou com criptografia nunca volta a falar sem. Links para fora abrem no navegador do celular.
 
 ### iPhone
 
