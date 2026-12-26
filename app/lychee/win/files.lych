@@ -143,20 +143,7 @@ fn read_into(h int, at int, b []byte) int {
 	return sys.get32(got, 0)
 }
 
-fn read_all_of(path str) !str {
-	h := open_read(path)?
-	defer close_handle(h)
-	size := 0
-	if e := stat(path) { size = e.size }
-	// um arquivo que cresce enquanto é lido vem até onde estava
-	data := ""
-	while len(data) < size {
-		part := read_at(h, len(data), min(size - len(data), 1073741824))
-		if part == "" { break }
-		if data == "" { data = part } else { data = data + part }
-	}
-	return data
-}
+fn read_all_of(path str) !str { return read_file(path) catch e { fail last_error() } }
 
 fn write_all(h int, data str) ! {
 	got := make([]byte, 8, 0)
@@ -303,16 +290,7 @@ fn move(from str, to str) ! {
 }
 
 // Cria a pasta e as de cima que faltarem.
-fn make_dirs(path str) ! {
-	if folder(path) { return }
-	p := replace(path, "/", "\\")
-	cut := find_last(p, "\\")
-	if cut > 2 { make_dirs(p[..cut])? }
-	if _create_dir(wide_path(p), 0) == 0 {
-		code := error_code()
-		if !folder(p) { fail why(code) }
-	}
-}
+fn make_dirs(path str) ! { make_dir(path) catch e { fail last_error() } }
 
 fn make_one_dir(path str) ! {
 	if _create_dir(wide_path(path), 0) == 0 { fail why(error_code()) }
