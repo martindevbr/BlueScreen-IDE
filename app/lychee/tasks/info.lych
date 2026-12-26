@@ -8,11 +8,11 @@ import "../win"
 import "../work"
 
 // O que um plugin devolve no gancho "build.info": tarefas, pom agregador, versão de Maven, nomes e repositórios.
-struct Contribution { plugin str  data Json  failed str }
+struct Contribution { plugin str  data Dyn  failed str }
 
 struct Repo { id str  label str  plugin str  default bool }
 
-struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []Repo  repo str  extra map[str]Json }
+struct Info { dir str  root str  kind str  pom str  poms []str  mavens []kits.Maven  jdks []kits.Jdk  maven ?kits.Maven  settings str  systems []System  tasks []Task  repos []Repo  repo str  extra map[str]Dyn }
 
 const _NO_MAVEN = "Nenhum Maven encontrado (procurei em ~/Tools, C:\\ e MAVEN_HOME)"
 
@@ -46,19 +46,19 @@ fn info(h hub.Hub, home, dir str, more []Contribution) Info {
 	want := ""
 	for c in more {
 		if c.failed != "" {
-			i.extra[c.plugin] = JObj({"error": JStr(c.failed)})
+			i.extra[c.plugin] = {"error": c.failed}
 			continue
 		}
-		if d := json_get(c.data, "data") { i.extra[c.plugin] = d }
-		i.pom = base.opt(base.text_at(c.data, "aggregator")) or i.pom
-		if want == "" { want = base.text_at(c.data, "maven") }
-		for t in map(base.items_at(c.data, "tasks"), task_from) {
+		if d := c.data.data { i.extra[c.plugin] = d }
+		i.pom = base.opt(c.data.aggregator or "") or i.pom
+		if want == "" { want = c.data.maven or "" }
+		for t in map(c.data.tasks or [], task_from) {
 			if len(t.steps) == 0 { continue }
 			if any(i.tasks, x => x.id == t.id) { t.id = "${c.plugin}:${t.id}" }
 			append(i.tasks, t)
 		}
-		for r in base.items_at(c.data, "repos") {
-			x := Repo{id: base.text_at(r, "id"), label: base.text_at(r, "label"), plugin: c.plugin, default: base.flag_at(r, "default")}
+		for r in (c.data.repos or []) {
+			x := Repo{id: r.id or "", label: r.label or "", plugin: c.plugin, default: r.default == true}
 			if x.id == "" || x.id == "user" { continue }
 			append(i.repos, x)
 			if i.repo == "user" && x.default { i.repo = x.id }
@@ -77,14 +77,14 @@ fn info(h hub.Hub, home, dir str, more []Contribution) Info {
 	base.add(i.systems, found.systems)
 	base.add(i.tasks, found.tasks)
 	for c in more {
-		for s in i.systems { s.name = base.opt(base.text_at(json_get(c.data, "systemNames") or JNull, s.id)) or s.name }
+		for s in i.systems { s.name = base.opt(c.data.systemNames[s.id] or "") or s.name }
 	}
 	file := "${env("USERPROFILE") or ""}\\.m2\\settings.xml"
 	if win.regular(file) { i.settings = file }
 	return i
 }
 
-struct _Shown { root str  rel str  vcs ?str  aggregator ?str  poms []str  npm bool  mavens []kits.Maven  jdks []kits.Jdk  mvnDefault ?str  jdkDefault ?str  settings ?str  systems []System  tasks []Task  repos []Repo  repoDefault str  plugins map[str]Json }
+struct _Shown { root str  rel str  vcs ?str  aggregator ?str  poms []str  npm bool  mavens []kits.Maven  jdks []kits.Jdk  mvnDefault ?str  jdkDefault ?str  settings ?str  systems []System  tasks []Task  repos []Repo  repoDefault str  plugins map[str]Dyn }
 
 fn info_json(i Info) str {
 	s := _Shown{root: i.root, rel: _rel(i), vcs: base.opt(i.kind), aggregator: base.opt(i.pom), poms: i.poms, npm: win.regular(i.dir + "\\package.json"), mavens: i.mavens, jdks: i.jdks, settings: base.opt(i.settings), systems: i.systems, tasks: i.tasks, repos: i.repos, repoDefault: i.repo, plugins: i.extra}
@@ -94,24 +94,24 @@ fn info_json(i Info) str {
 }
 
 // A escolha da página: { project, task | custom | steps | file, mvn, jdk, repo, offline, title }.
-// `ask` pergunta ao plugin dono do repositório escolhido com que settings.xml e ambiente rodar (JNull: nada a dizer).
-fn order(i Info, b Json, ask fn(Repo) !Json) !Order {
+// `ask` pergunta ao plugin dono do repositório escolhido com que settings.xml e ambiente rodar (Dyn{}: nada a dizer).
+fn order(i Info, b Dyn, ask fn(Repo) !Dyn) !Order {
 	o := Order{dir: i.dir, root: i.root}
-	jdk := pick_jdk(i.jdks, base.text_at(b, "jdk"))
-	file := base.text_at(b, "file")
+	jdk := pick_jdk(i.jdks, b.jdk or "")
+	file := b.file or ""
 	if file != "" { return _file_order(i, o, file, jdk)? }
-	custom := base.text_at(b, "custom")
-	o.steps = map(base.items_at(b, "steps"), step_from)
+	custom := b.custom or ""
+	o.steps = map(b.steps or [], step_from)
 	if len(o.steps) > 0 {
 		o.interactive = true
-		o.title = base.opt(base.text_at(b, "title")) or o.steps[0].label
+		o.title = base.opt(b.title or "") or o.steps[0].label
 	} else if custom != "" {
 		args := filter(split_args(custom), a => a != "mvn" && a != "mvn.cmd")
 		if len(args) == 0 { fail base.oops(400, "comando vazio") }
 		o.title = "mvn ${join(args, " ")}"
 		o.steps = [_maven_step(o.title, args)]
 	} else {
-		t := filter(i.tasks, x => x.id == base.text_at(b, "task"))
+		t := filter(i.tasks, x => x.id == (b.task or ""))
 		if len(t) == 0 { fail base.oops(400, "tarefa desconhecida") }
 		o.title = t[0].label
 		o.steps = t[0].steps
@@ -130,11 +130,11 @@ fn _ready(o Order, jdk ?kits.Jdk, note str) Order {
 }
 
 // Prepara os passos do Maven e devolve as linhas que o console mostra no começo.
-fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, ask fn(Repo) !Json) !str {
+fn _use_maven(i Info, o Order, b Dyn, jdk ?kits.Jdk, ask fn(Repo) !Dyn) !str {
 	own := filter(o.steps, s => s.kind == "maven")
 	all_ := filter(o.steps, s => s.kind == "maven" || (s.kind == "cmd" && starts_with(s.label, "mvn")))
 	if len(all_) == 0 { return "" }
-	wanted := base.opt(base.text_at(b, "repo")) or i.repo
+	wanted := base.opt(b.repo or "") or i.repo
 	repo := Repo{}
 	for r in i.repos {
 		if r.id == wanted { repo = r }
@@ -142,7 +142,7 @@ fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, ask fn(Repo) !Json) !str {
 	answer := ask(repo)?
 	chosen := i.maven
 	for m in i.mavens {
-		if base.same(m.home, base.text_at(b, "mvn")) { chosen = m }
+		if base.same(m.home, b.mvn or "") { chosen = m }
 	}
 	if len(own) > 0 && chosen == none {
 		// sem Maven nas pastas de ferramentas: o mvnw do projeto ou o mvn do PATH
@@ -154,10 +154,10 @@ fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, ask fn(Repo) !Json) !str {
 			s.cwd = i.root
 		}
 	}
-	offline := base.flag_at(b, "offline")
+	offline := b.offline == true
 	for s in all_ {
-		_maven_flags(s, offline, base.text_at(answer, "settings"))
-		for k in base.names_at(answer, "env") { s.env[k] = base.text_at(json_get(answer, "env") or JNull, k) }
+		_maven_flags(s, offline, answer.settings or "")
+		for k in base.names_at(answer, "env") { s.env[k] = answer.env[k] or "" }
 	}
 	head := ""
 	if m := chosen {
@@ -167,10 +167,10 @@ fn _use_maven(i Info, o Order, b Json, jdk ?kits.Jdk, ask fn(Repo) !Json) !str {
 			if s.program == "" { _through_jvm(s, m, j, i.root) }
 		}
 	}
-	note := base.text_at(answer, "note")
+	note := answer.note or ""
 	if note == "" {
 		note = "Repositório: settings.xml do usuário"
-		if answer != JNull { note = "Repositório: ${repo.label}" }
+		if answer != none { note = "Repositório: ${repo.label}" }
 	}
 	if offline && len(own) > 0 { note += " · offline" }
 	return "${head}[BlueScreen] ${note}\n"

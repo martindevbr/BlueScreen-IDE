@@ -63,12 +63,8 @@ fn _page_state(r Req) !str {
 		return text
 	}
 	b := body_json(r)?
-	match b {
-		JObj(m) {
-			if len(r.http.body) > _MAX_PAGE { fail base.oops(400, "grande demais") }
-			base.keep(file, json_text(b))?
-		}
-		else { fail base.oops(400, "esperado um objeto") }
-	}
+	if !base.is_object(b) { fail base.oops(400, "esperado um objeto") }
+	if len(r.http.body) > _MAX_PAGE { fail base.oops(400, "grande demais") }
+	base.keep(file, json_encode(b))?
 	return DONE
 }

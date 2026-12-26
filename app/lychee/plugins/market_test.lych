@@ -46,11 +46,11 @@ test "loja pelo GitHub e servidor de equipe" {
 	mirror := "http://127.0.0.1:${http_port()?}"
 	win.set_env("BLUESCREEN_MIRROR", mirror)
 	s := Site{version: "3.0.0", home: home, dir: home + "\\app", hub: hub.hub_start()}
-	j := json_parse(market_json(s, false))?
-	p := base.items_at(j, "plugins")
-	assert len(p) == 1 && base.text_at(p[0], "version") == "1.2.0" && base.text_at(p[0], "runtime") == "Node.js" && base.number_at(p[0], "nodes") == 1.0 && base.number_at(p[0], "files") == 4.0
-	made := json_get(p[0], "made") or JNull
-	assert base.number_at(made, "commits") == 5.0 && base.text_at(json_get(made, "first") or JNull, "name") == "Ana 5" && base.text_at(json_get(made, "last") or JNull, "sha") == "1234567"
+	j := json_decode[Dyn](market_json(s, false))?
+	p := j.plugins or []
+	assert len(p) == 1 && p[0].version == "1.2.0" && p[0].runtime == "Node.js" && p[0].nodes == 1 && p[0].files == 4
+	made := p[0].made
+	assert made.commits == 5 && made.first.name == "Ana 5" && made.last.sha == "1234567"
 	assert _seen(web) == 3
 	// de novo: só a pergunta "mudou?", e nenhum autor
 	market_json(s, true)
@@ -60,15 +60,15 @@ test "loja pelo GitHub e servidor de equipe" {
 	win.save(web + "\\fora", "1")?
 	assert contains(market_json(s, true), "\"stale\":\"o GitHub respondeu 503\"")
 	win.erase(web + "\\fora")
-	r := json_parse(install(s, "", "um", "")?)?
-	assert base.text_at(r, "version") == "1.2.0" && win.read_all_of(home + "\\plugins\\um\\ui.js")? == "1;" && !win.exists(home + "\\plugin-staging")
+	r := json_decode[Dyn](install(s, "", "um", "")?)?
+	assert r.version == "1.2.0" && win.read_all_of(home + "\\plugins\\um\\ui.js")? == "1;" && !win.exists(home + "\\plugin-staging")
 	assert contains(list_json(s), "\"id\":\"um\"")
 	// a equipe tem uma versão maior: vira atualização
 	assert error_of(install(s, mirror, "um", "")) != none
-	save_servers(s, json_parse("{\"servers\":[{\"url\":\"${mirror[7..]}/\"},{\"url\":\"${mirror}\"}]}")?)?
+	save_servers(s, json_decode[Dyn]("{\"servers\":[{\"url\":\"${mirror[7..]}/\"},{\"url\":\"${mirror}\"}]}")?)?
 	assert servers(s) == [mirror]
-	j = json_parse(market_json(s, false))?
-	assert base.number_at(j, "updates") == 1.0 && base.text_at(base.items_at(j, "plugins")[0], "server") == mirror
+	j = json_decode[Dyn](market_json(s, false))?
+	assert j.updates == 1 && (((j.plugins or [])[0]).server or "") == mirror
 	for v in ["ruim", "fuga"] { assert error_of(install(s, mirror, "um", v)) != none }
 	assert win.read_all_of(home + "\\plugins\\um\\ui.js")? == "1;"
 	install(s, mirror, "um", "")?

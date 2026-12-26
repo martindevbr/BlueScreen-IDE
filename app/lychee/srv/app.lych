@@ -53,10 +53,10 @@ fn is_post(r Req) bool { return r.http.method == "POST" }
 // O corpo do pedido. O que não é texto chega num arquivo, para não ocupar memória.
 fn body_of(r Req) !str { return rede.body_of(r.http)? }
 
-fn body_json(r Req) !Json {
+fn body_json(r Req) !Dyn {
 	t := body_of(r)?
-	if trim(t) == "" { return JObj(make(map[str]Json)) }
-	return json_parse(t) catch e { fail base.oops(400, "JSON inválido: ${e}") }
+	if trim(t) == "" { return {} }
+	return json_decode[Dyn](t) catch e { fail base.oops(400, "JSON inválido: ${e}") }
 }
 
 // O corpo como uma struct: falta ou tipo errado é 400, com o nome do campo. Um corpo vazio é o de quem não diz nada.

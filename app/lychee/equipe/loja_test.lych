@@ -19,7 +19,7 @@ fn _drop(st Store, folder, manifest str) ! {
 	win.save("${st.dir}\\${folder}\\.segredo", "x")?
 }
 
-fn _ask(st Store, path, query str) !Json { return json_parse(handle(Request{method: "GET", path: path, query: query}, st)?.body)? }
+fn _ask(st Store, path, query str) !Dyn { return json_decode[Dyn](handle(Request{method: "GET", path: path, query: query}, st)?.body)? }
 
 test "versões e nomes" {
 	for v in ["1", "1.0.0", "2.0-beta+3"] { assert valid_version(v) }
@@ -34,19 +34,19 @@ test "pasta solta vira versão, a repetida e a inválida são recusadas" {
 	_drop(st, "repetida", "{\"id\":\"sheets\",\"version\":\"1.9.0\"}")?
 	_drop(st, "fora", "{\"id\":\"..\",\"version\":\"1\"}")?
 	_drop(st, "subir", "{\"id\":\"a\",\"version\":\"1/../..\"}")?
-	list := base.items_at(_ask(st, "/api/index", "")?, "plugins")
+	list := (_ask(st, "/api/index", "")?).plugins or []
 	assert len(list) == 1
 	assert base.texts_at(list[0], "versions") == ["1.10.0", "1.9.0"]
-	assert base.text_at(list[0], "name") == "sheets" && base.texts_at(list[0], "requires") == ["x"]
+	assert (list[0].name or "") == "sheets" && base.texts_at(list[0], "requires") == ["x"]
 	assert len(win.list(st.dir + "\\_recusados")) == 3
 	assert len(win.list(st.dir)) == 2
 	j := _ask(st, "/api/plugins/sheets", "version=1.9.0")?
-	assert base.text_at(json_get(j, "manifest") or JNull, "name") == "<Planilhas>"
-	names := map(base.items_at(j, "files"), f => base.text_at(f, "path"))
+	assert (j.manifest.name or "") == "<Planilhas>"
+	names := map(j.files or [], f => f.path or "")
 	sort_strs(names)
 	assert names == ["plugin.json", "sub/a.bin", "ui.js"]
 	last := _ask(st, "/api/plugins/sheets", "")?
-	assert base.text_at(last, "version") == "1.10.0" && base.text_at(last, "sha256") == base.text_at(list[0], "sha256")
+	assert (last.version or "") == "1.10.0" && (last.sha256 or "") == (list[0].sha256 or "")
 	win.delete_all(st.dir)
 }
 
@@ -72,14 +72,14 @@ test "a IDE instala dali e recebe a versão nova" {
 	home := st.dir + "\\_casa"
 	win.make_dirs(home)?
 	s := plugins.Site{version: "3.0.0", home: home, dir: home + "\\app", hub: hub.hub_start()}
-	plugins.save_servers(s, json_parse("{\"servers\":[{\"url\":\"${url}\"}]}")?)?
+	plugins.save_servers(s, json_decode[Dyn]("{\"servers\":[{\"url\":\"${url}\"}]}")?)?
 	file_drops(st)
 	plugins.install(s, url, "p", "")?
 	assert win.read_all_of(home + "\\plugins\\p\\sub\\a.bin")? == "\x00\xff"
 	_drop(st, "p2", "{\"id\":\"p\",\"version\":\"1.1\"}")?
 	file_drops(st)
-	assert base.text_at(json_parse(plugins.install(s, url, "p", "")?)?, "version") == "1.1"
-	assert base.text_at(json_parse(plugins.install(s, url, "p", "1.0")?)?, "version") == "1.0"
+	assert ((json_decode[Dyn](plugins.install(s, url, "p", "")?)?).version or "") == "1.1"
+	assert ((json_decode[Dyn](plugins.install(s, url, "p", "1.0")?)?).version or "") == "1.0"
 	win.delete_all(st.dir)
 }
 

@@ -20,8 +20,8 @@ fn _automating(x Ide) ! {
 	put(x, "a.txt", "um\n")?
 	trust_it(x)?
 	open_project(x)?
-	watch := base.text_at(api(x, "automator/flows", _WATCH)?, "id")
-	warn := base.text_at(api(x, "automator/flows", _WARN)?, "id")
+	watch := (api(x, "automator/flows", _WATCH)?).id or ""
+	warn := (api(x, "automator/flows", _WARN)?).id or ""
 	longan.eval(p, _SLOW)?
 	_page(p)?
 	_node(p, "Vigiar o site", "m")?
@@ -34,7 +34,7 @@ fn _automating(x Ide) ! {
 	assert contains(_ran(x, warn)?, " falhou ")
 
 	if agent := env("AGENTE") {
-		cli := base.text_at(api(x, "agents/clis", json_encode({"cli": {"name": "Falso da página", "kind": "claude", "program": agent}}))?, "id")
+		cli := (api(x, "agents/clis", json_encode({"cli": {"name": "Falso da página", "kind": "claude", "program": agent}}))?).id or ""
 		longan.reload(p)?
 		longan.until(p, "a página de pé", "typeof S === 'object' && S.started === true")?
 		_page(p)?

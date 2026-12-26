@@ -55,32 +55,29 @@ fn _hide(f Fill, t str) str {
 	return cofre.scrub(t, f.values)
 }
 
-fn _plain(x Json) str {
-	match x {
-		JStr(s) { return s }
-		else { return json_text(x) }
-	}
+fn _plain(x Dyn) str {
+	return x or json_encode(x)
 }
 
 struct Command { program str  args []str  options RunOptions }
 
 // Segredos valem nas variáveis de ambiente e na entrada, nunca nos argumentos, que qualquer programa da máquina enxerga.
-fn _command(b Json, f Fill) !Command {
-	name := trim(base.text_at(b, "program"))
+fn _command(b Dyn, f Fill) !Command {
+	name := trim(b.program or "")
 	if name == "" { fail base.oops(400, "program obrigatório") }
-	c := Command{program: win.which(name), args: map(base.items_at(b, "args"), _plain), options: RunOptions{leaves: true, dir: base.text_at(b, "cwd")}}
+	c := Command{program: win.which(name), args: map(b.args or [], _plain), options: RunOptions{leaves: true, dir: b.cwd or ""}}
 	if c.program == "" { fail base.oops(404, "${name} não encontrado. Instale ou adicione ao PATH.") }
 	if c.options.dir == "" { c.options.dir = env("USERPROFILE") or "C:\\" }
 	if base.is_unc(c.options.dir) || !win.folder(c.options.dir) { fail base.oops(400, "pasta não existe: ${c.options.dir}") }
 	if any(c.args, a => _has_marker(a)) { fail base.oops(400, "segredos vão em env (variáveis de ambiente) ou stdin, não nos argumentos") }
-	for k, v in base.fields_at(b, "env") {
-		if v == JNull { c.options.env[k] = "" } else { c.options.env[k] = _fill(f, _plain(v))? }
+	for k, v in (b.env or {}) {
+		if v == none { c.options.env[k] = "" } else { c.options.env[k] = _fill(f, _plain(v))? }
 	}
 	return c
 }
 
-fn _allowed(f Fill, b Json) ! {
-	if len(f.vault) > 0 { cofre.check(f.who.vault, f.who.plugin, f.vault, cofre.Program(base.text_at(b, "program")))? }
+fn _allowed(f Fill, b Dyn) ! {
+	if len(f.vault) > 0 { cofre.check(f.who.vault, f.who.plugin, f.vault, cofre.Program(b.program or ""))? }
 }
 
 fn _decode(text, what str) !str { return str(base64_decode(text) catch e { fail base.oops(400, "${what} inválido") }) }
@@ -90,14 +87,14 @@ struct _Executed { ok bool  code int  out str  err str  timedOut bool }
 // Tudo que sai do programa, até ele acabar. `hold`: vive enquanto precisar, sem prazo.
 // Não usa o `run` da linguagem (0.40): com ele o programa e o que ele abriu continuam vivos depois que a IDE fecha ou
 // cai, e uma variável com null chega vazia em vez de sumir.
-fn exec_json(who Caller, b Json) !str {
+fn exec_json(who Caller, b Dyn) !str {
 	f := Fill{who: who}
 	x := _command(b, f)?
 	input := ""
-	if base.text_at(b, "stdinBase64") != "" { input = _decode(base.text_at(b, "stdinBase64"), "stdinBase64")? } else if json_get(b, "stdin") != none { input = _fill(f, base.text_at(b, "stdin"))? }
+	if (b.stdinBase64 or "") != "" { input = _decode(b.stdinBase64 or "", "stdinBase64")? } else if b.stdin != none { input = _fill(f, b.stdin or "")? }
 	_allowed(f, b)?
-	ms := min(3600000, max(100, int(base.number_at(b, "timeout") or 60000.0)))
-	if base.flag_at(b, "hold") { ms = 31536000000 }
+	ms := min(3600000, max(100, int(b.timeout or 60000.0)))
+	if b.hold == true { ms = 31536000000 }
 	c := win.child_start(x.program, x.args, x.options) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
 	send(c.input, input)
 	close(c.input)
@@ -118,34 +115,31 @@ fn exec_json(who Caller, b Json) !str {
 struct _Fetched { status int  ok bool  url str  headers map[str]str  body ?str  bodyBase64 ?str }
 
 // Um pedido HTTP de qualquer site, sem as regras do navegador.
-fn fetch_json(who Caller, b Json, version str) !str {
-	asked := base.text_at(b, "url")
+fn fetch_json(who Caller, b Dyn, version str) !str {
+	asked := b.url or ""
 	if asked == "" { fail base.oops(400, "url obrigatória") }
 	f := Fill{who: who}
-	m := Message{method: upper(trim(base.text_at(b, "method"))), url: clean_url(_fill(f, asked)?)}
+	m := Message{method: upper(trim(b.method or "")), url: clean_url(_fill(f, asked)?)}
 	if m.method == "" { m.method = "GET" }
 	u := url_parse(m.url) catch e { fail base.oops(400, "url inválida: ${asked}") }
 	if u.scheme != "http" && u.scheme != "https" { fail base.oops(400, "só http:// e https://") }
 	if !all(bytes(m.method), c => is_letter(c)) { fail base.oops(400, "método inválido") }
-	for k, v in base.fields_at(b, "headers") {
-		match v {
-			JStr(t) { _add_header(m, k, _fill(f, t)?) }
-			else { }
-		}
+	for k, v in (b.headers or {}) {
+		if v == (v or "") { _add_header(m, k, _fill(f, v or "")?) }
 	}
-	body := json_get(b, "json") or JNull
-	if base.text_at(b, "bodyBase64") != "" { m.body = _decode(base.text_at(b, "bodyBase64"), "bodyBase64")? } else if base.text_at(b, "body") != "" { m.body = _fill(f, base.text_at(b, "body"))? } else if body != JNull {
-		m.body = _fill(f, json_text(body))?
+	body := b.json
+	if (b.bodyBase64 or "") != "" { m.body = _decode(b.bodyBase64 or "", "bodyBase64")? } else if (b.body or "") != "" { m.body = _fill(f, b.body or "")? } else if body != none {
+		m.body = _fill(f, json_encode(body))?
 		_add_header(m, "content-type", "application/json")
 	}
 	if !has_header(m, "user-agent") { _add_header(m, "User-Agent", "BlueScreen/${version}") }
 	if len(f.vault) > 0 { cofre.check(who.vault, who.plugin, f.vault, cofre.Site(u.scheme, lower(u.host)))? }
-	m.until = time_ms() + min(600000, max(1000, int(base.number_at(b, "timeout") or 30000.0)))
+	m.until = time_ms() + min(600000, max(1000, int(b.timeout or 30000.0)))
 	r := request(m, len(f.values) > 0) catch e { fail base.oops(502, "${asked}: ${_hide(f, e)}") }
 	x := _Fetched{status: r.status, ok: r.status >= 200 && r.status < 300, url: r.url}
 	for k, v in r.headers { x.headers[k] = _hide(f, v) }
 	// com um segredo no endereço, a página recebe de volta o que ela escreveu
 	if _has_marker(asked) { x.url = asked }
-	if base.text_at(b, "as") == "base64" { x.bodyBase64 = base64_encode(bytes(_hide(f, r.body))) } else { x.body = _hide(f, win.console_text(r.body)) }
+	if b.as == "base64" { x.bodyBase64 = base64_encode(bytes(_hide(f, r.body))) } else { x.body = _hide(f, win.console_text(r.body)) }
 	return base.json(x)
 }

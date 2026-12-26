@@ -53,8 +53,8 @@ fn _above(root, d str, names []str) bool {
 }
 
 // O gerenciador de pacotes do Node: o declarado, ou o do arquivo de versões travadas.
-fn node_manager(pj Json, there fn(str) bool) str {
-	declared := split(base.text_at(pj, "packageManager"), "@")[0]
+fn node_manager(pj Dyn, there fn(str) bool) str {
+	declared := split(pj.packageManager or "", "@")[0]
 	if declared != "" { return declared }
 	for l in ["pnpm-lock.yaml pnpm", "yarn.lock yarn", "bun.lockb bun", "bun.lock bun"] {
 		if there(split(l, " ")[0]) { return split(l, " ")[1] }
@@ -63,7 +63,7 @@ fn node_manager(pj Json, there fn(str) bool) str {
 }
 
 fn _node_need(root str, f work.Folder, rel str) ?Need {
-	pj := json_parse(work.text_in(f, "package.json")) or return none
+	pj := json_decode[Dyn](work.text_in(f, "package.json")) or return none
 	names := base.names_at(pj, "dependencies")
 	base.add(names, filter(base.names_at(pj, "devDependencies"), n => !contains(names, n)))
 	// com o Yarn PnP não há node_modules: o .pnp.cjs diz que está instalado
@@ -129,25 +129,25 @@ fn _ignore_key(root str) str { return base.without_end(base.fold_case(root), "\\
 fn _under_ignored(dir, ignored str) bool { return dir == ignored || (ignored != "" && starts_with(dir, ignored + "/")) }
 
 fn needs_shown(home, root str) []Need {
-	skip := base.texts_at(base.kept_json(home, home + "\\deps-ignore.json") or JNull, _ignore_key(root))
+	skip := base.texts_at(base.kept_json(home, home + "\\deps-ignore.json") or Dyn{}, _ignore_key(root))
 	return filter(check_needs(root), n => !any(skip, s => _under_ignored(n.dir, s)))
 }
 
 // { dir, ignore } ou { clear: true }. Devolve a lista que ficou.
-fn ignore_need(home, root str, b Json) ![]str {
+fn ignore_need(home, root str, b Dyn) ![]str {
 	file := home + "\\deps-ignore.json"
 	m := base.json_file(home, file, 500)?
 	k := _ignore_key(root)
 	list := []
-	if !base.flag_at(b, "clear") {
-		dir := regex_replace(base.re("^/+|/+$"), base.slashes(base.text_at(b, "dir")), "")
+	if b.clear != true {
+		dir := regex_replace(base.re("^/+|/+$"), base.slashes(b.dir or ""), "")
 		if contains(split(dir, "/"), "..") { fail base.oops(400, "pasta inválida") }
-		list = filter(base.texts_at(JObj(m), k), d => d != dir)
-		if json_get(b, "ignore") != JBool(false) { append(list, dir) }
+		list = filter(base.texts_at(m, k), d => d != dir)
+		if b.ignore != false { append(list, dir) }
 	}
 	sort_strs(list)
-	if len(list) == 0 { delete(m, k) } else { m[k] = JList(map(list, d => JStr(d))) }
-	base.keep(file, json_text(JObj(m)))?
+	if len(list) == 0 { delete(m, k) } else { m[k] = list }
+	base.keep(file, json_encode(m))?
 	return list
 }
 
@@ -166,10 +166,10 @@ test "dependências por baixar" {
 	win.save(d + "\\go.mod", "module x\nrequire y v1\n")?
 	win.save(d + "\\web\\requirements.txt", "x")?
 	assert map(needs_shown(d, d), x => x.kind) == ["go", "python"]
-	assert ignore_need(d, d, json_parse("{\"dir\":\"/web/\"}")?)? == ["web"]
+	assert ignore_need(d, d, json_decode[Dyn]("{\"dir\":\"/web/\"}")?)? == ["web"]
 	assert map(needs_shown(d, d), x => x.kind) == ["go"]
-	assert ignore_need(d, d, json_parse("{\"dir\":\"web\",\"ignore\":false}")?)? == []
-	assert error_of(ignore_need(d, d, json_parse("{\"dir\":\"../x\"}")?)) != none
+	assert ignore_need(d, d, json_decode[Dyn]("{\"dir\":\"web\",\"ignore\":false}")?)? == []
+	assert error_of(ignore_need(d, d, json_decode[Dyn]("{\"dir\":\"../x\"}")?)) != none
 	assert _under_ignored("web/app", "web") && !_under_ignored("website", "web") && !_under_ignored("web", "")
 	win.delete_all(d)
 }

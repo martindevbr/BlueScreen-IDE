@@ -28,7 +28,7 @@ fn valid_version(v str) bool {
 // O que começa com "." ou "_" é do servidor: nomes de passagem e os recusados.
 fn _internal(name str) bool { return starts_with(name, ".") || starts_with(name, "_") }
 
-fn _manifest(dir str) Json { return plugins.read_json(dir + "\\plugin.json") }
+fn _manifest(dir str) Dyn { return plugins.read_json(dir + "\\plugin.json") }
 
 // As versões de um plugin, da maior para a menor.
 fn _versions(st Store, id str) []str {
@@ -84,9 +84,9 @@ fn file_drops(st Store) {
 fn _file(st Store, name str) {
 	from := "${st.dir}\\${name}"
 	m := _manifest(from)
-	id := trim(base.text_at(m, "id"))
+	id := trim(m.id or "")
 	if id == "" { id = name }
-	version := trim(base.text_at(m, "version"))
+	version := trim(m.version or "")
 	dest := "${st.dir}\\${id}\\${version}"
 	why := ""
 	if !plugins.valid_id(id) { why = "id inválido \"${id}\"" } else if !valid_version(version) { why = "versão inválida \"${version}\" no plugin.json" } else if win.exists(dest) { why = "${id} ${version} já está publicado (aumente o version do plugin.json)" }
@@ -118,7 +118,7 @@ fn _carry(from, to str) ! {
 	win.move(from, to)?
 }
 
-struct Listed { id str  version str  versions []str  sha256 str  size int  updated int  name str  description str  author str  requires Json  icon ?str }
+struct Listed { id str  version str  versions []str  sha256 str  size int  updated int  name str  description str  author str  requires Dyn  icon ?str }
 
 fn _entry(st Store, id str) !Listed {
 	vs := _versions(st, id)
@@ -128,7 +128,7 @@ fn _entry(st Store, id str) !Listed {
 	s := _sum(st, dir)?
 	icon := plugins.icon_name(m, f => win.regular("${dir}\\${f}"))
 	at := win.stat(dir) or win.Entry{}
-	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: base.text_or(m, "name", id), description: base.text_at(m, "description"), author: base.text_at(m, "author"), requires: json_get(m, "requires") or JNull, icon: base.opt(_icon(dir, icon))}
+	return Listed{id: id, version: vs[0], versions: vs, sha256: s.sha256, size: s.size, updated: int(at.mtime), name: base.text_or(m, "name", id), description: m.description or "", author: m.author or "", requires: m.requires, icon: base.opt(_icon(dir, icon))}
 }
 
 fn _icon(dir, name str) str {
@@ -158,7 +158,7 @@ fn _json(status int, body str) Response { return Response{status: status, type: 
 
 fn _no(status int, text str) Response { return _json(status, "{\"error\":${base.quote(text)}}") }
 
-struct _Bundle { id str  version str  sha256 str  size int  manifest Json  files []plugins.Item }
+struct _Bundle { id str  version str  sha256 str  size int  manifest Dyn  files []plugins.Item }
 
 fn _bundle(st Store, id, wanted str) Response {
 	if !plugins.valid_id(id) { return _no(400, "id inválido") }

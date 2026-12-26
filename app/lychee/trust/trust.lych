@@ -16,7 +16,7 @@ const ASK = "perguntar"
 fn _file(home str) str { return home + "\\pastas.json" }
 
 fn answers(home str) Answers {
-	j := base.kept_json(home, _file(home)) or JNull
+	j := base.kept_json(home, _file(home)) or Dyn{}
 	return Answers{trusted: base.texts_at(j, "trusted"), edit_only: base.texts_at(j, "edit_only")}
 }
 

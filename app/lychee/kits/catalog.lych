@@ -13,16 +13,9 @@ const VENDORS = ["temurin|Eclipse Temurin|temurin", "microsoft|Microsoft OpenJDK
 const FOOJAY = "https://api.foojay.io/disco/v3.0"
 const APACHE = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven"
 
-fn _items(j Json) []Json {
-	match j {
-		JList(xs) { return xs }
-		else { return [] }
-	}
-}
-
 fn _prerelease(v str) bool { return any(bytes(v), c => is_letter(c)) }
 
-fn _int_at(j Json, key str) int { return int(base.number_at(j, key) or 0.0) }
+fn _int_at(j Dyn, key str) int { return j[key] or 0 }
 
 // Um pacote cuja pasta tem o nome da versão. `parts`: quantos números dela dizem a linha (3.13, 24).
 fn _pkg(version str, parts int) Pkg {
@@ -31,7 +24,7 @@ fn _pkg(version str, parts int) Pkg {
 }
 
 // Os pacotes que a leitura de cada item dá, um só por pasta.
-fn _each(items []Json, read fn(Json) ?Pkg) []Pkg {
+fn _each[T](items []T, read fn(T) ?Pkg) []Pkg {
 	out := []
 	seen := make(map[str]bool)
 	for x in items {
@@ -59,20 +52,20 @@ fn _sum256(hex str) ?Sum {
 }
 
 // A soma ("sha256:abc...") que o GitHub publica com cada pacote.
-fn github_sum(a Json) ?Sum {
-	d := base.text_at(a, "digest")
+fn github_sum(a Dyn) ?Sum {
+	d := a.digest or ""
 	if !starts_with(d, "sha256:") { return none }
 	return _sum256(d[7..])
 }
 
-fn _jdk(p Json) ?Pkg {
-	v := filter(VENDORS, x => split(x, "|")[0] == base.text_at(p, "distribution"))
+fn _jdk(p Dyn) ?Pkg {
+	v := filter(VENDORS, x => split(x, "|")[0] == (p.distribution or ""))
 	major := _int_at(p, "major_version")
-	if len(v) == 0 || major < 8 || regex_match(base.re("(?i)crac|-fx|debug|musl"), base.text_at(p, "filename")) { return none }
+	if len(v) == 0 || major < 8 || regex_match(base.re("(?i)crac|-fx|debug|musl"), p.filename or "") { return none }
 	f := split(v[0], "|")
-	version := split(base.text_at(p, "java_version"), "+")[0]
-	id := base.text_at(p, "id")
-	return Pkg{id: id, lazy: id, dir: "${f[2]}-${version}", version: version, vendor: f[0], vendor_name: f[1], major: "${major}", lts: base.text_at(p, "term_of_support") == "lts", size: _int_at(p, "size")}
+	version := split(p.java_version or "", "+")[0]
+	id := p.id or ""
+	return Pkg{id: id, lazy: id, dir: "${f[2]}-${version}", version: version, vendor: f[0], vendor_name: f[1], major: "${major}", lts: p.term_of_support == "lts", size: _int_at(p, "size")}
 }
 
 fn _maven_list(xml str) []Pkg {
@@ -85,85 +78,85 @@ fn _maven_list(xml str) []Pkg {
 	})
 }
 
-fn _gradle(g Json) ?Pkg {
-	p := _pkg(base.text_at(g, "version"), 1)
-	if any(["snapshot", "nightly", "releaseNightly", "broken"], k => base.flag_at(g, k)) || !_at_least(p.version, "6") { return none }
+fn _gradle(g Dyn) ?Pkg {
+	p := _pkg(g.version or "", 1)
+	if any(["snapshot", "nightly", "releaseNightly", "broken"], k => g[k] == true) || !_at_least(p.version, "6") { return none }
 	p.dir = "gradle-${p.version}"
-	p.pre = base.text_at(g, "rcFor") != "" || base.text_at(g, "milestoneFor") != ""
-	p.url = base.text_at(g, "downloadUrl")
-	p.lazy = base.text_at(g, "checksumUrl")
+	p.pre = (g.rcFor or "") != "" || (g.milestoneFor or "") != ""
+	p.url = g.downloadUrl or ""
+	p.lazy = g.checksumUrl or ""
 	return p
 }
 
-fn _node(n Json) ?Pkg {
-	tag := base.text_at(n, "version")
+fn _node(n Dyn) ?Pkg {
+	tag := n.version or ""
 	p := _pkg(_no_v(tag), 1)
 	if !contains(base.texts_at(n, "files"), "win-x64-zip") || !_at_least(p.version, "14") { return none }
 	p.pre = false
-	p.lts = base.text_at(n, "lts") != ""
+	p.lts = (n.lts or "") != ""
 	p.url = "https://nodejs.org/dist/${tag}/node-${tag}-win-x64.zip"
 	p.lazy = "https://nodejs.org/dist/${tag}/SHASUMS256.txt"
 	return p
 }
 
-fn _python(a Json) ?Pkg {
-	v := base.all_of("^cpython-([^+]+)\\+.*-x86_64-pc-windows-msvc-install_only\\.tar\\.gz$", base.text_at(a, "name"))
+fn _python(a Dyn) ?Pkg {
+	v := base.all_of("^cpython-([^+]+)\\+.*-x86_64-pc-windows-msvc-install_only\\.tar\\.gz$", a.name or "")
 	if len(v) == 0 { return none }
 	return _github(_pkg(v[0], 2), a)
 }
 
 // O endereço, a soma e o tamanho de um arquivo publicado no GitHub.
-fn _github(p Pkg, a Json) Pkg {
-	p.url = base.text_at(a, "browser_download_url")
+fn _github(p Pkg, a Dyn) Pkg {
+	p.url = a.browser_download_url or ""
 	p.sum = github_sum(a)
 	p.size = _int_at(a, "size")
 	return p
 }
 
-fn _go(g Json) ?Pkg {
-	p := _pkg(replace(base.text_at(g, "version"), "go", ""), 2)
-	for f in base.items_at(g, "files") {
-		if base.text_at(f, "os") != "windows" || base.text_at(f, "arch") != "amd64" || base.text_at(f, "kind") != "archive" || !_at_least(p.version, "1.18") { continue }
-		p.pre = !base.flag_at(g, "stable")
-		p.url = "https://go.dev/dl/${base.text_at(f, "filename")}"
-		p.sum = _sum256(base.text_at(f, "sha256"))
+fn _go(g Dyn) ?Pkg {
+	p := _pkg(replace(g.version or "", "go", ""), 2)
+	for f in (g.files or []) {
+		if f.os != "windows" || f.arch != "amd64" || f.kind != "archive" || !_at_least(p.version, "1.18") { continue }
+		p.pre = g.stable != true
+		p.url = "https://go.dev/dl/${f.filename or ""}"
+		p.sum = _sum256(f.sha256 or "")
 		p.size = _int_at(f, "size")
 		return p
 	}
 	return none
 }
 
-fn _dotnet(r Json) ?Pkg {
-	phase := base.text_at(r, "support-phase")
+fn _dotnet(r Dyn) ?Pkg {
+	phase := r["support-phase"] or ""
 	if phase == "eol" { return none }
-	v := base.text_at(r, "latest-sdk")
-	channel := base.text_at(r, "channel-version")
-	return Pkg{id: channel, version: v, dir: v, major: channel, lts: base.text_at(r, "release-type") == "lts", pre: phase == "preview" || phase == "go-live", lazy: base.text_at(r, "releases.json")}
+	v := r["latest-sdk"] or ""
+	channel := r["channel-version"] or ""
+	return Pkg{id: channel, version: v, dir: v, major: channel, lts: (r["release-type"] or "") == "lts", pre: phase == "preview" || phase == "go-live", lazy: r["releases.json"] or ""}
 }
 
-fn _zig(j Json, v str) ?Pkg {
-	w := json_get(json_get(j, v) or JNull, "x86_64-windows") or return none
+fn _zig(j Dyn, v str) ?Pkg {
+	w := j[v]["x86_64-windows"] or return none
 	if v == "master" { return none }
 	p := _pkg(v, 2)
 	p.pre = false
-	p.url = base.text_at(w, "tarball")
-	p.sum = _sum256(base.text_at(w, "shasum"))
-	p.size = parse_int(base.text_at(w, "size")) or 0
+	p.url = w.tarball or ""
+	p.sum = _sum256(w.shasum or "")
+	p.size = parse_int(w.size or "") or 0
 	return p
 }
 
-fn _kotlin(r Json) ?Pkg {
-	p := _pkg(_no_v(base.text_at(r, "tag_name")), 2)
-	for a in base.items_at(r, "assets") {
-		if base.text_at(a, "name") != "kotlin-compiler-${p.version}.zip" { continue }
-		p.pre = base.flag_at(r, "prerelease")
+fn _kotlin(r Dyn) ?Pkg {
+	p := _pkg(_no_v(r.tag_name or ""), 2)
+	for a in (r.assets or []) {
+		if (a.name or "") != "kotlin-compiler-${p.version}.zip" { continue }
+		p.pre = r.prerelease == true
 		return _github(p, a)
 	}
 	return none
 }
 
 // De onde vem cada lista, em que campo do JSON ela está ("" é ele todo) e quem lê cada item.
-struct _From { url str  field str  read fn(Json) ?Pkg }
+struct _From { url str  field str  read fn(Dyn) ?Pkg }
 
 fn _sources() map[str]_From {
 	return {
@@ -182,11 +175,11 @@ fn _catalog(kind str) ![]Pkg {
 	out := []
 	if kind == "maven" { out = _maven_list(get_text(APACHE + "/maven-metadata.xml")?) } else if kind == "zig" {
 		j := get_json("https://ziglang.org/download/index.json")?
-		out = _each(map(base.names_at(JObj({"": j}), ""), v => JStr(v)), v => _zig(j, base.text_in(v)))
+		out = _each(keys(j or {}), v => _zig(j, v))
 	} else {
 		s := _sources()[kind]
 		j := get_json(s.url)?
-		out = _each(_items(json_get(j, s.field) or j), s.read)
+		out = _each((j[s.field] or j) or [], s.read)
 	}
 	sort_by(out, p => map(version_key(p.version), n => -n))
 	return out
@@ -209,13 +202,13 @@ struct _Shown { id str  version str  vendor ?str  vendor_name ?str  major str  l
 fn pkg_json(p Pkg) str { return base.slim(_Shown{id: p.id, version: p.version, vendor: base.opt(p.vendor), vendor_name: base.opt(p.vendor_name), major: p.major, lts: p.lts, pre: p.pre, size: p.size, dir: p.dir}) }
 
 test "listas das fontes" {
-	j := json_parse("{\"result\":[{\"id\":\"a1\",\"distribution\":\"temurin\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21.0.2+13\",\"term_of_support\":\"lts\",\"size\":10},{\"id\":\"a2\",\"distribution\":\"temurin\",\"filename\":\"x-crac.zip\",\"major_version\":22,\"java_version\":\"22\"},{\"id\":\"a3\",\"distribution\":\"outro\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21\"}]}")?
-	p := _each(base.items_at(j, "result"), _jdk)
+	j := json_decode[Dyn]("{\"result\":[{\"id\":\"a1\",\"distribution\":\"temurin\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21.0.2+13\",\"term_of_support\":\"lts\",\"size\":10},{\"id\":\"a2\",\"distribution\":\"temurin\",\"filename\":\"x-crac.zip\",\"major_version\":22,\"java_version\":\"22\"},{\"id\":\"a3\",\"distribution\":\"outro\",\"filename\":\"x.zip\",\"major_version\":21,\"java_version\":\"21\"}]}")?
+	p := _each(j.result or [], _jdk)
 	assert len(p) == 1 && p[0].dir == "temurin-21.0.2" && p[0].lts && p[0].major == "21"
 	assert map(_maven_list("<version>3.5.4</version><version>3.9.9</version><version>4.0.0-rc-1</version>"), x => "${x.version} ${x.pre}") == ["3.9.9 false", "4.0.0-rc-1 true"]
-	n := _each(_items(json_parse("[{\"version\":\"v24.1.0\",\"files\":[\"win-x64-zip\"],\"lts\":\"Kr\"},{\"version\":\"v24.0.0\",\"files\":[],\"lts\":false},{\"version\":\"v12.0.0\",\"files\":[\"win-x64-zip\"]}]")?), _node)
+	n := _each(json_decode[Dyn]("[{\"version\":\"v24.1.0\",\"files\":[\"win-x64-zip\"],\"lts\":\"Kr\"},{\"version\":\"v24.0.0\",\"files\":[],\"lts\":false},{\"version\":\"v12.0.0\",\"files\":[\"win-x64-zip\"]}]")?, _node)
 	assert len(n) == 1 && n[0].lts && n[0].url == "https://nodejs.org/dist/v24.1.0/node-v24.1.0-win-x64.zip"
-	y := _each(base.items_at(json_parse("{\"assets\":[{\"name\":\"cpython-3.13.1+20260101-x86_64-pc-windows-msvc-install_only.tar.gz\",\"browser_download_url\":\"https://g/x\",\"size\":5,\"digest\":\"sha256:ab\"},{\"name\":\"cpython-3.13.1+20260101-x86_64-unknown-linux-gnu-install_only.tar.gz\"}]}")?, "assets"), _python)
+	y := _each((json_decode[Dyn]("{\"assets\":[{\"name\":\"cpython-3.13.1+20260101-x86_64-pc-windows-msvc-install_only.tar.gz\",\"browser_download_url\":\"https://g/x\",\"size\":5,\"digest\":\"sha256:ab\"},{\"name\":\"cpython-3.13.1+20260101-x86_64-unknown-linux-gnu-install_only.tar.gz\"}]}")?).assets or [], _python)
 	assert len(y) == 1 && y[0].major == "3.13" && y[0].sum == Sum{kind: "SHA256", hex: "ab"}
 	assert _at_least("1.18", "1.18") && !_at_least("1.9", "1.18") && _at_least("2.0", "1.18")
 }

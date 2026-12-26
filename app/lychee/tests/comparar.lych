@@ -101,7 +101,10 @@ fn short(j Json) str {
 fn _shipped(j Json) Json {
 	match j {
 		JObj(m) {
-			if len(base.items_at(j, "plugins")) > 0 { m["plugins"] = JList(filter(base.items_at(j, "plugins"), p => base.text_at(p, "id") != "unilint")) }
+			match m["plugins"] or JNull {
+				JList(xs) { m["plugins"] = JList(filter(xs, p => json_get(p, "id") != JStr("unilint"))) }
+				else { }
+			}
 			return JObj(m)
 		}
 		else { return j }
@@ -401,21 +404,21 @@ fn compare_lint(sides []Side, t Tally, all_ bool) {
 }
 
 fn _run_on(s Side, what []str) !str {
-	id := base.text_at(json_parse(ask(s, post("/api/build/run", what[0]))?.body)?, "id")
+	id := (json_decode[Dyn](ask(s, post("/api/build/run", what[0]))?.body)?).id or ""
 	if id == "" { fail "não começou" }
 	told := false
 	for i in 0..300 {
 		r := keyed_get("${s.url}/api/build/read?id=${id}&from=0")?.body
-		j := json_parse(r)?
+		j := json_decode[Dyn](r)?
 		if !told && what[1] == "<parar>" && contains(r, "comecou") {
 			keyed_post("${s.url}/api/build/stop?id=${id}", "")?
 			told = true
 		}
-		if !told && what[1] != "" && what[1] != "<parar>" && contains(base.text_at(j, "prompt"), "Nome:") {
+		if !told && what[1] != "" && what[1] != "<parar>" && contains(j.prompt or "", "Nome:") {
 			keyed_post("${s.url}/api/build/input", "{\"id\":\"${id}\",\"text\":\"${what[1]}\"}")?
 			told = true
 		}
-		if base.text_at(j, "status") != "running" { return r }
+		if j.status != "running" { return r }
 		sleep(100)
 	}
 	fail "não terminou"

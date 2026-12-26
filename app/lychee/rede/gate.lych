@@ -112,7 +112,7 @@ fn _mirror(req Request, w Way) Response {
 	h[H_KEY] = _said_key(req)
 	r := http_fetch("POST", "http://127.0.0.1:${w.core}/api/mirror/ticket", h, "") or return _no(502, "o BlueScreen deste PC não respondeu")
 	if r.status != 200 { return Response{status: r.status, type: r.type, body: r.body} }
-	key := base.text_at(json_parse(r.body) or JNull, "ticket")
+	key := (json_decode[Dyn](r.body) or Dyn{}).ticket or ""
 	out := ws_accept(req, _relay_out, "ws://127.0.0.1:${w.core}/api/mirror/ws?senha=${key}")
 	if out.status == 101 { out.headers["Sec-WebSocket-Protocol"] = WS_NAME }
 	return out

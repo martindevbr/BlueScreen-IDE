@@ -28,7 +28,7 @@ fn get_text(url str) !str {
 	return r.body
 }
 
-fn get_json(url str) !Json { return json_parse(get_text(url)?) catch e { fail "${host_of(url)}: ${e}" } }
+fn get_json(url str) !Dyn { return json_decode[Dyn](get_text(url)?) catch e { fail "${host_of(url)}: ${e}" } }
 
 // Baixa para um arquivo, com o andamento no trabalho e a soma feita enquanto chega.
 fn _download(w Work, url, name str, size int, sum ?Sum, to str) ! {

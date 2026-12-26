@@ -40,13 +40,13 @@ fn pass(s Site, o Owner, a Ask) !Response {
 }
 
 // Um gancho do núcleo: POST com JSON, como chamada interna. Falha com o que o plugin disse.
-fn call(s Site, route, body str) !Json {
+fn call(s Site, route, body str) !Dyn {
 	o := route_owner(s, route) or fail "nenhum plugin atende ${route}"
 	http_timeout(120000)
 	r := http_fetch("POST", _url(o, route, ""), _headers(s, true, false, "application/json"), body)?
-	j := json_parse(r.body) or JNull
+	j := json_decode[Dyn](r.body) or Dyn{}
 	if r.status < 200 || r.status > 299 {
-		why := base.text_at(j, "error")
+		why := j.error or ""
 		if why == "" { why = "respondeu ${r.status}" }
 		fail why
 	}

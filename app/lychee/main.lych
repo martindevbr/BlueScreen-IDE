@@ -157,7 +157,7 @@ fn _document(x Start, file str) {
 }
 
 // Uma entrada pedida a quem já está aberto.
-fn _ticket_from(x Start, t entry.Twin) str { return base.text_at(json_parse(_ask(x.port, "entrada", t.token, "").body) or JNull, "entrar") }
+fn _ticket_from(x Start, t entry.Twin) str { return (json_decode[Dyn](_ask(x.port, "entrada", t.token, "").body) or Dyn{}).entrar or "" }
 
 // Uma pasta de dados, um BlueScreen: volta quando este programa é o dono dela. Se já há outro, passa a ele o que se pediu
 // e sai. O outro pode estar ainda abrindo, sem porta nem janela, ou já fechando: nesses casos espera por ele.

@@ -63,7 +63,7 @@ fn _take_one(s Site, id, from str, was_off bool) !base.Moved {
 fn _bring_in(s Site, id, from str, was_off bool, fresh str) !base.Moved {
 	c := win.copy_tree(from, fresh, win.all_the_way)?
 	if len(c.missed) > 0 { fail base.oops(500, "não veio inteiro: ${c.missed[0]}") }
-	p := Plugin{id: id, dir: fresh, user: true, json: JNull}
+	p := Plugin{id: id, dir: fresh, user: true, json: Dyn{}}
 	_read_manifest(p) catch e { fail base.oops(500, e) }
 	if p.id != id { fail base.oops(500, "mudou enquanto vinha") }
 	why := ""
@@ -72,7 +72,7 @@ fn _bring_in(s Site, id, from str, was_off bool, fresh str) !base.Moved {
 		if unlike != "" { why = "veio desligado porque roda um programa próprio e ${unlike}; ligue em Plugins se confia nele" }
 	}
 	// a escolha entra antes da pasta: em nenhum momento ele está aqui e ligado
-	if why != "" { save_config(s, "disabled", JList(map(base.joined(filter(switched_off(s), x => x != id), [id]), x => JStr(x))))? }
+	if why != "" { save_config(s, "disabled", base.joined(filter(switched_off(s), x => x != id), [id]))? }
 	_without(s, id, () => {
 		win.make_dirs("${s.home}\\plugins")?
 		win.move(fresh, "${s.home}\\plugins\\${id}")?
@@ -108,23 +108,23 @@ fn take_data(s Site, from str, go fn(int) bool) ![]base.Moved {
 fn take_choices(s Site, from str) ![]base.Moved {
 	old := base.old_json(from + "\\plugins.json")?
 	out := []
-	mine := base.items_at(config(s), "servers")
-	urls := map(mine, x => base.text_at(x, "url"))
-	for x in base.items_at(old, "servers") {
-		u := server_url(base.text_at(x, "url")) catch _e { continue }
+	mine := config(s).servers or []
+	urls := map(mine, x => x.url or "")
+	for x in (old.servers or []) {
+		u := server_url(x.url or "") catch _e { continue }
 		if contains(urls, u) {
 			append(out, base.stayed(u, base.HERE_ALREADY))
 			continue
 		}
-		append(mine, JObj({"url": JStr(u)}))
+		append(mine, {"url": u})
 		append(urls, u)
 		append(out, base.came(u, "servidor de equipe"))
 	}
-	if any(out, m => m.done) { save_config(s, "servers", JList(mine))? }
-	if json_get(config(s), "disabled") == none {
+	if any(out, m => m.done) { save_config(s, "servers", mine)? }
+	if config(s).disabled == none {
 		off := filter(base.texts_at(old, "disabled"), id => win.regular("${s.dir}\\plugins\\${id}\\plugin.json"))
 		if len(off) > 0 {
-			save_config(s, "disabled", JList(map(off, x => JStr(x))))?
+			save_config(s, "disabled", off)?
 			load(s, false, "")
 			base.add(out, map(off, x => base.came(x, "continua desligado")))
 		}

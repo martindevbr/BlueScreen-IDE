@@ -11,7 +11,7 @@ import "../win"
 // Onde a IDE está, para quem abre e atende plugins. `light`: a janela de um documento só, que não abre servidores.
 struct Site { version str  dir str  home str  port int  token str  hub hub.Hub  light bool }
 
-struct Plugin { id str  order float  dir str  user bool  json Json  broken str }
+struct Plugin { id str  order float  dir str  user bool  json Dyn  broken str }
 
 // o que saiu da pasta do programa e hoje vem da loja
 const RETIRED = ["agents", "qautils", "iamaker", "navegador"]
@@ -28,17 +28,17 @@ fn safe_rel(p str) bool {
 	return all(split(p, "/"), c => (c != "" && !ends_with(c, ".") && !ends_with(c, " ") && all(bytes(c), x => (x >= 32 && x != 127 && !contains("*?\"<>|", chr(x))))))
 }
 
-fn config(s Site) Json {
-	return JObj(base.kept_map(s.home, "${s.home}\\plugins.json") or make(map[str]Json))
+fn config(s Site) Dyn {
+	return base.kept_map(s.home, "${s.home}\\plugins.json") or make(map[str]Dyn)
 }
 
 fn switched_off(s Site) []str { return base.texts_at(config(s), "disabled") }
 
-fn save_config(s Site, key str, value Json) ! {
+fn save_config(s Site, key str, value Dyn) ! {
 	file := "${s.home}\\plugins.json"
 	c := base.json_file(s.home, file, 409)?
 	c[key] = value
-	base.keep(file, json_text(JObj(c)))?
+	base.keep(file, json_encode(c))?
 }
 
 // Na ordem em que carregam, sem olhar as dependências.
@@ -48,7 +48,7 @@ fn find_plugins(s Site) []Plugin {
 		for e in win.list(dir) {
 			at := "${dir}\\${e.name}"
 			if !e.dir || !win.regular(at + "\\plugin.json") || (rank == 0 && contains(RETIRED, e.name)) { continue }
-			p := Plugin{id: e.name, order: 999.0, dir: at, user: rank == 1, json: JNull}
+			p := Plugin{id: e.name, order: 999.0, dir: at, user: rank == 1, json: Dyn{}}
 			_read_manifest(p) catch why { p.broken = why }
 			found[p.id] = p
 		}
@@ -61,21 +61,21 @@ fn find_plugins(s Site) []Plugin {
 
 fn _read_manifest(p Plugin) ! {
 	p.json = parse_loose(win.read_all_of(p.dir + "\\plugin.json")?) catch why { fail "plugin.json inválido: ${why}" }
-	id := trim(base.text_at(p.json, "id"))
+	id := trim(p.json.id or "")
 	if id != "" {
 		if !valid_id(id) { fail "id de plugin inválido: \"${id}\"" }
 		p.id = id
 	}
-	p.order = base.number_at(p.json, "order") or 100.0
+	p.order = p.json.order or 100.0
 }
 
 // JSON que pode começar com a marca do UTF-8, como o Bloco de Notas grava.
-fn parse_loose(t str) !Json {
-	if starts_with(t, "\xef\xbb\xbf") { return json_parse(t[3..])? }
-	return json_parse(t)?
+fn parse_loose(t str) !Dyn {
+	if starts_with(t, "\xef\xbb\xbf") { return json_decode[Dyn](t[3..])? }
+	return json_decode[Dyn](t)?
 }
 
-fn read_json(path str) Json { return parse_loose(win.read_all_of(path) or "null") or JNull }
+fn read_json(path str) Dyn { return parse_loose(win.read_all_of(path) or "null") or Dyn{} }
 
 // Quem depende de outro vem depois dele; num círculo, a ordem é a de sempre e a conferência de cada um acusa.
 fn in_order(list []Plugin) []Plugin {
@@ -99,9 +99,9 @@ fn in_order(list []Plugin) []Plugin {
 // Gancho do núcleo -> rota do plugin, em ordem alfabética.
 fn hooks_of(p Plugin) map[str]str {
 	out := {}
-	h := json_get(p.json, "hooks") or JNull
+	h := p.json.hooks
 	for k in base.names_at(p.json, "hooks") {
-		r := base.text_at(h, k)
+		r := h[k] or ""
 		if starts_with(r, "/") { r = r[1..] }
 		if starts_with(r, "api/") { r = r[4..] }
 		if r != "" { out[k] = r }
@@ -112,8 +112,8 @@ fn hooks_of(p Plugin) map[str]str {
 const IMAGES = ["svg:image/svg+xml", "png:image/png", "jpg:image/jpeg", "jpeg:image/jpeg", "webp:image/webp"]
 
 // O nome do arquivo do ícone: o que o plugin.json diz, ou icon.svg e icon.png quando existem.
-fn icon_name(j Json, there fn(str) bool) str {
-	name := base.slashes(trim(base.text_at(j, "icon")))
+fn icon_name(j Dyn, there fn(str) bool) str {
+	name := base.slashes(trim(j.icon or ""))
 	for f in ["icon.svg", "icon.png"] {
 		if name == "" && there(f) { name = f }
 	}
@@ -137,15 +137,15 @@ fn _icon(p Plugin) ?str {
 }
 
 // As listas de configurações e de segredos pedidos: só o que tem `key`.
-fn keyed(j Json, key str) []Json { return filter(base.items_at(j, key), x => base.text_at(x, "key") != "") }
+fn keyed(j Dyn, key str) []Dyn { return filter(j[key] or [], x => (x.key or "") != "") }
 
 fn has_ui(p Plugin) bool { return win.regular(p.dir + "\\ui.js") || win.regular(p.dir + "\\style.css") }
 
-struct _Status { id str  name str  version str  description str  author str  kind str  path str  enabled bool  error ?str  ui bool  server bool  order float  requires []str  routes []str  hooks map[str]str  origin Json  user bool  icon ?str  settings []Json  data_dir str  vaultKeys []Json }
+struct _Status { id str  name str  version str  description str  author str  kind str  path str  enabled bool  error ?str  ui bool  server bool  order float  requires []str  routes []str  hooks map[str]str  origin Dyn  user bool  icon ?str  settings []Dyn  data_dir str  vaultKeys []Dyn }
 
 // Como o plugin está, para a página.
 fn status_json(s Site, p Plugin, on bool, why str, routes []str) str {
-	x := _Status{id: p.id, name: base.text_or(p.json, "name", p.id), version: base.text_or(p.json, "version", "0.0.0"), description: base.text_at(p.json, "description"), author: base.text_at(p.json, "author"), kind: "ui", path: p.dir, enabled: on, ui: on && why == "" && has_ui(p), server: has_server(s, p), order: p.order, requires: base.texts_at(p.json, "requires"), routes: routes, hooks: hooks_of(p), origin: read_json(p.dir + "\\.origin.json"), user: p.user, icon: _icon(p), settings: keyed(p.json, "settings"), data_dir: data_dir(s, p.id), vaultKeys: keyed(p.json, "vault")}
+	x := _Status{id: p.id, name: base.text_or(p.json, "name", p.id), version: base.text_or(p.json, "version", "0.0.0"), description: p.json.description or "", author: p.json.author or "", kind: "ui", path: p.dir, enabled: on, ui: on && why == "" && has_ui(p), server: has_server(s, p), order: p.order, requires: base.texts_at(p.json, "requires"), routes: routes, hooks: hooks_of(p), origin: read_json(p.dir + "\\.origin.json"), user: p.user, icon: _icon(p), settings: keyed(p.json, "settings"), data_dir: data_dir(s, p.id), vaultKeys: keyed(p.json, "vault")}
 	if x.server { x.kind = "process" }
 	if on { x.error = base.opt(why) }
 	return base.json(x)
@@ -164,7 +164,7 @@ test "manifestos" {
 	assert valid_id("sheets") && !valid_id("-x") && !valid_id("a/b") && !valid_id("")
 	assert safe_rel("ui.js") && safe_rel("lib/a b.js")
 	for bad in ["../x", "/x", "a\\b", "C:/x", "a//b", "a/./b", "a/b.", "a/b ", "a/<b", "", "a\nb"] { assert !safe_rel(bad) }
-	mk := fn(id str, requires str) Plugin { return Plugin{id: id, json: json_parse("{\"requires\":[${requires}],\"hooks\":{\"lint\":\"/api/x/y\",\"n\":3}}") or JNull} }
+	mk := fn(id str, requires str) Plugin { return Plugin{id: id, json: json_decode[Dyn]("{\"requires\":[${requires}],\"hooks\":{\"lint\":\"/api/x/y\",\"n\":3}}") or Dyn{}} }
 	ids := fn(l []Plugin) str { return join(map(in_order(l), p => p.id), " ") }
 	assert ids([mk("a", "\"c\""), mk("b", "\"a\""), mk("c", "")]) == "c a b"
 	assert ids([mk("a", "\"b\""), mk("b", "\"a\""), mk("c", "\"nada\"")]) == "c a b"

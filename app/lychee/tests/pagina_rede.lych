@@ -24,7 +24,7 @@ fn _network(x Ide) ! {
 	assert longan.get[bool](p, "!document.querySelector('#netToggle').classList.contains('on') && document.querySelector('#netInfo').hidden")?
 	longan.click(p, "#netToggle")?
 	longan.wait_for(p, "#netInfo")?
-	n := json_decode[_Net](json_text(from_pc(x, "network", "")?))?
+	n := json_decode[_Net](json_encode(from_pc(x, "network", "")?))?
 	for u in n.urls { if !contains(u.url, "//127.0.0.1:") { fail "a rede de verdade: ${u.url}" } }
 	longan.until(p, "o PIN e a impressão na tela", "document.querySelector('#netPin').textContent === '${n.pin}' && document.querySelector('#netPrint').textContent === ${json_quote(n.print)} && document.querySelector('#netClear').hidden")?
 	longan.fits(p, "#netPop")?
@@ -66,17 +66,17 @@ fn _network(x Ide) ! {
 	// os eventos de um plugin que atende pela rede chegam aqui também
 	longan.eval(p, "window.got = []; window.E = new EventSource('/api/corrente/eventos'); E.onmessage = m => got.push(m.data); 1")?
 	longan.until(p, "três eventos no aparelho", "got.length >= 3 && got[0] === 'ação 0'")?
-	assert json_text(from_pc(x, "corrente/abertas", "")?) == "{\"abertas\":1}"
+	assert json_encode(from_pc(x, "corrente/abertas", "")?) == "{\"abertas\":1}"
 
 	// daqui em diante a rede fecha: o que a página ainda fosse buscar falharia com razão
 	assert longan.errors(p)? == []
-	id := json_decode[_Sessions](json_text(from_pc(x, "network/sessions", "")?))?.sessions[0].id
+	id := json_decode[_Sessions](json_encode(from_pc(x, "network/sessions", "")?))?.sessions[0].id
 	from_pc(x, "network/sessions", json_encode({"revoke": id}))?
 	longan.eval(p, "api('projects').catch(() => 0)")?
 	longan.wait_for(p, "#login")?
 	// a página continua ali, e quem corta a corrente é o núcleo
 	for i in 0..50 {
-		if json_text(from_pc(x, "corrente/abertas", "")?) == "{\"abertas\":0}" { break }
+		if json_encode(from_pc(x, "corrente/abertas", "")?) == "{\"abertas\":0}" { break }
 		if i == 49 { fail "a corrente continua depois de a sessão acabar" }
 		sleep(200)
 	}

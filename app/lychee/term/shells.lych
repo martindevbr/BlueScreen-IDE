@@ -46,25 +46,25 @@ fn _visual_studio(out []Shell) {
 
 fn _windows_terminal(out []Shell) {
 	for f in ["Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState", "Packages\\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\\LocalState", "Microsoft\\Windows Terminal"] {
-		j := json_parse(plain_json(win.read_all_of(_expand("%LOCALAPPDATA%\\${f}\\settings.json")) or "")) or continue
+		j := json_decode[Dyn](plain_json(win.read_all_of(_expand("%LOCALAPPDATA%\\${f}\\settings.json")) or "")) or continue
 		for p in _profiles(j) {
-			name := base.text_at(p, "name")
-			line := base.text_at(p, "commandline")
-			if base.flag_at(p, "hidden") || name == "" || line == "" { continue }
+			name := p.name or ""
+			line := p.commandline or ""
+			if p.hidden == true || name == "" || line == "" { continue }
 			parts := split_line(_expand(line))
 			if len(parts) == 0 { continue }
 			program := win.which(parts[0])
 			if program == "" { continue }
 			args := parts[1..]
 			if any(out, s => (lower(base.file_name(s.program)) == lower(base.file_name(program)) && (len(args) == 0 || s.args == args))) { continue }
-			id := "wt:${base.opt(base.text_at(p, "guid")) or name}"
+			id := "wt:${base.opt(p.guid or "") or name}"
 			if !any(out, s => s.id == id) { append(out, Shell{id: id, name: name, program: program, args: args, kind: "wt"}) }
 		}
 	}
 }
 
 // Os perfis: uma lista, ou o campo "list" dela nas versões novas.
-fn _profiles(j Json) []Json { return base.joined(base.items_at(j, "profiles"), base.items_at(json_get(j, "profiles") or JNull, "list")) }
+fn _profiles(j Dyn) []Dyn { return base.joined(j.profiles or [], j.profiles.list or []) }
 
 // %NOME% trocado pela variável, quando ela existe.
 fn _expand(s str) str {

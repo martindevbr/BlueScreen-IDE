@@ -9,16 +9,16 @@ import "../plugins"
 import "../rede"
 
 fn _flow_plugins(app App) []automator.Plugin {
-	list := json_parse("{\"all\":${plugins.list_json(site(app))}}") or JNull
-	on := filter(base.items_at(list, "all"), p => base.flag_at(p, "enabled") && base.text_at(p, "error") == "")
-	return map(on, p => automator.Plugin{id: base.text_at(p, "id"), name: base.text_at(p, "name"), dir: base.text_at(p, "path"), data: base.text_at(p, "data_dir")})
+	list := json_decode[Dyn]("{\"all\":${plugins.list_json(site(app))}}") or Dyn{}
+	on := filter(list.all or [], p => p.enabled == true && (p.error or "") == "")
+	return map(on, p => automator.Plugin{id: p.id or "", name: p.name or "", dir: p.path or "", data: p.data_dir or ""})
 }
 
 // O que o Automator pede à IDE.
 fn _shell_of(app App) automator.Shell {
 	v := vault_of(app)
 	return automator.Shell{
-		fetch: (plugin str, request str) => plugins.fetch_json(plugins.Caller{site: site(app), vault: v, plugin: plugin}, json_parse(request)?, app.version)?,
+		fetch: (plugin str, request str) => plugins.fetch_json(plugins.Caller{site: site(app), vault: v, plugin: plugin}, json_decode[Dyn](request)?, app.version)?,
 		secret: (plugin str, name str, program str) => _secret_for(v, plugin, name, program)?,
 		lan: (on bool) => _lan_of(app, on)?,
 		notify: (title str, text str) => notify(app, title, text),

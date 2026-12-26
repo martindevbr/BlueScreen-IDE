@@ -60,7 +60,7 @@ fn _running(pids str) str {
 fn _settings(r Req) !str {
 	file := "${r.app.home}\\settings.json"
 	if is_post(r) {
-		base.keep(file, json_text(body_json(r)?))?
+		base.keep(file, json_encode(body_json(r)?))?
 		return "{\"saved\":true}"
 	}
 	text := base.kept(r.app.home, file) or ""

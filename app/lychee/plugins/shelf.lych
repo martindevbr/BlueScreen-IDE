@@ -18,7 +18,7 @@ const _MOST_REPO = 536870912
 struct File { path str  size int }
 
 // `top`: a pasta que o GitHub põe por fora de tudo no zip.
-struct Pack { id str  json Json  files []File }
+struct Pack { id str  json Dyn  files []File }
 
 struct Shelf { root str  zip ?Zip  top str  packs []Pack  stale str }
 
@@ -148,10 +148,10 @@ fn _packs(x Shelf, found map[str][]File) {
 	ids := keys(found)
 	sort_strs(ids)
 	for id in ids {
-		k := Pack{id: id, files: found[id], json: JNull}
+		k := Pack{id: id, files: found[id], json: Dyn{}}
 		sort_by(k.files, f => f.path)
 		k.json = parse_loose(shelf_read(x, k, "plugin.json") or "") or continue
-		if trim(base.text_at(k.json, "id")) == id { append(x.packs, k) }
+		if trim(k.json.id or "") == id { append(x.packs, k) }
 	}
 }
 

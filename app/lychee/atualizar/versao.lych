@@ -32,8 +32,8 @@ fn is_local(u str) bool { return starts_with(u, "http://127.0.0.1:") }
 
 fn source_of(dir str) !Source {
 	text := win.read_all_of("${dir}\\${SOURCE}") or fail "Esta instalação ainda não tem de onde se atualizar."
-	j := json_parse(text) or fail "${SOURCE} está estragado."
-	s := Source{address: base.text_at(j, "endereco"), key: base.text_at(j, "chave")}
+	j := json_decode[Dyn](text) or fail "${SOURCE} está estragado."
+	s := Source{address: j.endereco or "", key: j.chave or ""}
 	if !address_ok(s.address) { fail "O endereço de atualização precisa ser https." }
 	k := hex_decode(s.key) or []
 	if len(k) != 65 || k[0] != 4 { fail "Falta a chave pública das atualizações; nada é instalado sem ela." }
@@ -71,35 +71,30 @@ fn newer(a, b str) bool {
 fn version_ok(v str) bool { return v != "" && len(v) <= 40 && is_digit(v[0]) && all(bytes(v), c => (is_letter(c) || is_digit(c) || c == '.' || c == '-')) }
 
 fn read_offer(text, here str, local bool) !Offer {
-	j := json_parse(text) catch e { fail "a resposta não é JSON" }
-	tag := base.text_at(j, "tag_name")
+	j := json_decode[Dyn](text) catch e { fail "a resposta não é JSON" }
+	tag := j.tag_name or ""
 	v := tag
 	if starts_with(v, "v") { v = v[1..] }
 	if !version_ok(v) { fail "a publicação não tem uma versão válida" }
-	o := Offer{version: v, tag: tag, newer: newer(v, here), published: base.text_at(j, "published_at")}
+	o := Offer{version: v, tag: tag, newer: newer(v, here), published: j.published_at or ""}
 	name := ""
-	files := json_get(j, "assets") or JNull
-	match files {
-		JList(list) {
-			for a in list {
-				n := base.text_at(a, "name")
-				if name == "" && ends_with(n, _PACKAGE) {
-					name = n
-					o.url = base.text_at(a, "browser_download_url")
-					o.size = int(min(1000000000000.0, max(0.0, base.number_at(a, "size") or 0.0)))
-				}
-			}
-			for a in list {
-				if name != "" && base.text_at(a, "name") == name + _SIGNATURE { o.sign_url = base.text_at(a, "browser_download_url") }
-			}
+	files := j.assets or []
+	for a in files {
+		n := a.name or ""
+		if name == "" && ends_with(n, _PACKAGE) {
+			name = n
+			o.url = a.browser_download_url or ""
+			o.size = min(1000000000000, max(0, a.size or 0))
 		}
-		else { }
+	}
+	for a in files {
+		if name != "" && a.name == name + _SIGNATURE { o.sign_url = a.browser_download_url or "" }
 	}
 	if name == "" { fail "${tag} não tem o pacote para Windows" }
 	for u in [o.url, o.sign_url] {
 		if u != "" && !(starts_with(u, "https://") || (local && is_local(u))) { fail "a publicação aponta para um endereço que não é https" }
 	}
-	for l in lines(base.text_at(j, "body")) {
+	for l in lines(j.body or "") {
 		t := trim(l)
 		if starts_with(t, "- ") && len(o.notes) < 100 { append(o.notes, t[2..]) }
 	}

@@ -143,11 +143,9 @@ fn _probe(app App, typed str) !str {
 	// quem atende com TLS manda o endereço de volta com https; o certificado é o navegador que mostra à pessoa
 	at := (a.headers["location"] or "")
 	if a.status == 308 && starts_with(at, "https" + url[4..] + "/") { return "{\"url\":${base.quote("https" + url[4..])},\"authed\":false}" }
-	j := json_parse(a.body) or JNull
-	match json_get(j, "remote") or JNull {
-		JBool(b) { return "{\"url\":${base.quote(url)},\"authed\":${base.flag_at(j, "authed")}}" }
-		else { fail base.oops(502, "${url} respondeu, mas não é um BlueScreen") }
-	}
+	j := json_decode[Dyn](a.body) or Dyn{}
+	if j.remote != true && j.remote != false { fail base.oops(502, "${url} respondeu, mas não é um BlueScreen") }
+	return "{\"url\":${base.quote(url)},\"authed\":${j.authed == true}}"
 }
 
 struct _Beacon { bs str  id str  host str  port int  project ?str  v str  tls bool }
@@ -265,7 +263,7 @@ fn _login(req Request, app App, ip str) Response {
 	if req.method != "POST" { return refuse(405, "POST") }
 	body := rede.body_of(req) or ""
 	if len(body) > 200 { return refuse(413, "corpo grande demais") }
-	pin := base.text_at(json_parse(body) or JNull, "pin")
+	pin := (json_decode[Dyn](body) or Dyn{}).pin or ""
 	e := rede.enter(app.hub, pin, ip)
 	if e.wait > 0 { return refuse(429, "Muitas tentativas. Tente de novo em ${e.wait} s.") }
 	if e.sid == "" {

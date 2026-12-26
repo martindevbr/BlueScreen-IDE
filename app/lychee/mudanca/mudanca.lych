@@ -57,14 +57,14 @@ fn _size(dir str) int { return fold(win.list(dir), 0, fn(n int, e win.Entry) int
 // O que há de cada coisa no antigo, em palavras; "" quando não há nada.
 fn _there(m Move, key str) !str {
 	f := m.old.from
-	if key == "settings" { return _count(len(base.fields(base.old_json(f + "\\settings.json")?)), "ajuste", "ajustes") }
+	if key == "settings" { return _count(len(base.old_json(f + "\\settings.json")? or {}), "ajuste", "ajustes") }
 	if key == "page" {
 		if win.folder(m.old.profile) { return "guardado na janela" }
 		return ""
 	}
 	if key == "choices" {
 		j := base.old_json(f + "\\plugins.json")?
-		return _count(len(base.items_at(j, "servers")) + len(base.texts_at(j, "disabled")), "escolha", "escolhas")
+		return _count(len(j.servers or []) + len(base.texts_at(j, "disabled")), "escolha", "escolhas")
 	}
 	if key == "data" { return _count(len(win.list(f + "\\plugin-data")), "plugin", "plugins") }
 	if key == "plugins" { return _count(len(plugins.old_plugins(f)), "plugin", "plugins") }
@@ -77,11 +77,11 @@ fn _there(m Move, key str) !str {
 		if win.regular(f + "\\sdks.json") || win.regular(f + "\\tools.json") { return "só as escolhas" }
 		return ""
 	}
-	if key == "deps" { return _count(len(base.fields(base.old_json(f + "\\deps-ignore.json")?)), "projeto", "projetos") }
+	if key == "deps" { return _count(len(base.old_json(f + "\\deps-ignore.json")? or {}), "projeto", "projetos") }
 	j := base.old_json(f + "\\automation.json")?
-	if key == "flows" { return _count(len(base.items_at(j, "flows")), "fluxo", "fluxos") }
-	if key == "agenda" { return _count(len(base.items_at(j, "events")), "compromisso", "compromissos") }
-	return _count(len(base.items_at(j, "runs")), "execução", "execuções")
+	if key == "flows" { return _count(len(j.flows or []), "fluxo", "fluxos") }
+	if key == "agenda" { return _count(len(j.events or []), "compromisso", "compromissos") }
+	return _count(len(j.runs or []), "execução", "execuções")
 }
 
 fn _count(n int, one, many str) str {
@@ -105,7 +105,7 @@ fn _size_text(n int) str {
 struct _Row { key str  title str  what str  there str  why str }
 
 // `gone`: este BlueScreen entrou no lugar do antigo, que não existe mais.
-struct _State { from str  gone bool  open bool  items []_Row  asleep int  done Json }
+struct _State { from str  gone bool  open bool  items []_Row  asleep int  done Dyn }
 
 // O antigo está aberto: a janela dele segura o perfil, e o programa aparece entre os que rodam. Copiar assim pode trazer
 // um arquivo pela metade.
@@ -125,7 +125,7 @@ fn state_json(m Move) str {
 		if p[0] == "flows" && instalar.inherited(m.site.home) { r.what = "os ligados continuam ligados" }
 		if r.there != "" || r.why != "" { append(rows, r) }
 	}
-	return base.json(_State{from: m.old.from, gone: instalar.inherited(m.site.home), open: is_open(m.old), items: rows, asleep: len(automator.asleep(m.desk)), done: json_parse(base.kept_quietly(_record(m.site.home))) or JNull})
+	return base.json(_State{from: m.old.from, gone: instalar.inherited(m.site.home), open: is_open(m.old), items: rows, asleep: len(automator.asleep(m.desk)), done: json_decode[Dyn](base.kept_quietly(_record(m.site.home))) or Dyn{}})
 }
 
 // Se há de onde trazer e ainda não se trouxe nem se recusou: a tela de boas-vindas oferece.
@@ -155,7 +155,7 @@ fn bring(m Move, key str) !Brought {
 			b.list = [_folder(at, automator.browser_dir(m.desk.file), "perfil do navegador", _pace(m, filter([at], _d => len(win.list(automator.browser_dir(m.desk.file))) == 0))?)]
 		}
 		"sdks" { b.list = _kits(m)? }
-		"deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.fields(base.old_json(f + "\\deps-ignore.json")?))?, k => base.came(k, "")) }
+		"deps" { b.list = map(base.fill_in(m.site.home, m.site.home + "\\deps-ignore.json", base.old_json(f + "\\deps-ignore.json")? or {})?, k => base.came(k, "")) }
 		else { fail base.oops(400, "não sei trazer \"${key}\"") }
 	}
 	_done_pacing(m)
@@ -175,8 +175,8 @@ fn _write_down(m Move, b Brought) {
 	base.note(home, "mudança: ${b.key}: ${n} de ${all_} vieram de ${m.old.from}")
 	done := base.json_file(home, _record(home), 500) catch _e { return }
 	delete(done, "refused")
-	done[b.key] = JObj({"at": JNum(float(unix_time()) * 1000.0), "came": JNum(float(n)), "of": JNum(float(all_))})
-	base.keep(_record(home), json_text(JObj(done))) catch e { base.note(home, "mudanca.json: ${e}") }
+	done[b.key] = {"at": float(unix_time()) * 1000.0, "came": n, "of": all_}
+	base.keep(_record(home), json_encode(done)) catch e { base.note(home, "mudanca.json: ${e}") }
 }
 
 // Sem o antigo não há quem rode os mesmos fluxos: os ligados chegam ligados.
@@ -191,7 +191,7 @@ fn _flows(m Move, file str) ![]base.Moved {
 }
 
 fn _settings(m Move) ![]base.Moved {
-	old := base.fields(base.old_json(m.old.from + "\\settings.json")?)
+	old := base.old_json(m.old.from + "\\settings.json")? or {}
 	new := base.fill_in(m.site.home, m.site.home + "\\settings.json", old)?
 	return map(keys(old), fn(k str) base.Moved {
 		if contains(new, k) { return base.came(k, "vale quando a IDE abrir de novo") }
@@ -260,7 +260,7 @@ fn _kits(m Move) ![]base.Moved {
 	for t in filter(win.list(from + "\\tools"), e => (e.dir && !e.link)) { append(dirs, _Dir{from: "${from}\\tools\\${t.name}", to: "${home}\\tools\\${t.name}", name: t.name}) }
 	go := _pace(m, map(filter(dirs, d => len(win.list(d.to)) == 0), d => d.from))?
 	out := map(dirs, d => _folder(d.from, d.to, d.name, go))
-	chosen := base.fields(_here(base.old_json(from + "\\sdks.json")?, from, home))
+	chosen := _here(base.old_json(from + "\\sdks.json")?, from, home) or {}
 	base.add(out, map(base.fill_in(home, home + "\\sdks.json", chosen)?, k => base.came(k, "o escolhido")))
 	base.add(out, _own_tools(m)?)
 	kits.apply_path(m.site.hub, home, true)
@@ -270,13 +270,13 @@ fn _kits(m Move) ![]base.Moved {
 
 fn _own_tools(m Move) ![]base.Moved {
 	file := m.site.home + "\\tools.json"
-	old := base.items_at(JObj({"l": _here(base.old_json(m.old.from + "\\tools.json")?, m.old.from, m.site.home)}), "l")
+	old := ({"l": _here(base.old_json(m.old.from + "\\tools.json")?, m.old.from, m.site.home)}).l or []
 	if len(old) == 0 { return [] }
-	mine := base.items_at(JObj({"l": base.old_json(file)?}), "l")
-	ids := map(mine, x => base.text_at(x, "id"))
+	mine := ({"l": base.old_json(file)?}).l or []
+	ids := map(mine, x => x.id or "")
 	out := []
 	for t in old {
-		id := base.text_at(t, "id")
+		id := t.id or ""
 		if contains(ids, id) {
 			append(out, base.stayed(id, base.HERE_ALREADY))
 			continue
@@ -284,27 +284,16 @@ fn _own_tools(m Move) ![]base.Moved {
 		append(mine, t)
 		append(out, base.came(id, "ferramenta sua"))
 	}
-	if any(out, x => x.done) { base.keep(file, json_text(JList(mine)))? }
+	if any(out, x => x.done) { base.keep(file, json_encode(mine))? }
 	return out
 }
 
 // Os caminhos que apontavam para dentro da pasta antiga passam a apontar para a cópia daqui.
-fn _here(j Json, from, home str) Json {
-	match j {
-		JStr(s) {
-			t := replace(s, "/", "\\")
-			if starts_with(lower(t), lower(from) + "\\") {
-				// o que não veio continua apontando para o antigo, que ainda está lá
-				if win.exists(home + t[len(from)..]) { return JStr(home + t[len(from)..]) }
-			}
-			return j
-		}
-		JList(xs) { return JList(map(xs, x => _here(x, from, home))) }
-		JObj(o) {
-			out := {}
-			for k, v in o { out[k] = _here(v, from, home) }
-			return JObj(out)
-		}
-		else { return j }
-	}
+fn _here(j Dyn, from, home str) Dyn {
+	t := replace(j or "", "/", "\\")
+	// o que não veio continua apontando para o antigo, que ainda está lá
+	if starts_with(lower(t), lower(from) + "\\") && win.exists(home + t[len(from)..]) { return home + t[len(from)..] }
+	if len(j or []) > 0 { return map(j or [], x => _here(x, from, home)) }
+	for k, x in (j or {}) { j[k] = _here(x, from, home) }
+	return j
 }

@@ -13,13 +13,13 @@ const _API = "https://api.github.com/repos/martindevbr/BlueScreen-Plugins/commit
 
 struct _Told { id str  body str  link str }
 
-fn authors(s Site, x Shelf) map[str]Json {
+fn authors(s Site, x Shelf) map[str]Dyn {
 	if x.root != "" { return _by_git(x) }
 	file := _cache(s) + "\\authors.json"
 	saved := read_json(file)
-	have := base.fields_at(saved, "plugins")
+	have := saved.plugins or {}
 	tag := etag_of(s)
-	same := tag != "" && base.text_at(saved, "etag") == tag
+	same := tag != "" && (saved.etag or "") == tag
 	want := filter(map(x.packs, k => k.id), id => !same || !has(have, id))
 	if len(want) == 0 { return have }
 	until := time_ms() + 12000
@@ -33,25 +33,25 @@ fn authors(s Site, x Shelf) map[str]Json {
 	got := 0
 	for t in first {
 		last := _first_of(t.body)
-		if last == JNull { continue }
+		if last == none { continue }
 		n := last_page(t.link)
 		one := last
 		if n > 1 {
-			one = JNull
+			one = Dyn{}
 			for o in oldest {
 				if o.id == t.id { one = _first_of(o.body) }
 			}
 		}
-		if one == JNull { continue }
+		if one == none { continue }
 		got += 1
-		have[t.id] = JObj({"first": _person(one), "last": _person(last), "commits": JNum(float(n))})
+		have[t.id] = {"first": _person(one), "last": _person(last), "commits": n}
 	}
 	for id in keys(have) {
 		if pack_of(x, id) == none { delete(have, id) }
 	}
 	// só vale como em dia quando todos responderam; o que faltou é pedido na próxima vez
 	if got < len(want) { tag = "" }
-	win.save(file, json_text(JObj({"etag": JStr(tag), "plugins": JObj(have)}))) catch e { }
+	win.save(file, json_encode({"etag": tag, "plugins": have})) catch e { }
 	return have
 }
 
@@ -90,38 +90,33 @@ fn last_page(link str) int {
 	return 1
 }
 
-fn _first_of(body str) Json {
-	match json_parse(body) or JNull {
-		JList(xs) {
-			if len(xs) > 0 { return xs[0] }
-		}
-		else { }
-	}
-	return JNull
+fn _first_of(body str) Dyn {
+	list := json_decode[[]Dyn](body) or []
+	if len(list) == 0 { return Dyn{} }
+	return list[0]
 }
 
-fn _person(c Json) Json {
-	author := json_get(json_get(c, "commit") or JNull, "author") or JNull
-	user := json_get(c, "author") or JNull
-	sha := base.text_at(c, "sha")
-	return JObj({"name": _field(author, "name"), "login": _field(user, "login"), "avatar": _field(user, "avatar_url"), "date": _field(author, "date"), "sha": JStr(sha[..min(7, len(sha))])})
+fn _person(c Dyn) Dyn {
+	author := c.commit.author
+	sha := c.sha or ""
+	return {"name": author.name, "login": c.author.login, "avatar": c.author.avatar_url, "date": author.date, "sha": sha[..min(7, len(sha))]}
 }
 
-fn _by_git(x Shelf) map[str]Json {
+fn _by_git(x Shelf) map[str]Dyn {
 	out := {}
 	for k in x.packs {
 		t := vcs.git(x.root, ["log", "--format=%an%x09%aI%x09%h", "--", "plugins/${k.id}"])
 		l := filter(lines(t.out), l => l != "")
 		if len(l) == 0 { continue }
-		out[k.id] = JObj({"first": _line(l[len(l) - 1]), "last": _line(l[0]), "commits": JNum(float(len(l)))})
+		out[k.id] = {"first": _line(l[len(l) - 1]), "last": _line(l[0]), "commits": len(l)}
 	}
 	return out
 }
 
-fn _line(l str) Json {
+fn _line(l str) Dyn {
 	p := split(l, "\t")
-	if len(p) < 3 { return JNull }
-	return JObj({"name": JStr(p[0]), "date": JStr(p[1]), "sha": JStr(p[2])})
+	if len(p) < 3 { return Dyn{} }
+	return {"name": p[0], "date": p[1], "sha": p[2]}
 }
 
 test "páginas de commits" {

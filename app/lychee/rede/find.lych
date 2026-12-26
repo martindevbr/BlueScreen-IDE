@@ -44,14 +44,14 @@ fn found_json(h hub.Hub, me, host str, port int) str {
 	if state == none { spawn(_listen, h, host, port) }
 	list := []
 	for x in (json_decode[[]_Seen](hub.get(h, _HEARD) or "[]") or []) {
-		j := json_parse(x.text) or continue
-		p := int(base.number_at(j, "port") or 0.0)
-		if base.text_at(j, "bs") != "bluescreen" || base.text_at(j, "id") == me || p < 1 || p > 65535 { continue }
+		j := json_decode[Dyn](x.text) or continue
+		p := j.port or 0
+		if j.bs != "bluescreen" || (j.id or "") == me || p < 1 || p > 65535 { continue }
 		name := "null"
-		if base.text_at(j, "project") != "" { name = base.quote(_short(base.text_at(j, "project"))) }
+		if (j.project or "") != "" { name = base.quote(_short(j.project or "")) }
 		way := "http"
-		if base.flag_at(j, "tls") { way = "https" }
-		append(list, base.object(["host", base.quote(_short(base.text_at(j, "host"))), "project", name, "version", base.quote(_short(base.text_at(j, "v"))), "url", base.quote("${way}://${x.ip}:${p}")]))
+		if j.tls == true { way = "https" }
+		append(list, base.object(["host", base.quote(_short(j.host or "")), "project", name, "version", base.quote(_short(j.v or "")), "url", base.quote("${way}://${x.ip}:${p}")]))
 	}
 	error := "null"
 	if why != "" { error = base.quote(why) }

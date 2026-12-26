@@ -38,14 +38,14 @@ fn _script(dir, rel str) Launch {
 
 // O campo `server` do plugin.json (um arquivo da pasta, ou {command, args}); sem ele, um server.* da pasta.
 fn launch_of(s Site, p Plugin) ?Launch {
-	named := base.slashes(trim(base.text_at(p.json, "server")))
+	named := base.slashes(trim(p.json.server or ""))
 	if named != "" {
 		if !safe_rel(named) { return Launch{failed: "server inválido no plugin.json: ${named}"} }
 		if !win.regular("${p.dir}\\${replace(named, "/", "\\")}") { return Launch{failed: "o servidor ${named} não está na pasta do plugin"} }
 		return _script(p.dir, named)
 	}
-	decl := json_get(p.json, "server") or JNull
-	command := base.text_at(decl, "command")
+	decl := p.json.server
+	command := decl.command or ""
 	if command != "" {
 		l := Launch{args: base.texts_at(decl, "args")}
 		if safe_rel(base.slashes(command)) && win.regular("${p.dir}\\${command}") { l.program = "${p.dir}\\${command}" } else { l.program = win.which(command) }
@@ -132,8 +132,8 @@ fn started(s Site, at Starting, until int) !Running {
 		stop_server(s, at.run)
 		fail why
 	}
-	j := json_parse(said) or JNull
-	at.run.port = int(base.number_at(j, "port") or 0.0)
+	j := json_decode[Dyn](said) or Dyn{}
+	at.run.port = j.port or 0
 	if at.run.port <= 0 || at.run.port > 65535 {
 		stop_server(s, at.run)
 		fail "o servidor do plugin não informou a porta"

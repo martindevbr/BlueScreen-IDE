@@ -12,58 +12,54 @@ import "../hub"
 import "../nativo"
 import "../win"
 
-fn _stored(s Site, id, name str) map[str]Json { return base.kept_map(s.home, _file(s, id, name)) or make(map[str]Json) }
+fn _stored(s Site, id, name str) map[str]Dyn { return base.kept_map(s.home, _file(s, id, name)) or make(map[str]Dyn) }
 
 fn _file(s Site, id, name str) str { return "${data_dir(s, id)}\\${name}" }
 
 // Lê, muda e grava um dos JSON, um por vez. null apaga a chave.
-fn _edit(s Site, path str, clear bool, changes map[str]Json) ! {
+fn _edit(s Site, path str, clear bool, changes map[str]Dyn) ! {
 	hub.alone(s.hub, "plugin-data:${lower(path)}", 15000, () => {
 		now := base.json_file(s.home, path, 500)?
-		if clear { now = make(map[str]Json) }
+		if clear { now = make(map[str]Dyn) }
 		for k, v in changes {
-			if v == JNull { delete(now, k) } else { now[k] = v }
+			if v == none { delete(now, k) } else { now[k] = v }
 		}
-		if ends_with(path, "secrets.json") { base.keep_only(path, json_text(JObj(now)))? } else { base.keep(path, json_text(JObj(now)))? }
+		if ends_with(path, "secrets.json") { base.keep_only(path, json_encode(now))? } else { base.keep(path, json_encode(now))? }
 		return true
 	})?
 }
 
 fn values_json(s Site, id str, key ?str) str {
 	all_ := _stored(s, id, "store.json")
-	if k := key { return "{\"value\":${json_text(all_[k] or JNull)}}" }
-	return "{\"values\":${json_text(JObj(all_))}}"
+	if k := key { return "{\"value\":${json_encode(all_[k] or Dyn{})}}" }
+	return "{\"values\":${json_encode(all_)}}"
 }
 
 // { key, value } | { values: {..} } (junta; null apaga) | { clear: true }
-fn save_values(s Site, id str, b Json) ! {
+fn save_values(s Site, id str, b Dyn) ! {
 	changes := {}
-	if json_get(b, "key") != none { changes[base.text_at(b, "key")] = json_get(b, "value") or JNull }
-	for k, v in base.fields_at(b, "values") { changes[k] = v }
-	_edit(s, _file(s, id, "store.json"), base.flag_at(b, "clear"), changes)?
+	if b.key != none { changes[b.key or ""] = b.value }
+	for k, v in (b.values or {}) { changes[k] = v }
+	_edit(s, _file(s, id, "store.json"), b.clear == true, changes)?
 }
 
 fn secret(s Site, id, key str) ?str {
 	kept := _stored(s, id, "secrets.json")[key] or return none
-	match kept {
-		JStr(t) {
-			sealed := base64_decode(t) or return none
-			b := nativo.unseal_bytes(sealed, id) or return none
-			text := str(b)
-			clipboard.wipe(b)
-			return text
-		}
-		else { return none }
-	}
+	if kept != (kept or "") { return none }
+	sealed := base64_decode(kept or "") or return none
+	b := nativo.unseal_bytes(sealed, id) or return none
+	text := str(b)
+	clipboard.wipe(b)
+	return text
 }
 
 // none apaga.
 fn save_secret(s Site, id, key str, value ?str) ! {
 	if key == "" { fail base.oops(400, "key obrigatório") }
-	sealed := JNull
+	sealed := Dyn{}
 	if v := value {
 		b := nativo.seal_bytes(bytes(v), id) or fail base.oops(500, "não deu para cifrar o segredo")
-		sealed = JStr(base64_encode(b))
+		sealed = base64_encode(b)
 	}
 	_edit(s, _file(s, id, "secrets.json"), false, {key: sealed})?
 }
@@ -74,12 +70,12 @@ fn secret_names(s Site, id str) []str {
 	return out
 }
 
-fn _schema(s Site, id str) []Json {
+fn _schema(s Site, id str) []Dyn {
 	p := plugin_of(s, id) or return []
 	return keyed(p.json, "settings")
 }
 
-fn _hidden(f Json) bool { return contains(["secret", "password"], base.text_at(f, "type")) }
+fn _hidden(f Dyn) bool { return contains(["secret", "password"], f.type or "") }
 
 // O padrão do plugin.json por baixo do que a pessoa salvou. Dos segredos só se diz se existem.
 fn settings_json(s Site, id str) str {
@@ -89,24 +85,24 @@ fn settings_json(s Site, id str) str {
 	set := {}
 	schema := _schema(s, id)
 	for f in schema {
-		k := base.text_at(f, "key")
-		if _hidden(f) { set[k] = JBool(contains(there, k)) } else { values[k] = saved[k] or json_get(f, "default") or JNull }
+		k := f.key or ""
+		if _hidden(f) { set[k] = contains(there, k) } else { values[k] = saved[k] or (f.default or Dyn{}) }
 	}
-	return json_text(JObj({"schema": JList(schema), "values": JObj(values), "secretSet": JObj(set)}))
+	return json_encode({"schema": schema, "values": values, "secretSet": set})
 }
 
 // Só o que o plugin.json declara. Num campo secreto, texto vazio deixa como está.
-fn save_settings(s Site, id str, b Json) ! {
-	given := json_get(b, "values") or JNull
+fn save_settings(s Site, id str, b Dyn) ! {
+	given := b.values
 	plain := {}
 	for f in _schema(s, id) {
-		k := base.text_at(f, "key")
-		v := json_get(given, k) or continue
+		k := f.key or ""
+		v := given[k] or continue
 		if !_hidden(f) {
 			plain[k] = v
 			continue
 		}
-		if v == JNull { save_secret(s, id, k, none)? } else if base.text_at(given, k) != "" { save_secret(s, id, k, base.text_at(given, k))? }
+		if v == none { save_secret(s, id, k, none)? } else if (given[k] or "") != "" { save_secret(s, id, k, given[k] or "")? }
 	}
 	_edit(s, _file(s, id, "settings.json"), false, plain)?
 }
@@ -148,16 +144,16 @@ test "dados de um plugin" {
 	s := Site{home: home, dir: home + "\\app", hub: hub.hub_start()}
 	win.make_dirs(home + "\\plugins\\um")?
 	win.save(home + "\\plugins\\um\\plugin.json", "{\"settings\":[{\"key\":\"cor\",\"default\":\"azul\"},{\"key\":\"n\"},{\"key\":\"senha\",\"type\":\"secret\"},{\"label\":\"sem chave\"}]}")?
-	save_values(s, "um", json_parse("{\"key\":\"a\",\"value\":{\"x\":[1,null]}}")?)?
-	save_values(s, "um", json_parse("{\"values\":{\"b\":2,\"c\":\"é\",\"z\":null}}")?)?
+	save_values(s, "um", json_decode[Dyn]("{\"key\":\"a\",\"value\":{\"x\":[1,null]}}")?)?
+	save_values(s, "um", json_decode[Dyn]("{\"values\":{\"b\":2,\"c\":\"é\",\"z\":null}}")?)?
 	assert values_json(s, "um", "a") == "{\"value\":{\"x\":[1,null]}}" && values_json(s, "um", "nada") == "{\"value\":null}"
-	save_values(s, "um", json_parse("{\"key\":\"a\",\"value\":null}")?)?
+	save_values(s, "um", json_decode[Dyn]("{\"key\":\"a\",\"value\":null}")?)?
 	assert values_json(s, "um", none) == "{\"values\":{\"b\":2,\"c\":\"é\"}}"
-	save_values(s, "um", json_parse("{\"clear\":true,\"key\":\"d\",\"value\":1}")?)?
+	save_values(s, "um", json_decode[Dyn]("{\"clear\":true,\"key\":\"d\",\"value\":1}")?)?
 	assert values_json(s, "um", none) == "{\"values\":{\"d\":1}}"
 	win.save(home + "\\plugin-data\\um\\store.json", "{estragado")?
 	win.erase(home + "\\plugin-data\\um\\store.json.antes")
-	assert error_of(save_values(s, "um", json_parse("{\"key\":\"a\",\"value\":1}")?)) != none
+	assert error_of(save_values(s, "um", json_decode[Dyn]("{\"key\":\"a\",\"value\":1}")?)) != none
 	assert win.read_all_of(home + "\\plugin-data\\um\\store.json")? == "{estragado"
 	save_secret(s, "um", "k", "ação")?
 	assert (secret(s, "um", "k") or "") == "ação" && !contains(win.read_all_of(home + "\\plugin-data\\um\\secrets.json")?, "ação")
@@ -165,8 +161,8 @@ test "dados de um plugin" {
 	win.make_dirs(home + "\\plugin-data\\dois")?
 	win.save(home + "\\plugin-data\\dois\\secrets.json", win.read_all_of(home + "\\plugin-data\\um\\secrets.json")?)?
 	assert secret(s, "dois", "k") == none
-	save_settings(s, "um", json_parse("{\"values\":{\"cor\":\"verde\",\"senha\":\"123\",\"outra\":1}}")?)?
-	save_settings(s, "um", json_parse("{\"values\":{\"senha\":\"\"}}")?)?
+	save_settings(s, "um", json_decode[Dyn]("{\"values\":{\"cor\":\"verde\",\"senha\":\"123\",\"outra\":1}}")?)?
+	save_settings(s, "um", json_decode[Dyn]("{\"values\":{\"senha\":\"\"}}")?)?
 	assert contains(settings_json(s, "um"), "\"values\":{\"cor\":\"verde\",\"n\":null},\"secretSet\":{\"senha\":true}")
 	assert file_at(s, "um", "/a/b.txt")? == home + "\\plugin-data\\um\\files\\a\\b.txt"
 	for bad in ["../x", "a/../../x", "C:/x", "a:b"] { assert error_of(file_at(s, "um", bad)) != none }

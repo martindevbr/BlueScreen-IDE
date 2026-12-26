@@ -37,11 +37,11 @@ fn _stamp(p Plugin) str {
 
 fn _note_all(s Site, st _State) {
 	for t in st.list {
-		j := json_parse(t) or continue
+		j := json_decode[Dyn](t) or continue
 		how_ := "desligado"
-		if base.flag_at(j, "enabled") { how_ = "ligado" }
-		if base.text_at(j, "error") != "" { how_ = "ERRO: ${base.text_at(j, "error")}" }
-		base.note(s.home, "plugin ${base.text_at(j, "id")} v${base.text_at(j, "version")}: ${how_}")
+		if j.enabled == true { how_ = "ligado" }
+		if (j.error or "") != "" { how_ = "ERRO: ${j.error or ""}" }
+		base.note(s.home, "plugin ${j.id or ""} v${j.version or ""}: ${how_}")
 	}
 }
 
@@ -161,7 +161,7 @@ fn list_json(s Site) str {
 // Num aparelho da rede só existem os plugins feitos para isso.
 fn list_for_lan(s Site) str {
 	ensure(s)
-	return base.list_of(filter(_state(s).list, x => serves_lan(s, base.text_at(json_parse(x) or JNull, "id"))))
+	return base.list_of(filter(_state(s).list, x => serves_lan(s, (json_decode[Dyn](x) or Dyn{}).id or "")))
 }
 
 fn active_ids(s Site) []str {
@@ -181,7 +181,7 @@ fn route_owner(s Site, route str) ?Owner {
 // `"lan": true` no plugin.json: as rotas deste plugin podem ser usadas de um aparelho da rede.
 fn serves_lan(s Site, id str) bool {
 	p := plugin_of(s, id) or return false
-	return base.flag_at(p.json, "lan")
+	return p.json.lan == true
 }
 
 // Os plugins inscritos num gancho, na ordem dos plugins.
@@ -203,6 +203,6 @@ fn switch(s Site, id str, on bool) ! {
 	off := filter(switched_off(s), x => x != id)
 	if !on { append(off, id) }
 	sort_strs(off)
-	save_config(s, "disabled", JList(map(off, x => JStr(x))))?
+	save_config(s, "disabled", off)?
 	load(s, false, "")
 }

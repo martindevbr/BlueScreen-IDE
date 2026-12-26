@@ -84,22 +84,17 @@ fn _look_js_debug(home str, t Tool) {
 
 // As da pessoa: o mesmo id troca a de fábrica.
 fn _own_tools(home str, out []Tool) []Tool {
-	list := json_parse(win.read_all_of(home + "\\tools.json") or "[]") or return out
+	list := json_decode[[]Dyn](win.read_all_of(home + "\\tools.json") or "[]") or return out
 	mine := []
-	match list {
-		JList(xs) {
-			for v in xs {
-				id := base.text_at(v, "id")
-				cmd := base.text_at(v, "command")
-				if id == "" || cmd == "" { continue }
-				t := Tool{id: id, kind: "lsp", name: base.text_at(v, "name"), langs: base.texts_at(v, "langs"), args: base.texts_at(v, "args"), install: base.text_at(v, "install"), tcp: base.flag_at(v, "tcp"), command: win.which(cmd)}
-				if base.text_at(v, "kind") == "dap" { t.kind = "dap" }
-				if t.name == "" { t.name = id }
-				t.installed = t.command != ""
-				append(mine, t)
-			}
-		}
-		else { }
+	for v in list {
+		id := v.id or ""
+		cmd := v.command or ""
+		if id == "" || cmd == "" { continue }
+		t := Tool{id: id, kind: "lsp", name: v.name or "", langs: base.texts_at(v, "langs"), args: base.texts_at(v, "args"), install: v.install or "", tcp: v.tcp == true, command: win.which(cmd)}
+		if v.kind == "dap" { t.kind = "dap" }
+		if t.name == "" { t.name = id }
+		t.installed = t.command != ""
+		append(mine, t)
 	}
 	reverse(mine)
 	for t in out {

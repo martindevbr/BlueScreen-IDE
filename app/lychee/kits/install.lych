@@ -13,10 +13,10 @@ struct Source { url str  sum ?Sum }
 // O endereço e a soma finais. Quando a fonte publica a soma, ela tem de chegar: sem conferir, nada é instalado.
 fn _source(kind str, p Pkg) !Source {
 	if kind == "jdk" {
-		r := base.items_at(get_json("${FOOJAY}/ids/${p.lazy}")?, "result")
-		if len(r) == 0 || base.text_at(r[0], "direct_download_uri") == "" { fail "o foojay não informou o endereço do pacote" }
-		s := Source{url: base.text_at(r[0], "direct_download_uri")}
-		if base.text_at(r[0], "checksum_type") == "sha256" { s.sum = _sum256(base.text_at(r[0], "checksum")) }
+		r := (get_json("${FOOJAY}/ids/${p.lazy}")?).result or []
+		if len(r) == 0 || (r[0].direct_download_uri or "") == "" { fail "o foojay não informou o endereço do pacote" }
+		s := Source{url: r[0].direct_download_uri or ""}
+		if r[0].checksum_type == "sha256" { s.sum = _sum256(r[0].checksum or "") }
 		return s
 	}
 	if kind == "dotnet" { return _dotnet_source(get_json(p.lazy)?, p.version)? }
@@ -31,14 +31,14 @@ fn _source(kind str, p Pkg) !Source {
 	return Source{url: p.url, sum: Sum{kind: {64: "SHA256", 128: "SHA512"}[len(hex[0])] or "", hex: hex[0]}}
 }
 
-fn _dotnet_source(j Json, version str) !Source {
-	for r in base.items_at(j, "releases") {
-		sdks := base.items_at(r, "sdks")
-		if s := json_get(r, "sdk") { append(sdks, s) }
+fn _dotnet_source(j Dyn, version str) !Source {
+	for r in (j.releases or []) {
+		sdks := r.sdks or []
+		if s := r.sdk { append(sdks, s) }
 		for s in sdks {
-			if base.text_at(s, "version") != version { continue }
-			for f in base.items_at(s, "files") {
-				if base.text_at(f, "rid") == "win-x64" && ends_with(base.text_at(f, "name"), ".zip") { return Source{url: base.text_at(f, "url"), sum: Sum{kind: "SHA512", hex: base.text_at(f, "hash")}} }
+			if (s.version or "") != version { continue }
+			for f in (s.files or []) {
+				if f.rid == "win-x64" && ends_with(f.name or "", ".zip") { return Source{url: f.url or "", sum: Sum{kind: "SHA512", hex: f.hash or ""}} }
 			}
 		}
 	}
@@ -197,6 +197,6 @@ test "só remove o que baixou" {
 	r := root_of_kind(h, "node")
 	assert _ours(h, "node", r + "\\20.1.0") && !_ours(h, "node", r) && !_ours(h, "node", r + "\\..\\..\\Documents") && !_ours(h, "node", r + "\\a\\..\\..\\x") && !_ours(h, "node", r + "\\a\\b") && !_ours(h, "node", "")
 	assert sdk_for("npm") == "node" && sdk_for("nada") == ""
-	s := _dotnet_source(json_parse("{\"releases\":[{\"sdk\":{\"version\":\"9.0.1\",\"files\":[{\"rid\":\"win-x64\",\"name\":\"a.exe\"},{\"rid\":\"win-x64\",\"name\":\"a.zip\",\"url\":\"https://d/a.zip\",\"hash\":\"ff\"}]}}]}")?, "9.0.1")?
+	s := _dotnet_source(json_decode[Dyn]("{\"releases\":[{\"sdk\":{\"version\":\"9.0.1\",\"files\":[{\"rid\":\"win-x64\",\"name\":\"a.exe\"},{\"rid\":\"win-x64\",\"name\":\"a.zip\",\"url\":\"https://d/a.zip\",\"hash\":\"ff\"}]}}]}")?, "9.0.1")?
 	assert s.url == "https://d/a.zip"
 }

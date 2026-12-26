@@ -37,7 +37,7 @@ fn _with_rows(s _Kind, rows []str) _Kind { return _Kind{name: s.name, marks: s.m
 
 fn _kind(all_ []_Kind, name str) _Kind { return filter(all_, s => s.name == name)[0] }
 
-fn _json(k _Look, name str) Json { return json_parse(regex_replace(base.re("(?m)^\\s*//.*$"), work.text_in(k.in, name), "")) or JNull }
+fn _json(k _Look, name str) Dyn { return json_decode[Dyn](regex_replace(base.re("(?m)^\\s*//.*$"), work.text_in(k.in, name), "")) or Dyn{} }
 
 fn _tool(k _Look, s _Kind) _Tool {
 	list := split(s.programs, ", ")
@@ -106,7 +106,7 @@ fn _node(k _Look, s _Kind) System {
 	own.programs = pm
 	_add_tasks(k, own)
 	shown := {"yarn": "Yarn", "bun": "Bun", "pnpm": "pnpm"}[pm] or "npm"
-	return System{name: "${shown} · ${base.opt(base.text_at(pj, "name")) or "package.json"}", tool: pm, available: _tool(k, own).ok, note: "${pm} não encontrado (instale o Node.js)"}
+	return System{name: "${shown} · ${base.opt(pj.name or "") or "package.json"}", tool: pm, available: _tool(k, own).ok, note: "${pm} não encontrado (instale o Node.js)"}
 }
 
 fn _python(k _Look, all_ []_Kind) System {
@@ -126,7 +126,7 @@ fn _python(k _Look, all_ []_Kind) System {
 fn _cmake(k _Look, plain _Kind) {
 	s := plain
 	presets := _json(k, "CMakePresets.json")
-	named := fn(what str) []str { return filter(map(filter(base.items_at(presets, what), p => !base.flag_at(p, "hidden")), p => base.text_at(p, "name")), n => n != "") }
+	named := fn(what str) []str { return filter(map(filter(presets[what] or [], p => p.hidden != true), p => p.name or ""), n => n != "") }
 	shown := named("configurePresets")
 	if len(shown) > 0 {
 		s = _with_rows(plain, map(shown, n => "Configurar (${n}) | preset do CMake | --preset ${replace(n, " ", "␣")}"))

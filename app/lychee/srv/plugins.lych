@@ -104,7 +104,7 @@ fn _options(r Req) !str {
 
 fn _info(r Req) !str {
 	id := _plugin_id(r)?
-	if is_post(r) && base.flag_at(body_json(r)?, "wipe") { plugins.wipe_data(site(r.app), id)? }
+	if is_post(r) && (body_json(r)?).wipe == true { plugins.wipe_data(site(r.app), id)? }
 	return plugins.info_json(site(r.app), id)
 }
 
@@ -135,9 +135,9 @@ fn _files(r Req) !Response {
 fn _who(r Req) !plugins.Caller { return plugins.Caller{site: site(r.app), vault: vault_of(r.app), plugin: caller(r)?.plugin} }
 
 // O corpo de um pedido que roda algo, já sem as pastas em que a pessoa não confia.
-fn _order(r Req) !Json {
+fn _order(r Req) !Dyn {
 	b := body_json(r)?
-	if held(r, base.text_at(b, "cwd")) { fail base.oops(403, WHY) }
+	if held(r, b.cwd or "") { fail base.oops(403, WHY) }
 	return b
 }
 
@@ -151,9 +151,9 @@ fn _proc(r Req) !str {
 		return plugins.proc_read(ps, who.plugin, id, number(r, "since", 0), number(r, "wait", 0))?
 	}
 	b := _order(r)?
-	id := int(base.number_at(b, "id") or 0.0)
-	what := base.text_at(b, "action")
+	id := b.id or 0
+	what := b.action or ""
 	if what == "" || what == "start" { return plugins.proc_launch(ps, who, b)? }
-	if what == "input" { plugins.proc_input(ps, who.plugin, id, base.text_at(b, "text"), base.flag_at(b, "close"))? } else if what == "kill" { plugins.proc_kill(ps, who.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
+	if what == "input" { plugins.proc_input(ps, who.plugin, id, b.text or "", b.close == true)? } else if what == "kill" { plugins.proc_kill(ps, who.plugin, id)? } else { fail base.oops(400, "ação desconhecida: ${what}") }
 	return DONE
 }

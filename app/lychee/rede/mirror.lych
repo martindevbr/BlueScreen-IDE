@@ -107,35 +107,35 @@ fn _place_ok(y Yard, project, path str) bool {
 }
 
 // A chave da aba é "projeto|arquivo::modo": uma de outro arquivo faria a janela trocar para uma aba que não é esta.
-fn _tab_ok(y Yard, j Json) bool {
-	project := base.text_at(j, "project")
-	path := base.text_at(j, "path")
-	return project != "" && path != "" && starts_with(base.text_at(j, "k"), "${project}|${path}::") && _place_ok(y, project, path)
+fn _tab_ok(y Yard, j Dyn) bool {
+	project := j.project or ""
+	path := j.path or ""
+	return project != "" && path != "" && starts_with(j.k or "", "${project}|${path}::") && _place_ok(y, project, path)
 }
 
 // Uma mensagem que cruza a rede, num sentido ou no outro.
 fn may_cross(y Yard, text str, keys_ map[str]bool) bool {
-	j := json_parse(text) or return false
-	t := base.text_at(j, "t")
+	j := json_decode[Dyn](text) or return false
+	t := j.t or ""
 	if !contains(_KINDS, t) { return false }
-	tab := json_get(j, "tab") or JNull
-	if t == "project" { return _place_ok(y, base.text_at(j, "path"), "") }
+	tab := j.tab
+	if t == "project" { return _place_ok(y, j.path or "", "") }
 	if t == "state" {
-		if !_place_ok(y, base.text_at(j, "project"), "") { return false }
-		if tab == JNull { return true }
+		if !_place_ok(y, j.project or "", "") { return false }
+		if tab == none { return true }
 		if !_tab_ok(y, tab) { return false }
-		keys_[base.text_at(tab, "k")] = true
+		keys_[tab.k or ""] = true
 		return true
 	}
 	if t == "open" {
 		if !_tab_ok(y, j) { return false }
 		if len(keys_) > 5000 { return false }
-		keys_[base.text_at(j, "k")] = true
+		keys_[j.k or ""] = true
 		return true
 	}
 	if t == "hello" || t == "tool" { return true }
 	// o resto fala de uma aba pela chave: só das que já se viu abrir dentro da pasta
-	return has(keys_, base.text_at(j, "k"))
+	return has(keys_, j.k or "")
 }
 
 fn mirror(ws Ws, g Guest) ! {

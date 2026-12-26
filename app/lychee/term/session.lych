@@ -70,13 +70,13 @@ fn _relay(ws Ws, room _Room, view chan Said) ! {
 
 // `false` quando o terminal acabou.
 fn _input(room _Room, text str) bool {
-	j := json_parse(text) or return true
-	typed := base.text_at(j, "i")
+	j := json_decode[Dyn](text) or return true
+	typed := j.i or ""
 	if typed != "" && error_of(attempt(() => send(room.keys, typed))) != none { return false }
-	size := map(base.items_at(j, "r"), n => min(1999, max(2, int(base.number_in(n) or 80.0))))
+	size := map(j.r or [], n => min(1999, max(2, int(n or 80.0))))
 	if len(size) == 2 && !_tell(room.acts, Size(size[0], size[1])) { return false }
-	name := base.text_at(j, "t")
+	name := j.t or ""
 	if name != "" && !_tell(room.acts, Title(name[..min(200, len(name))])) { return false }
-	if json_get(j, "x") != none { return _tell(room.acts, End) }
+	if j.x != none { return _tell(room.acts, End) }
 	return true
 }

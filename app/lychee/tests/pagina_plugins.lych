@@ -31,7 +31,7 @@ fn _plugins(x Ide) ! {
 	longan.until(p, "a corrente calada fechada", "api('corrente/abertas').then(r => r.abertas === 0)")?
 
 	seen := api_with(x, "lint", "{file: 'x.eco'}", "")?
-	assert base.text_at(seen, "tool") == "eco" && len(base.items_at(seen, "problems")) == 2
+	assert (seen.tool or "") == "eco" && len(seen.problems or []) == 2
 
 	id := longan.get[int](p, "api('plugin/proc', {plugin: 'p1'}, {method: 'POST', body: JSON.stringify({program: 'node', args: ['-e', 'setInterval(() => console.log(\"tic ação\"), 50)']})}).then(r => r.id)")?
 	longan.until(p, "o que o programa diz", "api('plugin/proc', {plugin: 'p1', id: ${id}, since: 0, wait: 500}).then(r => r.chunks.map(c => c.t).join('').startsWith('tic ação\\ntic ação\\n'))")?

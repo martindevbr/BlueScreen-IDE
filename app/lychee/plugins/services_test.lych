@@ -15,20 +15,20 @@ fn _who() !Caller {
 	return Caller{site: s, plugin: "p1", vault: cofre.Vault{home: home, hub: s.hub, look: forms.Look{}}}
 }
 
-fn _j(t str) !Json { return json_parse(t)? }
+fn _j(t str) !Dyn { return json_decode[Dyn](t)? }
 
 test "rodar um programa e esperar" {
 	who := _who()?
 	r := _j(exec_json(who, _j("{\"program\":\"cmd\",\"args\":[\"/c\",\"echo %CHAVE%& echo erro 1>&2& exit 3\"],\"env\":{\"CHAVE\":\"x {{secret:chave}}\"}}")?)?)?
-	assert trim(base.text_at(r, "out")) == "x ••••••" && trim(base.text_at(r, "err")) == "erro" && base.number_at(r, "code") == 3.0 && !base.flag_at(r, "ok")
+	assert trim(r.out or "") == "x ••••••" && trim(r.err or "") == "erro" && r.code == 3 && r.ok != true
 	r = _j(exec_json(who, _j("{\"program\":\"findstr\",\"args\":[\".\"],\"stdin\":\"ação\\nfim\\n\"}")?)?)?
-	assert contains(base.text_at(r, "out"), "fim") && base.flag_at(r, "ok")
+	assert contains(r.out or "", "fim") && r.ok == true
 	// null tira a variável
 	r = _j(exec_json(who, _j("{\"program\":\"cmd\",\"args\":[\"/c\",\"if defined USERPROFILE (echo tem) else (echo sem)\"],\"env\":{\"USERPROFILE\":null}}")?)?)?
-	assert trim(base.text_at(r, "out")) == "sem"
+	assert trim(r.out or "") == "sem"
 	at := time_ms()
 	r = _j(exec_json(who, _j("{\"program\":\"ping\",\"args\":[\"-n\",30,\"127.0.0.1\"],\"timeout\":500}")?)?)?
-	assert base.flag_at(r, "timedOut") && time_ms() - at < 5000
+	assert r.timedOut == true && time_ms() - at < 5000
 	for bad in ["{}", "{\"program\":\"nao-existe-isto\"}", "{\"program\":\"cmd\",\"args\":[\"{{secret:chave}}\"]}", "{\"program\":\"cmd\",\"cwd\":\"C:/nada/disso\"}", "{\"program\":\"cmd\",\"env\":{\"A\":\"{{vault:x}}\"}}", "{\"program\":\"cmd\",\"env\":{\"A\":\"{{secret:x}}\"}}"] { assert error_of(exec_json(who, _j(bad)?)) != none }
 	win.delete_all(who.site.home)
 }
@@ -36,7 +36,7 @@ test "rodar um programa e esperar" {
 test "programas longos" {
 	who := _who()?
 	ps := procs_start()
-	id := int(base.number_at(_j(proc_launch(ps, who, _j("{\"program\":\"powershell\",\"args\":[\"-NoProfile\",\"-Command\",\"while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l + \$env:S) }\"],\"env\":{\"S\":\"{{secret:chave}}\"},\"label\":\"eco\"}")?)?)?, "id") or 0.0)
+	id := int((_j(proc_launch(ps, who, _j("{\"program\":\"powershell\",\"args\":[\"-NoProfile\",\"-Command\",\"while (\$l = [Console]::In.ReadLine()) { [Console]::Out.WriteLine('eco ' + \$l + \$env:S) }\"],\"env\":{\"S\":\"{{secret:chave}}\"},\"label\":\"eco\"}")?)?)?).id or 0.0)
 	assert contains(proc_list(ps, "p1")?, "\"label\":\"eco\",\"done\":false") && proc_list(ps, "p2")? == "{\"procs\":[]}"
 	assert error_of(proc_read(ps, "p2", id, 0, 0)) != none && error_of(proc_kill(ps, "p2", id)) != none
 	proc_input(ps, "p1", id, "um\n", false)?
@@ -45,13 +45,13 @@ test "programas longos" {
 	next := 0
 	for i in 0..60 {
 		r := _j(proc_read(ps, "p1", id, next, 1000)?)?
-		for c in base.items_at(r, "chunks") { all_ += base.text_at(c, "t") }
-		next = int(base.number_at(r, "next") or 0.0)
-		if base.flag_at(r, "done") { break }
+		for c in (r.chunks or []) { all_ += (c.t or "") }
+		next = r.next or 0
+		if r.done == true { break }
 	}
 	assert replace(all_, "\r", "") == "eco um••••••\neco dois••••••\n"
 	assert error_of(proc_input(ps, "p1", id, "x", false)) != none
-	id = int(base.number_at(_j(proc_launch(ps, who, _j("{\"program\":\"ping\",\"args\":[\"-n\",\"60\",\"127.0.0.1\"]}")?)?)?, "id") or 0.0)
+	id = int((_j(proc_launch(ps, who, _j("{\"program\":\"ping\",\"args\":[\"-n\",\"60\",\"127.0.0.1\"]}")?)?)?).id or 0.0)
 	proc_reap(ps, ["p1"])
 	assert contains(proc_read(ps, "p1", id, 99, 100)?, "\"done\":false")
 	proc_reap(ps, [])
@@ -82,24 +82,24 @@ test "pedidos HTTP" {
 	who := _who()?
 	spawn(_site, 0)
 	u := "http://127.0.0.1:${http_port()?}"
-	ask := fn(who Caller, b str) !Json { return json_parse(fetch_json(who, json_parse(b)?, "9")?)? }
+	ask := fn(who Caller, b str) !Dyn { return json_decode[Dyn](fetch_json(who, json_decode[Dyn](b)?, "9")?)? }
 	r := ask(who, "{\"url\":\"${u}/eco\",\"method\":\"post\",\"json\":{\"k\":\"{{secret:chave}}\"},\"headers\":{\"X-Meu\":\"ok\",\"Authorization\":\"Bearer {{secret:chave}}\"}}")?
-	assert base.number_at(r, "status") == 201.0 && contains(base.text_at(r, "body"), "\"m\":\"POST\"") && !contains(json_text(r), "segredo-comprido") && contains(base.text_at(r, "body"), "Bearer ••••••")
-	assert base.text_at(json_get(r, "headers") or JNull, "x-eco") == "ok"
+	assert r.status == 201 && contains(r.body or "", "\"m\":\"POST\"") && !contains(json_encode(r), "segredo-comprido") && contains(r.body or "", "Bearer ••••••")
+	assert (r.headers["x-eco"] or "") == "ok"
 	r = ask(who, "{\"url\":\"${u}/volta\",\"method\":\"POST\",\"body\":\"x\"}")?
-	assert contains(base.text_at(r, "body"), "\"m\":\"GET\",\"q\":\"veio\",\"b\":\"\"") && base.text_at(r, "url") == u + "/eco?veio"
+	assert contains(r.body or "", "\"m\":\"GET\",\"q\":\"veio\",\"b\":\"\"") && (r.url or "") == u + "/eco?veio"
 	r = ask(who, "{\"url\":\"${u}/fora\",\"method\":\"POST\",\"body\":\"x\",\"headers\":{\"authorization\":\"a\"}}")?
-	assert contains(base.text_at(r, "body"), "\"b\":\"x\",\"a\":\"\"")
+	assert contains(r.body or "", "\"b\":\"x\",\"a\":\"\"")
 	// com um segredo, não sai do site
 	r = ask(who, "{\"url\":\"${u}/fora\",\"method\":\"POST\",\"body\":\"{{secret:chave}}\"}")?
-	assert base.number_at(r, "status") == 307.0
+	assert r.status == 307
 	r = ask(who, "{\"url\":\"${u}/bin?{{secret:chave}}\",\"as\":\"base64\"}")?
-	assert base.text_at(r, "url") == u + "/bin?{{secret:chave}}" && base.text_at(r, "bodyBase64") != ""
+	assert (r.url or "") == u + "/bin?{{secret:chave}}" && (r.bodyBase64 or "") != ""
 	for bad in ["{}", "{\"url\":\"file:///c:/x\"}", "{\"url\":\"nada\"}", "{\"url\":\"${u}/eco\",\"headers\":{\"a\":\"b\\r\\nc: d\"}}", "{\"url\":\"http://127.0.0.1:1/\"}", "{\"url\":\"${u}\",\"method\":\"G T\"}", "{\"url\":\"${u}\",\"headers\":{\"a\":\"{{vault:x}}\"}}"] { assert error_of(ask(who, bad)) != none }
 	l := net_listen(0)?
 	spawn(_raw_server, l)
 	r = ask(who, "{\"url\":\"http://127.0.0.1:${net_port(l)}/\"}")?
-	assert base.text_at(r, "body") == "abcdefg" && base.text_at(json_get(r, "headers") or JNull, "x-a") == "1, 2"
+	assert r.body == "abcdefg" && (r.headers["x-a"] or "") == "1, 2"
 	l = net_listen(0)?
 	at := time_ms()
 	assert error_of(ask(who, "{\"url\":\"http://127.0.0.1:${net_port(l)}/\",\"timeout\":1000}")) != none && time_ms() - at < 3000

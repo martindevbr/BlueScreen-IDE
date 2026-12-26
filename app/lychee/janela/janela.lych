@@ -46,7 +46,7 @@ fn _icon() tray.Icon { return tray.Icon{tip: "BlueScreen — clique para abrir",
 fn run(o Options) str {
 	saved := _load(o.home)
 	dark := _flag(saved, "dark", true)
-	caption := base.text_at(JObj(saved), "caption")
+	caption := (saved["caption"] or Dyn{}) or ""
 	if frame.color_of(caption) < 0 { caption = _canvas(dark) }
 	ide := o.mode == "ide"
 	welcome := ide && _flag(saved, "welcome", false)
@@ -170,30 +170,30 @@ fn _closed(w _Win) bool {
 fn _message(w _Win, text str) {
 	// as mensagens da IDE são curtas
 	if len(text) > 1000000 { return }
-	m := json_parse(text) or return
+	m := json_decode[Dyn](text) or return
 	g := w.g
-	kind := base.text_at(m, "type")
+	kind := m.type or ""
 	mine := g.from == g.origin
 	ide := w.o.mode == "ide"
 	if kind == "ouvi" { guarana.cancel(g, w.quitting) } else if kind == "presa" && mine { _leave_anyway(w) } else if kind == "shown" {
 		if !g.shown { guarana.show(g) }
 	} else if kind == "theme" {
-		w.dark = json_get(m, "dark") != JBool(false)
-		c := base.text_at(m, "caption")
+		w.dark = m.dark != false
+		c := m.caption or ""
 		if frame.color_of(c) >= 0 { w.caption = c }
 		guarana.paint(g, w.dark, w.caption)
 		_save(w)
 	} else if kind == "drag" { guarana.drag(g, "") } else if kind == "resize" {
-		dir := base.text_at(m, "dir")
+		dir := m.dir or ""
 		if dir != "" && !w.welcome && !frame.is_max(g.handle) { guarana.drag(g, dir) }
 	} else if kind == "min" { guarana.minimize(g) } else if kind == "max" {
 		if !w.welcome { guarana.maximize(g, !frame.is_max(g.handle)) }
-	} else if kind == "fullscreen" { guarana.full_screen(g, base.flag_at(m, "on")) } else if kind == "zoom" {
-		guarana.zoom(g, min(2.0, max(0.6, base.number_at(m, "factor") or 1.0)))
+	} else if kind == "fullscreen" { guarana.full_screen(g, m.on == true) } else if kind == "zoom" {
+		guarana.zoom(g, min(2.0, max(0.6, m.factor or 1.0)))
 	} else if kind == "hide" && ide { guarana.hide(g) } else if kind == "focus" { guarana.show(g) } else if kind == "welcome" && ide {
-		_welcome(w, base.flag_at(m, "on"))
+		_welcome(w, m.on == true)
 	} else if kind == "devtools" && w.o.devtools && mine { guarana.devtools(g) } else if kind == "connect" && mine {
-		_connect(w, base.text_at(m, "url"))
+		_connect(w, m.url or "")
 	} else if kind == "disconnect" {
 		guarana.go(g, "")
 		guarana.trust(g, "")
@@ -224,7 +224,7 @@ fn _save(w _Win) {
 	if w.g.is_full || w.o.extra || frame.is_min(w.g.handle) { return }
 	saved := _load(w.o.home)
 	remember(saved, w.o.mode, w.welcome, guarana.place_of(w.g))
-	saved["dark"] = JBool(w.dark)
-	saved["caption"] = JStr(w.caption)
-	base.keep("${w.o.home}\\window.json", json_text(JObj(saved))) catch e { base.note(w.o.home, "window.json: ${e}") }
+	saved["dark"] = w.dark
+	saved["caption"] = w.caption
+	base.keep("${w.o.home}\\window.json", json_encode(saved)) catch e { base.note(w.o.home, "window.json: ${e}") }
 }

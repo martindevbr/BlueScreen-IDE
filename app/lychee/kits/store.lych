@@ -42,11 +42,11 @@ fn root_of_kind(home, kind str) str {
 	return "${home}\\sdks\\${kind}"
 }
 
-fn _defaults(home str) Json { return base.kept_json(home, home + "\\sdks.json") or JNull }
+fn _defaults(home str) Dyn { return base.kept_json(home, home + "\\sdks.json") or Dyn{} }
 
 // O escolhido à mão para um tipo; "" quando não há (ou a pasta sumiu).
 fn chosen(home, kind str) str {
-	p := base.text_at(_defaults(home), kind)
+	p := _defaults(home)[kind] or ""
 	if p != "" && win.folder(p) { return p }
 	return ""
 }
@@ -55,8 +55,8 @@ fn set_default(h hub.Hub, home, kind, path str) ! {
 	kind_of(kind)?
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
 	m := base.json_file(home, home + "\\sdks.json", 400)?
-	if path == "" { delete(m, kind) } else { m[kind] = JStr(path) }
-	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
+	if path == "" { delete(m, kind) } else { m[kind] = path }
+	base.keep(home + "\\sdks.json", json_encode(m))?
 	apply_path(h, home, true)
 }
 
@@ -66,10 +66,10 @@ fn set_path(h hub.Hub, home, name, path str) ! {
 	if path != "" && !win.folder(path) { fail base.oops(400, "a pasta ${path} não existe") }
 	m := base.json_file(home, home + "\\sdks.json", 400)?
 	extra := {}
-	for n in base.names_at(JObj(m), "paths") { extra[n] = json_get(m["paths"], n) or JNull }
-	if path == "" { delete(extra, name) } else { extra[name] = JStr(path) }
-	m["paths"] = JObj(extra)
-	base.keep(home + "\\sdks.json", json_text(JObj(m)))?
+	for n in base.names_at(m, "paths") { extra[n] = m["paths"][n] }
+	if path == "" { delete(extra, name) } else { extra[name] = path }
+	m["paths"] = extra
+	base.keep(home + "\\sdks.json", json_encode(m))?
 	apply_path(h, home, true)
 }
 
@@ -96,8 +96,8 @@ fn sdk_dirs(home str) []str {
 		if d == "" { continue }
 		base.add(out, filter(map(k.bins, b => base.join(d, b)), win.folder))
 	}
-	paths := json_get(_defaults(home), "paths") or JNull
-	return base.joined(out, filter(map(base.names_at(_defaults(home), "paths"), n => base.text_at(paths, n)), win.folder))
+	paths := _defaults(home).paths
+	return base.joined(out, filter(map(base.names_at(_defaults(home), "paths"), n => paths[n] or ""), win.folder))
 }
 
 // Os SDKs entram na frente do PATH do próprio processo, e assim valem para o terminal, o build, os servidores de

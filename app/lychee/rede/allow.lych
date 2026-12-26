@@ -66,8 +66,8 @@ fn refusal(y Yard, method, name str, q map[str]str, body str) str {
 		if v != "" { append(paths, v) }
 	}
 	if method == "POST" && starts_with(name, "file/") {
-		j := json_parse(body) or JNull
-		append(paths, base.text_at(j, "path"))
+		j := json_decode[Dyn](body) or Dyn{}
+		append(paths, j.path or "")
 		for f in base.texts_at(j, "files") { append(paths, f) }
 	}
 	if (q["project"] or "") == "" && len(paths) > 0 { return "project obrigatório" }

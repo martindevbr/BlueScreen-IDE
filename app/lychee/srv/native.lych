@@ -100,12 +100,12 @@ fn _studio(r Req) !str {
 		if shut { hub.drop(h, "estudio-fecha") }
 		return "{\"focus\":${hub.count(h, "estudio-foco")},\"app\":${base.quote(go)},\"close\":${shut}}"
 	}
-	b := json_parse(body_of(r)?) or JNull
-	if base.flag_at(b, "close") {
+	b := json_decode[Dyn](body_of(r)?) or Dyn{}
+	if b.close == true {
 		if janela.studio_open(h) { hub.put(h, "estudio-fecha", "1", _LONG) }
 		return DONE
 	}
-	go := base.text_at(b, "app")
+	go := b.app or ""
 	if !regex_match(base.re("^[\\w-]+$"), go) { go = "" }
 	if window_of(r.app, "janela") == 0 { fail base.oops(409, "sem janela: abra o Estúdio pelo navegador") }
 	return hub.alone(h, "estudio-vez", 10000, () => {

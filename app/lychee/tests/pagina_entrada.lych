@@ -32,7 +32,7 @@ fn _entering(x Ide) ! {
 	next := "http://127.0.0.1:${http_port_of(server)}"
 
 	assert longan.get[str](p, "location.href")? == x.url + "/"
-	assert json_text(longan.call(p, "Network.getCookies", "{\"urls\":[\"${x.url}/\"]}")?) == "{\"cookies\":[]}"
+	assert json_encode(longan.call(p, "Network.getCookies", "{\"urls\":[\"${x.url}/\"]}")?) == "{\"cookies\":[]}"
 	trust_it(x)?
 	open_project(x)?
 	longan.eval(p, "openFile('a b.png', 'editor').then(() => 1)")?

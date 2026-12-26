@@ -18,7 +18,7 @@ fn _whole(text str) bool {
 	return (t[0] == '{' && t[len(t) - 1] == '}') || (t[0] == '[' && t[len(t) - 1] == ']')
 }
 
-fn _reads(text str) bool { return _whole(text) && error_of(json_parse(text)) == none }
+fn _reads(text str) bool { return _whole(text) && error_of(json_decode[Dyn](text)) == none }
 
 // Grava `text` (um JSON). O que estava lá, se estava inteiro, vira a cópia mais velha.
 fn keep(path, text str) ! {
@@ -86,23 +86,21 @@ fn kept(home, path str) !str {
 	return old
 }
 
-fn kept_json(home, path str) !Json {
+fn kept_json(home, path str) !Dyn {
 	t := kept(home, path)?
-	if t == "" { return JNull }
-	return json_parse(t)
+	if t == "" { return Dyn{} }
+	return json_decode[Dyn](t)
 }
 
 // O objeto guardado; vazio quando o arquivo não existe. Outra coisa no lugar dele é erro, nunca "vazio".
-fn kept_map(home, path str) !map[str]Json {
-	match kept_json(home, path)? {
-		JObj(m) { return m }
-		JNull { return make(map[str]Json) }
-		else { fail oops(500, "${path} não é um objeto JSON; conserte ou apague o arquivo") }
-	}
+fn kept_map(home, path str) !map[str]Dyn {
+	j := kept_json(home, path)?
+	if j != none && !is_object(j) { fail oops(500, "${path} não é um objeto JSON; conserte ou apague o arquivo") }
+	return j or {}
 }
 
 // Para mudar e gravar de novo: estragado é erro, com este código, porque gravar por cima perderia o que há nele.
-fn json_file(home, path str, code int) !map[str]Json { return kept_map(home, path) catch e { fail oops(code, oops_of(e).text) } }
+fn json_file(home, path str, code int) !map[str]Dyn { return kept_map(home, path) catch e { fail oops(code, oops_of(e).text) } }
 
 // Sobras de quem morreu entre gravar e trocar o nome; as de há pouco podem ser de outra janela que está gravando.
 fn keep_sweep(home str) {
@@ -124,7 +122,7 @@ fn kept_notes(home str) []str {
 test "guardar e ler de volta" {
 	d := win.temp_dir("guarda")
 	f := d + "\\x.json"
-	assert kept(d, f)? == "" && kept_json(d, f)? == JNull
+	assert kept(d, f)? == "" && kept_json(d, f)? == none
 	keep(f, "{\"a\":1}")?
 	keep(f, "{\"a\":2}")?
 	keep(f, "{\"a\":2}")?
@@ -143,7 +141,7 @@ test "guardar e ler de volta" {
 	win.save_whole(f, repeat("\x00", 9))?
 	keep(f, "{\"a\":3}")?
 	assert win.read_all_of(_older(f))? == "{\"a\":1}"
-	assert kept_map(d, f)? == {"a": JNum(3.0)}
+	assert json_encode(kept_map(d, f)?) == "{\"a\":3}"
 	// apagado de propósito não volta
 	keep_only(f, "{}")?
 	assert win.read_all_of(_older(f))? == "{}"

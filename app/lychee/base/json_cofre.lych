@@ -1,0 +1,36 @@
+// Leitura de JSON pelo tipo Json, só para o cofre (cofre/), que espera uma revisão antes de mudar. O resto lê com
+// `j.nome or ""` (json.lych).
+
+import "std/json"
+
+fn text_at(j Json, key str) str { return text_in(json_get(j, key) or JNull) }
+
+fn text_in(j Json) str {
+	match j {
+		JStr(s) { return s }
+		else { return "" }
+	}
+}
+
+fn flag_at(j Json, key str) bool { return json_get(j, key) == JBool(true) }
+
+fn number_at(j Json, key str) ?float {
+	match json_get(j, key) or JNull {
+		JNum(n) { return n }
+		else { return none }
+	}
+}
+
+fn fields_at(j Json, key str) map[str]Json {
+	match json_get(j, key) or JNull {
+		JObj(m) { return m }
+		else { return make(map[str]Json) }
+	}
+}
+
+fn items_at(j Json, key str) []Json {
+	match json_get(j, key) or JNull {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}

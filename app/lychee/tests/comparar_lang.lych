@@ -21,9 +21,9 @@ fn talk_with(url, dir str, t Talk) []str {
 	path := replace(t.path, "{P}", replace(base.slashes(dir), " ", "%20"))
 	ws := client_open(url, path) catch e { return [e] }
 	first := client_read(ws) catch e { return ["fechou: ${e}"] }
-	j := json_parse(first) or JNull
-	append(out, "${base.text_at(j, "bs")} ${base.text_at(j, "name")} ${base.text_at(j, "message")}")
-	if base.text_at(j, "bs") == "ready" {
+	j := json_decode[Dyn](first) or Dyn{}
+	append(out, "${j.bs or ""} ${j.name or ""} ${j.message or ""}")
+	if (j.bs or "") == "ready" {
 		for s in t.says { client_send(ws, s) catch e { append(out, e) } }
 		for i in 0..t.want {
 			m := client_read(ws) catch e { "fechou: ${e}" }
@@ -51,7 +51,7 @@ fn alive(pid int) bool {
 fn leaves_nothing(url str) str {
 	got := talk_with(url, "", Talk{path: "/api/rpc/ws?tool=falso-lsp", says: [_ask("neto", "0")], want: 1})
 	if len(got) < 2 { return "não começou: ${join(got, " ")}" }
-	pid := int(base.number_at(json_parse(got[1]) or JNull, "result") or 0.0)
+	pid := int((json_decode[Dyn](got[1]) or Dyn{}).result or 0.0)
 	if pid == 0 { return "sem neto: ${got[1]}" }
 	for i in 0..40 {
 		if !alive(pid) { return "saiu com os netos" }

@@ -38,67 +38,30 @@ fn list_of(items []str) str { return "[${_glue(items, ",")}]" }
 // barra, então `,"x":null` só pode ser um campo.
 fn slim[T](v T) str { return regex_replace(re(",\"\\w+\":null"), json(v), "") }
 
-// Leitura de um pedido de forma livre: "" (ou o padrão) quando o campo falta ou é de outro tipo.
-fn text_at(j Json, key str) str { return text_in(json_get(j, key) or JNull) }
+// Um pedido de forma livre se lê com `j.nome or ""`. Aqui fica o que isso não diz.
 
-fn text_in(j Json) str {
-	match j {
-		JStr(s) { return s }
-		else { return "" }
-	}
-}
+// Só os itens que são texto.
+fn texts_in(j Dyn) []str { return map(filter(j or [], x => x == (x or "")), x => x or "") }
 
-fn flag_at(j Json, key str) bool { return json_get(j, key) == JBool(true) }
-
-fn number_at(j Json, key str) ?float { return number_in(json_get(j, key) or JNull) }
-
-fn number_in(j Json) ?float {
-	match j {
-		JNum(n) { return n }
-		else { return none }
-	}
-}
+fn texts_at(j Dyn, key str) []str { return texts_in(j[key]) }
 
 // Os nomes dos campos do objeto que está em `key`, em ordem alfabética.
-fn names_at(j Json, key str) []str {
-	names := keys(fields_at(j, key))
+fn names_at(j Dyn, key str) []str {
+	names := keys(j[key] or {})
 	sort_strs(names)
 	return names
 }
 
-// Os campos de um objeto; nenhum quando é outra coisa.
-fn fields(j Json) map[str]Json {
-	match j {
-		JObj(m) { return m }
-		else { return make(map[str]Json) }
-	}
-}
+// O mesmo que `j[key] or other`, mas um texto vazio também é falta.
+fn text_or(j Dyn, key, other str) str { return opt(j[key] or "") or other }
 
-fn fields_at(j Json, key str) map[str]Json { return fields(json_get(j, key) or JNull) }
+fn is_object(j Dyn) bool { return starts_with(json_encode(j), "{") }
 
-fn text_or(j Json, key, other str) str { return opt(text_at(j, key)) or other }
-
-fn items_at(j Json, key str) []Json {
-	match json_get(j, key) or JNull {
-		JList(xs) { return xs }
-		else { return [] }
-	}
-}
-
-fn texts_at(j Json, key str) []str {
-	return map(filter(items_at(j, key), _is_text), text_in)
-}
-
-fn _is_text(j Json) bool {
-	match j {
-		JStr(_) { return true }
-		else { return false }
-	}
-}
+fn is_list(j Dyn) bool { return starts_with(json_encode(j), "[") }
 
 test "json" {
 	assert object(["a", quote("x\"\xFF"), "b", "", "c", "1"]) == "{\"a\":\"x\\\"�\",\"c\":1}"
-	j := json_parse("{\"a\":\"x\",\"b\":true,\"l\":[\"p\",1]}")?
-	assert len(fields(j)) == 3 && len(fields_at(j, "l")) == 0 && text_or(j, "b", "?") == "?"
-	assert text_at(j, "a") == "x" && text_at(j, "b") == "" && flag_at(j, "b") && texts_at(j, "l") == ["p"]
+	j := json_decode[Dyn]("{\"a\":\"x\",\"b\":true,\"l\":[\"p\",1,\"\"]}")?
+	assert is_object(j) && is_list(j.l) && !is_object(j.a) && !is_list(j.nada) && names_at(j, "l") == []
+	assert text_or(j, "b", "?") == "?" && texts_at(j, "l") == ["p", ""]
 }

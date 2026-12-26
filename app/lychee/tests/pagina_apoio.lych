@@ -142,10 +142,10 @@ fn open_file(x Ide, name str) ! {
 }
 
 // Um pedido do PC, com a chave, sem passar pela página.
-fn from_pc(x Ide, route, body str) !Json {
+fn from_pc(x Ide, route, body str) !Dyn {
 	r := asked(x, route, body)?
 	if r.status != 200 { fail "${route}: ${r.status} ${r.body}" }
-	return json_parse(r.body)?
+	return json_decode[Dyn](r.body)?
 }
 
 fn asked(x Ide, route, body str) !Response {
@@ -173,9 +173,9 @@ fn new_repo(x Ide) ! {
 }
 
 // Uma rota pela página, como ela mesma chama; o projeto vai junto.
-fn api(x Ide, route, body str) !Json { return api_with(x, route, "{}", body)? }
+fn api(x Ide, route, body str) !Dyn { return api_with(x, route, "{}", body)? }
 
-fn api_with(x Ide, route, query, body str) !Json {
+fn api_with(x Ide, route, query, body str) !Dyn {
 	how := ""
 	if body != "" { how = ", {method: 'POST', body: ${json_quote(body)}}" }
 	return longan.eval(x.p, "api('${route}', {project: S.project?.path, ...${query}}${how})")?

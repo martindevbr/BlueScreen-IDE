@@ -27,13 +27,13 @@ test "árvore, índice e busca" {
 	eye := watch.watch_start()
 	at := Place{h: h, eye: eye, project: d, tmp: tmp}
 	ix := index_of(h, eye, d, true, tmp)?
-	files := base.items_at(json_parse("{\"f\":${index_list(ix)?}}")?, "f")
-	assert len(files) == ix.files && any(files, f => base.text_at(f, "p") == "README.md") && !ix.cut
-	assert !any(files, f => starts_with(base.text_at(f, "p"), "node_modules"))
+	files := (json_decode[Dyn]("{\"f\":${index_list(ix)?}}")?).f or []
+	assert len(files) == ix.files && any(files, f => (f.p or "") == "README.md") && !ix.cut
+	assert !any(files, f => starts_with(f.p or "", "node_modules"))
 	assert index_of(h, eye, d, false, tmp)? == ix
-	s := filter(files, f => ends_with(base.text_at(f, "p"), "Servico.java"))[0]
-	assert base.text_at(s, "cls") == "Servico" && base.text_at(s, "pkg") == "com.acme" && base.text_at(s, "java") == "interface" && !base.flag_at(s, "test")
-	assert base.flag_at(filter(files, f => ends_with(base.text_at(f, "p"), "ServicoTest.java"))[0], "test")
+	s := filter(files, f => ends_with(f.p or "", "Servico.java"))[0]
+	assert (s.cls or "") == "Servico" && (s.pkg or "") == "com.acme" && (s.java or "") == "interface" && s["test"] != true
+	assert filter(files, f => ends_with(f.p or "", "ServicoTest.java"))[0]["test"] == true
 	t := tree(h, d, "", true, true)?
 	assert contains(t, "\"label\":\"docs/a/b\"") && !contains(t, "node_modules") && contains(t, "pom.xml")
 	t = tree(h, d, "src/main/java", true, false)?

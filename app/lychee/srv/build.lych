@@ -38,30 +38,30 @@ fn contributions(app App, dir str) []tasks.Contribution {
 	if len(hooks) == 0 { return [] }
 	about := tasks.info_context(app.hub, app.home, dir)
 	return map(hooks, h => {
-		c := tasks.Contribution{plugin: h.plugin, data: JNull}
+		c := tasks.Contribution{plugin: h.plugin, data: Dyn{}}
 		c.data = plugins.call(s, h.route, about) catch e {
 			c.failed = e
-			JNull
+			Dyn{}
 		}
 		return c
 	})
 }
 
 // O plugin dono do repositório escolhido diz com que settings.xml e ambiente o Maven roda (gancho "build.run").
-fn _ask_repo(app App, i tasks.Info, dir str, repo tasks.Repo) !Json {
+fn _ask_repo(app App, i tasks.Info, dir str, repo tasks.Repo) !Dyn {
 	for h in plugins.hooked(site(app), "build.run") {
 		if h.plugin == repo.plugin && repo.plugin != "" { return plugins.call(site(app), h.route, base.object(["project", base.quote(dir), "root", base.quote(i.root), "repo", base.quote(repo.id)])) catch e { fail base.oops(502, "plugin ${h.plugin}: ${e}") } }
 	}
-	return JNull
+	return Dyn{}
 }
 
 fn _build_run(r Req) !str {
 	b := body_json(r)?
-	if base.text_at(b, "project") == "" { fail base.oops(400, "project obrigatório") }
-	need_trust(r, base.text_at(b, "project"))?
-	dir := base.absolute(base.text_at(b, "project"), r.app.root)
+	if (b.project or "") == "" { fail base.oops(400, "project obrigatório") }
+	need_trust(r, b.project or "")?
+	dir := base.absolute(b.project or "", r.app.root)
 	if base.is_unc(dir) || !win.folder(dir) { fail base.oops(400, "a pasta do projeto não existe") }
 	i := tasks.info(r.app.hub, r.app.home, dir, contributions(r.app, dir))
-	o := tasks.order(i, b, fn(repo tasks.Repo) !Json { return _ask_repo(r.app, i, dir, repo)? })?
+	o := tasks.order(i, b, fn(repo tasks.Repo) !Dyn { return _ask_repo(r.app, i, dir, repo)? })?
 	return "{\"id\":\"${tasks.run_order(r.app.runs, o)}\"}"
 }

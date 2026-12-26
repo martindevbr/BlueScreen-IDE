@@ -41,7 +41,7 @@ fn _remembering(x Ide) ! {
 	longan.eval(p, "localStorage.setItem('bs.marca', '1')")?
 	longan.until(p, "a próxima cópia no núcleo", "api('page/state').then(s => s['bs.marca'] === '1')")?
 	kept := from_pc(x, "page/state", "")?
-	assert json_get(kept, "bs.fontSize") == JStr("17") && json_get(kept, "bs.project") == JStr(q)
+	assert kept["bs.fontSize"] == "17" && kept["bs.project"] == q
 	assert longan.refused(p)? == []
 	longan.eval(p, "S.tabs.forEach(t => { t.dirty = false; })")?
 }

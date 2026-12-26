@@ -199,13 +199,13 @@ fn _await(inbox chan _Msg, id int, p Proc, out, err chan int) {
 	send(inbox, Over(id, code))
 }
 
-fn proc_launch(ps Procs, who Caller, b Json) !str {
+fn proc_launch(ps Procs, who Caller, b Dyn) !str {
 	f := Fill{who: who}
 	x := _command(b, f)?
 	_allowed(f, b)?
 	c := win.child_start(x.program, x.args, x.options) catch e { fail base.oops(500, "não deu para iniciar: ${e}") }
-	label := base.text_at(b, "label")
-	if label == "" { label = trim("${base.text_at(b, "program")} ${join(x.args, " ")}") }
+	label := b.label or ""
+	if label == "" { label = trim("${b.program or ""} ${join(x.args, " ")}") }
 	reply := make(chan int)
 	if hub.sprout(ps.seed) { spawn(_keep, ps.inbox) }
 	send(ps.inbox, Begin(who.plugin, label, c, reply))

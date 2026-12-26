@@ -209,8 +209,8 @@ fn _ts_native(root str) str {
 }
 
 fn _ts_major(pack str) int {
-	j := json_parse(win.read_all_of(pack + "\\package.json") or "{}") or JNull
-	return parse_int(split(base.text_at(j, "version"), ".")[0]) or 0
+	j := json_decode[Dyn](win.read_all_of(pack + "\\package.json") or "{}") or Dyn{}
+	return parse_int(split(j.version or "", ".")[0]) or 0
 }
 
 test "pasta de trabalho por projeto" {

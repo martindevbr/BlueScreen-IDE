@@ -7,39 +7,36 @@ import "../base"
 import "../hub"
 import "../win"
 
-fn _load(home str) map[str]Json {
-	return base.kept_map(home, "${home}\\window.json") or make(map[str]Json)
+fn _load(home str) map[str]Dyn {
+	return base.kept_map(home, "${home}\\window.json") or make(map[str]Dyn)
 }
 
-fn _flag(m map[str]Json, key str, other bool) bool {
+fn _flag(m map[str]Dyn, key str, other bool) bool {
 	v := m[key] or return other
-	match v {
-		JBool(b) { return b }
-		else { return other }
-	}
+	return v or other
 }
 
-fn _size(j Json, key str, other, least int) int {
-	n := base.number_at(j, key) or return other
+fn _size(j Dyn, key str, other, least int) int {
+	n := j[key] or -1.0
 	if n != n || n > 100000.0 || n < 0.0 { return other }
 	return max(least, round(n))
 }
 
-fn _at(j Json, key str) ?int {
-	n := base.number_at(j, key) or return none
+fn _at(j Dyn, key str) ?int {
+	n := j[key] or 1.0e9
 	if n != n || abs(n) > 100000.0 { return none }
 	return round(n)
 }
 
-fn place_for(saved map[str]Json, mode str, welcome bool) guarana.Place {
+fn place_for(saved map[str]Dyn, mode str, welcome bool) guarana.Place {
 	if welcome { return guarana.Place{w: WELCOME_W, h: WELCOME_H} }
-	j := JObj(saved)
+	j := saved
 	if mode != "ide" {
-		d := saved[mode] or JNull
-		if mode == "studio" { return guarana.Place{w: _size(d, "w", 1320, 640), h: _size(d, "h", 840, 420), max: base.flag_at(d, "max")} }
-		return guarana.Place{w: _size(d, "w", 1180, 640), h: _size(d, "h", 760, 420), max: base.flag_at(d, "max")}
+		d := saved[mode] or Dyn{}
+		if mode == "studio" { return guarana.Place{w: _size(d, "w", 1320, 640), h: _size(d, "h", 840, 420), max: d.max == true} }
+		return guarana.Place{w: _size(d, "w", 1180, 640), h: _size(d, "h", 760, 420), max: d.max == true}
 	}
-	p := guarana.Place{w: _size(j, "w", 1500, 640), h: _size(j, "h", 920, 420), max: base.flag_at(j, "max")}
+	p := guarana.Place{w: _size(j, "w", 1500, 640), h: _size(j, "h", 920, 420), max: _flag(saved, "max", false)}
 	x := _at(j, "x") or return p
 	p.y = _at(j, "y") or return p
 	p.x = x
@@ -48,17 +45,17 @@ fn place_for(saved map[str]Json, mode str, welcome bool) guarana.Place {
 }
 
 // Guarda o lugar em `saved`. Na tela de boas-vindas o tamanho não conta: vale o da IDE.
-fn remember(saved map[str]Json, mode str, welcome bool, p guarana.Place) {
-	size := {"w": JNum(float(p.w)), "h": JNum(float(p.h)), "max": JBool(p.max)}
+fn remember(saved map[str]Dyn, mode str, welcome bool, p guarana.Place) {
+	size := {"w": p.w, "h": p.h, "max": p.max}
 	if mode != "ide" {
-		saved[mode] = JObj(size)
+		saved[mode] = size
 		return
 	}
-	saved["welcome"] = JBool(welcome)
+	saved["welcome"] = welcome
 	if welcome { return }
 	for k, v in size { saved[k] = v }
-	saved["x"] = JNum(float(p.x))
-	saved["y"] = JNum(float(p.y))
+	saved["x"] = p.x
+	saved["y"] = p.y
 }
 
 // Roda antes de cada página da janela. Dentro de um iframe (a prévia de um projeto) não há janela para comandar.
@@ -96,11 +93,8 @@ test "lugar guardado" {
 	assert place_for(m, "doc", false) == guarana.Place{w: 800, h: 500} && place_for(m, "studio", false).w == 1320
 	remember(m, "ide", true, guarana.Place{x: 1, y: 1, w: 920, h: 620})
 	assert place_for(m, "ide", false).w == 1000
-	odd := json_parse("{\"w\":1e300,\"h\":\"x\",\"x\":1e99,\"y\":3,\"max\":1}")?
-	match odd {
-		JObj(o) { assert place_for(o, "ide", false) == guarana.Place{w: 1500, h: 920} }
-		else { }
-	}
+	odd := json_decode[Dyn]("{\"w\":1e300,\"h\":\"x\",\"x\":1e99,\"y\":3,\"max\":1}")?
+	assert place_for(odd, "ide", false) == guarana.Place{w: 1500, h: 920}
 }
 
 test "soltar arquivos" {

@@ -11,10 +11,10 @@ fn _say(s str) {
 fn main() {
 	what := args()[0]
 	if what == "grava" {
-		first := json_parse(read_line() or "") or JNull
+		first := json_decode[Dyn](read_line() or "") or Dyn{}
 		_say("{\"ready\":true}")
 		_say("isto não é JSON")
-		_say("{\"do\":\"click\",\"on\":${base.quote(base.text_at(first, "params.alvo"))}}")
+		_say("{\"do\":\"click\",\"on\":${base.quote(first["params.alvo"] or "")}}")
 		while true { read_line() or break }
 		_say("{\"do\":\"fim\"}")
 		return
@@ -23,7 +23,7 @@ fn main() {
 	text := read_all()
 	if what == "eco" { println("{\"recebido\":${text},\"segredo\":${base.quote(env("BS_SECRET_0") or "")}}") }
 	if what == "texto" { println("olá, ação  ") }
-	if what == "porta" { println(json_encode(json_get(json_parse(text) or JNull, "input") or JNull)) }
+	if what == "porta" { println(json_encode((json_decode[Dyn](text) or Dyn{}).input)) }
 	if what == "falha" {
 		eprintln("a peça quebrou")
 		exit(3)

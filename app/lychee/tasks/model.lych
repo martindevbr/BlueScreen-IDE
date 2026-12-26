@@ -20,12 +20,12 @@ fn _brief[T](v T) str { return regex_replace(base.re(",\"(?:program|cwd|shown|no
 fn system_json(s System) str { return _brief(s) }
 
 // Tarefas e passos também chegam dos plugins, com campos faltando.
-fn step_from(j Json) Step {
-	s := Step{kind: base.text_at(j, "kind"), label: base.text_at(j, "label"), args: base.texts_at(j, "args"), program: base.text_at(j, "program"), cwd: base.text_at(j, "cwd"), java: base.flag_at(j, "java")}
-	for k in base.names_at(j, "env") { s.env[k] = base.text_at(json_get(j, "env") or JNull, k) }
+fn step_from(j Dyn) Step {
+	s := Step{kind: j.kind or "", label: j.label or "", args: base.texts_at(j, "args"), program: j.program or "", cwd: j.cwd or "", java: j.java == true}
+	for k in base.names_at(j, "env") { s.env[k] = j.env[k] or "" }
 	return s
 }
 
-fn task_from(j Json) Task { return Task{id: base.text_at(j, "id"), label: base.text_at(j, "label"), desc: base.text_at(j, "desc"), system: base.text_at(j, "system"), steps: map(base.items_at(j, "steps"), step_from), long: base.flag_at(j, "long"), main: base.flag_at(j, "main"), detail: base.flag_at(j, "detail")} }
+fn task_from(j Dyn) Task { return Task{id: j.id or "", label: j.label or "", desc: j.desc or "", system: j.system or "", steps: map(j.steps or [], step_from), long: j.long == true, main: j.main == true, detail: j.detail == true} }
 
 fn _have(name str) bool { return win.which(name) != "" }

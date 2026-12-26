@@ -112,7 +112,7 @@ fn _table() []Route {
 		_json("POST build/stop", "", r => "{\"ok\":${tasks.run_stop(r.app.runs, number(r, "id", 0))}}"),
 		_json("POST build/input", "", r => {
 			b := body_json(r)?
-			return "{\"ok\":${tasks.run_input(r.app.runs, parse_int(base.text_at(b, "id")) or 0, base.text_at(b, "text"))}}"
+			return "{\"ok\":${tasks.run_input(r.app.runs, parse_int(b.id or "") or 0, b.text or "")}}"
 		}),
 		_json("build/exists", "", _with(_exist)),
 		_json("deps/check", "", r => json_encode(kits.needs_shown(r.app.home, project(r)?))),

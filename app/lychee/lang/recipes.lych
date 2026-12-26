@@ -99,25 +99,25 @@ fn _bring(w kits.Work, home, id str, p []str) ! {
 		kits.say_step(w, "Procurando a última versão em github.com/${p[2]}…")
 		rel := kits.get_json("https://api.github.com/repos/${p[2]}/releases/latest")?
 		a := _asset(rel, p[3], p[4])?
-		size := int(base.number_at(a, "size") or 0.0)
-		kits.say_line(w, "${base.text_at(rel, "tag_name")} · ${base.text_at(a, "name")} (${fmt(float(size) / 1048576.0, 1)} MB)")
-		kits.fetch_package(w, base.text_at(a, "browser_download_url"), base.text_at(a, "name"), size, kits.github_sum(a), to, false)?
+		size := a.size or 0
+		kits.say_line(w, "${rel.tag_name or ""} · ${a.name or ""} (${fmt(float(size) / 1048576.0, 1)} MB)")
+		kits.fetch_package(w, a.browser_download_url or "", a.name or "", size, kits.github_sum(a), to, false)?
 	}
 }
 
-fn _asset(rel Json, first, last str) !Json {
-	for a in base.items_at(rel, "assets") {
-		n := base.text_at(a, "name")
+fn _asset(rel Dyn, first, last str) !Dyn {
+	for a in (rel.assets or []) {
+		n := a.name or ""
 		if starts_with(n, first) && ends_with(n, last) && len(n) >= len(first) + len(last) { return a }
 	}
-	fail "a versão ${base.text_at(rel, "tag_name")} não tem pacote para Windows"
+	fail "a versão ${rel.tag_name or ""} não tem pacote para Windows"
 }
 
 test "receitas" {
 	assert how("clangd") == "download do GitHub (clangd/clangd)" && how("jdtls") == "download de download.eclipse.org"
 	assert how("lemminx") == "" && lacking("lemminx") == "" && lacking("tsserver") == "precisa de Node.js (npm) instalado"
-	rel := json_parse("{\"tag_name\":\"19\",\"assets\":[{\"name\":\"clangd-linux-19.zip\"},{\"name\":\"clangd-windows-19.1.0.zip\",\"size\":5}]}")?
-	assert base.text_at(_asset(rel, "clangd-windows-", ".zip")?, "name") == "clangd-windows-19.1.0.zip"
+	rel := json_decode[Dyn]("{\"tag_name\":\"19\",\"assets\":[{\"name\":\"clangd-linux-19.zip\"},{\"name\":\"clangd-windows-19.1.0.zip\",\"size\":5}]}")?
+	assert ((_asset(rel, "clangd-windows-", ".zip")?).name or "") == "clangd-windows-19.1.0.zip"
 	assert error_of(_asset(rel, "x", ".zip")) != none
 	assert error_of(install_tool(hub.hub_start(), "C:\\nada", "lemminx")) != none
 }

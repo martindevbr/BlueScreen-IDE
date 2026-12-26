@@ -107,20 +107,20 @@ fn _lint_asker(app App, p Place) lint.Asker {
 			if t := text { live = base.quote(t) }
 			a := plugins.call(s, h.route, base.object(["project", base.quote(p.project), "file", base.quote(p.rel), "text", live])) catch e {
 				base.note(app.home, "plugin ${h.plugin}: a conferência falhou, seguindo com a do núcleo (${e})")
-				JNull
+				Dyn{}
 			}
-			if base.flag_at(a, "handled") { return _lint_answer(a, h.plugin) }
+			if a.handled == true { return _lint_answer(a, h.plugin) }
 		}
 		return none
 	}}
 }
 
-fn _lint_answer(a Json, plugin str) lint.Result {
+fn _lint_answer(a Dyn, plugin str) lint.Result {
 	r := lint.Result{tool: base.text_or(a, "tool", plugin)}
-	if base.text_at(a, "client") == "ts" { r.client = "ts" }
-	at := fn(x Json, k str) int { return int(base.number_at(x, k) or 0.0) }
-	r.problems = map(base.items_at(a, "problems"), x => {
-		q := lint.Problem{line: max(1, at(x, "line")), col: max(1, at(x, "col")), sev: base.text_at(x, "sev"), msg: base.text_at(x, "msg"), rule: base.text_or(x, "rule", plugin), end_line: at(x, "end_line"), end_col: at(x, "end_col")}
+	if a.client == "ts" { r.client = "ts" }
+	at := fn(x Dyn, k str) int { return x[k] or 0 }
+	r.problems = map(a.problems or [], x => {
+		q := lint.Problem{line: max(1, at(x, "line")), col: max(1, at(x, "col")), sev: x.sev or "", msg: x.msg or "", rule: base.text_or(x, "rule", plugin), end_line: at(x, "end_line"), end_col: at(x, "end_col")}
 		if q.sev != "error" && q.sev != "info" { q.sev = "warning" }
 		return q
 	})

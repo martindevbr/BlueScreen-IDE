@@ -22,14 +22,14 @@ fn old_text(path str) !str {
 	return t
 }
 
-fn old_json(path str) !Json {
+fn old_json(path str) !Dyn {
 	t := old_text(path)?
-	if t == "" { return JNull }
-	return json_parse(t)?
+	if t == "" { return Dyn{} }
+	return json_decode[Dyn](t)?
 }
 
 // Acrescenta a um arquivo nosso (um objeto JSON) o que ele ainda não tem. Devolve os nomes que entraram.
-fn fill_in(home, path str, more map[str]Json) ![]str {
+fn fill_in(home, path str, more map[str]Dyn) ![]str {
 	m := json_file(home, path, 500)?
 	out := []
 	for k, v in more {
@@ -37,6 +37,6 @@ fn fill_in(home, path str, more map[str]Json) ![]str {
 		m[k] = v
 		append(out, k)
 	}
-	if len(out) > 0 { keep(path, json_text(JObj(m)))? }
+	if len(out) > 0 { keep(path, json_encode(m))? }
 	return out
 }

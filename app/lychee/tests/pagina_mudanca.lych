@@ -102,19 +102,19 @@ fn _moving(x Ide) ! {
 	_all(home, "", now)?
 	for f, text in now { assert !contains(text, _SECRET) && !contains(text, base64_encode(bytes(_SECRET))) }
 	// o mesmo texto cifrado, sem passar aberto por lugar nenhum
-	vault := json_parse(now["vault.json"] or "")?
-	api := json_get(json_get(vault, "entries") or JNull, "api") or JNull
-	assert len(nativo.unseal_bytes(base64_decode(base.text_at(api, "value"))?, "bluescreen-vault") or []) == len(_SECRET) && len(base.names_at(vault, "entries")) == 1 && base.flag_at(json_get(json_get(api, "grants") or JNull, "sheets") or JNull, "use")
+	vault := json_decode[Dyn](now["vault.json"] or "")?
+	api := vault.entries.api
+	assert len(nativo.unseal_bytes(base64_decode(api.value or "")?, "bluescreen-vault") or []) == len(_SECRET) && len(base.names_at(vault, "entries")) == 1 && api.grants.sheets.use == true
 	assert contains(now["automator-credentials.json"] or "", "\"loja\"") && now["plugin-data\\sheets\\secrets.json"] == before["plugin-data\\sheets\\secrets.json"]
-	flows := json_parse(now["automation.json"] or "")?
-	flow := base.items_at(flows, "flows")[0]
-	assert base.text_at(flow, "id") == "f1" && !base.flag_at(flow, "active") && base.texts_at(flows, "folders") == ["Casa", "Vazia"]
-	assert map(base.items_at(flows, "events"), e => base.text_at(e, "id")) == ["e1"]
-	sort_ := base.texts_at(json_parse(now["plugins.json"] or "")?, "disabled")
+	flows := json_decode[Dyn](now["automation.json"] or "")?
+	flow := (flows.flows or [])[0]
+	assert (flow.id or "") == "f1" && flow.active != true && base.texts_at(flows, "folders") == ["Casa", "Vazia"]
+	assert map(flows.events or [], e => e.id or "") == ["e1"]
+	sort_ := base.texts_at(json_decode[Dyn](now["plugins.json"] or "")?, "disabled")
 	assert contains(sort_, "programa") && contains(sort_, "apagado") && !contains(sort_, "so-pagina")
 	assert has(now, "plugins\\programa\\server.js") && !has(now, "plugins\\programa\\rodou") && !contains(sort_, "igual")
 	assert contains(now["sdks.json"] or "", "casa\\\\sdks\\\\node") && now["sdks\\node\\20.0.0\\node.exe"] == "nada"
-	assert base.text_at(json_parse(now["settings.json"] or "")?, "terminal") == "pwsh"
+	assert ((json_decode[Dyn](now["settings.json"] or "")?).terminal or "") == "pwsh"
 
 	// a memória da janela: do .ldb e do .log, com o que foi apagado fora
 	longan.eval(p, "window.antes = 1; document.querySelector('#mvDlg [data-go]').click()")?
@@ -131,12 +131,12 @@ fn _moving(x Ide) ! {
 	longan.eval(p, "window.antes = 1; document.querySelector('#mvDlg [data-go]').click()")?
 	longan.until(p, "a janela recarregada de novo", "!window.antes && S.started === true")?
 	assert longan.get[str](p, "localStorage['bs.longa']")? == "\"daqui\""
-	again := json_parse(win.read_all_of(home + "\\automation.json")?)?
-	assert len(base.items_at(again, "flows")) == 1 && len(base.items_at(again, "events")) == 1
+	again := json_decode[Dyn](win.read_all_of(home + "\\automation.json")?)?
+	assert len(again.flows or []) == 1 && len(again.events or []) == 1
 
 	// ligar os que vieram desligados
-	assert base.number_at(from_pc(x, "mudanca", "{\"wake\":true}")?, "woke") == 1.0
-	assert base.flag_at(base.items_at(json_parse(win.read_all_of(home + "\\automation.json")?)?, "flows")[0], "active")
+	assert (from_pc(x, "mudanca", "{\"wake\":true}")?).woke == 1
+	assert (((json_decode[Dyn](win.read_all_of(home + "\\automation.json")?)?).flows or [])[0]).active == true
 	after := {}
 	_all(old, "", after)?
 	assert after == before
