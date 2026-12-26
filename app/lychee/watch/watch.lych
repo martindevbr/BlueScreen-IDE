@@ -171,6 +171,7 @@ fn _ask(s _State, root str, since int, reply chan str) {
 	key := base.fold_case(root)
 	w := s.watches[key] or _Watch{dead: true}
 	if w.dead {
+		_forget(s, key)
 		s.ids += 1
 		w = _Watch{id: s.ids, first: s.seq}
 		h := win.watch_open(root) or 0
@@ -184,6 +185,13 @@ fn _ask(s _State, root str, since int, reply chan str) {
 	most := WAIT
 	if since < 0 { most = 2000 }
 	append(w.polls, _Poll{since: since, due: time_ms() + most, reply: reply})
+}
+
+// O que mudar até a próxima vigia desta pasta ninguém vê: o número de antes não pode servir para ela.
+fn _forget(s _State, key str) {
+	w := s.watches[key] or return
+	if w.handle != 0 { s.seq += 1 }
+	delete(s.watches, key)
 }
 
 fn _seq(w _Watch) int {
@@ -232,7 +240,7 @@ fn _tick(s _State) {
 			w.polls = rest
 			w.last = now
 		} else if w.dead {
-			delete(s.watches, k)
+			_forget(s, k)
 		} else if now - w.last > IDLE {
 			// se a thread estava entre duas esperas o cancelamento não pega nela; a próxima passada repete
 			win.watch_cancel(w.handle)
@@ -316,6 +324,23 @@ test "a lista de arquivos continua a mesma" {
 	write_file(d + "\\pom.xml", "1")?
 	sleep(150)
 	assert moved(w, d, n) == none
+	win.delete_all(d)
+}
+
+test "a vigia que dormiu não promete nada" {
+	d := win.temp_dir("watch-sono")
+	s := _State{inbox: make(chan Msg)}
+	key := base.fold_case(d)
+	_ask(s, d, -1, make(chan str))
+	old := _seq(s.watches[key])
+	win.watch_cancel(s.watches[key].handle)
+	s.watches[key].polls = []
+	s.watches[key].dead = true
+	_tick(s)
+	assert !has(s.watches, key)
+	_ask(s, d, -1, make(chan str))
+	assert _moved(s, key, old) == none && _has_news(s.watches[key], old) && contains(_collect(s.watches[key], old), "\"all\":true")
+	win.watch_cancel(s.watches[key].handle)
 	win.delete_all(d)
 }
 

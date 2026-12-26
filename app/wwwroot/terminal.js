@@ -92,7 +92,7 @@ function tmMake(sh, cwd, title) {
   tmFileLinks(t);
   t.term.open(t.el);
   t.term.attachCustomKeyEventHandler((e) => tmKey(t, e));
-  t.term.onData((d) => tmSend(t, { i: d }));
+  t.term.onData((d) => { if (!t.mute) tmSend(t, { i: d }); else if (!TM_REPLY.test(d)) t.held = (t.held || '') + d; });
   t.term.onResize(({ cols, rows }) => tmSend(t, { r: [cols, rows] }));
   t.term.onTitleChange((s) => { if (s?.trim()) { t.osTitle = s.trim(); tmTabs(); } });
   t.el.addEventListener('contextmenu', (e) => tmMenu(e, t));
@@ -126,6 +126,8 @@ async function tmRestore() {
   }
   tmTabs();
 }
+// O que o xterm responde sozinho às perguntas da saída repetida; o resto que chega enquanto ela se repete foi digitado.
+const TM_REPLY = /^\x1b(?:\[[?>]?[\d;]*(?:\$y|[Rcnt])|\[[IO]|[\]P])/;
 function tmConnect(t) {
   const u = new URL('/api/terminal/ws', location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   u.searchParams.set('shell', t.shell.id); if (t.cwd) u.searchParams.set('cwd', t.cwd);
@@ -141,7 +143,7 @@ function tmConnect(t) {
       tmTabs(); tmRemember(); if (t.pending) { tmSend(t, { i: t.pending }); t.pending = null; }
     }
     // a saída guardada foi repetida: daqui em diante é ao vivo, no tamanho de agora
-    if (m.caught) t.term.write('', () => { t.mute = false; if (t.closed) return; try { t.fit.fit(); } catch {} tmSend(t, { r: [t.term.cols, t.term.rows] }); });
+    if (m.caught) t.term.write('', () => { t.mute = false; if (t.closed) return; try { t.fit.fit(); } catch {} tmSend(t, { r: [t.term.cols, t.term.rows] }); if (t.held) { tmSend(t, { i: t.held }); t.held = ''; } });
     // {busy}: a ligação antiga ainda não caiu de todo; o onclose tenta de novo
     if (m.gone) { t.sid = null; t.alive = true; t.started = 0; tmExited(t, null); }
     if (m.error) { t.term.write(`\r\n\x1b[31m${m.error}\x1b[0m\r\n`); }

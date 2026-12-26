@@ -115,10 +115,14 @@ fn keep_part(t Tail, part str) {
 fn _trim(t Tail) {
 	text := join(t.parts, "")
 	cut := len(text) - KEPT
-	// começa numa linha ou, numa tela cheia sem linhas, num comando: nunca no meio de um
-	at := find_from(text, "\n", cut)
-	if at >= 0 && at < cut + 65536 { at += 1 } else { at = find_from(text, "\x1b", cut) }
-	if at < 0 { at = len(text) }
+	// começa numa linha ou, numa tela cheia sem linhas, num comando; sem nenhum por perto, numa letra inteira
+	near := text[cut..min(len(text), cut + 65536)]
+	at := cut + find(near, "\n") + 1
+	if at == cut { at = cut + find(near, "\x1b") }
+	if at < cut {
+		at = cut
+		while at < len(text) && bytes(text[at..at + 1])[0] & 0xC0 == 0x80 { at += 1 }
+	}
 	for m in regex_find_all(base.re("\x1b\\[\\?([0-9;]+)([hl])"), text[..at]) {
 		for n in split(m.groups[0], ";") { t.modes[n] = m.groups[1] == "h" }
 	}
@@ -136,13 +140,14 @@ fn kept_text(t Tail) str {
 
 // ---------- a thread de um terminal ----------
 
-struct _Live { info Info  p win.Pty  acts chan Act  view ?chan Said  viewer int  joined bool  tail Tail  cols int  rows int  since int }
+struct _Live { info Info  p win.Pty  acts chan Act  view ?chan Said  viewer int  joined bool  tail Tail  cols int  rows int  sized bool  since int }
 
 // Abre o shell e a thread dele. As teclas têm a sua: um programa que não lê a entrada não segura a saída.
 fn _start(r Rooms, o Open, p win.Pty) str {
 	info := Info{id: hex_encode(random_bytes(12)), shell: o.shell.id, cwd: o.dir, pid: p.pid}
-	acts := make(chan Act, 256)
-	typed := make(chan str, 1024)
+	// sem limite: quem traz os recados da página também leva a saída a ela, e parado aqui pararia os dois
+	acts := make(chan Act)
+	typed := make(chan str)
 	_note(r, Add(info, acts, typed))
 	spawn(_live, r, info, p, acts, typed, o.cols, o.rows)
 	return info.id
@@ -167,13 +172,19 @@ fn _live(r Rooms, info Info, p win.Pty, acts chan Act, typed chan str, cols int,
 		}
 	}
 	close(typed)
+	// antes do Windows 11 24H2, fechar o pseudoconsole espera alguém ler o que ele ainda tem a dizer
+	emptied := spawn(_empty, out)
 	win.pty_end(p)
-	// solta a thread que lê, se ela parou num canal cheio, e só fecha o que ninguém mais usa
-	while true { recv(out, 5000) or break }
+	wait(emptied)
+	// só fecha o que ninguém mais usa
 	while true { recv(done, 5000) or break }
 	wait(writer)
 	win.close_handle(p.input)
 	win.close_handle(p.process)
+}
+
+fn _empty(out chan str) {
+	for _s in out { }
 }
 
 fn _type(p win.Pty, typed chan str) {
@@ -189,6 +200,11 @@ fn _say(l _Live, text str) {
 fn _host(r Rooms, l _Live, out chan str, done chan int) {
 	screen := out
 	while true {
+		// de uma rajada de tamanhos (a borda arrastada) só o último chega ao shell
+		if l.sized && select(l.acts, 0) < 0 {
+			win.pty_resize(l.p, l.cols, l.rows)
+			l.sized = false
+		}
 		// os recados primeiro: quem chega ou sai passa na frente de uma saída que não para
 		i := select(l.acts, screen, done, 60000)
 		if i == 0 {
@@ -249,7 +265,7 @@ fn _act(r Rooms, l _Live, a Act) bool {
 		Size(cols, rows) {
 			l.cols = cols
 			l.rows = rows
-			win.pty_resize(l.p, cols, rows)
+			l.sized = true
 		}
 		Title(text) { _note(r, Named(l.info.id, text)) }
 		End { return false }
